@@ -1,0 +1,1515 @@
+import {
+  AbilityScores,
+  ArmorDef,
+  CampaignState,
+  HeroClass,
+  HirelingRole,
+  InventoryItem,
+  ItemTrait,
+  MonsterEntity,
+  MonsterFaction,
+  MonsterKind,
+  PartyMember,
+  SavingThrows,
+  SpellDef,
+  SpellId,
+  WeaponDef,
+} from './types';
+import { rollDie, SeededRng } from './rng';
+
+/** Authentic 1981 B/X Ability Modifier Table */
+export function abilityMod(score: number): number {
+  if (score <= 3) return -3;
+  if (score <= 5) return -2;
+  if (score <= 8) return -1;
+  if (score <= 12) return 0;
+  if (score <= 15) return 1;
+  if (score <= 17) return 2;
+  return 3;
+}
+
+export function formatMod(mod: number): string {
+  return mod >= 0 ? `+${mod}` : `${mod}`;
+}
+
+export interface ClassMeta {
+  id: HeroClass;
+  label: string;
+  shortLabel: string;
+  hitDie: number;
+  primeReq: keyof AbilityScores;
+  xpTable: number[];
+  titles: string[];
+  canUseShield: boolean;
+  hasInfravision: boolean;
+  spellSchool: 'none' | 'arcane' | 'divine';
+  signatureSummary: string;
+}
+
+export const ALL_HERO_CLASSES: HeroClass[] = [
+  'fighter',
+  'cleric',
+  'thief',
+  'magic-user',
+  'dwarf',
+  'elf',
+  'halfling',
+];
+
+export const CLASS_META: Record<HeroClass, ClassMeta> = {
+  fighter: {
+    id: 'fighter',
+    label: 'Fighter',
+    shortLabel: 'FTR',
+    hitDie: 8,
+    primeReq: 'str',
+    xpTable: [0, 0, 2000, 4000, 8000, 16000, 32000],
+    titles: ['', 'Veteran', 'Warrior', 'Swordmaster', 'Hero', 'Swashbuckler', 'Myrmidon'],
+    canUseShield: true,
+    hasInfravision: false,
+    spellSchool: 'none',
+    signatureSummary: 'High HP & all weapons/armor; strongest frontline fighter.',
+  },
+  cleric: {
+    id: 'cleric',
+    label: 'Cleric',
+    shortLabel: 'CLR',
+    hitDie: 6,
+    primeReq: 'wis',
+    xpTable: [0, 0, 1500, 3000, 6000, 12000, 25000],
+    titles: ['', 'Acolyte', 'Adept', 'Priest', 'Vicar', 'Curate', 'Elder'],
+    canUseShield: true,
+    hasInfravision: false,
+    spellSchool: 'divine',
+    signatureSummary: 'Blunt weapons, armor, Turn Undead & divine spells at Lv 2.',
+  },
+  thief: {
+    id: 'thief',
+    label: 'Thief',
+    shortLabel: 'THF',
+    hitDie: 4,
+    primeReq: 'dex',
+    xpTable: [0, 0, 1200, 2400, 4800, 9600, 20000],
+    titles: ['', 'Apprentice', 'Footpad', 'Robber', 'Burglar', 'Cutpurse', 'Sharper'],
+    canUseShield: false,
+    hasInfravision: false,
+    spellSchool: 'none',
+    signatureSummary: 'Open Locks, Find Traps, Nimble Step (5 MV) & x2 Backstab.',
+  },
+  'magic-user': {
+    id: 'magic-user',
+    label: 'Magic-User',
+    shortLabel: 'M-U',
+    hitDie: 4,
+    primeReq: 'int',
+    xpTable: [0, 0, 2500, 5000, 10000, 20000, 40000],
+    titles: ['', 'Medium', 'Seer', 'Conjurer', 'Magician', 'Enchanter', 'Warlock'],
+    canUseShield: false,
+    hasInfravision: false,
+    spellSchool: 'arcane',
+    signatureSummary: 'Vancian arcane spells: Sleep, Magic Missile, Shield & Light.',
+  },
+  dwarf: {
+    id: 'dwarf',
+    label: 'Dwarf',
+    shortLabel: 'DWF',
+    hitDie: 8,
+    primeReq: 'str',
+    xpTable: [0, 0, 2200, 4400, 8800, 17000, 35000],
+    titles: ['', 'Dwarf Veteran', 'Dwarf Warrior', 'Swordmaster', 'Dwarf Hero', 'Kinsman', 'Lord'],
+    canUseShield: true,
+    hasInfravision: true,
+    spellSchool: 'none',
+    signatureSummary: 'Infravision, stonework trap sense & the sturdiest Saving Throws.',
+  },
+  elf: {
+    id: 'elf',
+    label: 'Elf',
+    shortLabel: 'ELF',
+    hitDie: 6,
+    primeReq: 'int',
+    xpTable: [0, 0, 4000, 8000, 16000, 32000, 64000],
+    titles: ['', 'Medium/Veteran', 'Seer/Warrior', 'Conjurer/Master', 'Elf Hero', 'Elf Enchanter', 'Elf Lord'],
+    canUseShield: true,
+    hasInfravision: true,
+    spellSchool: 'arcane',
+    signatureSummary: 'Fighter/Mage hybrid: Infravision, secret door sense, immune to ghoul paralysis.',
+  },
+  halfling: {
+    id: 'halfling',
+    label: 'Halfling',
+    shortLabel: 'HLF',
+    hitDie: 6,
+    primeReq: 'dex',
+    xpTable: [0, 0, 2000, 4000, 8000, 16000, 32000],
+    titles: ['', 'Halfling Veteran', 'Halfling Warrior', 'Shirriff', 'Hero', 'Thain', 'Elder'],
+    canUseShield: true,
+    hasInfravision: false,
+    spellSchool: 'none',
+    signatureSummary: '+1 Missile Attack, +2 AC vs Large foes, 5 MV & stout Saving Throws.',
+  },
+};
+
+/** Authentic 1981 B/X 5 Saving Throws (roll d20 >= target number to save!) */
+export function getSavingThrows(member: PartyMember): SavingThrows {
+  const lv = Math.max(1, member.level);
+  const tier = lv >= 4 ? 1 : 0; // B/X saves improve at Lv4+
+
+  if (member.kind === 'hireling') {
+    return { deathPoison: 14, wands: 15, paralysisStone: 16, breath: 17, spells: 18 };
+  }
+
+  switch (member.heroClass) {
+    case 'dwarf':
+    case 'halfling':
+      return tier === 0
+        ? { deathPoison: 8, wands: 9, paralysisStone: 10, breath: 13, spells: 12 }
+        : { deathPoison: 6, wands: 7, paralysisStone: 8, breath: 10, spells: 10 };
+    case 'elf':
+      return tier === 0
+        ? { deathPoison: 12, wands: 13, paralysisStone: 13, breath: 15, spells: 15 }
+        : { deathPoison: 10, wands: 11, paralysisStone: 11, breath: 13, spells: 12 };
+    case 'cleric':
+      return tier === 0
+        ? { deathPoison: 11, wands: 12, paralysisStone: 14, breath: 16, spells: 15 }
+        : { deathPoison: 9, wands: 10, paralysisStone: 12, breath: 14, spells: 12 };
+    case 'magic-user':
+      return tier === 0
+        ? { deathPoison: 13, wands: 14, paralysisStone: 13, breath: 16, spells: 15 }
+        : { deathPoison: 11, wands: 12, paralysisStone: 11, breath: 14, spells: 12 };
+    case 'thief':
+      return tier === 0
+        ? { deathPoison: 13, wands: 14, paralysisStone: 13, breath: 16, spells: 15 }
+        : { deathPoison: 12, wands: 13, paralysisStone: 11, breath: 14, spells: 13 };
+    case 'fighter':
+    default:
+      return tier === 0
+        ? { deathPoison: 12, wands: 13, paralysisStone: 14, breath: 15, spells: 16 }
+        : { deathPoison: 10, wands: 11, paralysisStone: 12, breath: 13, spells: 14 };
+  }
+}
+
+export const WEAPONS: Record<string, WeaponDef> = {
+  dagger: {
+    id: 'dagger',
+    name: 'Dagger',
+    damageDice: 1,
+    damageSides: 4,
+    range: 1,
+    costGp: 3,
+    weightCn: 10,
+    allowedClasses: ['fighter', 'thief', 'magic-user', 'dwarf', 'elf', 'halfling'],
+  },
+  silver_dagger: {
+    id: 'silver_dagger',
+    name: 'Silvered Dagger',
+    damageDice: 1,
+    damageSides: 4,
+    range: 1,
+    costGp: 30,
+    weightCn: 10,
+    allowedClasses: ['fighter', 'thief', 'magic-user', 'dwarf', 'elf', 'halfling'],
+    trait: 'silvered',
+  },
+  club: {
+    id: 'club',
+    name: 'Club',
+    damageDice: 1,
+    damageSides: 4,
+    range: 1,
+    costGp: 2,
+    weightCn: 20,
+    allowedClasses: ['fighter', 'cleric', 'thief', 'dwarf', 'elf', 'halfling'],
+  },
+  staff: {
+    id: 'staff',
+    name: 'Quarterstaff',
+    damageDice: 1,
+    damageSides: 4,
+    range: 1,
+    costGp: 2,
+    weightCn: 40,
+    allowedClasses: ['fighter', 'cleric', 'magic-user', 'elf', 'halfling'],
+    twoHanded: true,
+  },
+  mace: {
+    id: 'mace',
+    name: 'Mace',
+    damageDice: 1,
+    damageSides: 6,
+    range: 1,
+    costGp: 5,
+    weightCn: 30,
+    allowedClasses: ['fighter', 'cleric', 'dwarf', 'elf'],
+  },
+  silver_mace: {
+    id: 'silver_mace',
+    name: 'Silvered Mace',
+    damageDice: 1,
+    damageSides: 6,
+    range: 1,
+    costGp: 65,
+    weightCn: 30,
+    allowedClasses: ['fighter', 'cleric', 'dwarf', 'elf'],
+    trait: 'silvered',
+  },
+  warhammer: {
+    id: 'warhammer',
+    name: 'Warhammer',
+    damageDice: 1,
+    damageSides: 6,
+    range: 1,
+    costGp: 6,
+    weightCn: 30,
+    allowedClasses: ['fighter', 'cleric', 'dwarf'],
+  },
+  hand_axe: {
+    id: 'hand_axe',
+    name: 'Hand Axe (Thrown)',
+    damageDice: 1,
+    damageSides: 6,
+    range: 3,
+    costGp: 4,
+    weightCn: 30,
+    allowedClasses: ['fighter', 'thief', 'dwarf', 'elf', 'halfling'],
+  },
+  spear: {
+    id: 'spear',
+    name: 'Spear (Reach/Thrown)',
+    damageDice: 1,
+    damageSides: 6,
+    range: 2,
+    costGp: 3,
+    weightCn: 30,
+    allowedClasses: ['fighter', 'thief', 'dwarf', 'elf', 'halfling'],
+  },
+  shortsword: {
+    id: 'shortsword',
+    name: 'Shortsword',
+    damageDice: 1,
+    damageSides: 6,
+    range: 1,
+    costGp: 7,
+    weightCn: 30,
+    allowedClasses: ['fighter', 'thief', 'dwarf', 'elf', 'halfling'],
+  },
+  longsword: {
+    id: 'longsword',
+    name: 'Longsword',
+    damageDice: 1,
+    damageSides: 8,
+    range: 1,
+    costGp: 10,
+    weightCn: 60,
+    allowedClasses: ['fighter', 'thief', 'dwarf', 'elf'],
+  },
+  battleaxe: {
+    id: 'battleaxe',
+    name: 'Battle Axe',
+    damageDice: 1,
+    damageSides: 8,
+    range: 1,
+    costGp: 14,
+    weightCn: 60,
+    allowedClasses: ['fighter', 'dwarf', 'elf'],
+    twoHanded: true,
+  },
+  polearm: {
+    id: 'polearm',
+    name: 'Polearm / Halberd',
+    damageDice: 1,
+    damageSides: 10,
+    range: 2,
+    costGp: 15,
+    weightCn: 120,
+    allowedClasses: ['fighter', 'elf'],
+    twoHanded: true,
+  },
+  two_handed_sword: {
+    id: 'two_handed_sword',
+    name: 'Two-Handed Sword',
+    damageDice: 1,
+    damageSides: 10,
+    range: 1,
+    costGp: 18,
+    weightCn: 150,
+    allowedClasses: ['fighter', 'elf'],
+    twoHanded: true,
+  },
+  sling: {
+    id: 'sling',
+    name: 'Sling',
+    damageDice: 1,
+    damageSides: 4,
+    range: 5,
+    costGp: 4,
+    weightCn: 10,
+    allowedClasses: ['fighter', 'cleric', 'thief', 'dwarf', 'elf', 'halfling'],
+  },
+  javelin: {
+    id: 'javelin',
+    name: 'Javelin',
+    damageDice: 1,
+    damageSides: 6,
+    range: 4,
+    costGp: 5,
+    weightCn: 20,
+    allowedClasses: ['fighter', 'thief', 'dwarf', 'elf', 'halfling'],
+  },
+  shortbow: {
+    id: 'shortbow',
+    name: 'Shortbow',
+    damageDice: 1,
+    damageSides: 6,
+    range: 5,
+    costGp: 25,
+    weightCn: 30,
+    allowedClasses: ['fighter', 'thief', 'dwarf', 'elf', 'halfling'],
+    twoHanded: true,
+  },
+  light_crossbow: {
+    id: 'light_crossbow',
+    name: 'Light Crossbow',
+    damageDice: 1,
+    damageSides: 6,
+    range: 6,
+    costGp: 30,
+    weightCn: 50,
+    allowedClasses: ['fighter', 'thief', 'dwarf', 'elf', 'halfling'],
+    twoHanded: true,
+  },
+  longbow: {
+    id: 'longbow',
+    name: 'Longbow',
+    damageDice: 1,
+    damageSides: 8,
+    range: 7,
+    costGp: 40,
+    weightCn: 40,
+    allowedClasses: ['fighter', 'elf'],
+    twoHanded: true,
+  },
+};
+
+export const ARMORS: Record<string, ArmorDef> = {
+  unarmored: {
+    id: 'unarmored',
+    name: 'Robes / None',
+    baseAc: 10,
+    costGp: 0,
+    weightCn: 0,
+    allowedClasses: ['fighter', 'cleric', 'thief', 'magic-user', 'dwarf', 'elf', 'halfling'],
+  },
+  leather: {
+    id: 'leather',
+    name: 'Leather Armor',
+    baseAc: 12,
+    costGp: 20,
+    weightCn: 150,
+    allowedClasses: ['fighter', 'cleric', 'thief', 'dwarf', 'elf', 'halfling'],
+  },
+  chain: {
+    id: 'chain',
+    name: 'Chain Mail',
+    baseAc: 14,
+    costGp: 40,
+    weightCn: 300,
+    allowedClasses: ['fighter', 'cleric', 'dwarf', 'elf'],
+  },
+  plate: {
+    id: 'plate',
+    name: 'Plate Mail',
+    baseAc: 16,
+    costGp: 60,
+    weightCn: 450,
+    allowedClasses: ['fighter', 'cleric', 'dwarf', 'elf'],
+  },
+};
+
+export const SPELLS: Record<SpellId, SpellDef> = {
+  // Level 1 Arcane
+  sleep: {
+    id: 'sleep',
+    name: 'Sleep',
+    school: 'arcane',
+    level: 1,
+    range: 6,
+    description: 'Puts 2d6 HD of living foes (<=4 HD) in a 2-tile radius to sleep.',
+  },
+  'magic-missile': {
+    id: 'magic-missile',
+    name: 'Magic Missile',
+    school: 'arcane',
+    level: 1,
+    range: 6,
+    description: 'Auto-hit arcane bolt dealing 1d6+1 force damage (ignites oil casks too).',
+  },
+  shield: {
+    id: 'shield',
+    name: 'Shield',
+    school: 'arcane',
+    level: 1,
+    range: 0,
+    description: 'Arcane barrier grants +4 AC for the rest of combat.',
+  },
+  light: {
+    id: 'light',
+    name: 'Light',
+    school: 'arcane',
+    level: 1,
+    range: 0,
+    description: 'Radiates torch-bright magical light for 60 dungeon turns (frees off-hand!).',
+  },
+  'charm-person': {
+    id: 'charm-person',
+    name: 'Charm Person',
+    school: 'arcane',
+    level: 1,
+    range: 6,
+    description: 'Turns a living humanoid (Goblin/Orc/Ogre) to Truce & fights rivals (Save vs Spells negates).',
+  },
+  'floating-disc': {
+    id: 'floating-disc',
+    name: 'Floating Disc',
+    school: 'arcane',
+    level: 1,
+    range: 0,
+    description: 'Conjures a floating force disc adding +500 cn carrying capacity for this entire delve.',
+  },
+  'protection-from-evil': {
+    id: 'protection-from-evil',
+    name: 'Prot. from Evil',
+    school: 'arcane',
+    level: 1,
+    range: 1,
+    description: 'Wards self or adjacent ally (+2 AC, +1 Saves & blocks Ghoul paralysis for combat).',
+  },
+  'detect-magic': {
+    id: 'detect-magic',
+    name: 'Detect Magic',
+    school: 'arcane',
+    level: 1,
+    range: 0,
+    description: 'Identifies 1 unidentified item in your Pack right in the dungeon & reveals nearby magic vaults.',
+  },
+  // Level 2 Arcane (Unlocks at MU / Elf Level 3!)
+  web: {
+    id: 'web',
+    name: 'Web',
+    school: 'arcane',
+    level: 2,
+    range: 6,
+    description: 'Fills a 3x3 zone with sticky webs holding foes 3 rounds — ignites for 2d6 fire dmg if burned!',
+  },
+  knock: {
+    id: 'knock',
+    name: 'Knock',
+    school: 'arcane',
+    level: 2,
+    range: 5,
+    description: 'Silently unlocks any nearby locked door, barred iron portcullis, or locked chest!',
+  },
+  'mirror-image': {
+    id: 'mirror-image',
+    name: 'Mirror Image',
+    school: 'arcane',
+    level: 2,
+    range: 0,
+    description: 'Creates 1d4 illusory decoys around caster — each absorbs 1 incoming enemy hit!',
+  },
+  invisibility: {
+    id: 'invisibility',
+    name: 'Invisibility',
+    school: 'arcane',
+    level: 2,
+    range: 1,
+    description: 'Renders self or adjacent ally unseen until they attack (+4 ATK on first strike; foes ignore you).',
+  },
+  // Level 1 Divine
+  'cure-light-wounds': {
+    id: 'cure-light-wounds',
+    name: 'Cure Light Wounds',
+    school: 'divine',
+    level: 1,
+    range: 1,
+    description: 'Heals self or an adjacent ally for 1d6+1 HP and cures paralysis.',
+  },
+  'remove-fear': {
+    id: 'remove-fear',
+    name: 'Remove Fear',
+    school: 'divine',
+    level: 1,
+    range: 0,
+    description: 'Rallies fleeing hirelings & grants +2 to all Saving Throws for the party.',
+  },
+  // Level 2 Divine (Unlocks at Cleric Level 4!)
+  'hold-person': {
+    id: 'hold-person',
+    name: 'Hold Person',
+    school: 'divine',
+    level: 2,
+    range: 6,
+    description: 'Paralyzes a living humanoid for 3 rounds (Save vs Spells negates).',
+  },
+  bless: {
+    id: 'bless',
+    name: 'Bless',
+    school: 'divine',
+    level: 2,
+    range: 0,
+    description: 'Grants +1 Attack & +1 Saving Throws to the entire party for the battle!',
+  },
+  'find-traps': {
+    id: 'find-traps',
+    name: 'Find Traps',
+    school: 'divine',
+    level: 2,
+    range: 0,
+    description: 'Instantly reveals every concealed trap within 6 tiles of the party!',
+  },
+};
+
+export const ARCANE_SPELLS: SpellId[] = [
+  'sleep',
+  'magic-missile',
+  'shield',
+  'light',
+  'charm-person',
+  'floating-disc',
+  'protection-from-evil',
+  'detect-magic',
+  'web',
+  'knock',
+  'mirror-image',
+  'invisibility',
+];
+
+export const DIVINE_SPELLS: SpellId[] = [
+  'cure-light-wounds',
+  'light',
+  'protection-from-evil',
+  'detect-magic',
+  'remove-fear',
+  'hold-person',
+  'bless',
+  'find-traps',
+];
+
+/** Authentic 1981 B/X spell slot tiers (e.g. Lv3 MU = [1, 1, 2]; Lv4 Cleric = [1, 1, 2]). */
+export function getSpellSlotLevels(member: PartyMember): number[] {
+  if (member.kind !== 'hero' || !member.heroClass) return [];
+  if (member.heroClass === 'magic-user' || member.heroClass === 'elf') {
+    if (member.level >= 5) return [1, 1, 2, 2, 2];
+    if (member.level === 4) return [1, 1, 2, 2];
+    if (member.level === 3) return [1, 1, 2];
+    if (member.level === 2) return [1, 1];
+    return [1];
+  }
+  if (member.heroClass === 'cleric') {
+    if (member.level >= 5) return [1, 1, 2, 2];
+    if (member.level === 4) return [1, 1, 2];
+    if (member.level === 3) return [1, 1];
+    if (member.level === 2) return [1];
+    return [];
+  }
+  return [];
+}
+
+export function getMaxSpellSlots(member: PartyMember): number {
+  return getSpellSlotLevels(member).length;
+}
+
+export function isArcaneCaster(member: PartyMember): boolean {
+  return member.kind === 'hero' && (member.heroClass === 'magic-user' || member.heroClass === 'elf');
+}
+
+/** Scroll Case carry cap for arcane casters: 3 at Lv 1–2, 4 at Lv 3–4, 5 at Lv 5+. */
+export function getScrollCaseCapacity(member: PartyMember): number {
+  if (!isArcaneCaster(member)) return 0;
+  if (member.level >= 5) return 5;
+  if (member.level >= 3) return 4;
+  return 3;
+}
+
+export interface EncumbranceSummary {
+  loadCn: number;
+  capacityCn: number;
+  equippedCn: number;
+  packCn: number;
+  suppliesCn: number;
+  goldCn: number;
+  tier: 'light' | 'heavy' | 'overloaded';
+  movePenalty: number;
+  acPenalty: number;
+  initPenalty: number;
+  torchMult: number;
+}
+
+export function computePartyEncumbrance(state: CampaignState): EncumbranceSummary {
+  const living = state.party.filter((m) => m.alive);
+  let capacityCn = 0;
+  let equippedCn = 0;
+  let packCn = 0;
+
+  for (const m of living) {
+    if (m.kind === 'hireling') {
+      capacityCn += m.hirelingRole === 'porter' ? 800 : 350;
+    } else {
+      capacityCn += 420 + Math.max(0, abilityMod(m.abilities.str) * 60);
+    }
+    const w = WEAPONS[m.weaponId];
+    const bw = m.backupWeaponId ? WEAPONS[m.backupWeaponId] : undefined;
+    const a = ARMORS[m.armorId];
+    equippedCn += (w?.weightCn ?? 0) + (bw?.weightCn ?? 0) + (a?.weightCn ?? 0);
+    if (m.hasShield) equippedCn += 60;
+  }
+
+  // Master Outfitter (Lv 3) anywhere in the Borderlands outfits the band with Masterwork Packs (+200 cn)
+  const hasMasterOutfitter = Object.values(state.world.towns).some(
+    (t) => (t.buildings.outfitter?.level ?? 0) >= 3
+  );
+  if (hasMasterOutfitter && living.length > 0) {
+    capacityCn += 200;
+  }
+  if (state.supplies.floatingDiscActive && living.length > 0) {
+    capacityCn += 500;
+  }
+
+  for (const item of state.pack) {
+    packCn += item.weightCn;
+  }
+
+  // Supplies & unbanked coins (authentic B/X: 1 GP = 1 cn; ONLY Banked Gold weighs 0 cn!)
+  const goldCn = state.carriedGp + state.treasuryGp;
+  const suppliesCn =
+    state.supplies.torches * 10 +
+    state.supplies.oilFlasks * 10 +
+    (state.supplies.holyWaterVials ?? 0) * 10 +
+    state.supplies.ironSpikes * 5 +
+    (state.supplies.hasTenFootPole ? 40 : 0) +
+    (state.supplies.hasThievesTools ? 10 : 0) +
+    (state.supplies.hasCrowbar ? 20 : 0);
+  const loadCn = equippedCn + packCn + suppliesCn + goldCn;
+
+  capacityCn = Math.max(400, capacityCn);
+  const ratio = loadCn / capacityCn;
+  if (ratio > 1.0) {
+    return {
+      loadCn,
+      capacityCn,
+      equippedCn,
+      packCn,
+      suppliesCn,
+      goldCn,
+      tier: 'overloaded',
+      movePenalty: 2,
+      acPenalty: 1,
+      initPenalty: 1,
+      torchMult: 2,
+    };
+  }
+  if (ratio > 0.7) {
+    return {
+      loadCn,
+      capacityCn,
+      equippedCn,
+      packCn,
+      suppliesCn,
+      goldCn,
+      tier: 'heavy',
+      movePenalty: 1,
+      acPenalty: 0,
+      initPenalty: 0,
+      torchMult: 1,
+    };
+  }
+  return {
+    loadCn,
+    capacityCn,
+    equippedCn,
+    packCn,
+    suppliesCn,
+    goldCn,
+    tier: 'light',
+    movePenalty: 0,
+    acPenalty: 0,
+    initPenalty: 0,
+    torchMult: 1,
+  };
+}
+
+export function getMemberMaxMoves(member: PartyMember, encumbrancePenalty = 0): number {
+  let base = 4;
+  if (member.kind === 'hireling') {
+    base = 4;
+  } else if (member.heroClass === 'thief' || member.heroClass === 'halfling') {
+    base = 5;
+  } else if (member.armorId === 'plate') {
+    base = 3;
+  }
+  const minMoves = encumbrancePenalty >= 2 ? 1 : 2;
+  return Math.max(minMoves, base - encumbrancePenalty);
+}
+
+export interface DelveMomentum {
+  tier: number;
+  label: string;
+  xpMult: number;
+  goldMult: number;
+  rareBonus: number;
+  nextThreshold: number | null;
+}
+
+export function getDelveMomentum(streak = 0): DelveMomentum {
+  if (streak >= 6) {
+    return { tier: 4, label: 'x1.50', xpMult: 1.5, goldMult: 1.5, rareBonus: 0.4, nextThreshold: null };
+  }
+  if (streak >= 4) {
+    return { tier: 3, label: 'x1.30', xpMult: 1.3, goldMult: 1.3, rareBonus: 0.25, nextThreshold: 6 };
+  }
+  if (streak >= 2) {
+    return { tier: 2, label: 'x1.15', xpMult: 1.15, goldMult: 1.15, rareBonus: 0.12, nextThreshold: 4 };
+  }
+  return { tier: 1, label: 'x1.00', xpMult: 1.0, goldMult: 1.0, rareBonus: 0, nextThreshold: 2 };
+}
+
+export const MASTERY_RANK_NAMES = ['Basic', 'Skilled', 'Expert', 'Master'] as const;
+
+/** Unify silvered weapon variants with their base weapon specialization (e.g. Silvered Dagger -> Dagger). */
+export function getMasteryWeaponKey(weaponId: string): string {
+  if (weaponId === 'silver_dagger') return 'dagger';
+  if (weaponId === 'silver_mace') return 'mace';
+  return weaponId;
+}
+
+export function getWeaponMasteryRank(member: PartyMember, weaponId = member.weaponId): number {
+  const key = getMasteryWeaponKey(weaponId);
+  return Math.max(member.weaponMastery?.[key] ?? 0, member.weaponMastery?.[weaponId] ?? 0);
+}
+
+export function getMasteryBonuses(member: PartyMember, weaponId = member.weaponId): {
+  rank: number;
+  rankName: string;
+  hitBonus: number;
+  dmgBonus: number;
+  acParryBonus: number;
+  critMinRoll: number;
+} {
+  const rank = Math.min(3, Math.max(0, getWeaponMasteryRank(member, weaponId)));
+  return {
+    rank,
+    rankName: MASTERY_RANK_NAMES[rank],
+    hitBonus: rank, // +0 / +1 / +2 / +3
+    dmgBonus: rank, // +0 / +1 / +2 / +3
+    acParryBonus: rank >= 3 ? 1 : 0,
+    critMinRoll: rank >= 2 ? 19 : 20,
+  };
+}
+
+export function getMemberAc(
+  member: PartyMember,
+  vsLarge = false,
+  acPenalty = 0,
+  holdingOffhandTorch = false
+): number {
+  const armor = ARMORS[member.armorId] ?? ARMORS.unarmored;
+  const weapon = WEAPONS[member.weaponId];
+  const shieldBonus =
+    member.hasShield && !weapon?.twoHanded && !holdingOffhandTorch
+      ? 1 + (member.shieldMagicBonus ?? 0)
+      : 0;
+  const dexMod = abilityMod(member.abilities.dex);
+  const guardBonus = member.guarding ? 2 : 0;
+  const shieldSpell = (member.shieldBuffRounds ?? 0) > 0 ? 4 : 0;
+  const protEvilBonus = (member.protEvilRounds ?? 0) > 0 ? 2 : 0;
+  const halflingLargeBonus = vsLarge && member.heroClass === 'halfling' ? 2 : 0;
+  const parryBonus = member.kind === 'hero' ? getMasteryBonuses(member).acParryBonus : 0;
+  return (
+    armor.baseAc +
+    (member.armorMagicBonus ?? 0) +
+    shieldBonus +
+    (member.ringBonusAc ?? 0) +
+    (member.trinketBonusAc ?? 0) +
+    dexMod +
+    guardBonus +
+    shieldSpell +
+    protEvilBonus +
+    halflingLargeBonus +
+    parryBonus -
+    acPenalty
+  );
+}
+
+export function getMemberWeapon(member: PartyMember): WeaponDef {
+  return WEAPONS[member.weaponId] ?? WEAPONS.dagger;
+}
+
+export function getMemberAttackBonus(
+  member: PartyMember,
+  forceMelee = false,
+  holdingOffhandTorch = false
+): number {
+  const weapon = getMemberWeapon(member);
+  const isRanged = !forceMelee && weapon.range > 1;
+  const statMod = isRanged ? abilityMod(member.abilities.dex) : abilityMod(member.abilities.str);
+  const halflingMissile = isRanged && member.heroClass === 'halfling' ? 1 : 0;
+  const masteryHit = member.kind === 'hero' ? getMasteryBonuses(member).hitBonus : 0;
+  const blessingHit = (member.blessedDelve ? 1 : 0) + ((member.blessCombatRounds ?? 0) > 0 ? 1 : 0);
+  const invisHit = member.invisible ? 4 : 0;
+  const torchTwoHandPenalty = holdingOffhandTorch && weapon.twoHanded ? -2 : 0;
+  return (
+    member.baseAttackBonus +
+    statMod +
+    (member.weaponMagicBonus ?? 0) +
+    halflingMissile +
+    masteryHit +
+    blessingHit +
+    invisHit +
+    torchTwoHandPenalty
+  );
+}
+
+export function getClassAttackBonus(heroClass: HeroClass, level: number): number {
+  if (heroClass === 'fighter' || heroClass === 'dwarf' || heroClass === 'elf') return level;
+  if (heroClass === 'cleric' || heroClass === 'thief' || heroClass === 'halfling') {
+    return Math.max(0, level - 1);
+  }
+  return Math.floor((level - 1) / 2);
+}
+
+/**
+ * Authentic 1981 B/X Cleric vs. Undead Turning Table!
+ * Returns:
+ *  - 'immune': Cleric level is too low to turn this undead tier
+ *  - number (7, 9, or 11): 2d6 roll needed to Turn
+ *  - 'auto_turn': Automatically Turned ('T')
+ *  - 'auto_destroy': Automatically Destroyed ('D' — Bosses cap at Turn/Smite, never instant-destroy!)
+ */
+export function getTurnUndeadRequirement(
+  clericLevel: number,
+  undead: Pick<MonsterEntity, 'kind' | 'hitDice' | 'boss'>
+): 'immune' | 'auto_turn' | 'auto_destroy' | number {
+  // Determine authentic B/X undead tier (1=Skeleton, 2=Ghoul, 3=Wight 3HD, 4=Wight Lord 4HD, 5=Lich-Lord 5HD+)
+  let tier = 1;
+  if (undead.kind === 'skeleton') tier = 1;
+  else if (undead.kind === 'ghoul') tier = 2;
+  else if (undead.kind === 'wight') tier = Math.max(3, Math.min(5, Math.round(undead.hitDice)));
+  else tier = Math.max(1, Math.min(5, Math.round(undead.hitDice)));
+
+  // B/X diagonal progression: delta = clericLevel - tier
+  // delta <= -2 -> immune | -1 -> 11+ | 0 -> 9+ | +1 -> 7+ | +2 -> T | +3 -> D (for non-bosses)
+  const delta = clericLevel - tier;
+  if (tier === 1) {
+    // Skeletons (1 HD): Lv1=7+, Lv2=T, Lv3=T, Lv4+=D
+    if (clericLevel <= 1) return 7;
+    if (clericLevel <= 3) return 'auto_turn';
+    return undead.boss ? 'auto_turn' : 'auto_destroy';
+  }
+  if (delta <= -2) return 'immune';
+  if (delta === -1) return 11;
+  if (delta === 0) return 9;
+  if (delta === 1) return 7;
+  if (delta === 2 || undead.boss) return 'auto_turn';
+  return 'auto_destroy';
+}
+
+export function getRoleShortLabel(member: PartyMember): string {
+  if (member.kind === 'hero' && member.heroClass) {
+    return CLASS_META[member.heroClass].shortLabel;
+  }
+  return member.hirelingRole === 'porter' ? 'PRT' : 'TRC';
+}
+
+export function getRoleLabel(member: PartyMember): string {
+  if (member.kind === 'hero' && member.heroClass) {
+    return CLASS_META[member.heroClass].label;
+  }
+  return member.hirelingRole === 'porter' ? 'Porter' : 'Torchbearer';
+}
+
+export function getClassTitle(member: PartyMember): string {
+  if (member.kind === 'hero' && member.heroClass) {
+    const meta = CLASS_META[member.heroClass];
+    return meta.titles[Math.min(member.level, meta.titles.length - 1)] || meta.label;
+  }
+  return getRoleLabel(member);
+}
+
+export function getPrimeReqXpMultiplier(member: PartyMember): number {
+  if (member.kind !== 'hero' || !member.heroClass) return 1;
+  const score = member.abilities[CLASS_META[member.heroClass].primeReq];
+  if (score >= 16) return 1.1;
+  if (score >= 13) return 1.05;
+  return 1;
+}
+
+export function canLevelUp(member: PartyMember): boolean {
+  if (!member.alive || member.kind !== 'hero' || !member.heroClass) return false;
+  return member.xp >= member.nextLevelXp && member.level < 6;
+}
+
+export function applyLevelUp(member: PartyMember): {
+  hpGained: number;
+  newLevel: number;
+  newTitle: string;
+} {
+  if (!member.heroClass) {
+    return { hpGained: 0, newLevel: member.level, newTitle: getRoleLabel(member) };
+  }
+  const meta = CLASS_META[member.heroClass];
+  member.level += 1;
+  const conMod = abilityMod(member.abilities.con);
+  const hpGained = Math.max(1, rollDie(meta.hitDie) + conMod);
+  member.maxHp += hpGained;
+  member.hp = member.maxHp;
+  member.baseAttackBonus = getClassAttackBonus(member.heroClass, member.level);
+  member.nextLevelXp = meta.xpTable[member.level + 1] ?? member.nextLevelXp * 2;
+  member.masteryPoints = (member.masteryPoints ?? 0) + 1;
+
+  // Fill any newly unlocked spell slots automatically (respecting Lv 1 vs Lv 2 slot tiers!)
+  const slotLevels = getSpellSlotLevels(member);
+  if (meta.spellSchool === 'arcane') {
+    while (member.spellsMemorized.length < slotLevels.length) {
+      const slotLv = slotLevels[member.spellsMemorized.length];
+      const nextSpell =
+        slotLv >= 2
+          ? 'web'
+          : (member.spellbook.find((sp) => SPELLS[sp]?.level === 1 && !member.spellsMemorized.includes(sp)) ??
+              'magic-missile');
+      member.spellsMemorized.push(nextSpell);
+    }
+    member.spellsRemaining = [...member.spellsMemorized];
+  } else if (meta.spellSchool === 'divine') {
+    if (member.spellbook.length === 0) {
+      member.spellbook = [...DIVINE_SPELLS];
+    }
+    while (member.spellsMemorized.length < slotLevels.length) {
+      const slotLv = slotLevels[member.spellsMemorized.length];
+      const nextSpell = slotLv >= 2 ? 'bless' : 'cure-light-wounds';
+      member.spellsMemorized.push(nextSpell);
+    }
+    member.spellsRemaining = [...member.spellsMemorized];
+  }
+
+  return {
+    hpGained,
+    newLevel: member.level,
+    newTitle: getClassTitle(member),
+  };
+}
+
+const HERO_NAMES: Record<HeroClass, string[]> = {
+  fighter: ['Garen', 'Bram', 'Kael', 'Hilda', 'Roland', 'Talia', 'Vance', 'Orin'],
+  cleric: ['Elara', 'Alden', 'Serra', 'Cedric', 'Miriam', 'Oswin', 'Lydia', 'Doran'],
+  thief: ['Fen', 'Mira', 'Pip', 'Sable', 'Corvus', 'Nyx', 'Jory', 'Tamsin'],
+  'magic-user': ['Aldric', 'Vesper', 'Orlo', 'Lyra', 'Theron', 'Sybil', 'Maelis', 'Zane'],
+  dwarf: ['Torin', 'Dain', 'Bryn', 'Krag', 'Thora', 'Balin', 'Gimli', 'Helga'],
+  elf: ['Lirael', 'Sylvan', 'Aeris', 'Caelum', 'Faelar', 'Nym', 'Tauriel', 'Vael'],
+  halfling: ['Milo', 'Rosie', 'Bramble', 'Perrin', 'Tilly', 'Cade', 'Bree', 'Odo'],
+};
+
+const HIRELING_NAMES = ['Tom', 'Bram', 'Ned', 'Hob', 'Willem', 'Giles', 'Pate', 'Rolf'];
+
+let uidCounter = 1;
+export function makeId(prefix: string): string {
+  uidCounter += 1;
+  return `${prefix}_${Date.now().toString(36)}_${uidCounter.toString(36)}`;
+}
+
+export function createHero(
+  heroClass: HeroClass,
+  rng: SeededRng,
+  overrideName?: string,
+  starterBoost = false
+): PartyMember {
+  const meta = CLASS_META[heroClass];
+  const abilities: AbilityScores = {
+    str: rng.roll4d6DropLowest(),
+    int: rng.roll4d6DropLowest(),
+    wis: rng.roll4d6DropLowest(),
+    con: rng.roll4d6DropLowest(),
+    dex: rng.roll4d6DropLowest(),
+    cha: rng.roll4d6DropLowest(),
+  };
+
+  const minPrime = starterBoost ? 14 : 11;
+  if (abilities[meta.primeReq] < minPrime) {
+    abilities[meta.primeReq] = rng.int(minPrime, 16);
+  }
+  // Classic B/X racial minimums
+  if (heroClass === 'dwarf' && abilities.con < 9) abilities.con = rng.int(11, 15);
+  if (heroClass === 'elf' && abilities.int < 9) abilities.int = rng.int(11, 15);
+  if (heroClass === 'halfling' && abilities.dex < 9) abilities.dex = rng.int(12, 16);
+
+  const conMod = abilityMod(abilities.con);
+  const rolledHp = starterBoost
+    ? Math.max(Math.ceil(meta.hitDie * 0.75), rng.int(1, meta.hitDie))
+    : rng.int(1, meta.hitDie);
+  const maxHp = Math.max(2, rolledHp + conMod);
+
+  let weaponId = 'dagger';
+  let backupWeaponId: string | undefined;
+  let armorId = 'unarmored';
+  let hasShield = false;
+  let spellbook: SpellId[] = [];
+  let spellsMemorized: SpellId[] = [];
+  let scrolls: SpellId[] = [];
+
+  if (heroClass === 'fighter') {
+    weaponId = 'longsword';
+    backupWeaponId = 'dagger';
+    armorId = starterBoost ? 'chain' : 'leather';
+    hasShield = true;
+  } else if (heroClass === 'cleric') {
+    weaponId = 'mace';
+    backupWeaponId = 'sling';
+    armorId = 'chain';
+    hasShield = true;
+    spellbook = [...DIVINE_SPELLS];
+  } else if (heroClass === 'thief') {
+    weaponId = starterBoost ? 'shortbow' : 'shortsword';
+    backupWeaponId = starterBoost ? 'shortsword' : 'dagger';
+    armorId = 'leather';
+  } else if (heroClass === 'magic-user') {
+    weaponId = 'dagger';
+    armorId = 'unarmored';
+    spellbook = ['sleep', 'magic-missile', 'shield', 'light'];
+    spellsMemorized = ['sleep'];
+    scrolls = starterBoost ? ['magic-missile'] : [];
+  } else if (heroClass === 'dwarf') {
+    weaponId = 'warhammer';
+    backupWeaponId = 'dagger';
+    armorId = 'chain';
+    hasShield = true;
+  } else if (heroClass === 'elf') {
+    weaponId = 'longsword';
+    backupWeaponId = 'shortbow';
+    armorId = 'leather';
+    hasShield = true;
+    spellbook = ['sleep', 'magic-missile', 'shield', 'light'];
+    spellsMemorized = ['magic-missile'];
+  } else if (heroClass === 'halfling') {
+    weaponId = 'shortbow';
+    backupWeaponId = 'shortsword';
+    armorId = 'leather';
+    hasShield = false;
+  }
+
+  const maxMoves = heroClass === 'thief' || heroClass === 'halfling' ? 5 : 4;
+
+  return {
+    id: makeId('hero'),
+    name: overrideName ?? rng.pick(HERO_NAMES[heroClass]),
+    kind: 'hero',
+    heroClass,
+    level: 1,
+    xp: 0,
+    nextLevelXp: meta.xpTable[2],
+    abilities,
+    hp: maxHp,
+    maxHp,
+    baseAttackBonus: getClassAttackBonus(heroClass, 1),
+    weaponId,
+    backupWeaponId,
+    armorId,
+    hasShield,
+    spellbook,
+    spellsMemorized: [...spellsMemorized],
+    spellsRemaining: [...spellsMemorized],
+    scrolls,
+    alive: true,
+    x: 0,
+    y: 0,
+    hasMoved: false,
+    movesRemaining: maxMoves,
+    maxMoves,
+    hasActed: false,
+    guarding: false,
+    weaponMastery: {},
+    masteryPoints: 1,
+    blessedDelve: false,
+    morale: 12,
+  };
+}
+
+export function createHireling(
+  role: HirelingRole,
+  rng: SeededRng,
+  overrideName?: string
+): PartyMember {
+  const abilities: AbilityScores = {
+    str: rng.roll3d6(),
+    int: rng.roll3d6(),
+    wis: rng.roll3d6(),
+    con: rng.roll3d6(),
+    dex: rng.roll3d6(),
+    cha: rng.roll3d6(),
+  };
+  const maxHp = role === 'porter' ? 4 : 3;
+  return {
+    id: makeId('hire'),
+    name: overrideName ?? rng.pick(HIRELING_NAMES),
+    kind: 'hireling',
+    hirelingRole: role,
+    level: 0,
+    xp: 0,
+    nextLevelXp: 99999,
+    abilities,
+    hp: maxHp,
+    maxHp,
+    baseAttackBonus: 0,
+    weaponId: 'club',
+    armorId: 'unarmored',
+    hasShield: false,
+    spellbook: [],
+    spellsMemorized: [],
+    spellsRemaining: [],
+    scrolls: [],
+    alive: true,
+    x: 0,
+    y: 0,
+    hasMoved: false,
+    movesRemaining: 4,
+    maxMoves: 4,
+    hasActed: false,
+    guarding: false,
+    morale: 7,
+    wageGp: role === 'porter' ? 15 : 10,
+  };
+}
+
+export function createLootItem(
+  rng: SeededRng,
+  tier: 'minor' | 'rare'
+): InventoryItem {
+  if (tier === 'minor') {
+    const roll = rng.int(1, 4);
+    if (roll === 1) {
+      return {
+        id: makeId('item'),
+        category: 'potion',
+        templateId: 'potion_heal',
+        name: 'Potion of Healing',
+        unidentifiedName: 'Ruby Vial',
+        identified: false,
+        weightCn: 10,
+        valueGp: 50,
+        potionEffect: 'heal',
+      };
+    }
+    if (roll === 2) {
+      return {
+        id: makeId('item'),
+        category: 'potion',
+        templateId: 'potion_antidote',
+        name: 'Antidote Elixir',
+        unidentifiedName: 'Emerald Vial',
+        identified: false,
+        weightCn: 10,
+        valueGp: 40,
+        potionEffect: 'antidote',
+      };
+    }
+    if (roll === 3) {
+      return {
+        id: makeId('item'),
+        category: 'scroll',
+        templateId: 'scroll_mm',
+        name: 'Scroll of Magic Missile',
+        identified: true,
+        weightCn: 5,
+        valueGp: 35,
+        spellId: 'magic-missile',
+      };
+    }
+    return {
+      id: makeId('item'),
+      category: 'scroll',
+      templateId: 'scroll_cure',
+      name: 'Scroll of Cure Light Wounds',
+      identified: true,
+      weightCn: 5,
+      valueGp: 35,
+      spellId: 'cure-light-wounds',
+    };
+  }
+
+  // Rare / Vault Magic Items (authentic B/X treasures worth thousands of GP!)
+  const roll = rng.int(1, 4);
+  if (roll === 1) {
+    return {
+      id: makeId('item'),
+      category: 'weapon',
+      templateId: 'longsword',
+      name: 'Longsword +1 (Sunblade)',
+      unidentifiedName: 'Runed Longsword',
+      identified: false,
+      magicBonus: 1,
+      weightCn: 50,
+      valueGp: 2500,
+    };
+  }
+  if (roll === 2) {
+    return {
+      id: makeId('item'),
+      category: 'weapon',
+      templateId: 'shortsword',
+      name: 'Shortsword +1 (Shadowfang)',
+      unidentifiedName: 'Gleaming Shortsword',
+      identified: false,
+      magicBonus: 1,
+      weightCn: 25,
+      valueGp: 2200,
+    };
+  }
+  if (roll === 3) {
+    return {
+      id: makeId('item'),
+      category: 'ring',
+      templateId: 'ring_prot_1',
+      name: 'Ring of Protection +1',
+      unidentifiedName: 'Carved Silver Ring',
+      identified: false,
+      magicBonus: 1,
+      weightCn: 2,
+      valueGp: 3500,
+    };
+  }
+  return {
+    id: makeId('item'),
+    category: 'shield',
+    templateId: 'shield_1',
+    name: 'Shield +1 (Oakhaven Crest)',
+    unidentifiedName: 'Gilded Iron Shield',
+    identified: false,
+    magicBonus: 1,
+    weightCn: 50,
+    valueGp: 2200,
+  };
+}
+
+export interface MonsterTemplate {
+  kind: MonsterKind;
+  name: string;
+  hpDiceCount: number;
+  hpDiceSides: number;
+  hpBonus: number;
+  ac: number;
+  attackBonus: number;
+  damageSides: number;
+  range: number;
+  xpValue: number;
+  morale: number;
+  undead: boolean;
+  large?: boolean;
+  boss?: boolean;
+  special?: 'paralyze' | 'poison';
+  hitDice: number;
+}
+
+export const MONSTER_TEMPLATES: Record<MonsterKind, MonsterTemplate> = {
+  goblin: {
+    kind: 'goblin',
+    name: 'Goblin',
+    hpDiceCount: 1,
+    hpDiceSides: 6,
+    hpBonus: 0,
+    ac: 13,
+    attackBonus: 0,
+    damageSides: 6,
+    range: 1,
+    xpValue: 20,
+    morale: 7,
+    undead: false,
+    hitDice: 1,
+  },
+  goblin_archer: {
+    kind: 'goblin_archer',
+    name: 'Goblin Archer',
+    hpDiceCount: 1,
+    hpDiceSides: 6,
+    hpBonus: 0,
+    ac: 12,
+    attackBonus: 1,
+    damageSides: 4,
+    range: 5,
+    xpValue: 25,
+    morale: 7,
+    undead: false,
+    hitDice: 1,
+  },
+  skeleton: {
+    kind: 'skeleton',
+    name: 'Skeleton',
+    hpDiceCount: 1,
+    hpDiceSides: 8,
+    hpBonus: 0,
+    ac: 12,
+    attackBonus: 0,
+    damageSides: 6,
+    range: 1,
+    xpValue: 25,
+    morale: 12,
+    undead: true,
+    hitDice: 1,
+  },
+  orc: {
+    kind: 'orc',
+    name: 'Orc',
+    hpDiceCount: 1,
+    hpDiceSides: 8,
+    hpBonus: 1,
+    ac: 14,
+    attackBonus: 1,
+    damageSides: 6,
+    range: 1,
+    xpValue: 40,
+    morale: 8,
+    undead: false,
+    hitDice: 1,
+  },
+  ghoul: {
+    kind: 'ghoul',
+    name: 'Ghoul',
+    hpDiceCount: 2,
+    hpDiceSides: 6,
+    hpBonus: 0,
+    ac: 13,
+    attackBonus: 1,
+    damageSides: 4,
+    range: 1,
+    xpValue: 65,
+    morale: 9,
+    undead: true,
+    special: 'paralyze',
+    hitDice: 2,
+  },
+  giant_spider: {
+    kind: 'giant_spider',
+    name: 'Crypt Spider',
+    hpDiceCount: 2,
+    hpDiceSides: 6,
+    hpBonus: 0,
+    ac: 13,
+    attackBonus: 1,
+    damageSides: 4,
+    range: 1,
+    xpValue: 65,
+    morale: 8,
+    undead: false,
+    special: 'poison',
+    hitDice: 2,
+  },
+  ogre: {
+    kind: 'ogre',
+    name: 'Barrow Ogre',
+    hpDiceCount: 3,
+    hpDiceSides: 8,
+    hpBonus: 3,
+    ac: 14,
+    attackBonus: 3,
+    damageSides: 10,
+    range: 1,
+    xpValue: 180,
+    morale: 10,
+    undead: false,
+    large: true,
+    boss: true,
+    hitDice: 4,
+  },
+  wight: {
+    kind: 'wight',
+    name: 'Barrow Wight',
+    hpDiceCount: 3,
+    hpDiceSides: 8,
+    hpBonus: 4,
+    ac: 15,
+    attackBonus: 3,
+    damageSides: 8,
+    range: 1,
+    xpValue: 260,
+    morale: 12,
+    undead: true,
+    boss: true,
+    special: 'paralyze',
+    hitDice: 4,
+  },
+};
+
+export function getDefaultFactionForKind(kind: MonsterKind): MonsterFaction {
+  if (kind === 'goblin' || kind === 'goblin_archer' || kind === 'orc') return 'goblinoid';
+  if (kind === 'ogre') return 'giant';
+  if (kind === 'giant_spider') return 'vermin';
+  return 'undead';
+}
+
+export function isIntelligentFaction(faction?: MonsterFaction): boolean {
+  return faction === 'goblinoid' || faction === 'giant';
+}
+
+export function areFactionsRival(a?: MonsterFaction, b?: MonsterFaction): boolean {
+  if (!a || !b || a === b) return false;
+  if ((a === 'goblinoid' && b === 'undead') || (a === 'undead' && b === 'goblinoid')) return true;
+  if ((a === 'giant' && b === 'undead') || (a === 'undead' && b === 'giant')) return true;
+  if ((a === 'vermin' && b === 'goblinoid') || (a === 'goblinoid' && b === 'vermin')) return true;
+  return false;
+}
+
+export function getFactionLabel(faction?: MonsterFaction): string {
+  if (faction === 'goblinoid') return 'Goblinoid';
+  if (faction === 'giant') return 'Giant-kin';
+  if (faction === 'vermin') return 'Vermin';
+  return 'Undead';
+}
+
+export function getItemTraitLabel(trait?: ItemTrait): string {
+  if (trait === 'silvered') return 'Silvered (Full dmg vs Wights/Undead)';
+  if (trait === 'venomward') return 'Venomward (Poison Immune)';
+  if (trait === 'silent_step') return 'Silent Step (No armor noise, +1 R1 Init)';
+  if (trait === 'revealing') return 'Revealing (Auto-spots Traps & Secrets, Never Dark)';
+  if (trait === 'heavy_idol') return 'Heavy Treasure (Sell in Town for GP + Treasure XP!)';
+  return '';
+}
+
+export function spawnMonster(
+  kind: MonsterKind,
+  x: number,
+  y: number,
+  rng: SeededRng,
+  indexSuffix?: number
+): MonsterEntity {
+  const t = MONSTER_TEMPLATES[kind];
+  let hp = t.hpBonus;
+  for (let i = 0; i < t.hpDiceCount; i++) {
+    hp += rng.int(1, t.hpDiceSides);
+  }
+  hp = Math.max(2, hp);
+  const faction = getDefaultFactionForKind(kind);
+  return {
+    id: makeId('mon'),
+    kind,
+    name: indexSuffix && !t.boss ? `${t.name} #${indexSuffix}` : t.name,
+    faction,
+    disposition: isIntelligentFaction(faction) && !t.boss ? undefined : 'hostile',
+    reactionRolled: !isIntelligentFaction(faction) || Boolean(t.boss),
+    x,
+    y,
+    hp,
+    maxHp: hp,
+    ac: t.ac,
+    attackBonus: t.attackBonus,
+    damageSides: t.damageSides,
+    range: t.range,
+    xpValue: t.xpValue,
+    morale: t.morale,
+    undead: t.undead,
+    large: t.large,
+    boss: t.boss,
+    special: t.special,
+    hitDice: t.hitDice,
+    alive: true,
+    asleep: false,
+    fleeing: false,
+    alerted: false,
+  };
+}

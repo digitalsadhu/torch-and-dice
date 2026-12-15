@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Torch &amp; Dice — 8-Bit Basic D&amp;D Crawler</title>
+  </head>
+  <body>
+    <div id="app" class="game-shell">
+      <header id="top-bar" class="top-bar"></header>
+
+      <main class="viewport-area">
+        <canvas id="game-canvas" class="game-canvas"></canvas>
+        <div id="viewport-overlay" class="viewport-overlay"></div>
+      </main>
+
+      <aside id="side-panel" class="side-panel"></aside>
+
+      <footer id="bottom-bar" class="bottom-bar">
+        <section class="log-panel" aria-label="Dungeon Log">
+          <div id="event-log" class="event-log"></div>
+        </section>
+        <section id="action-bar" class="action-bar" aria-label="Actions"></section>
+      </footer>
+    </div>
+
+    <dialog id="sheet-dialog" class="retro-dialog" aria-label="Character Sheet and Pack"></dialog>
+    <dialog id="dialogue-dialog" class="retro-dialog dialogue-dialog" aria-label="NPC Conversation"></dialog>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

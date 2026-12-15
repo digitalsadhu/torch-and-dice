@@ -1,0 +1,477 @@
+import {
+  CampaignState,
+  DungeonFloor,
+  DungeonState,
+  RecruitCandidate,
+  TownState,
+} from './types';
+import {
+  ALL_HERO_CLASSES,
+  applyLevelUp,
+  ARCANE_SPELLS,
+  createHero,
+  createHireling,
+  DIVINE_SPELLS,
+  getDefaultFactionForKind,
+  getMasteryWeaponKey,
+  getMemberMaxMoves,
+  getSpellSlotLevels,
+  makeId,
+  SPELLS,
+} from './bxRules';
+import { generateDungeonFloor } from './dungeonGen';
+import { compileBlueprintFloor } from '../data/blueprints';
+import { buildBorderlandsWorld } from '../data/worldPack';
+import { hashSeed, SeededRng } from './rng';
+
+const STORAGE_KEY = 'torch_and_dice_bx_campaign_v1';
+
+export function rollTavernRecruits(
+  seed: number,
+  count = 6,
+  tavernLevel = 1
+): RecruitCandidate[] {
+  const rng = new SeededRng(seed);
+  const pool = [...ALL_HERO_CLASSES];
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = rng.int(0, i);
+    [pool[i], pool[j]] = [pool[j], pool[i]];
+  }
+  const recruits: RecruitCandidate[] = [];
+  const total = Math.min(tavernLevel >= 3 ? 7 : count, pool.length);
+  for (let i = 0; i < total; i++) {
+    const hero = createHero(pool[i], rng);
+    // Upgraded Taverns attract seasoned Lv 2 veterans!
+    if (tavernLevel >= 2 && i < (tavernLevel >= 3 ? 3 : 2)) {
+      hero.xp = hero.nextLevelXp;
+      applyLevelUp(hero);
+    }
+    recruits.push({
+      id: makeId('rec'),
+      member: hero,
+    });
+  }
+  return recruits;
+}
+
+export function createNewCampaign(customSeed?: number): CampaignState {
+  const seed = customSeed ?? ((Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) >>> 0);
+  const rng = new SeededRng(hashSeed(seed, 'starter_party'));
+  const world = buildBorderlandsWorld(seed);
+
+  const party = [
+    createHero('fighter', rng, 'Garen', true),
+    createHero('cleric', rng, 'Elara', true),
+    createHero('thief', rng, 'Fen', true),
+    createHero('magic-user', rng, 'Aldric', true),
+    createHireling('torchbearer', rng, 'Tom'),
+  ];
+
+  return {
+    version: 2,
+    world,
+    party,
+    pack: [
+      {
+        id: makeId('item'),
+        category: 'potion',
+        templateId: 'potion_heal',
+        name: 'Potion of Healing',
+        identified: true,
+        weightCn: 10,
+        valueGp: 50,
+        potionEffect: 'heal',
+      },
+    ],
+    vaultItems: [],
+    treasuryGp: 45,
+    bankedGp: 0,
+    lastBankInterestDay: 1,
+    carriedGp: 0,
+    delveMonsterXp: 0,
+    delveStreak: 0,
+    supplies: {
+      torches: 6,
+      torchTurnsLeft: 60,
+      lightSpellTurns: 0,
+      oilFlasks: 2,
+      ironSpikes: 4,
+      hasTenFootPole: true,
+      rations: 6,
+    },
+    keys: [],
+    fallen: [],
+    combat: {
+      active: false,
+      round: 0,
+      partyInitiative: 0,
+      monsterInitiative: 0,
+      phase: 'party',
+      activeMemberId: null,
+      actionMode: 'move_or_attack',
+      firstMonsterKilledThisCombat: false,
+      initialMonsterCount: 0,
+    },
+    log: [
+      {
+        id: 1,
+        text: 'Welcome to The Oakhaven Borderlands! Accept Quests, check the Region Map, or delve into nearby dungeons.',
+        tone: 'gold',
+      },
+      {
+        id: 2,
+        text: '0 HP is permanent death. All Kill XP & Gold (1 GP = 1 XP) tally on safe return to Town.',
+        tone: 'warn',
+      },
+    ],
+    nextLogId: 3,
+    lastReturnSummary: null,
+  };
+}
+
+/**
+ * Persistent per-playthrough hybrid floor loader:
+ * Uses either a handcrafted ASCII blueprint OR seeded procedural generation
+ * based on `dungeon.floorSpecs[depth]`, then caches it permanently in `dungeon.floors[depth]`.
+ */
+export function getOrGenerateFloor(dungeon: DungeonState, depth: number): DungeonFloor {
+  const existing = dungeon.floors[depth];
+  if (existing) return existing;
+
+  const spec = dungeon.floorSpecs?.[depth];
+  let generated: DungeonFloor | null = null;
+  if (spec?.kind === 'blueprint') {
+    generated = compileBlueprintFloor(
+      spec.blueprintId,
+      dungeon.seed,
+      depth,
+      spec.bossId,
+      spec.relicItemId
+    );
+  }
+  if (!generated) {
+    generated = generateDungeonFloor(
+      dungeon.seed,
+      depth,
+      dungeon.maxDepth,
+      dungeon.theme,
+      spec?.bossId,
+      spec?.relicItemId
+    );
+  }
+  dungeon.floors[depth] = generated;
+  return generated;
+}
+
+export function getCurrentTown(state: CampaignState): TownState | null {
+  if (state.world.currentLocation.kind !== 'town') return null;
+  return state.world.towns[state.world.currentLocation.townId] ?? null;
+}
+
+export function getCurrentDungeon(state: CampaignState): DungeonState | null {
+  if (state.world.currentLocation.kind !== 'dungeon') return null;
+  return state.world.dungeons[state.world.currentLocation.dungeonId] ?? null;
+}
+
+export function getCurrentFloor(state: CampaignState): DungeonFloor | null {
+  if (state.world.currentLocation.kind !== 'dungeon') return null;
+  const dungeon = state.world.dungeons[state.world.currentLocation.dungeonId];
+  if (!dungeon) return null;
+  return getOrGenerateFloor(dungeon, state.world.currentLocation.depth);
+}
+
+export function saveCampaign(state: CampaignState): void {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function loadCampaign(): CampaignState | null {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as CampaignState;
+    if (!parsed || !parsed.world || !parsed.party) return null;
+
+    if (!Array.isArray(parsed.pack)) parsed.pack = [];
+    if (Array.isArray(parsed.vaultItems) && parsed.vaultItems.length > 0) {
+      // Cleanly return any legacy Bank-stored items to the Expedition Pack so nothing is ever lost
+      parsed.pack.push(...parsed.vaultItems);
+      parsed.vaultItems = [];
+    }
+    if (typeof parsed.bankedGp !== 'number') parsed.bankedGp = 0;
+    if (typeof parsed.lastBankInterestDay !== 'number') parsed.lastBankInterestDay = parsed.world.day ?? 1;
+
+    // Smoothly upgrade v1 saves to v2 Borderlands World-Builder schema
+    const freshWorld = buildBorderlandsWorld(parsed.world.seed ?? 12345);
+    if (!parsed.world.regionName) parsed.world.regionName = freshWorld.regionName;
+    if (!parsed.world.timeOfDay) parsed.world.timeOfDay = 'dawn';
+    if (!parsed.world.quests) {
+      parsed.world.quests = freshWorld.quests;
+    } else {
+      for (const [qid, qDef] of Object.entries(freshWorld.quests)) {
+        if (!parsed.world.quests[qid]) parsed.world.quests[qid] = qDef;
+      }
+    }
+    if (!Array.isArray(parsed.world.events)) parsed.world.events = [];
+    if (typeof parsed.delveStreak !== 'number') parsed.delveStreak = 0;
+    if (!Array.isArray(parsed.keys)) parsed.keys = [];
+    if (typeof parsed.supplies.lightSpellTurns !== 'number') parsed.supplies.lightSpellTurns = 0;
+
+    // Ensure new towns & dungeons from the world pack exist while preserving already-explored floors!
+    for (const [tid, town] of Object.entries(freshWorld.towns)) {
+      if (!parsed.world.towns[tid]) {
+        parsed.world.towns[tid] = town;
+      } else {
+        const existing = parsed.world.towns[tid];
+        existing.style ??= town.style;
+        existing.mapX ??= town.mapX;
+        existing.mapY ??= town.mapY;
+        existing.connectedTownIds ??= town.connectedTownIds;
+        existing.connectedDungeonIds = town.connectedDungeonIds;
+        existing.emporiumStock ??= town.emporiumStock;
+        if (!Array.isArray(existing.houseStash)) existing.houseStash = [];
+        if (!Array.isArray(existing.houseRoster)) existing.houseRoster = [];
+        for (const [bid, bDef] of Object.entries(town.buildings)) {
+          const key = bid as keyof typeof existing.buildings;
+          const eb = existing.buildings[key];
+          if (!eb) {
+            existing.buildings[key] = bDef;
+          } else {
+            eb.maxLevel = bDef.maxLevel;
+            eb.description = bDef.description;
+            eb.buildCost ??= bDef.buildCost;
+            eb.buildDays ??= bDef.buildDays;
+            eb.upgradeCosts = bDef.upgradeCosts;
+            eb.upgradeDays = bDef.upgradeDays;
+            eb.upgradeNotes = bDef.upgradeNotes;
+          }
+        }
+      }
+    }
+
+    for (const [did, dDef] of Object.entries(freshWorld.dungeons)) {
+      if (!parsed.world.dungeons[did]) {
+        parsed.world.dungeons[did] = dDef;
+      } else {
+        const ed = parsed.world.dungeons[did];
+        ed.subtitle ??= dDef.subtitle;
+        ed.difficulty ??= dDef.difficulty;
+        ed.mapX ??= dDef.mapX;
+        ed.mapY ??= dDef.mapY;
+        ed.floorSpecs ??= dDef.floorSpecs;
+      }
+    }
+
+    for (const m of parsed.party) {
+      const maxM = getMemberMaxMoves(m);
+      if (typeof m.maxMoves !== 'number') m.maxMoves = maxM;
+      if (typeof m.movesRemaining !== 'number') m.movesRemaining = m.hasMoved ? 0 : maxM;
+      if (!Array.isArray(m.spellbook)) {
+        if (m.heroClass === 'magic-user' || m.heroClass === 'elf') {
+          m.spellbook = [...ARCANE_SPELLS];
+        } else if (m.heroClass === 'cleric') {
+          m.spellbook = [...DIVINE_SPELLS];
+        } else {
+          m.spellbook = [];
+        }
+      } else if (m.heroClass === 'magic-user' || m.heroClass === 'elf') {
+        for (const sp of ARCANE_SPELLS) {
+          if (!m.spellbook.includes(sp)) m.spellbook.push(sp);
+        }
+      } else if (m.heroClass === 'cleric') {
+        for (const sp of DIVINE_SPELLS) {
+          if (!m.spellbook.includes(sp)) m.spellbook.push(sp);
+        }
+      }
+      if (!m.backupWeaponId && m.heroClass === 'thief' && m.weaponId === 'shortbow') {
+        m.backupWeaponId = 'shortsword';
+      }
+      if (m.kind === 'hero') {
+        if (!m.weaponMastery) m.weaponMastery = {};
+        // Merge any legacy silver_dagger / silver_mace mastery into base dagger / mace
+        for (const [wk, rank] of Object.entries({ ...m.weaponMastery })) {
+          const baseKey = getMasteryWeaponKey(wk);
+          if (baseKey !== wk) {
+            m.weaponMastery[baseKey] = Math.min(3, Math.max(m.weaponMastery[baseKey] ?? 0, rank));
+            delete m.weaponMastery[wk];
+          }
+        }
+        if (typeof m.masteryPoints !== 'number') m.masteryPoints = Math.max(1, m.level);
+
+        // Migrate any Boots of Elvenkind / Lantern of Revealing previously equipped in Ring slot -> Gear/Trinket slot!
+        if (
+          !m.trinketDisplayName &&
+          (m.ringTrait === 'silent_step' ||
+            m.ringTrait === 'revealing' ||
+            m.ringDisplayName?.includes('Boots') ||
+            m.ringDisplayName?.includes('Lantern'))
+        ) {
+          m.trinketDisplayName = m.ringDisplayName;
+          m.trinketTrait = m.ringTrait ?? (m.ringDisplayName?.includes('Lantern') ? 'revealing' : 'silent_step');
+          m.trinketBonusAc = m.trinketTrait === 'revealing' ? 0 : (m.ringBonusAc ?? 1);
+          m.trinketTemplateId = m.trinketTrait === 'revealing' ? 'lantern_revealing' : 'boots_of_silence';
+          m.ringDisplayName = undefined;
+          m.ringBonusAc = 0;
+          m.ringTrait = undefined;
+        }
+
+        // Backfill newly unlocked B/X spell slots for existing saved Lv 3+ casters (e.g. Lv 3 MU -> Lv 2 slot!)
+        const slotLevels = getSpellSlotLevels(m);
+        if (slotLevels.length > m.spellsMemorized.length) {
+          while (m.spellsMemorized.length < slotLevels.length) {
+            const slotLv = slotLevels[m.spellsMemorized.length];
+            const nextSp =
+              slotLv >= 2
+                ? m.heroClass === 'cleric'
+                  ? 'bless'
+                  : 'web'
+                : (m.spellbook.find((sp) => SPELLS[sp]?.level === 1) ??
+                    (m.heroClass === 'cleric' ? 'cure-light-wounds' : 'magic-missile'));
+            m.spellsMemorized.push(nextSp);
+            m.spellsRemaining.push(nextSp);
+          }
+        }
+      }
+    }
+
+    // Also migrate any Boots/Lantern still sitting in Pack from 'ring' -> 'trinket'
+    for (const item of parsed.pack ?? []) {
+      if (item.category === 'ring' && (item.templateId === 'boots_of_silence' || item.templateId === 'lantern_revealing')) {
+        item.category = 'trinket';
+      }
+    }
+
+    const isFloorConnected = (floor: DungeonFloor): boolean => {
+      const seen = new Set<string>([`${floor.stairsUp.x},${floor.stairsUp.y}`]);
+      const q: Array<{ x: number; y: number }> = [{ ...floor.stairsUp }];
+      while (q.length > 0) {
+        const cur = q.shift()!;
+        for (const [dx, dy] of [
+          [1, 0],
+          [-1, 0],
+          [0, 1],
+          [0, -1],
+        ]) {
+          const nx = cur.x + dx;
+          const ny = cur.y + dy;
+          const t = floor.tiles[ny]?.[nx];
+          if (!t || t === 'void' || t === 'wall') continue;
+          const k = `${nx},${ny}`;
+          if (seen.has(k)) continue;
+          seen.add(k);
+          q.push({ x: nx, y: ny });
+        }
+      }
+      const allMonstersOk = floor.monsters.every((m) => seen.has(`${m.x},${m.y}`));
+      const allChestsOk = floor.chests.every((c) => seen.has(`${c.x},${c.y}`));
+      return allMonstersOk && allChestsOk;
+    };
+
+    if (!parsed.world.flags) parsed.world.flags = {};
+    for (const dungeon of Object.values(parsed.world.dungeons)) {
+      if (typeof dungeon.threat !== 'number') dungeon.threat = 0;
+      if (typeof dungeon.lastReinforcedDay !== 'number') dungeon.lastReinforcedDay = parsed.world.day ?? 1;
+      for (const [depthKey, floor] of Object.entries(dungeon.floors)) {
+        const depthNum = Number(depthKey);
+        const spec = dungeon.floorSpecs?.[depthNum];
+        if (floor.handcrafted && spec?.kind === 'blueprint' && !isFloorConnected(floor)) {
+          const repaired = compileBlueprintFloor(
+            spec.blueprintId,
+            dungeon.seed,
+            depthNum,
+            spec.bossId,
+            spec.relicItemId
+          );
+          if (repaired) {
+            dungeon.floors[depthNum] = repaired;
+            const loc = parsed.world.currentLocation;
+            if (loc.kind === 'dungeon' && loc.dungeonId === dungeon.id && loc.depth === depthNum) {
+              const offsets = [
+                [0, 0],
+                [-1, 0],
+                [1, 0],
+                [0, 1],
+                [-1, 1],
+                [1, 1],
+              ];
+              parsed.party.forEach((p, idx) => {
+                const [ox, oy] = offsets[idx] ?? [0, 0];
+                const tx = repaired.stairsUp.x + ox;
+                const ty = repaired.stairsUp.y + oy;
+                if (repaired.tiles[ty]?.[tx] && repaired.tiles[ty][tx] !== 'wall' && repaired.tiles[ty][tx] !== 'void') {
+                  p.x = tx;
+                  p.y = ty;
+                } else {
+                  p.x = repaired.stairsUp.x;
+                  p.y = repaired.stairsUp.y;
+                }
+              });
+            }
+            continue;
+          }
+        }
+        if (typeof floor.turnClock !== 'number') floor.turnClock = 0;
+        if (!Array.isArray(floor.props)) floor.props = [];
+        if (!Array.isArray(floor.npcs)) floor.npcs = [];
+        // Backfill Bren the Scout on existing Underkeep Floor 1 saves if not yet rescued
+        if (
+          dungeon.id === 'forgotten_underkeep' &&
+          depthNum === 1 &&
+          floor.npcs.length === 0 &&
+          !parsed.world.flags['rescued_bren']
+        ) {
+          const bx = Math.min(floor.width - 2, floor.stairsUp.x + 3);
+          const by = floor.stairsUp.y;
+          if (floor.tiles[by]?.[bx] === 'floor') {
+            floor.npcs.push({
+              id: 'npc_bren_underkeep_f1',
+              npcId: 'bren_scout_dungeon',
+              name: 'Bren the Scout',
+              title: 'Cornered Guild Scout',
+              sprite: 'halfling',
+              x: bx,
+              y: by,
+            });
+          }
+        }
+        for (const mon of floor.monsters) {
+          if (typeof mon.range !== 'number') mon.range = 1;
+          if (!mon.faction) mon.faction = getDefaultFactionForKind(mon.kind);
+          if (mon.bossId === 'vex_goblin_chief' && !mon.dialogueNpcId) {
+            mon.dialogueNpcId = 'vex_chieftain';
+          }
+          if (mon.bossId === 'malakor_underkeep_lord' && !mon.dialogueNpcId) {
+            mon.dialogueNpcId = 'malakor_lich';
+          }
+          if (
+            dungeon.id === 'forgotten_underkeep' &&
+            depthNum === 2 &&
+            mon.kind === 'orc' &&
+            mon.x < Math.floor(floor.width / 2) &&
+            !floor.monsters.some((m) => m.dialogueNpcId === 'boss_skrag')
+          ) {
+            mon.name = 'Boss Skrag';
+            mon.faction = 'goblinoid';
+            mon.dialogueNpcId = 'boss_skrag';
+          }
+        }
+      }
+    }
+
+    parsed.version = 2;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function clearSavedCampaign(): void {
+  try {
+    localStorage.removeItem(STORAGE_KEY);
+  } catch {
+    // Ignore
+  }
+}

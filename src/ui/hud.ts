@@ -1,0 +1,2894 @@
+import { GameController } from '../engine/gameController';
+import {
+  abilityMod,
+  ARCANE_SPELLS,
+  ARMORS,
+  canLevelUp,
+  CLASS_META,
+  computePartyEncumbrance,
+  formatMod,
+  getClassTitle,
+  getDelveMomentum,
+  getFactionLabel,
+  getItemTraitLabel,
+  getMasteryBonuses,
+  getMasteryWeaponKey,
+  getMaxSpellSlots,
+  getMemberAc,
+  getMemberAttackBonus,
+  getMemberWeapon,
+  getRoleLabel,
+  getRoleShortLabel,
+  getSavingThrows,
+  getScrollCaseCapacity,
+  getSpellSlotLevels,
+  isArcaneCaster,
+  SPELLS,
+  WEAPONS,
+} from '../engine/bxRules';
+import { getCurrentDungeon, getCurrentFloor, getCurrentTown } from '../engine/world';
+import { BuildingId, BuildingState, CombatActionMode, PartyMember, SpellId } from '../engine/types';
+import { NAMED_ITEMS } from '../data/items';
+import { getSpriteAtlas } from '../render/sprites';
+import { sfx } from '../audio/sfx';
+
+export type TownPanelView =
+  | { kind: 'overview' }
+  | { kind: 'quests' }
+  | { kind: 'map' }
+  | { kind: 'building'; buildingId: BuildingId };
+
+function esc(str: string): string {
+  return str
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;');
+}
+
+function spellToCombatMode(spell: SpellId): CombatActionMode | null {
+  switch (spell) {
+    case 'sleep':
+      return 'cast_sleep';
+    case 'magic-missile':
+      return 'cast_mm';
+    case 'shield':
+      return 'cast_shield';
+    case 'light':
+      return 'cast_light';
+    case 'charm-person':
+      return 'cast_charm';
+    case 'protection-from-evil':
+      return 'cast_prot_evil';
+    case 'web':
+      return 'cast_web';
+    case 'mirror-image':
+      return 'cast_mirror';
+    case 'invisibility':
+      return 'cast_invis';
+    case 'cure-light-wounds':
+      return 'cast_cure';
+    case 'remove-fear':
+      return 'cast_remove_fear';
+    case 'hold-person':
+      return 'cast_hold';
+    case 'bless':
+      return 'cast_bless';
+    default:
+      return null;
+  }
+}
+
+export class HudController {
+  private shellEl = document.getElementById('app')!;
+  private topBarEl = document.getElementById('top-bar')!;
+  private sidePanelEl = document.getElementById('side-panel')!;
+  private overlayEl = document.getElementById('viewport-overlay')!;
+  private logEl = document.getElementById('event-log')!;
+  private actionBarEl = document.getElementById('action-bar')!;
+  private dialogEl = document.getElementById('sheet-dialog') as HTMLDialogElement;
+  private dialogueEl = document.getElementById('dialogue-dialog') as HTMLDialogElement;
+
+  private townView: TownPanelView = { kind: 'overview' };
+  private selectedOutfitterHeroId: string | null = null;
+  private selectedScribeCasterId: string | null = null;
+  private sheetHeroId: string | null = null;
+  private sheetNotice: { text: string; tone: 'good' | 'warn' | 'magic' } | null = null;
+
+  constructor(
+    private controller: GameController,
+    private onTownViewChange?: (view: TownPanelView) => void,
+    private onToggleCrt?: () => boolean,
+    private isCrtEnabled?: () => boolean,
+    private onToggleShaderFx?: () => boolean,
+    private isShaderFxEnabled?: () => boolean
+  ) {
+    this.bindDelegatedEvents();
+  }
+
+  public setTownView(view: TownPanelView): void {
+    this.townView = view;
+    this.onTownViewChange?.(view);
+    this.render();
+  }
+
+  public getTownView(): TownPanelView {
+    return this.townView;
+  }
+
+  public openCharacterSheet(memberId?: string): void {
+    const living = this.controller.getLivingParty();
+    this.sheetHeroId = memberId ?? this.sheetHeroId ?? living[0]?.id ?? null;
+    this.sheetNotice = null;
+    this.renderSheetDialog();
+    if (!this.dialogEl.open) {
+      this.dialogEl.showModal();
+    }
+  }
+
+  public render(): void {
+    const state = this.controller.state;
+    const isTown = state.world.currentLocation.kind === 'town';
+    this.shellEl.classList.toggle('mode-town', isTown);
+
+    this.renderTopBar();
+    this.renderViewportOverlay();
+    this.renderLog();
+
+    if (isTown) {
+      this.renderTownSidebar();
+      this.renderTownActionHints();
+    } else {
+      this.renderDungeonSidebar();
+      this.renderDungeonActionBar();
+    }
+
+    if (this.dialogEl.open) {
+      this.renderSheetDialog();
+    }
+    this.renderDialogueDialog();
+  }
+
+  private renderDialogueDialog(): void {
+    const view = this.controller.getActiveDialogueView();
+    if (!view) {
+      if (this.dialogueEl.open) this.dialogueEl.close();
+      return;
+    }
+
+    const { state: dlg, text, choices } = view;
+    const attClass =
+      dlg.attitude === 'Friendly'
+        ? ''
+        : dlg.attitude === 'Hostile'
+          ? 'danger'
+          : 'magic';
+
+    const choiceHtml = choices
+      .map((entry, visIdx) => {
+        const c = entry.choice;
+        const toneClass =
+          c.tone === 'gold'
+            ? 'btn-gold'
+            : c.tone === 'danger'
+              ? 'btn-danger'
+              : '';
+        const tagHtml = c.tag
+          ? `<span class="dialogue-choice-tag">${esc(c.tag)}</span>`
+          : '';
+        return `
+          <button type="button" class="btn dialogue-choice-btn ${toneClass}" data-action="dialogue-choice" data-choice-idx="${entry.index}">
+            <span><span class="dialogue-choice-key">[${visIdx + 1}]</span>${esc(c.label)}</span>
+            ${tagHtml}
+          </button>
+        `;
+      })
+      .join('');
+
+    this.dialogueEl.innerHTML = `
+      <div class="dialogue-shell">
+        <div class="dialogue-header">
+          <canvas class="dialogue-portrait" width="16" height="16"></canvas>
+          <div class="dialogue-speaker">
+            <div class="dialogue-name">${esc(dlg.speakerName)} <span class="pill-badge ${attClass}">${esc(dlg.attitude)}</span></div>
+            <div class="dialogue-title">${esc(dlg.speakerTitle)}</div>
+          </div>
+          <button type="button" class="btn btn-sm" data-action="dialogue-close">Close [Esc]</button>
+        </div>
+        <div class="dialogue-text">${esc(text)}</div>
+        <div class="dialogue-choices">
+          ${choiceHtml}
+        </div>
+      </div>
+    `;
+
+    const portrait = this.dialogueEl.querySelector<HTMLCanvasElement>('.dialogue-portrait');
+    if (portrait) {
+      const pctx = portrait.getContext('2d');
+      const atlas = getSpriteAtlas();
+      const spKey = (dlg.sprite in atlas.canvases ? dlg.sprite : 'fighter') as keyof typeof atlas.canvases;
+      if (pctx && atlas.canvases[spKey]) {
+        pctx.imageSmoothingEnabled = false;
+        pctx.clearRect(0, 0, 16, 16);
+        pctx.drawImage(atlas.canvases[spKey], 0, 0, 16, 16);
+      }
+    }
+
+    if (!this.dialogueEl.open) {
+      this.dialogueEl.showModal();
+    }
+  }
+
+  private renderTopBar(): void {
+    const state = this.controller.state;
+    const isTown = state.world.currentLocation.kind === 'town';
+    this.topBarEl.classList.toggle('combat-active', state.combat.active);
+
+    if (isTown) {
+      const town = getCurrentTown(state);
+      const enc = computePartyEncumbrance(state);
+      const tod = this.controller.getTimeOfDay();
+      const todIcon =
+        tod === 'dawn' ? '☀' : tod === 'day' ? '☀' : tod === 'dusk' ? '◑' : '☾';
+      const todTip =
+        tod === 'dawn'
+          ? 'Dawn — Crisp morning light. Roads are clear and merchants are opening.'
+          : tod === 'day'
+            ? 'Day — Full daylight across the Borderlands.'
+            : tod === 'dusk'
+              ? 'Dusk — Twilight falls; street lanterns and town guards light their torches.'
+              : 'Night — Villagers shelter indoors. Departing on road travel at Night adds +15% ambush risk unless Town Watch is Lv 2!';
+      const waitTip =
+        tod === 'night'
+          ? 'Wait until Dawn (advances to next Day — ticks construction, bank interest & Threat)'
+          : 'Pass time to the next phase of the day (Dawn → Day → Dusk → Night)';
+      const activeQuests = Object.values(state.world.quests).filter(
+        (q) => q.status === 'active' || q.status === 'completed'
+      ).length;
+      this.topBarEl.innerHTML = `
+        <div class="top-group">
+          <span class="top-stat"><span class="val-gold">${esc(town?.name ?? 'OAKHAVEN')}</span></span>
+          <span class="top-stat">
+            <span class="label">DAY</span> ${state.world.day}
+            <span class="tod-pill tod-${tod}" title="${todTip}">${todIcon} ${tod.toUpperCase()}</span>
+            <button type="button" class="btn btn-sm" data-action="pass-time" title="${waitTip}">Wait</button>
+          </span>
+          <span class="top-stat" title="Unbanked Purse coins weigh 1 cn per GP! Deposit at the Bank to drop weight to 0 cn."><span class="label">PURSE</span> <span class="val-gold">${state.treasuryGp} GP</span></span>
+          <span class="top-stat" title="Bank Vault reserves (0 cn weight — spent automatically by town shops if Purse is empty)"><span class="label">BANK</span> <span class="val-cyan">${(state.bankedGp ?? 0).toLocaleString()} GP</span></span>
+          <span class="top-stat" title="Equipped ${enc.equippedCn} + Pack ${enc.packCn} + Supplies ${enc.suppliesCn} + Unbanked Coins ${enc.goldCn} cn (Deposit Purse at Bank to cut coin weight!)"><span class="label">LOAD</span> <span class="${enc.tier === 'overloaded' ? 'val-red' : enc.tier === 'heavy' ? 'val-orange' : 'val-cyan'}">${enc.loadCn}/${enc.capacityCn} cn</span></span>
+          <span class="top-stat"><span class="label">QUESTS</span> <span class="val-cyan">${activeQuests}</span></span>
+        </div>
+        <div class="top-group">
+          <button type="button" class="btn btn-sm ${this.townView.kind === 'map' ? 'active' : ''}" data-action="town-view" data-view="map">Map</button>
+          <button type="button" class="btn btn-sm" data-action="open-sheet">Pack (${state.pack.length})</button>
+          <button type="button" class="btn btn-sm" data-action="toggle-sfx">${sfx.muted ? 'SFX: OFF' : 'SFX: ON'}</button>
+          <button type="button" class="btn btn-sm ${this.isShaderFxEnabled?.() ? 'active' : ''}" data-action="toggle-glsl" title="Toggle WebGL2 GLSL Shaders (Mist, Heat Shimmer, Bloom, Bayer Dither)">GLSL</button>
+          <button type="button" class="btn btn-sm ${this.isCrtEnabled?.() ? 'active' : ''}" data-action="toggle-crt">CRT</button>
+          <button type="button" class="btn btn-sm" data-action="export-save" title="Download campaign JSON backup">Save</button>
+          <button type="button" class="btn btn-sm" data-action="import-save" title="Import campaign JSON backup">Load</button>
+          <button type="button" class="btn btn-sm" data-action="new-campaign">New</button>
+        </div>
+      `;
+      return;
+    }
+
+    const dungeon = getCurrentDungeon(state);
+    const floor = getCurrentFloor(state);
+
+    if (state.combat.active) {
+      const activeMember = this.controller.getActiveCombatMember();
+      const inDark = this.controller.isPartyInDarkness();
+      const enc = computePartyEncumbrance(state);
+      const breakdown = `Equipped ${enc.equippedCn} + Pack ${enc.packCn} + Supplies ${enc.suppliesCn} + Coins ${enc.goldCn} cn`;
+      const encBadge =
+        enc.tier === 'overloaded'
+          ? `<span class="top-stat" title="OVERLOADED (${enc.loadCn}/${enc.capacityCn} cn — ${breakdown}): -2 Combat MV, -1 AC, -1 Init! Open [I] Pack to drop excess gold or stash gear in Town."><span class="val-red">OVERLOAD! (-2 MV, -1 AC)</span></span>`
+          : enc.tier === 'heavy'
+            ? `<span class="top-stat" title="HEAVY LOAD (${enc.loadCn}/${enc.capacityCn} cn — ${breakdown}): -1 Combat MV."><span class="val-orange">HEAVY (-1 MV)</span></span>`
+            : '';
+      const moveTip = activeMember
+        ? (() => {
+            const baseMv =
+              activeMember.kind === 'hireling'
+                ? 4
+                : activeMember.heroClass === 'thief' || activeMember.heroClass === 'halfling'
+                  ? 5
+                  : activeMember.armorId === 'plate'
+                    ? 3
+                    : 4;
+            const armorNote = activeMember.armorId === 'plate' ? ' (Plate Armor)' : '';
+            const encNote =
+              enc.movePenalty > 0
+                ? ` - ${enc.movePenalty} (${enc.tier === 'overloaded' ? 'OVERLOAD' : 'Heavy'})`
+                : '';
+            return `Base ${baseMv} MV${armorNote}${encNote} = ${activeMember.maxMoves} MV (Tip: bump an adjacent ally with WASD/Arrows to leapfrog or swap for 1 MV!)`;
+          })()
+        : '';
+      const who =
+        state.combat.phase === 'party'
+          ? `PARTY INITIATIVE (${state.combat.partyInitiative} vs ${state.combat.monsterInitiative})`
+          : `MONSTER PHASE (${state.combat.monsterInitiative} vs ${state.combat.partyInitiative})`;
+      this.topBarEl.innerHTML = `
+        <div class="top-group">
+          <span class="top-stat"><span class="val-red">COMBAT — R${state.combat.round}</span></span>
+          <span class="top-stat">${who}</span>
+          ${encBadge}
+          ${inDark ? `<span class="top-stat" title="Pitch Darkness: -4 Attack & -2 AC! Cast Light or light a torch!"><span class="val-red">DARK (-4 ATK / -2 AC)</span></span>` : ''}
+        </div>
+        <div class="top-group">
+          <span class="top-stat">
+            <span class="label">ACTIVE:</span>
+            <span class="val-gold">${activeMember ? `${esc(activeMember.name)} (${getRoleShortLabel(activeMember)})` : 'FOES ACTING...'}</span>
+          </span>
+          ${activeMember ? `<span class="top-stat" title="${moveTip}"><span class="label">MOVE</span> <span class="${enc.tier === 'overloaded' ? 'val-red' : enc.tier === 'heavy' ? 'val-orange' : 'val-cyan'}">${activeMember.movesRemaining}/${activeMember.maxMoves}</span></span>` : ''}
+        </div>
+      `;
+      return;
+    }
+
+    const inDark = this.controller.isPartyInDarkness();
+    const torchPct = Math.round((state.supplies.torchTurnsLeft / 60) * 100);
+    const enc = computePartyEncumbrance(state);
+    const encClass =
+      enc.tier === 'overloaded' ? 'val-red' : enc.tier === 'heavy' ? 'val-orange' : 'val-cyan';
+    const breakdown = `Equipped ${enc.equippedCn} + Pack ${enc.packCn} + Supplies ${enc.suppliesCn} + Haul ${enc.goldCn} cn`;
+    const encTip =
+      enc.tier === 'overloaded'
+        ? `OVERLOADED (>100% — ${breakdown}): 2x Torch burn & wandering checks, -2 MV, -1 Init, -1 AC, Retreat drops 20% GP! Drop excess gold in [I] Pack or stash spare gear at the Town Bank.`
+        : enc.tier === 'heavy'
+          ? `HEAVY (>70% — ${breakdown}): -1 Combat MV. Keep load under 100% to avoid Overload.`
+          : `LIGHT LOAD (${breakdown}): No penalties (1 GP = 1 cn).`;
+    const encLabel = enc.tier === 'overloaded' ? ' OVERLOAD!' : enc.tier === 'heavy' ? ' HEAVY' : '';
+    const mom = getDelveMomentum(state.delveStreak ?? 0);
+    const momClass = mom.tier >= 4 ? 'val-orange' : mom.tier >= 2 ? 'val-gold' : 'val-cyan';
+    const keyCount = state.keys?.length ?? 0;
+    const keyNames = (state.keys ?? []).map((k) => k.name).join(', ');
+
+    const heroTorchCarrier = this.controller.getHeroTorchCarrier();
+    const torchBearerNote = this.controller.hasActiveTorchbearer()
+      ? 'Held by your Torchbearer hireling (6.2 tile radius; all heroes keep both hands free!).'
+      : (state.supplies.lightSpellTurns ?? 0) > 0
+        ? `Magical Light spell active (${state.supplies.lightSpellTurns}T remaining; both hands free!).`
+        : this.controller.hasPartyTrait('revealing')
+          ? 'Lantern of Revealing active (both hands free!).'
+          : heroTorchCarrier
+            ? `No Torchbearer! ${heroTorchCarrier.name} holds the torch in their off-hand (stows shield, -2 ATK on 2H weapons). Change carrier in [I] Sheet or hire a Torchbearer!`
+            : 'Torchlight remaining.';
+
+    this.topBarEl.innerHTML = `
+      <div class="top-group">
+        <span class="top-stat"><span class="val-gold">${esc(dungeon?.name ?? 'DUNGEON')} — FL ${floor?.depth ?? 1}</span></span>
+        ${
+          inDark
+            ? `<span class="top-stat" title="Pitch Darkness: -4 ATK, -2 AC, cannot Search or read clues!"><span class="val-red">PITCH DARK (-4 ATK/-2 AC)</span>${state.supplies.torches > 0 ? `<button type="button" class="btn btn-sm btn-gold" data-action="light-torch">[T] Torch (${state.supplies.torches})</button>` : ''}</span>`
+            : `<span class="top-stat" title="${esc(torchBearerNote)}">
+                <span class="label">LIGHT</span>
+                <span class="val-orange">${state.supplies.torchTurnsLeft}T</span>
+                <span class="torch-meter"><span class="torch-meter-fill" style="display:block;inline-size:${torchPct}%"></span></span>
+                <span class="label">(${state.supplies.torches}${heroTorchCarrier ? ` · ${esc(heroTorchCarrier.name)}` : ''})</span>
+              </span>`
+        }
+        <span class="top-stat" title="Delve Momentum: Clear rooms, open chests & descend deeper in one run to boost XP tally, chest gold & rare loot odds!"><span class="label">STREAK</span> <span class="${momClass}">${mom.label}</span></span>
+      </div>
+      <div class="top-group">
+        <span class="top-stat"><span class="label">HAUL</span> <span class="val-gold">${state.carriedGp} GP</span></span>
+        <span class="top-stat" title="${encTip}${state.supplies.floatingDiscActive ? ' · Floating Disc (+500 cn) active!' : ''}"><span class="label">LOAD</span> <span class="${encClass}">${enc.loadCn}/${enc.capacityCn} cn${encLabel}${state.supplies.floatingDiscActive ? ' [DISC]' : ''}</span></span>
+        ${keyCount > 0 ? `<span class="top-stat" title="Carried Dungeon Keys (unlock locked doors silently): ${esc(keyNames)}"><span class="label">KEYS</span> <span class="val-gold">${keyCount}</span></span>` : ''}
+        <span class="top-stat" title="Iron Rations for [C] Field Camp"><span class="label">RAT</span> ${state.supplies.rations}</span>
+        <span class="top-stat"><span class="label">OIL</span> ${state.supplies.oilFlasks}</span>
+        ${(state.supplies.holyWaterVials ?? 0) > 0 ? `<span class="top-stat" title="Consecrated Holy Water vials — throw in combat for 1d8 radiant damage + 1d4 splash vs Undead!"><span class="label">HOLY</span> <span class="val-gold">${state.supplies.holyWaterVials}</span></span>` : ''}
+        <span class="top-stat"><span class="label">SPIKES</span> ${state.supplies.ironSpikes}</span>
+        <button type="button" class="btn btn-sm" data-action="toggle-sfx">${sfx.muted ? 'SFX: OFF' : 'SFX: ON'}</button>
+        <button type="button" class="btn btn-sm ${this.isShaderFxEnabled?.() ? 'active' : ''}" data-action="toggle-glsl" title="Toggle WebGL2 GLSL Shaders (Mist, Heat Shimmer, Bloom, Bayer Dither)">GLSL</button>
+        <button type="button" class="btn btn-sm ${this.isCrtEnabled?.() ? 'active' : ''}" data-action="toggle-crt">CRT</button>
+      </div>
+    `;
+  }
+
+  private renderViewportOverlay(): void {
+    const state = this.controller.state;
+    if (state.world.currentLocation.kind !== 'dungeon') {
+      this.overlayEl.className = 'viewport-overlay';
+      this.overlayEl.innerHTML = '';
+      return;
+    }
+
+    if (this.controller.isPartyWiped()) {
+      this.overlayEl.className = 'viewport-overlay center';
+      this.overlayEl.innerHTML = `
+        <div class="wipe-card">
+          <h2>EXPEDITION LOST</h2>
+          <p>Every adventurer fell beneath Oakhaven. Their names are carved in the Hall of the Fallen — and the mapped crypt remains as they left it.</p>
+          <button type="button" class="btn btn-gold" data-action="return-after-wipe">Return to Oakhaven &amp; Recruit</button>
+        </div>
+      `;
+      return;
+    }
+
+    this.overlayEl.className = 'viewport-overlay';
+    const floor = getCurrentFloor(state);
+    const leader = this.controller.getLeader();
+    if (!floor || !leader) {
+      this.overlayEl.innerHTML = '';
+      return;
+    }
+
+    if (state.combat.active) {
+      const heroOnStairsUp =
+        state.combat.phase === 'party' &&
+        this.controller.getLivingHeroes().some((h) => floor.tiles[h.y]?.[h.x] === 'stairs_up');
+      if (heroOnStairsUp) {
+        const townName =
+          state.world.towns[getCurrentDungeon(state)?.connectedTownId ?? 'oakhaven']?.name ?? 'Town';
+        const escapeLabel =
+          floor.depth === 1
+            ? `Flee Up to ${townName}`
+            : `Flee Up to Floor ${floor.depth - 1}`;
+        this.overlayEl.innerHTML = `
+          <div class="stairs-prompt">
+            <span>At Entry Stairs</span>
+            <button type="button" class="btn btn-gold btn-sm" data-action="use-stairs" title="Bolt up the stairs out of combat (adjacent foes get 1 parting blow)">[E] ${esc(escapeLabel)}</button>
+          </div>
+        `;
+      } else {
+        this.overlayEl.innerHTML = '';
+      }
+      return;
+    }
+
+    const parley = this.controller.getParleyCandidate();
+    if (parley) {
+      const { leader: monLeader, group, bribeGp, rationCost, hasRivalsOnFloor } = parley;
+      const availGp = state.carriedGp + state.treasuryGp;
+      const chaMod = abilityMod(leader.abilities.cha);
+      const isSurr = monLeader.disposition === 'surrendered';
+      const facLabel = getFactionLabel(monLeader.faction);
+      const inciteCost = isSurr ? 0 : 20;
+      const talkNamedBtn = monLeader.dialogueNpcId
+        ? `<button type="button" class="btn btn-gold btn-sm" data-action="talk-npc" data-npc-id="${esc(monLeader.dialogueNpcId)}" data-monster-id="${esc(monLeader.id)}" title="Speak directly with ${esc(monLeader.name)}">Talk to ${esc(monLeader.name)}</button>`
+        : '';
+      this.overlayEl.innerHTML = `
+        <div class="stairs-prompt" style="flex-wrap:wrap;justify-content:center;gap:6px;max-inline-size:94%">
+          <span>${isSurr ? 'SURRENDERED' : 'PARLEY'}: ${esc(monLeader.name)}${group.length > 1 ? ` (+${group.length - 1} ${facLabel}s)` : ` (${facLabel})`}</span>
+          ${talkNamedBtn}
+          <button type="button" class="btn ${talkNamedBtn ? '' : 'btn-gold'} btn-sm" data-action="parley-action" data-parley="negotiate" title="${isSurr ? 'Accept surrender for 15 GP tribute & dungeon tip' : `Roll 2d6${formatMod(chaMod)} CHA${monLeader.friendlyReaction ? '+2' : ''} vs 8 for Truce & secret tip`}">${isSurr ? 'Spare (+15 GP)' : `Parley (CHA ${formatMod(chaMod)})`}</button>
+          <button type="button" class="btn btn-sm" data-action="parley-action" data-parley="bribe" ${availGp < bribeGp ? 'disabled' : ''} title="Pay ${bribeGp} GP for guaranteed Truce & a secret/trap hint">Bribe (${bribeGp} GP)</button>
+          <button type="button" class="btn btn-sm" data-action="parley-action" data-parley="rations" ${state.supplies.rations < rationCost ? 'disabled' : ''} title="Share ${rationCost} Iron Ration(s) for safe passage (Truce)">Feed (${rationCost}r)</button>
+          ${hasRivalsOnFloor ? `<button type="button" class="btn btn-sm" data-action="parley-action" data-parley="incite" ${availGp < inciteCost ? 'disabled' : ''} title="Send them raiding their rival faction on this floor!">${inciteCost > 0 ? `Incite Rivals (${inciteCost} GP)` : 'Incite Rivals (Free)'}</button>` : ''}
+          <button type="button" class="btn btn-danger btn-sm" data-action="parley-action" data-parley="attack">Attack</button>
+        </div>
+      `;
+      return;
+    }
+
+    const tile = floor.tiles[leader.y][leader.x];
+    if (tile === 'stairs_up') {
+      const label =
+        floor.depth === 1
+          ? `Return to Oakhaven & Tally XP (+${state.carriedGp} GP)`
+          : `Ascend to Floor ${floor.depth - 1}`;
+      this.overlayEl.innerHTML = `
+        <div class="stairs-prompt">
+          <span>Stone Stairs Up</span>
+          <button type="button" class="btn btn-gold btn-sm" data-action="use-stairs">[E] ${label}</button>
+        </div>
+      `;
+    } else if (tile === 'stairs_down') {
+      this.overlayEl.innerHTML = `
+        <div class="stairs-prompt">
+          <span>Stairs Down to Floor ${floor.depth + 1}</span>
+          <button type="button" class="btn btn-gold btn-sm" data-action="use-stairs">[E] Descend Deeper</button>
+        </div>
+      `;
+    } else {
+      this.overlayEl.innerHTML = '';
+    }
+  }
+
+  private renderLog(): void {
+    const entries = this.controller.state.log;
+    this.logEl.innerHTML = entries
+      .map((e) => `<div class="log-line ${e.tone}">&gt; ${esc(e.text)}</div>`)
+      .join('');
+    this.logEl.scrollTop = this.logEl.scrollHeight;
+  }
+
+  private portraitFor(m: PartyMember): string {
+    const atlas = getSpriteAtlas();
+    const key = m.kind === 'hero' && m.heroClass ? m.heroClass : m.hirelingRole ?? 'torchbearer';
+    return atlas.portraitUrls[key] ?? atlas.portraitUrls.fighter;
+  }
+
+  private renderMemberCard(m: PartyMember, idx: number, allowReorder: boolean, inTown = false): string {
+    const state = this.controller.state;
+    const isCombat = state.combat.active;
+    const isActive = isCombat && state.combat.activeMemberId === m.id;
+    const isDone = isCombat && m.alive && m.movesRemaining <= 0 && m.hasActed;
+    const isUndoable = isDone && this.controller.canUndoEndedTurnForMember(m.id);
+    const hpPct = m.maxHp > 0 ? Math.max(0, Math.round((m.hp / m.maxHp) * 100)) : 0;
+    const hpClass = hpPct <= 35 ? 'low' : hpPct <= 65 ? 'mid' : '';
+    const enc = computePartyEncumbrance(state);
+    const holdingTorch = this.controller.isMemberHoldingOffhandTorch(m);
+    const ac = getMemberAc(m, false, enc.acPenalty, holdingTorch);
+    const weapon = getMemberWeapon(m);
+    const atk = getMemberAttackBonus(m, false, holdingTorch);
+    const atkStr = formatMod(atk);
+
+    const classes = [
+      'member-card',
+      m.kind === 'hireling' ? 'hireling' : '',
+      !m.alive ? 'dead' : '',
+      isActive ? 'active-turn' : '',
+      isDone ? 'turn-done' : '',
+      isCombat && m.alive && (!isDone || isUndoable) ? 'clickable' : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+
+    const statusTags: string[] = [];
+    if (holdingTorch) statusTags.push('TORCH');
+    if (m.poisoned) statusTags.push('PSN');
+    if ((m.paralyzedRounds ?? 0) > 0) statusTags.push('PARA');
+    if (m.invisible) statusTags.push('INV');
+    if ((m.mirrorImages ?? 0) > 0) statusTags.push(`IMGx${m.mirrorImages}`);
+    if ((m.shieldBuffRounds ?? 0) > 0) statusTags.push('SHD');
+    if ((m.protEvilRounds ?? 0) > 0) statusTags.push('PROT');
+    if ((m.blessCombatRounds ?? 0) > 0) statusTags.push('BLESS');
+
+    const spellSummary =
+      m.spellsMemorized.length > 0 || m.scrolls.length > 0
+        ? `Sp:${m.spellsRemaining.length}/${m.spellsMemorized.length}${m.scrolls.length ? `+${m.scrolls.length}S` : ''}`
+        : `${weapon.name}${m.weaponMagicBonus ? `+${m.weaponMagicBonus}` : ''} (${atkStr})`;
+
+    const subText =
+      isCombat && m.alive && !isDone
+        ? `MV ${m.movesRemaining}/${m.maxMoves} · ${spellSummary}`
+        : isUndoable
+          ? `Turn skipped — click to Undo`
+          : statusTags.length > 0
+            ? `[${statusTags.join('/')}] ${spellSummary}`
+            : spellSummary;
+
+    const orderControls =
+      allowReorder && m.alive
+        ? `<span class="order-btns">
+            <button type="button" class="btn btn-sm" data-action="open-sheet" data-member-id="${m.id}" title="Character Sheet, Saves, Spells & Pack">Sheet</button>
+            <button type="button" class="btn btn-sm" data-action="order-up" data-idx="${idx}" ${idx === 0 ? 'disabled' : ''}>↑</button>
+            <button type="button" class="btn btn-sm" data-action="order-down" data-idx="${idx}" ${idx === state.party.length - 1 ? 'disabled' : ''}>↓</button>
+            ${inTown ? `<button type="button" class="btn btn-sm btn-danger" data-action="dismiss-member" data-member-id="${m.id}" title="Dismiss from party">×</button>` : ''}
+          </span>`
+        : m.alive
+          ? `<button type="button" class="btn btn-sm" data-action="open-sheet" data-member-id="${m.id}">Sheet</button>`
+          : '';
+
+    const levelBadge = canLevelUp(m)
+      ? `<button type="button" class="btn btn-gold btn-sm" data-action="level-up" data-member-id="${m.id}">LVL UP!</button>`
+      : '';
+
+    const pointBadge =
+      idx === 0 && m.alive
+        ? m.heroClass === 'thief'
+          ? ' <span class="pill-badge" title="Thief on Point: Passive trap & secret scouting, 95% Search, +10% Disarm, +1 Round 1 Initiative — high risk up front!">POINT SCOUT</span>'
+          : ' <span class="pill-badge" style="opacity:0.75" title="Party Leader (Marches in front & takes first contact). Put a Thief on point for scouting bonuses!">LEAD</span>'
+        : '';
+
+    return `
+      <div class="${classes}" title="${esc(getClassTitle(m))}" ${isCombat && m.alive ? `data-action="select-combat-member" data-member-id="${m.id}"` : ''}>
+        <img class="portrait" src="${this.portraitFor(m)}" alt="${esc(m.name)}" />
+        <div class="member-info">
+          <div class="member-top">
+            <span class="member-name">${esc(m.name)}${!m.alive ? ' [DEAD]' : ''}${pointBadge}</span>
+            <span class="member-class">${getRoleShortLabel(m)} ${m.kind === 'hero' ? `Lv${m.level}` : ''}</span>
+          </div>
+          <div class="hp-bar"><div class="hp-fill ${hpClass}" style="inline-size:${hpPct}%"></div></div>
+          <div class="member-meta">
+            <span>HP ${m.hp}/${m.maxHp}</span>
+            <span>AC ${ac}</span>
+            ${m.kind === 'hero' ? `<span>XP ${m.xp}/${m.nextLevelXp}</span>` : `<span>Morale ${m.morale}</span>`}
+          </div>
+          <div class="member-sub">
+            <span>${esc(subText)}</span>
+            <span>${levelBadge || orderControls}</span>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  private renderDungeonSidebar(): void {
+    const state = this.controller.state;
+    const allowReorder = !state.combat.active;
+    const cards = state.party
+      .map((m, i) => this.renderMemberCard(m, i, allowReorder, false))
+      .join('');
+
+    this.sidePanelEl.innerHTML = `
+      <div class="panel-header">
+        <span>MARCHING ORDER</span>
+        <span style="font-size:11px;color:var(--text-dim)">${state.combat.active ? 'Click ready hero' : 'Front -> Rear'}</span>
+      </div>
+      <div class="scroll-region">
+        ${cards}
+      </div>
+    `;
+  }
+
+  private renderDungeonActionBar(): void {
+    const state = this.controller.state;
+
+    if (!state.combat.active) {
+      const floor = getCurrentFloor(state);
+      const leader = this.controller.getLeader();
+      const onStairs =
+        floor && leader
+          ? floor.tiles[leader.y][leader.x] === 'stairs_up' ||
+            floor.tiles[leader.y][leader.x] === 'stairs_down'
+          : false;
+      const heroCount = this.controller.getLivingHeroes().length;
+      const canCamp = state.supplies.rations >= heroCount && heroCount > 0;
+      const countExploreCharges = (spId: SpellId): number =>
+        this.controller
+          .getLivingHeroes()
+          .reduce(
+            (sum, m) =>
+              sum +
+              m.spellsRemaining.filter((sp) => sp === spId).length +
+              m.scrolls.filter((sp) => sp === spId).length,
+            0
+          );
+      const cureCharges = countExploreCharges('cure-light-wounds');
+      const mostWounded = [...this.controller.getLivingParty()]
+        .filter((m) => m.hp < m.maxHp)
+        .sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp)[0];
+      const lightCharges = countExploreCharges('light');
+      const discCharges = countExploreCharges('floating-disc');
+      const detectCharges = countExploreCharges('detect-magic');
+      const knockCharges = countExploreCharges('knock');
+      const findTrapsCharges = countExploreCharges('find-traps');
+      const invisCharges = countExploreCharges('invisibility');
+      const lowLight = this.controller.isPartyInDarkness() || state.supplies.torchTurnsLeft <= 15;
+      const thief = this.controller.getLivingHeroes().find((m) => m.heroClass === 'thief');
+      const nearbyTrap = this.controller.getNearbyDisarmableTrap();
+      const disarmChance = thief ? this.controller.getThiefDisarmChance(thief) : 0;
+      const nearbyProp = this.controller.getNearbyInteractiveProp();
+      const nearbyNpc = this.controller.getNearbyDungeonNpc();
+      const nearbyTruce = this.controller.getNearbyTruceMonster();
+      const nearDoor =
+        floor && leader
+          ? [
+              [1, 0],
+              [-1, 0],
+              [0, 1],
+              [0, -1],
+            ].some(([dx, dy]) => {
+              const t = floor.tiles[leader.y + dy]?.[leader.x + dx];
+              return t === 'door_closed' || t === 'door_locked' || t === 'door_spiked' || t === 'gate_closed';
+            })
+          : false;
+
+      const disarmBtn =
+        thief && nearbyTrap
+          ? `<button type="button" class="btn btn-gold" data-action="disarm-trap" title="Thief Remove Traps (${disarmChance}%): disarm for Delve XP & salvaged parts!">[R] Disarm (${disarmChance}%)</button>`
+          : thief
+            ? `<button type="button" class="btn" data-action="disarm-trap" disabled title="Stand next to a detected trap to disarm it with your Thief">[R] Disarm Trap</button>`
+            : '';
+
+      const propLabel = nearbyProp
+        ? nearbyProp.kind === 'lever'
+          ? '[E] Pull Lever'
+          : nearbyProp.kind === 'note'
+            ? '[E] Read Clue'
+            : nearbyProp.kind === 'key_cache'
+              ? '[E] Take Key'
+              : nearbyProp.kind === 'shrine'
+                ? '[E] Use Shrine'
+                : '[E] Ignite Cask'
+        : '';
+
+      this.actionBarEl.innerHTML = `
+        <button type="button" class="btn" data-action="probe-pole" ${!state.supplies.hasTenFootPole ? 'disabled' : ''}>[P] 10' Pole</button>
+        <button type="button" class="btn" data-action="search-traps">[F] Search</button>
+        <button type="button" class="btn ${nearDoor ? 'btn-gold' : ''}" data-action="listen-door" ${!nearDoor ? 'disabled' : ''} title="Listen at an adjacent closed door or portcullis before opening it (Thief on Point = 4-in-6)!">[L] Listen</button>
+        <button type="button" class="btn" data-action="spike-door" ${state.supplies.ironSpikes <= 0 ? 'disabled' : ''}>[K] Spike Door</button>
+        <button type="button" class="btn" data-action="field-camp" ${!canCamp ? 'disabled' : ''} title="Heal 1d3 HP each without losing Delve Streak! Costs ${heroCount} Rations + 10T Light. Spike a door first for 0% ambush risk!">[C] Camp (${state.supplies.rations}r)</button>
+        <button type="button" class="btn" data-action="open-sheet">[I] Pack (${state.pack.length})</button>
+        ${
+          cureCharges > 0
+            ? `<button type="button" class="btn ${mostWounded ? 'btn-gold' : ''}" data-action="cast-explore-cure" ${!mostWounded ? 'disabled' : ''} title="${mostWounded ? `Cast Cure Light Wounds (1d6+1 HP) on ${esc(mostWounded.name)} (${mostWounded.hp}/${mostWounded.maxHp} HP) — or open [I] Sheet to pick target!` : 'Everyone is already at full HP'}">Cure (${cureCharges})</button>`
+            : ''
+        }
+        ${
+          lightCharges > 0
+            ? `<button type="button" class="btn ${lowLight ? 'btn-gold' : ''}" data-action="cast-explore-light" title="Cast Light spell (60T bright light, frees off-hand torch!)">Light (${lightCharges})</button>`
+            : ''
+        }
+        ${
+          knockCharges > 0
+            ? `<button type="button" class="btn btn-gold" data-action="cast-explore-utility" data-spell="knock" title="Cast Knock (Lv2): silently opens nearest locked door, iron portcullis, or locked chest within 5 tiles!">Knock (${knockCharges})</button>`
+            : ''
+        }
+        ${
+          findTrapsCharges > 0
+            ? `<button type="button" class="btn btn-gold" data-action="cast-explore-utility" data-spell="find-traps" title="Cast Find Traps (Lv2): reveals all hidden traps within 6 tiles!">Find Traps (${findTrapsCharges})</button>`
+            : ''
+        }
+        ${
+          detectCharges > 0
+            ? `<button type="button" class="btn" data-action="cast-explore-utility" data-spell="detect-magic" title="Cast Detect Magic: identifies 1 pack relic for free &amp; pings nearby enchanted chests!">Detect Magic (${detectCharges})</button>`
+            : ''
+        }
+        ${
+          discCharges > 0 && !state.supplies.floatingDiscActive
+            ? `<button type="button" class="btn" data-action="cast-explore-utility" data-spell="floating-disc" title="Cast Floating Disc: +500 cn carrying capacity for this delve!">Disc +500 (${discCharges})</button>`
+            : ''
+        }
+        ${
+          invisCharges > 0 && !(leader?.invisible)
+            ? `<button type="button" class="btn" data-action="cast-explore-utility" data-spell="invisibility" title="Cast Invisibility (Lv2) on party leader: unseen until they strike (+4 ATK first hit)!">Invis (${invisCharges})</button>`
+            : ''
+        }
+        ${
+          nearbyNpc
+            ? `<button type="button" class="btn btn-gold" data-action="talk-npc" data-npc-id="${esc(nearbyNpc.npcId)}" data-dungeon-npc-id="${esc(nearbyNpc.id)}" title="Speak with ${esc(nearbyNpc.name)}">[E] Talk: ${esc(nearbyNpc.name)}</button>`
+            : nearbyProp
+              ? `<button type="button" class="btn btn-gold" data-action="interact-prop" title="${esc(nearbyProp.text ?? nearbyProp.name)}">${propLabel}</button>`
+              : `<button type="button" class="btn ${onStairs ? 'btn-gold' : ''}" data-action="use-stairs" ${!onStairs ? 'disabled' : ''}>[E] Use Stairs</button>`
+        }
+        ${disarmBtn}
+        ${nearbyTruce?.dialogueNpcId ? `<button type="button" class="btn btn-gold" data-action="talk-npc" data-npc-id="${esc(nearbyTruce.dialogueNpcId)}" data-monster-id="${esc(nearbyTruce.id)}">Talk: ${esc(nearbyTruce.name)}</button>` : ''}
+        ${nearbyTruce ? `<button type="button" class="btn btn-danger" data-action="break-truce" title="Intentionally break your truce and attack ${esc(nearbyTruce.name)}'s band!">Break Truce</button>` : ''}
+      `;
+      return;
+    }
+
+    const actor = this.controller.getActiveCombatMember();
+    const disabled = !actor || state.combat.phase !== 'party';
+    const acted = disabled || actor.hasActed;
+    const mode = state.combat.actionMode;
+
+    // Gather unique combat-castable spells for the active combatant
+    const castableSpells: SpellId[] = [];
+    if (actor) {
+      for (const sp of actor.spellsRemaining) {
+        if (spellToCombatMode(sp) && !castableSpells.includes(sp)) castableSpells.push(sp);
+      }
+      for (const scr of actor.scrolls) {
+        if (spellToCombatMode(scr) && !castableSpells.includes(scr)) castableSpells.push(scr);
+      }
+    }
+
+    const primarySpell = castableSpells[0];
+    const secondarySpell = castableSpells[1];
+    const canOil = !acted && state.supplies.oilFlasks > 0;
+
+    let slot2Html = `<button type="button" class="btn" disabled>[2] Class Skill</button>`;
+    if (primarySpell) {
+      const spMode = spellToCombatMode(primarySpell)!;
+      slot2Html = `<button type="button" class="btn ${mode === spMode ? 'active' : ''}" data-action="combat-mode" data-mode="${spMode}" ${acted ? 'disabled' : ''}>[2] ${SPELLS[primarySpell].name}</button>`;
+    } else if (actor?.heroClass === 'cleric') {
+      slot2Html = `<button type="button" class="btn" data-action="combat-mode" data-mode="turn_undead" ${acted ? 'disabled' : ''}>[2] Turn Undead</button>`;
+    } else if (actor?.heroClass === 'fighter' || actor?.heroClass === 'dwarf') {
+      slot2Html = `<button type="button" class="btn" data-action="spike-door" ${acted || state.supplies.ironSpikes <= 0 ? 'disabled' : ''}>[2] Spike Door</button>`;
+    } else if (actor?.heroClass === 'thief') {
+      slot2Html = `<button type="button" class="btn" data-action="swap-active-weapon" ${!actor.backupWeaponId ? 'disabled' : ''}>[Q] Swap Blade</button>`;
+    }
+
+    let slot3Html = `<button type="button" class="btn ${mode === 'throw_oil' ? 'active' : ''}" data-action="combat-mode" data-mode="throw_oil" ${!canOil ? 'disabled' : ''}>[3] Oil (${state.supplies.oilFlasks})</button>`;
+    if (actor?.heroClass === 'cleric' && primarySpell) {
+      slot3Html = `<button type="button" class="btn" data-action="combat-mode" data-mode="turn_undead" ${acted ? 'disabled' : ''}>[3] Turn Undead</button>`;
+    } else if (secondarySpell) {
+      const spMode = spellToCombatMode(secondarySpell)!;
+      slot3Html = `<button type="button" class="btn ${mode === spMode ? 'active' : ''}" data-action="combat-mode" data-mode="${spMode}" ${acted ? 'disabled' : ''}>[3] ${SPELLS[secondarySpell].name}</button>`;
+    }
+
+    const extraSpellButtons = castableSpells
+      .slice(2)
+      .map((sp) => {
+        const spMode = spellToCombatMode(sp)!;
+        const scrollOnly = !actor?.spellsRemaining.includes(sp);
+        return `<button type="button" class="btn ${mode === spMode ? 'active' : ''}" data-action="combat-mode" data-mode="${spMode}" ${acted ? 'disabled' : ''}>${scrollOnly ? '📜 ' : ''}${SPELLS[sp].name}</button>`;
+      })
+      .join('');
+
+    const holyVials = state.supplies.holyWaterVials ?? 0;
+    const holyBtn =
+      holyVials > 0
+        ? `<button type="button" class="btn ${mode === 'throw_holy_water' ? 'active' : 'btn-gold'}" data-action="combat-mode" data-mode="throw_holy_water" ${acted ? 'disabled' : ''} title="Throw a Vial of Holy Water at visible Undead (Range 4: 1d8 radiant dmg + 1d4 splash, full dmg vs Wights!)">Holy Water (${holyVials})</button>`
+        : '';
+
+    const undoSnap = this.controller.getLastUndoableEndedTurn();
+    const awaitingConfirm = this.controller.awaitingRoundEndConfirm;
+    const endTurnBtn = awaitingConfirm
+      ? `<button type="button" class="btn btn-gold" data-action="combat-end-turn">[5] Finish Round</button>`
+      : `<button type="button" class="btn" data-action="combat-end-turn" ${disabled ? 'disabled' : ''}>[5] End Turn</button>`;
+    const undoBtn = undoSnap
+      ? `<button type="button" class="btn ${awaitingConfirm ? 'btn-gold' : ''}" data-action="combat-undo-turn" title="Restore ${esc(undoSnap.memberName)}'s ended turn">[Z] Undo (${esc(undoSnap.memberName)})</button>`
+      : '';
+
+    this.actionBarEl.innerHTML = `
+      <button type="button" class="btn ${mode === 'move_or_attack' || mode === 'attack' ? 'active' : ''}" data-action="combat-mode" data-mode="attack" ${acted ? 'disabled' : ''}>[1] Attack</button>
+      ${slot2Html}
+      ${slot3Html}
+      <button type="button" class="btn" data-action="combat-guard" ${acted ? 'disabled' : ''}>[4] Guard (+2AC)</button>
+      ${endTurnBtn}
+      <button type="button" class="btn btn-danger" data-action="combat-retreat" ${state.combat.phase !== 'party' ? 'disabled' : ''}>[R] Retreat</button>
+      ${holyBtn}
+      ${undoBtn}
+      ${extraSpellButtons}
+    `;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Town Hub Sidebar
+  // ---------------------------------------------------------------------------
+
+  private renderTownSidebar(): void {
+    const state = this.controller.state;
+    const town = getCurrentTown(state);
+    if (!town) return;
+
+    const localQuests = Object.values(state.world.quests).filter((q) => q.townId === town.id);
+    const actionableQuests = localQuests.filter(
+      (q) => q.status === 'available' || q.status === 'completed'
+    ).length;
+
+    const navPills: Array<{ id: 'overview' | 'quests' | 'map'; label: string }> = [
+      { id: 'overview', label: 'SQUARE' },
+      { id: 'quests', label: actionableQuests > 0 ? `QUESTS (${actionableQuests})` : 'QUESTS' },
+      { id: 'map', label: 'WORLD MAP' },
+    ];
+
+    const navButtons = navPills
+      .map(
+        (p) =>
+          `<button type="button" role="tab" class="tab-btn" aria-selected="${this.townView.kind === p.id ? 'true' : 'false'}" data-action="town-view" data-view="${p.id}">${p.label}</button>`
+      )
+      .join('');
+
+    let panelBody = '';
+    if (this.townView.kind === 'overview') {
+      panelBody = this.renderTownOverviewPanel();
+    } else if (this.townView.kind === 'quests') {
+      panelBody = this.renderQuestsTab();
+    } else if (this.townView.kind === 'map') {
+      panelBody = this.renderMapTab();
+    } else {
+      panelBody = this.renderBuildingPanel(this.townView.buildingId);
+    }
+
+    const footerButtons =
+      this.townView.kind === 'map'
+        ? `<button type="button" class="btn" data-action="town-view" data-view="overview">&larr; RETURN TO ${esc(town.name.toUpperCase())}</button>`
+        : `<button type="button" class="btn btn-gold" data-action="town-view" data-view="map">LEAVE TOWN &rarr; WORLD MAP</button>`;
+
+    this.sidePanelEl.innerHTML = `
+      <div class="tablist" role="tablist" aria-label="Town Navigation">
+        ${navButtons}
+      </div>
+      <div class="scroll-region" role="tabpanel">
+        ${panelBody}
+      </div>
+      <div class="town-footer" style="flex-wrap:wrap;">
+        ${footerButtons}
+      </div>
+    `;
+  }
+
+  private renderBuildingHeader(b: BuildingState): string {
+    const town = getCurrentTown(this.controller.state);
+    const isUnbuilt = b.level === 0;
+    const badge = isUnbuilt
+      ? '<span class="pill-badge magic">UNBUILT PLOT</span>'
+      : b.maxLevel > 1
+        ? `<span class="pill-badge">LV ${b.level}/${b.maxLevel}</span>`
+        : '';
+
+    let peopleHtml = '';
+    if (town && !isUnbuilt) {
+      const npcs = this.controller.getNpcsForBuilding(town.id, b.id);
+      if (npcs.length > 0) {
+        const btns = npcs
+          .map((npc) => {
+            const qBadge = this.controller.getNpcQuestBadge(npc);
+            const qMark = qBadge === 'claim' ? ' [★]' : qBadge === 'available' ? ' [!]' : '';
+            const highlight = qBadge ? 'btn-gold' : '';
+            return `<button type="button" class="btn btn-sm ${highlight}" data-action="talk-npc" data-npc-id="${esc(npc.id)}" title="${esc(npc.title)} — Click to Talk">Talk: ${esc(npc.name)}${qMark}</button>`;
+          })
+          .join('');
+        peopleHtml = `
+          <div class="npc-strip">
+            <span class="npc-strip-title">People Here (${npcs.length})</span>
+            <div class="npc-strip-list">${btns}</div>
+          </div>
+        `;
+      }
+    }
+
+    return `
+      <div class="building-panel-header">
+        <div class="building-panel-header-title">
+          <span class="building-panel-header-name">${esc(b.name)} ${badge}</span>
+          <span class="town-row-sub">${esc(b.description)}</span>
+        </div>
+        <button type="button" class="btn btn-sm" data-action="town-view" data-view="overview">&larr; Square</button>
+      </div>
+      ${peopleHtml}
+    `;
+  }
+
+  private renderBuildingUpgradeCard(b: BuildingState): string {
+    const state = this.controller.state;
+    const currDay = state.world.day;
+    const isUnbuilt = b.level === 0;
+    const proj = b.construction;
+    const nextCost = isUnbuilt
+      ? b.buildCost
+      : b.level < b.maxLevel
+        ? b.upgradeCosts?.[b.level - 1]
+        : undefined;
+    const nextDays = this.controller.getBuildingProjectDays(b);
+    const nextNote = !isUnbuilt && b.level < b.maxLevel ? b.upgradeNotes?.[b.level - 1] : undefined;
+
+    if (b.maxLevel <= 1 && !isUnbuilt) return '';
+
+    if (proj) {
+      const daysLeft = Math.max(1, proj.completeDay - currDay);
+      const elapsed = Math.max(0, Math.min(proj.totalDays, currDay - proj.startedDay));
+      const pct = Math.max(12, Math.round((elapsed / Math.max(1, proj.totalDays)) * 100));
+      return `
+        <div class="section-title">Construction In Progress</div>
+        <div class="town-row" style="border-color:#d99a2b;background:#262014">
+          <div class="town-row-info">
+            <span class="town-row-title">${isUnbuilt ? `Constructing ${esc(b.name)}` : `Upgrading to Level ${proj.targetLevel}`} <span class="pill-badge build">${daysLeft}d LEFT</span></span>
+            <span class="town-row-sub">Completes on Day ${proj.completeDay}. Delve, rest, carouse, or travel to pass days.</span>
+            <div class="build-progress-wrap">
+              <div class="build-progress-track"><div class="build-progress-fill" style="width:${pct}%"></div></div>
+              <span class="town-row-sub" style="color:#ffd37a">Day ${currDay} / ${proj.completeDay}</span>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    if (nextCost === undefined) {
+      return `
+        <div class="section-title">Building Status</div>
+        <div class="town-row">
+          <div class="town-row-info">
+            <span class="town-row-title">${esc(b.name)} <span class="pill-badge">MAX LEVEL</span></span>
+            <span class="town-row-sub">Fully improved to its highest tier in this settlement.</span>
+          </div>
+        </div>
+      `;
+    }
+
+    return `
+      <div class="section-title">${isUnbuilt ? 'Construct Building' : `Upgrade to Level ${b.level + 1}`}</div>
+      <div class="town-row">
+        <div class="town-row-info">
+          <span class="town-row-title">${isUnbuilt ? `Build ${esc(b.name)}` : `${esc(b.name)} Lv ${b.level + 1}`}</span>
+          <span class="town-row-sub" style="color:var(--accent-cyan)">${esc(nextNote ?? b.description)}</span>
+          <span class="town-row-sub">Takes ${nextDays} day${nextDays === 1 ? '' : 's'} to complete (paid upfront).</span>
+        </div>
+        <button type="button" class="btn btn-sm btn-gold" data-action="upgrade-building" data-building-id="${b.id}" ${this.controller.getAvailableTownGp() < nextCost ? 'disabled' : ''}>${isUnbuilt ? `Build (${nextCost} GP · ${nextDays}d)` : `Upgrade (${nextCost} GP · ${nextDays}d)`}</button>
+      </div>
+    `;
+  }
+
+  private renderTownOverviewPanel(): string {
+    const state = this.controller.state;
+    const town = getCurrentTown(state)!;
+    const heroCount = this.controller.getLivingHeroes().length;
+    const hireCount = this.controller.getLivingHirelings().length;
+
+    const s = state.lastReturnSummary;
+    const summaryParts: string[] = [];
+    if (s) {
+      if (s.goldBanked > 0) summaryParts.push(`+${s.goldBanked} GP`);
+      if ((s.monsterXpBanked ?? 0) > 0) summaryParts.push(`+${s.monsterXpBanked} KILL XP`);
+    }
+    const streakBanner = s?.momentumLabel ? ` (${s.momentumLabel} STREAK!)` : '';
+    const returnBanner =
+      s && summaryParts.length > 0
+        ? `<div class="town-banner">DELVE TALLY${streakBanner}: ${summaryParts.join(' &amp; ')} &rarr; +${s.xpPerHero} XP EACH!</div>`
+        : '';
+
+    const worldEvents = (state.world.events ?? []).filter(
+      (ev) => !ev.townId || ev.townId === town.id
+    );
+    const eventsBanner =
+      worldEvents.length > 0
+        ? worldEvents
+            .map((ev) => {
+              const style =
+                ev.severity === 'boom'
+                  ? 'background:#1e3024;border-color:var(--accent-green);color:var(--accent-green)'
+                  : ev.severity === 'crisis'
+                    ? 'background:#33181d;border-color:var(--accent-red);color:#ff9c9c'
+                    : 'background:#332615;border-color:var(--accent-orange);color:var(--accent-orange)';
+              return `<div class="town-banner" style="${style}">EVENT: ${esc(ev.title)} — ${esc(ev.description)}</div>`;
+            })
+            .join('')
+        : '';
+
+    const currDay = state.world.day;
+    const activeBuilds = Object.values(town.buildings).filter((b) => Boolean(b.construction));
+    const constructionHtml =
+      activeBuilds.length > 0
+        ? `
+          <div class="section-title">Active Construction (${activeBuilds.length})</div>
+          ${activeBuilds
+            .map((b) => {
+              const proj = b.construction!;
+              const daysLeft = Math.max(1, proj.completeDay - currDay);
+              const elapsed = Math.max(0, Math.min(proj.totalDays, currDay - proj.startedDay));
+              const pct = Math.max(12, Math.round((elapsed / Math.max(1, proj.totalDays)) * 100));
+              return `
+                <div class="town-row" style="border-color:#d99a2b;background:#262014">
+                  <div class="town-row-info">
+                    <span class="town-row-title">${esc(b.name)} <span class="pill-badge build">LV ${proj.targetLevel} · ${daysLeft}d LEFT</span></span>
+                    <div class="build-progress-wrap">
+                      <div class="build-progress-track"><div class="build-progress-fill" style="width:${pct}%"></div></div>
+                      <span class="town-row-sub" style="color:#ffd37a">Done Day ${proj.completeDay}</span>
+                    </div>
+                  </div>
+                  <button type="button" class="btn btn-sm" data-action="open-building" data-building-id="${b.id}">Inspect</button>
+                </div>
+              `;
+            })
+            .join('')}
+        `
+        : '';
+
+    const partyCards = state.party
+      .map((m, idx) => this.renderMemberCard(m, idx, true, true))
+      .join('');
+
+    return `
+      ${returnBanner}
+      ${eventsBanner}
+      ${constructionHtml}
+      <div class="section-title">${esc(town.name)} Square — Active Party (${heroCount}/4 Heroes, ${hireCount}/2 Hirelings)</div>
+      ${partyCards || '<div class="town-row-sub">No active adventurers. Click the Tavern on the town map to recruit!</div>'}
+      <div class="town-row" style="background:#131a29;border-style:dashed">
+        <div class="town-row-info">
+          <span class="town-row-title" style="color:var(--accent-cyan)">Explore ${esc(town.name)}</span>
+          <span class="town-row-sub">Click any building or empty plot on the town map to enter, shop, build, or upgrade it. Click the Notice Board for Quests or the Signpost for the World Map.</span>
+        </div>
+      </div>
+    `;
+  }
+
+  private renderBuildingPanel(buildingId: BuildingId): string {
+    switch (buildingId) {
+      case 'tavern':
+        return this.renderTavernBuilding();
+      case 'outfitter':
+        return this.renderOutfitterBuilding();
+      case 'temple':
+        return this.renderTempleBuilding();
+      case 'graveyard':
+        return this.renderGraveyardBuilding();
+      case 'watch':
+        return this.renderWatchBuilding();
+      case 'apothecary':
+        return this.renderApothecaryBuilding();
+      case 'emporium':
+        return this.renderEmporiumBuilding();
+      case 'bank':
+        return this.renderBankBuilding();
+      case 'house':
+        return this.renderHouseBuilding();
+    }
+  }
+
+  private renderQuestsTab(): string {
+    const state = this.controller.state;
+    const town = getCurrentTown(state)!;
+    const quests = Object.values(state.world.quests);
+    const local = quests.filter((q) => q.townId === town.id);
+    const otherActive = quests.filter(
+      (q) => q.townId !== town.id && (q.status === 'active' || q.status === 'completed')
+    );
+
+    const renderCard = (q: (typeof quests)[number]) => {
+      const rewardItem = q.rewardItemId ? NAMED_ITEMS[q.rewardItemId]?.name : null;
+      const badge =
+        q.status === 'completed'
+          ? '<span class="pill-badge">READY TO CLAIM!</span>'
+          : q.status === 'active'
+            ? `<span class="pill-badge magic">ACTIVE (${q.progress}/${q.targetCount})</span>`
+            : q.status === 'claimed'
+              ? '<span class="pill-badge">CLAIMED</span>'
+              : '<span class="pill-badge">NEW</span>';
+
+      let actionBtn = '';
+      if (q.status === 'available') {
+        actionBtn = `<button type="button" class="btn btn-gold btn-sm" data-action="accept-quest" data-quest-id="${q.id}">Accept</button>`;
+      } else if (q.status === 'completed' && q.townId === town.id) {
+        actionBtn = `<button type="button" class="btn btn-gold btn-sm" data-action="claim-quest" data-quest-id="${q.id}">Claim!</button>`;
+      } else if (q.status === 'completed') {
+        const homeName = state.world.towns[q.townId]?.name ?? 'Town';
+        actionBtn = `<span class="town-row-sub">Turn in at ${esc(homeName)}</span>`;
+      }
+
+      return `
+        <div class="town-row">
+          <div class="town-row-info">
+            <span class="town-row-title">${esc(q.title)} ${badge}</span>
+            <span class="town-row-sub">${esc(q.giverName)} (${esc(q.giverTitle)}) — ${esc(q.description)}</span>
+            <span class="town-row-sub" style="color:var(--accent-gold)">Reward: ${q.rewardGp} GP · +${q.rewardXpEach} XP each${rewardItem ? ` · ${esc(rewardItem)}` : ''}</span>
+          </div>
+          ${actionBtn}
+        </div>
+      `;
+    };
+
+    return `
+      <div class="section-title">${esc(town.name)} — Local Quests &amp; Bounties</div>
+      ${local.length ? local.map(renderCard).join('') : '<div class="town-row-sub">No local postings.</div>'}
+      ${
+        otherActive.length
+          ? `<div class="section-title">Active Quests From Other Towns</div>${otherActive.map(renderCard).join('')}`
+          : ''
+      }
+    `;
+  }
+
+  private renderMapTab(): string {
+    const state = this.controller.state;
+    const currTown = getCurrentTown(state)!;
+    const canDescend = this.controller.getLivingHeroes().length > 0;
+    const isNight = this.controller.getTimeOfDay() === 'night';
+
+    const townRows = Object.values(state.world.towns)
+      .map((t) => {
+        const isHere = t.id === currTown.id;
+        const maxWatch = Math.max(currTown.buildings.watch?.level ?? 0, t.buildings.watch?.level ?? 0);
+        const nightRisk = !isHere && isNight && maxWatch < 2;
+        return `
+          <div class="town-row">
+            <div class="town-row-info">
+              <span class="town-row-title">${esc(t.name)} ${isHere ? '<span class="pill-badge">CURRENT</span>' : ''}</span>
+              <span class="town-row-sub">${esc(t.description)}</span>
+              <span class="town-row-sub">Tavern Lv${t.buildings.tavern.level} · Outfitter Lv${t.buildings.outfitter.level} · Chapel Lv${t.buildings.temple.level}</span>
+            </div>
+            <button type="button" class="btn btn-sm ${!isHere ? 'btn-gold' : ''}" data-action="travel-town" data-town-id="${t.id}" ${nightRisk ? 'title="Departing at Night adds +15% road ambush risk (Watch Lv 2 negates)!"' : ''} ${isHere ? 'disabled' : ''}>${isHere ? 'Here' : nightRisk ? 'Travel (1d·Night!)' : 'Travel (1d)'}</button>
+          </div>
+        `;
+      })
+      .join('');
+
+    const dungeonRows = Object.values(state.world.dungeons)
+      .map((d) => {
+        const reachable = currTown.connectedDungeonIds.includes(d.id);
+        const mapped = Object.keys(d.floors).length;
+        const hasBlueprint = Object.values(d.floorSpecs).some((s) => s.kind === 'blueprint');
+        const townName = state.world.towns[d.connectedTownId]?.name ?? 'Unknown';
+        const threatBadge = d.bossDefeated
+          ? '<span class="pill-badge" style="color:var(--accent-green);border-color:var(--accent-green)">PACIFIED</span>'
+          : `<span class="pill-badge ${(d.threat ?? 0) >= 60 ? 'danger' : ''}">THREAT ${d.threat ?? 0}%</span>`;
+        return `
+          <div class="town-row">
+            <div class="town-row-info">
+              <span class="town-row-title">${esc(d.name)} ${threatBadge} ${hasBlueprint ? '<span class="pill-badge magic">HANDCRAFTED+PROC</span>' : ''}</span>
+              <span class="town-row-sub">${esc(d.subtitle)}</span>
+              <span class="town-row-sub">Near ${esc(townName)} · Mapped Floors: ${mapped}/${d.maxDepth} · ${'*'.repeat(d.difficulty)} ${d.theme.toUpperCase()}</span>
+            </div>
+            <button type="button" class="btn btn-sm ${reachable ? 'btn-gold' : ''}" data-action="descend" data-dungeon-id="${d.id}" ${!reachable || !canDescend ? 'disabled' : ''}>${reachable ? 'Delve' : `Via ${esc(townName)}`}</button>
+          </div>
+        `;
+      })
+      .join('');
+
+    const enc = computePartyEncumbrance(state);
+    const overloadBankBanner =
+      enc.tier === 'overloaded' && state.treasuryGp > 0
+        ? `<div class="town-row" style="border-color:var(--accent-red);background:#33181d">
+            <div class="town-row-info">
+              <span class="town-row-title" style="color:#ff9c9c">Carrying ${state.treasuryGp} Unbanked GP (${enc.loadCn}/${enc.capacityCn} cn OVERLOADED!)</span>
+              <span class="town-row-sub">Unbanked coins weigh 1 cn/GP! Deposit them in the Bank Vault before delving.</span>
+            </div>
+            <button type="button" class="btn btn-sm btn-gold" data-action="bank-deposit-gp" data-amount="all">Bank All GP</button>
+          </div>`
+        : '';
+
+    return `
+      ${overloadBankBanner}
+      <div class="section-title">${esc(state.world.regionName)} — Settlements</div>
+      ${townRows}
+      <div class="section-title">Known Dungeons &amp; Ruins</div>
+      ${dungeonRows}
+    `;
+  }
+
+  private renderTavernBuilding(): string {
+    const state = this.controller.state;
+    const town = getCurrentTown(state)!;
+    const tav = town.buildings.tavern;
+    const heroCount = this.controller.getLivingHeroes().length;
+    const hireCount = this.controller.getLivingHirelings().length;
+    const restFee = tav.level >= 2 ? 0 : this.controller.getAvailableTownGp() >= 5 ? 5 : 0;
+    const wageDiscount = tav.level >= 2 ? 0.8 : 1.0;
+    const torchWage = Math.round(10 * wageDiscount);
+    const porterWage = Math.round(15 * wageDiscount);
+
+    const recruitsHtml = town.tavernRecruits
+      .map((rec) => {
+        const m = rec.member;
+        const a = m.abilities;
+        return `
+          <div class="town-row">
+            <div class="town-row-info">
+              <span class="town-row-title">${esc(m.name)} — Lv${m.level} ${getRoleLabel(m)} (HP ${m.maxHp}, AC ${getMemberAc(m)})</span>
+              <span class="town-row-sub">STR ${a.str} INT ${a.int} WIS ${a.wis} CON ${a.con} DEX ${a.dex} CHA ${a.cha}</span>
+            </div>
+            <button type="button" class="btn btn-sm" data-action="recruit-hero" data-candidate-id="${rec.id}" ${heroCount >= 4 ? 'disabled' : ''}>Recruit</button>
+          </div>
+        `;
+      })
+      .join('');
+
+    return `
+      ${this.renderBuildingHeader(tav)}
+      <div class="section-title">Inn Rooms &amp; Recovery</div>
+      <div class="town-row">
+        <div class="town-row-info">
+          <span class="town-row-title">Rest Overnight &amp; Memorize Spells (1d)</span>
+          <span class="town-row-sub">Heals HP, cures poison, restores spell slots &amp; brings fresh travelers to the bar.${tav.level >= 2 ? ' (Free lodging at Lv 2+!)' : ''}</span>
+        </div>
+        <button type="button" class="btn btn-gold btn-sm" data-action="rest-town">${restFee > 0 ? `Rest (${restFee} GP)` : 'Rest (Free)'}</button>
+      </div>
+
+      <div class="section-title">Recruit Adventurers (${heroCount}/4 Heroes in Party)</div>
+      ${recruitsHtml || '<div class="town-row-sub">Rest overnight to draw new travelers to town.</div>'}
+
+      <div class="section-title">Hire Retainers (${hireCount}/2 Hirelings)</div>
+      <div class="town-row">
+        <div class="town-row-info">
+          <span class="town-row-title">Torchbearer (HP 3, +350 cn)</span>
+          <span class="town-row-sub">Expands dungeon torchlight radius while alive &amp; steady.</span>
+        </div>
+        <button type="button" class="btn btn-sm" data-action="hire-hireling" data-role="torchbearer" ${hireCount >= 2 || this.controller.getAvailableTownGp() < torchWage ? 'disabled' : ''}>${torchWage} GP</button>
+      </div>
+      <div class="town-row">
+        <div class="town-row-info">
+          <span class="town-row-title">Porter (HP 4, +800 cn Capacity!)</span>
+          <span class="town-row-sub">Huge loot capacity so heavy gold hauls don't slow your party.</span>
+        </div>
+        <button type="button" class="btn btn-sm" data-action="hire-hireling" data-role="porter" ${hireCount >= 2 || this.controller.getAvailableTownGp() < porterWage ? 'disabled' : ''}>${porterWage} GP</button>
+      </div>
+
+      <div class="section-title">Tavern Rumor Mill (1/Day) ${this.controller.hasHeardRumorToday() ? '<span class="pill-badge">HEARD TODAY</span>' : ''}</div>
+      <div class="town-row">
+        <div class="town-row-info">
+          <span class="town-row-title">Buy a Round &amp; Listen for Dungeon Rumors</span>
+          <span class="town-row-sub">Pick up real intelligence on nearby dungeons: secret doors, levers, rivals &amp; weaknesses.</span>
+        </div>
+        <button type="button" class="btn btn-sm btn-gold" data-action="buy-rumor" ${this.controller.hasHeardRumorToday() || this.controller.getAvailableTownGp() < 10 ? 'disabled' : ''}>${this.controller.hasHeardRumorToday() ? 'Heard Today' : '10 GP'}</button>
+      </div>
+      ${
+        (town.rumorsHeard?.length ?? 0) > 0
+          ? (town.rumorsHeard ?? [])
+              .map((r) => `<div class="town-row-sub" style="padding:2px 6px;color:var(--accent-gold)">• ${esc(r)}</div>`)
+              .join('')
+          : `<div class="town-row-sub" style="padding:2px 6px">No local rumors collected yet.</div>`
+      }
+
+      <div class="section-title">Carousing &amp; Feasts (Limit 1/Day) ${this.controller.hasCarousedToday() ? '<span class="pill-badge">FEASTED TODAY</span>' : ''}</div>
+      <div class="town-row">
+        <div class="town-row-info">
+          <span class="town-row-title">Modest Tavern Feast (+60–110 XP each)</span>
+          <span class="town-row-sub">Buy rounds for the locals — earns bonus XP &amp; a random borderland tale.</span>
+        </div>
+        <button type="button" class="btn btn-sm btn-gold" data-action="carouse" data-tier="modest" ${this.controller.hasCarousedToday() || this.controller.getAvailableTownGp() < 100 || heroCount === 0 ? 'disabled' : ''}>${this.controller.hasCarousedToday() ? 'Done Today' : '100 GP'}</button>
+      </div>
+      <div class="town-row">
+        <div class="town-row-info">
+          <span class="town-row-title">Grand Borderland Revel (+220–380 XP each)</span>
+          <span class="town-row-sub">Roast boar, bards &amp; wild revelry — huge XP &amp; potential windfalls!</span>
+        </div>
+        <button type="button" class="btn btn-sm btn-gold" data-action="carouse" data-tier="grand" ${this.controller.hasCarousedToday() || this.controller.getAvailableTownGp() < 300 || heroCount === 0 ? 'disabled' : ''}>${this.controller.hasCarousedToday() ? 'Done Today' : '300 GP'}</button>
+      </div>
+      ${this.renderBuildingUpgradeCard(tav)}
+    `;
+  }
+
+  private renderOutfitterBuilding(): string {
+    const state = this.controller.state;
+    const town = getCurrentTown(state)!;
+    const outf = town.buildings.outfitter;
+    const heroes = this.controller.getLivingHeroes();
+    if (!this.selectedOutfitterHeroId || !heroes.some((h) => h.id === this.selectedOutfitterHeroId)) {
+      this.selectedOutfitterHeroId = heroes[0]?.id ?? null;
+    }
+    const targetHero = heroes.find((h) => h.id === this.selectedOutfitterHeroId) ?? null;
+
+    const heroButtons = heroes
+      .map(
+        (h) =>
+          `<button type="button" class="btn btn-sm ${h.id === targetHero?.id ? 'active' : ''}" data-action="pick-gear-hero" data-member-id="${h.id}">${esc(h.name)} (${getRoleShortLabel(h)})</button>`
+      )
+      .join('');
+
+    let gearRows = '';
+    if (targetHero && targetHero.heroClass) {
+      const cls = targetHero.heroClass;
+      const weaponRows = Object.values(WEAPONS)
+        .filter((w) => w.allowedClasses.includes(cls) && w.costGp >= 2 && w.id !== 'club')
+        .map((w) => {
+          const equipped = targetHero.weaponId === w.id;
+          const cost = this.controller.getOutfitterPrice(w.costGp);
+          const traitNote = w.trait ? ` · ${getItemTraitLabel(w.trait)}` : '';
+          return `
+            <div class="town-row">
+              <div class="town-row-info">
+                <span class="town-row-title">${w.name} (${w.damageDice}d${w.damageSides}${w.range > 1 ? `, Rng ${w.range}` : ''}, ${w.weightCn} cn)</span>
+                <span class="town-row-sub">${equipped ? 'Equipped' : w.twoHanded ? 'Two-handed' : 'One-handed'}${traitNote}</span>
+              </div>
+              <button type="button" class="btn btn-sm" data-action="buy-gear" data-slot="weapon" data-item-id="${w.id}" data-member-id="${targetHero.id}" ${equipped || this.controller.getAvailableTownGp() < cost ? 'disabled' : ''}>${equipped ? 'Owned' : `${cost} GP`}</button>
+            </div>
+          `;
+        })
+        .join('');
+
+      const armorRows = Object.values(ARMORS)
+        .filter((a) => a.allowedClasses.includes(cls) && a.costGp > 0)
+        .map((a) => {
+          const equipped = targetHero.armorId === a.id;
+          const cost = this.controller.getOutfitterPrice(a.costGp);
+          return `
+            <div class="town-row">
+              <div class="town-row-info">
+                <span class="town-row-title">${a.name} (AC ${a.baseAc}, ${a.weightCn} cn)</span>
+                <span class="town-row-sub">${equipped ? 'Currently worn' : 'Classic B/X armor'}</span>
+              </div>
+              <button type="button" class="btn btn-sm" data-action="buy-gear" data-slot="armor" data-item-id="${a.id}" data-member-id="${targetHero.id}" ${equipped || this.controller.getAvailableTownGp() < cost ? 'disabled' : ''}>${equipped ? 'Owned' : `${cost} GP`}</button>
+            </div>
+          `;
+        })
+        .join('');
+
+      const shieldCost = this.controller.getOutfitterPrice(10);
+      const shieldRow = CLASS_META[cls].canUseShield
+        ? `
+          <div class="town-row">
+            <div class="town-row-info">
+              <span class="town-row-title">Shield (+1 AC, 60 cn)</span>
+              <span class="town-row-sub">${targetHero.hasShield ? 'Carried' : 'Works with one-handed weapons'}</span>
+            </div>
+            <button type="button" class="btn btn-sm" data-action="buy-gear" data-slot="shield" data-item-id="shield" data-member-id="${targetHero.id}" ${targetHero.hasShield || this.controller.getAvailableTownGp() < shieldCost ? 'disabled' : ''}>${targetHero.hasShield ? 'Owned' : `${shieldCost} GP`}</button>
+          </div>
+        `
+        : '';
+
+      gearRows = weaponRows + armorRows + shieldRow;
+    }
+
+    const pTorch = this.controller.getOutfitterPrice(1);
+    const pOil = this.controller.getOutfitterPrice(2);
+    const pHolyWater = this.controller.getEffectivePrice(25);
+    const pSpikes = this.controller.getOutfitterPrice(1);
+    const pPole = this.controller.getOutfitterPrice(1);
+    const pTools = this.controller.getOutfitterPrice(25);
+    const pCrowbar = this.controller.getOutfitterPrice(5);
+    const pRations = this.controller.getOutfitterPrice(2);
+    const pEmergencyPotion = this.controller.getEffectivePrice(50);
+    const apothLv = town.buildings.apothecary?.level ?? 0;
+    const outfLv = outf.level;
+    const outfTag =
+      outfLv >= 3
+        ? ' <span class="pill-badge">LV 3 -25% · +200cn</span>'
+        : outfLv === 2
+          ? ' <span class="pill-badge">LV 2 -15%</span>'
+          : '';
+    const priceTag =
+      outfTag +
+      (this.controller.hasWorldEffect('price_hike')
+        ? ' <span class="pill-badge danger">+25% SHORTAGE</span>'
+        : this.controller.hasWorldEffect('festival_discount')
+          ? ' <span class="pill-badge">-15% FESTIVAL</span>'
+          : '');
+
+    return `
+      ${this.renderBuildingHeader(outf)}
+      <div class="section-title">1980s Delving Supplies${priceTag}</div>
+      <div class="town-row">
+        <div class="town-row-info">
+          <span class="town-row-title">Torch (Owned: ${state.supplies.torches})</span>
+          <span class="town-row-sub">60 turns of warm dungeon light (10 cn).</span>
+        </div>
+        <button type="button" class="btn btn-sm" data-action="buy-supply" data-supply="torch" ${this.controller.getAvailableTownGp() < pTorch ? 'disabled' : ''}>${pTorch} GP</button>
+      </div>
+      <div class="town-row">
+        <div class="town-row-info">
+          <span class="town-row-title">4x Iron Rations (Owned: ${state.supplies.rations})</span>
+          <span class="town-row-sub">Used for in-dungeon [C] Field Camp (+1d3 HP, keeps Streak!).</span>
+        </div>
+        <button type="button" class="btn btn-sm" data-action="buy-supply" data-supply="rations" ${this.controller.getAvailableTownGp() < pRations ? 'disabled' : ''}>${pRations} GP</button>
+      </div>
+      <div class="town-row">
+        <div class="town-row-info">
+          <span class="town-row-title">Flask of Oil (Owned: ${state.supplies.oilFlasks})</span>
+          <span class="town-row-sub">Throw for 1d8 fire + 3 rounds of burning oil flames.</span>
+        </div>
+        <button type="button" class="btn btn-sm" data-action="buy-supply" data-supply="oil" ${this.controller.getAvailableTownGp() < pOil ? 'disabled' : ''}>${pOil} GP</button>
+      </div>
+      <div class="town-row">
+        <div class="town-row-info">
+          <span class="town-row-title">2x Iron Spikes (Owned: ${state.supplies.ironSpikes})</span>
+          <span class="town-row-sub">Jam doors shut to escape monsters or secure a 0% ambush Camp!</span>
+        </div>
+        <button type="button" class="btn btn-sm" data-action="buy-supply" data-supply="spikes" ${this.controller.getAvailableTownGp() < pSpikes ? 'disabled' : ''}>${pSpikes} GP</button>
+      </div>
+      <div class="town-row">
+        <div class="town-row-info">
+          <span class="town-row-title">10-Foot Pole (${state.supplies.hasTenFootPole ? 'Carried' : 'None'})</span>
+          <span class="town-row-sub">Probe flagstones ahead to reveal hidden traps (40 cn).</span>
+        </div>
+        <button type="button" class="btn btn-sm" data-action="buy-supply" data-supply="pole" ${state.supplies.hasTenFootPole || this.controller.getAvailableTownGp() < pPole ? 'disabled' : ''}>${state.supplies.hasTenFootPole ? 'Owned' : `${pPole} GP`}</button>
+      </div>
+      <div class="town-row">
+        <div class="town-row-info">
+          <span class="town-row-title">Thieves’ Tools (${state.supplies.hasThievesTools ? 'Carried' : 'None'})</span>
+          <span class="town-row-sub">Permanent kit: +15% to Pick Locks &amp; Disarm Traps for your Thief (10 cn).</span>
+        </div>
+        <button type="button" class="btn btn-sm" data-action="buy-supply" data-supply="thieves_tools" ${state.supplies.hasThievesTools || this.controller.getAvailableTownGp() < pTools ? 'disabled' : ''}>${state.supplies.hasThievesTools ? 'Owned' : `${pTools} GP`}</button>
+      </div>
+      <div class="town-row">
+        <div class="town-row-info">
+          <span class="town-row-title">Iron Crowbar (${state.supplies.hasCrowbar ? 'Carried' : 'None'})</span>
+          <span class="town-row-sub">Permanent tool: +4 bonus to Force Locked Doors &amp; Pry Chests with less noise (20 cn).</span>
+        </div>
+        <button type="button" class="btn btn-sm" data-action="buy-supply" data-supply="crowbar" ${state.supplies.hasCrowbar || this.controller.getAvailableTownGp() < pCrowbar ? 'disabled' : ''}>${state.supplies.hasCrowbar ? 'Owned' : `${pCrowbar} GP`}</button>
+      </div>
+      <div class="town-row">
+        <div class="town-row-info">
+          <span class="town-row-title">Vial of Holy Water (Owned: ${state.supplies.holyWaterVials ?? 0})</span>
+          <span class="town-row-sub">Throw in combat vs Undead: 1d8 radiant dmg + 1d4 splash, full dmg vs Wights (10 cn).</span>
+        </div>
+        <button type="button" class="btn btn-sm" data-action="buy-supply" data-supply="holy_water" ${this.controller.getAvailableTownGp() < pHolyWater ? 'disabled' : ''}>${pHolyWater} GP</button>
+      </div>
+      ${
+        apothLv === 0
+          ? `<div class="town-row">
+              <div class="town-row-info">
+                <span class="town-row-title">Imported Healing Potion</span>
+                <span class="town-row-sub">Heals 1d6+1 HP (stored in Pack). Build the Apothecary for 35/25 GP brews!</span>
+              </div>
+              <button type="button" class="btn btn-sm" data-action="buy-supply" data-supply="potion_heal" ${this.controller.getAvailableTownGp() < pEmergencyPotion ? 'disabled' : ''}>${pEmergencyPotion} GP</button>
+            </div>`
+          : ''
+      }
+
+      <div class="section-title">Mundane Arms &amp; Armor</div>
+      <div class="gear-hero-picker">${heroButtons || '<span class="town-row-sub">Recruit a hero in the Tavern first.</span>'}</div>
+      ${gearRows}
+      ${this.renderBuildingUpgradeCard(outf)}
+    `;
+  }
+
+  private renderTempleBuilding(): string {
+    const state = this.controller.state;
+    const town = getCurrentTown(state)!;
+    const chap = town.buildings.temple;
+    const idCost = this.controller.getIdentifyCost();
+    const blessCost = this.controller.getBlessingCost();
+    const allBlessed = this.controller.getLivingParty().length > 0 && this.controller.getLivingParty().every((m) => m.blessedDelve);
+
+    const unidentified = state.pack.filter((i) => !i.identified);
+    const sageRows =
+      unidentified.length > 0
+        ? unidentified
+            .map(
+              (item) => `
+                <div class="town-row">
+                  <div class="town-row-info">
+                    <span class="town-row-title">${esc(item.unidentifiedName ?? 'Mysterious Relic')} <span class="pill-badge magic">UNIDENTIFIED</span></span>
+                    <span class="town-row-sub">Have the Chapel Sage reveal its true enchantments &amp; appraisal value.</span>
+                  </div>
+                  <button type="button" class="btn btn-sm" data-action="identify-item" data-item-id="${item.id}" ${this.controller.getAvailableTownGp() < idCost ? 'disabled' : ''}>Identify (${idCost} GP)</button>
+                </div>
+              `
+            )
+            .join('')
+        : `<div class="town-row-sub">No unidentified magic items in your pack.</div>`;
+
+    return `
+      ${this.renderBuildingHeader(chap)}
+      <div class="section-title">Sanctuary &amp; Blessings</div>
+      <div class="town-row">
+        <div class="town-row-info">
+          <span class="town-row-title">Tithe: Blessing of Dawn ${allBlessed ? '<span class="pill-badge">ACTIVE</span>' : ''}</span>
+          <span class="town-row-sub">Grants +1 Attack &amp; +1 to all 5 Saving Throws for your entire next delve!</span>
+        </div>
+        <button type="button" class="btn btn-gold btn-sm" data-action="donate-blessing" ${allBlessed || this.controller.getAvailableTownGp() < blessCost ? 'disabled' : ''}>${allBlessed ? 'Blessed' : `Tithe (${blessCost} GP)`}</button>
+      </div>
+      <div class="town-row">
+        <div class="town-row-info">
+          <span class="town-row-title">Consecrated Holy Water (Owned: ${state.supplies.holyWaterVials ?? 0})</span>
+          <span class="town-row-sub">Throw in combat vs Undead for 1d8 radiant dmg + 1d4 splash (full dmg vs Wights &amp; Malakor!).</span>
+        </div>
+        <button type="button" class="btn btn-sm" data-action="buy-supply" data-supply="holy_water" ${this.controller.getAvailableTownGp() < this.controller.getEffectivePrice(25) ? 'disabled' : ''}>${this.controller.getEffectivePrice(25)} GP</button>
+      </div>
+
+      <div class="section-title">Sage Identification Desk (${idCost} GP)</div>
+      ${sageRows}
+      ${(() => {
+        const cursedHeroes = this.controller
+          .getLivingHeroes()
+          .filter((h) => h.weaponCursed || h.backupWeaponCursed);
+        if (cursedHeroes.length === 0) return '';
+        const curseCost = this.controller.getRemoveCurseCost();
+        return `
+          <div class="section-title">Remove Curse (${curseCost} GP)</div>
+          ${cursedHeroes
+            .map(
+              (h) => `
+                <div class="town-row">
+                  <div class="town-row-info">
+                    <span class="town-row-title">${esc(h.name)} — ${esc(h.weaponDisplayName ?? 'Cursed Blade')} <span class="pill-badge danger">CURSED</span></span>
+                    <span class="town-row-sub">Purify the dark binding so the weapon can be safely wielded or unequipped.</span>
+                  </div>
+                  <button type="button" class="btn btn-sm btn-gold" data-action="remove-curse" data-member-id="${h.id}" ${this.controller.getAvailableTownGp() < curseCost ? 'disabled' : ''}>Purify (${curseCost} GP)</button>
+                </div>
+              `
+            )
+            .join('')}
+        `;
+      })()}
+      ${this.renderBuildingUpgradeCard(chap)}
+    `;
+  }
+
+  private renderWatchBuilding(): string {
+    const state = this.controller.state;
+    const town = getCurrentTown(state)!;
+    const watch = town.buildings.watch;
+    const lv = watch.level;
+    const threatPerDay = lv >= 2 ? 4 : lv === 1 ? 6 : 12;
+    const ambushPct = lv >= 2 ? 0 : lv === 1 ? 10 : 35;
+    const localDungeons = town.connectedDungeonIds
+      .map((id) => state.world.dungeons[id])
+      .filter(Boolean);
+    const patrolledToday = this.controller.hasDispatchedWatchToday();
+    const { cost: patrolCost, drop: patrolDrop } = this.controller.getWatchPatrolTerms();
+
+    const dungeonThreatRows = localDungeons
+      .map((d) => {
+        const tVal = Math.round((d.threat ?? 0) * 10) / 10;
+        const badge = d.bossDefeated
+          ? '<span class="pill-badge" style="color:var(--accent-green);border-color:var(--accent-green)">PACIFIED</span>'
+          : `<span class="pill-badge ${tVal >= 60 ? 'danger' : ''}">THREAT ${tVal}%</span>`;
+        const canPatrol =
+          lv >= 1 &&
+          !d.bossDefeated &&
+          tVal > 0 &&
+          !patrolledToday &&
+          this.controller.getAvailableTownGp() >= patrolCost;
+        const patrolBtn =
+          lv >= 1 && !d.bossDefeated
+            ? `<button type="button" class="btn btn-sm btn-gold" data-action="watch-patrol" data-dungeon-id="${d.id}" ${!canPatrol ? 'disabled' : ''}>${patrolledToday ? 'Patrolled Today' : tVal <= 0 ? 'Calm (0%)' : `Patrol (-${patrolDrop}% · ${patrolCost} GP)`}</button>`
+            : '';
+        return `
+          <div class="town-row">
+            <div class="town-row-info">
+              <span class="town-row-title">${esc(d.name)} ${badge}</span>
+              <span class="town-row-sub">${d.bossDefeated ? 'Boss slain — Threat halted permanently.' : `Growing +${threatPerDay}%/day · Kills (-0.1%) & Floor Clears (-5%) push Threat back.`}</span>
+            </div>
+            ${patrolBtn}
+          </div>
+        `;
+      })
+      .join('');
+
+    return `
+      ${this.renderBuildingHeader(watch)}
+      <div class="section-title">Borderland Garrison Status</div>
+      <div class="town-row">
+        <div class="town-row-info">
+          <span class="town-row-title">Regional Threat Growth: +${threatPerDay}% / day</span>
+          <span class="town-row-sub">${lv === 0 ? 'Unprotected frontier (+12%/day). Build Town Watch to cut Threat growth in half!' : lv === 1 ? 'Palisade patrols cut daily Threat growth by 50% (+6%/day).' : 'Fortified stone watchtower cuts daily Threat growth by 65% (+4%/day)!'}</span>
+        </div>
+      </div>
+      <div class="town-row">
+        <div class="town-row-info">
+          <span class="town-row-title">Roadside Ambush Risk: ${ambushPct}%</span>
+          <span class="town-row-sub">${lv >= 2 ? 'Mounted watchmen keep the borderland roads completely safe!' : 'When Regional Threat triggers Roadside Raiders, patrols reduce ambush risk.'}</span>
+        </div>
+      </div>
+      <div class="section-title">Watched Dungeons Near ${esc(town.name)}</div>
+      ${dungeonThreatRows}
+      ${this.renderBuildingUpgradeCard(watch)}
+    `;
+  }
+
+  private renderApothecaryBuilding(): string {
+    const state = this.controller.state;
+    const town = getCurrentTown(state)!;
+    const apoth = town.buildings.apothecary;
+    const lv = apoth.level;
+    const pPotion = this.controller.getEffectivePrice(this.controller.getPotionBasePrice('potion_heal'));
+    const pAntidote = this.controller.getEffectivePrice(this.controller.getPotionBasePrice('antidote'));
+
+    const shopHtml =
+      lv > 0
+        ? `
+          <div class="section-title">Apothecary Brews (Lv ${lv} Discounts)</div>
+          <div class="town-row">
+            <div class="town-row-info">
+              <span class="town-row-title">Potion of Healing</span>
+              <span class="town-row-sub">Heals 1d6+1 HP &amp; clears paralysis (stored in Pack).</span>
+            </div>
+            <button type="button" class="btn btn-sm btn-gold" data-action="buy-supply" data-supply="potion_heal" ${this.controller.getAvailableTownGp() < pPotion ? 'disabled' : ''}>${pPotion} GP</button>
+          </div>
+          <div class="town-row">
+            <div class="town-row-info">
+              <span class="town-row-title">Antidote Elixir</span>
+              <span class="town-row-sub">Cures Crypt Spider &amp; Dart Poison + heals 1d4 HP (stored in Pack).</span>
+            </div>
+            <button type="button" class="btn btn-sm btn-gold" data-action="buy-supply" data-supply="antidote" ${this.controller.getAvailableTownGp() < pAntidote ? 'disabled' : ''}>${pAntidote} GP</button>
+          </div>
+        `
+        : `
+          <div class="section-title">Unbuilt Herb Plot</div>
+          <div class="town-row">
+            <div class="town-row-info">
+              <span class="town-row-title">No Alchemist Yet</span>
+              <span class="town-row-sub">Construct the Apothecary to brew discounted Healing Potions (35 &rarr; 25 GP) and Antidote Elixirs (25 &rarr; 15 GP)!</span>
+            </div>
+          </div>
+        `;
+
+    return `
+      ${this.renderBuildingHeader(apoth)}
+      ${shopHtml}
+      ${this.renderBuildingUpgradeCard(apoth)}
+    `;
+  }
+
+  private renderEmporiumBuilding(): string {
+    const state = this.controller.state;
+    const town = getCurrentTown(state)!;
+    const emp = town.buildings.emporium;
+    const empLv = emp.level;
+    const heroes = this.controller.getLivingHeroes();
+    const arcaneCasters = heroes.filter((h) => isArcaneCaster(h));
+    if (!arcaneCasters.some((c) => c.id === this.selectedScribeCasterId)) {
+      this.selectedScribeCasterId = arcaneCasters[0]?.id ?? null;
+    }
+    const activeCaster = arcaneCasters.find((c) => c.id === this.selectedScribeCasterId) ?? arcaneCasters[0];
+
+    let bodyHtml = '';
+    if (empLv < 1) {
+      bodyHtml = `
+        <div class="section-title">Unbuilt Arcane Plot</div>
+        <div class="town-row">
+          <div class="town-row-info">
+            <span class="town-row-title">No Arcane Emporium Here Yet</span>
+            <span class="town-row-sub">Construct this building to unlock 1-click Scroll Scribing for Magic-Users &amp; Elves plus 1 unique rare magic curio per Emporium level (Lv 1–3)!</span>
+          </div>
+        </div>
+      `;
+    } else {
+      const stockSlots = (town.emporiumStock ?? []).filter((s) => s.tier <= empLv);
+      const curioRows = stockSlots
+        .map((slot) => {
+          const tpl = NAMED_ITEMS[slot.itemId];
+          if (!tpl) return '';
+          const cost = this.controller.getEffectivePrice(tpl.valueGp);
+          let allowText = 'Any Hero';
+          if (tpl.category === 'weapon' && WEAPONS[tpl.baseTemplateId]) {
+            allowText = WEAPONS[tpl.baseTemplateId].allowedClasses
+              .map((c) => CLASS_META[c].shortLabel)
+              .join('/');
+          } else if (tpl.category === 'armor' && ARMORS[tpl.baseTemplateId]) {
+            allowText = ARMORS[tpl.baseTemplateId].allowedClasses
+              .map((c) => CLASS_META[c].shortLabel)
+              .join('/');
+          } else if (tpl.category === 'shield') {
+            allowText = 'Shield Users';
+          }
+          const actionBtn = slot.sold
+            ? '<span class="pill-badge">SOLD OUT</span>'
+            : `<button type="button" class="btn btn-sm btn-gold" data-action="buy-emporium-curio" data-tier="${slot.tier}" ${this.controller.getAvailableTownGp() < cost ? 'disabled' : ''}>${cost.toLocaleString()} GP</button>`;
+          return `
+            <div class="town-row">
+              <div class="town-row-info">
+                <span class="town-row-title">${esc(tpl.name)} <span class="pill-badge magic">LV ${slot.tier} RELIC</span></span>
+                <span class="town-row-sub">One-of-a-kind vault stock · ${tpl.category.toUpperCase()} · ${allowText}</span>
+              </div>
+              ${actionBtn}
+            </div>
+          `;
+        })
+        .join('');
+
+      let scribeSectionHtml = '';
+      if (!activeCaster) {
+        scribeSectionHtml = `
+          <div class="section-title">Scroll Scriptorium</div>
+          <div class="town-row">
+            <div class="town-row-info">
+              <span class="town-row-title">No Arcane Caster in Party</span>
+              <span class="town-row-sub">Recruit a Magic-User or Elf in the Tavern to scribe spells from their spellbook.</span>
+            </div>
+          </div>
+        `;
+      } else {
+        const caseCap = getScrollCaseCapacity(activeCaster);
+        const caseCount = activeCaster.scrolls.length;
+        const caseFull = caseCount >= caseCap;
+        const casterPicker = arcaneCasters
+          .map((c) => {
+            const cap = getScrollCaseCapacity(c);
+            return `<button type="button" class="btn btn-sm ${c.id === activeCaster.id ? 'active' : ''}" data-action="pick-scribe-caster" data-member-id="${c.id}">${esc(c.name)} (${c.scrolls.length}/${cap})</button>`;
+          })
+          .join('');
+        const knownArcane = activeCaster.spellbook.filter((sp) => ARCANE_SPELLS.includes(sp));
+        const scribeRows = knownArcane
+          .map((spId) => {
+            const sp = SPELLS[spId];
+            const cost = this.controller.getScrollScribeCost(spId);
+            const ownedCount = activeCaster.scrolls.filter((s) => s === spId).length;
+            return `
+              <div class="town-row">
+                <div class="town-row-info">
+                  <span class="town-row-title">Scroll of ${esc(sp.name)} ${ownedCount > 0 ? `<span class="pill-badge magic">×${ownedCount} IN CASE</span>` : ''}</span>
+                  <span class="town-row-sub">${esc(sp.description)} (Includes vellum &amp; arcane inks)</span>
+                </div>
+                <button type="button" class="btn btn-sm btn-gold" data-action="scribe-scroll" data-member-id="${activeCaster.id}" data-spell="${spId}" ${caseFull || this.controller.getAvailableTownGp() < cost ? 'disabled' : ''}>${caseFull ? 'Case Full' : `Scribe (${cost} GP)`}</button>
+              </div>
+            `;
+          })
+          .join('');
+
+        scribeSectionHtml = `
+          <div class="section-title">Scroll Scriptorium <span class="pill-badge magic">CASE ${caseCount}/${caseCap}</span></div>
+          <div class="gear-hero-picker">${casterPicker}</div>
+          ${scribeRows}
+        `;
+      }
+
+      bodyHtml = `
+        <div class="section-title">Rare Curio Vault (1 Unique Relic per Level)</div>
+        ${curioRows}
+        ${scribeSectionHtml}
+      `;
+    }
+
+    return `
+      ${this.renderBuildingHeader(emp)}
+      ${bodyHtml}
+      ${this.renderBuildingUpgradeCard(emp)}
+    `;
+  }
+
+  private renderBankBuilding(): string {
+    const state = this.controller.state;
+    const town = getCurrentTown(state)!;
+    const bank = town.buildings.bank;
+    const bankedGp = state.bankedGp ?? 0;
+    const enc = computePartyEncumbrance(state);
+
+    return `
+      ${this.renderBuildingHeader(bank)}
+      <div class="section-title">Party Weight Breakdown (${enc.loadCn}/${enc.capacityCn} cn — ${enc.tier.toUpperCase()})</div>
+      <div class="town-row">
+        <div class="town-row-info">
+          <span class="town-row-title">Equipped ${enc.equippedCn} cn · Pack ${enc.packCn} cn · Supplies ${enc.suppliesCn} cn · Purse Coins ${enc.goldCn} cn</span>
+          <span class="town-row-sub">Unbanked coins weigh 1 cn per GP! Deposit coins below (0 cn) — town shops draw from your Bank seamlessly. Buy a House in town to store spare gear at 0 cn!</span>
+        </div>
+      </div>
+
+      <div class="section-title">Gold Strongbox (Banked: ${bankedGp.toLocaleString()} GP · Purse: ${state.treasuryGp.toLocaleString()} GP)</div>
+      <div class="town-row" style="flex-direction:column;align-items:stretch;">
+        <div class="town-row-sub">${bank.level >= 2 ? 'Lv 2 Guild Vault active: Banked gold is safe from road raiders & earns +2% interest every 5 days!' : 'Banked gold weighs 0 cn and is safe from Roadside Raiders during travel. Upgrade to Lv 2 for +2% interest every 5 days!'}</div>
+        <div class="gear-hero-picker" style="margin-top:4px;">
+          <button type="button" class="btn btn-sm btn-gold" data-action="bank-deposit-gp" data-amount="100" ${state.treasuryGp < 100 ? 'disabled' : ''}>Deposit 100</button>
+          <button type="button" class="btn btn-sm btn-gold" data-action="bank-deposit-gp" data-amount="500" ${state.treasuryGp < 500 ? 'disabled' : ''}>Deposit 500</button>
+          <button type="button" class="btn btn-sm btn-gold" data-action="bank-deposit-gp" data-amount="all" ${state.treasuryGp <= 0 ? 'disabled' : ''}>Deposit All</button>
+        </div>
+        <div class="gear-hero-picker" style="margin-top:4px;">
+          <button type="button" class="btn btn-sm" data-action="bank-withdraw-gp" data-amount="100" ${bankedGp < 100 ? 'disabled' : ''}>Withdraw 100</button>
+          <button type="button" class="btn btn-sm" data-action="bank-withdraw-gp" data-amount="500" ${bankedGp < 500 ? 'disabled' : ''}>Withdraw 500</button>
+          <button type="button" class="btn btn-sm" data-action="bank-withdraw-gp" data-amount="all" ${bankedGp <= 0 ? 'disabled' : ''}>Withdraw All</button>
+        </div>
+      </div>
+      ${this.renderBuildingUpgradeCard(bank)}
+    `;
+  }
+
+  private renderHouseBuilding(): string {
+    const state = this.controller.state;
+    const town = getCurrentTown(state)!;
+    const house = town.buildings.house;
+    const lv = house.level;
+    const enc = computePartyEncumbrance(state);
+
+    if (lv < 1) {
+      return `
+        ${this.renderBuildingHeader(house)}
+        <div class="section-title">Estate Deed For Sale in ${esc(town.name)}</div>
+        <div class="town-row">
+          <div class="town-row-info">
+            <span class="town-row-title">Lv 1 — Adventurer’s Cottage</span>
+            <span class="town-row-sub">Local Armory Chest (store spare weapons, armor &amp; relics at 0 cn) + Free Rest at Home.</span>
+          </div>
+        </div>
+        <div class="town-row">
+          <div class="town-row-info">
+            <span class="town-row-title">Lv 2 — Stone Guildhouse</span>
+            <span class="town-row-sub">Adds Reserve Hero Bench (park up to 4 off-duty heroes here &amp; swap classes without dismissing!).</span>
+          </div>
+        </div>
+        <div class="town-row">
+          <div class="town-row-info">
+            <span class="town-row-title">Lv 3 — Borderlands Manor</span>
+            <span class="town-row-sub">8 Reserve Hero slots, Boss Trophy Hall &amp; Steward’s Pantry (+2 Torches &amp; +2 Rations on rest).</span>
+          </div>
+        </div>
+        ${this.renderBuildingUpgradeCard(house)}
+      `;
+    }
+
+    const stash = town.houseStash ?? [];
+    const roster = town.houseRoster ?? [];
+    const rosterCap = this.controller.getHouseRosterCapacity(lv);
+    const activeHeroes = this.controller.getLivingHeroes();
+
+    const packRows =
+      state.pack.length > 0
+        ? state.pack
+            .map((item) => {
+              const name = item.identified ? item.name : `${item.unidentifiedName ?? 'Mysterious Relic'} (?)`;
+              return `
+                <div class="town-row">
+                  <div class="town-row-info">
+                    <span class="town-row-title">${esc(name)}</span>
+                    <span class="town-row-sub">${item.category.toUpperCase()} · ${item.weightCn} cn</span>
+                  </div>
+                  <button type="button" class="btn btn-sm btn-gold" data-action="house-stash-item" data-item-id="${item.id}">Stash (-${item.weightCn} cn)</button>
+                </div>
+              `;
+            })
+            .join('')
+        : '<div class="town-row-sub">Expedition Pack is empty — traveling light!</div>';
+
+    const stashRows =
+      stash.length > 0
+        ? stash
+            .map((item) => {
+              const name = item.identified ? item.name : `${item.unidentifiedName ?? 'Mysterious Relic'} (?)`;
+              return `
+                <div class="town-row">
+                  <div class="town-row-info">
+                    <span class="town-row-title">${esc(name)} <span class="pill-badge">0 cn</span></span>
+                    <span class="town-row-sub">${item.category.toUpperCase()} · Stored in ${esc(town.name)} (${item.weightCn} cn when carried)</span>
+                  </div>
+                  <button type="button" class="btn btn-sm" data-action="house-withdraw-item" data-item-id="${item.id}">Take</button>
+                </div>
+              `;
+            })
+            .join('')
+        : `<div class="town-row-sub">No items stashed in ${esc(town.name)} yet.</div>`;
+
+    let benchHtml = '';
+    if (rosterCap > 0) {
+      const benchActiveRows = activeHeroes
+        .map(
+          (h) => `
+            <div class="town-row">
+              <div class="town-row-info">
+                <span class="town-row-title">${esc(h.name)} — Lv${h.level} ${getRoleLabel(h)} (HP ${h.hp}/${h.maxHp})</span>
+                <span class="town-row-sub">Active party member · Park off-duty to free a slot</span>
+              </div>
+              <button type="button" class="btn btn-sm" data-action="house-bench-hero" data-member-id="${h.id}" ${roster.length >= rosterCap ? 'disabled' : ''}>Bench</button>
+            </div>
+          `
+        )
+        .join('');
+
+      const benchReserveRows =
+        roster.length > 0
+          ? roster
+              .map(
+                (h) => `
+                  <div class="town-row">
+                    <div class="town-row-info">
+                      <span class="town-row-title">${esc(h.name)} — Lv${h.level} ${getRoleLabel(h)} <span class="pill-badge">RESERVE</span></span>
+                      <span class="town-row-sub">HP ${h.hp}/${h.maxHp} · AC ${getMemberAc(h)} · Resting in ${esc(town.name)}</span>
+                    </div>
+                    <button type="button" class="btn btn-sm btn-gold" data-action="house-recall-hero" data-member-id="${h.id}" ${activeHeroes.length >= 4 ? 'disabled' : ''}>Recall</button>
+                  </div>
+                `
+              )
+              .join('')
+          : '<div class="town-row-sub">No off-duty heroes parked here yet.</div>';
+
+      benchHtml = `
+        <div class="section-title">Reserve Hero Bench (${roster.length}/${rosterCap} Parked in ${esc(town.name)})</div>
+        ${benchReserveRows}
+        ${activeHeroes.length > 0 ? `<div class="section-title">Park Active Hero at Home</div>${benchActiveRows}` : ''}
+      `;
+    }
+
+    let trophyHtml = '';
+    if (lv >= 3) {
+      const trophyMap: Record<string, { title: string; sub: string }> = {
+        crypt_of_oakhaven: { title: 'Gruk’s Iron-Studded Greatclub', sub: 'Trophy of Crypt of Oakhaven — Ogre Chieftain Slain' },
+        ravine_of_chaos: { title: 'Vex’s Scarlet War-Banner', sub: 'Trophy of Ravine of Chaos — Ravine Chieftain Slain' },
+        sunken_barrow: { title: 'Krell’s Tarnished Barrow Crown', sub: 'Trophy of Sunken Barrow Ruins — Barrow Wight Banished' },
+      };
+      const trophies = Object.values(state.world.dungeons)
+        .filter((d) => d.bossDefeated)
+        .map((d) => {
+          const t = trophyMap[d.id] ?? { title: `Trophy of ${d.name}`, sub: 'Dungeon Boss Vanquished' };
+          return `
+            <div class="town-row" style="border-color:var(--accent-gold);background:#242014">
+              <div class="town-row-info">
+                <span class="town-row-title" style="color:var(--accent-gold)">&#9733; ${esc(t.title)}</span>
+                <span class="town-row-sub">${esc(t.sub)}</span>
+              </div>
+            </div>
+          `;
+        })
+        .join('');
+
+      trophyHtml = `
+        <div class="section-title">Manor Trophy Hall</div>
+        ${trophies || '<div class="town-row-sub">Defeat Borderlands dungeon bosses to mount their trophies in your Manor hall!</div>'}
+      `;
+    }
+
+    const homeLabel = lv >= 3 ? 'Borderlands Manor' : lv === 2 ? 'Stone Guildhouse' : 'Adventurer’s Cottage';
+
+    return `
+      ${this.renderBuildingHeader(house)}
+      <div class="section-title">${homeLabel} — Hearth &amp; Rest</div>
+      <div class="town-row">
+        <div class="town-row-info">
+          <span class="town-row-title">Rest Overnight at Home (Free · 1d)</span>
+          <span class="town-row-sub">${lv >= 3 ? 'Heals party & reserve heroes, restores spells, and Steward’s Pantry adds +2 Torches & +2 Rations!' : 'Heals active & reserve heroes, cures poison, restores spell slots & refreshes recruits.'}</span>
+        </div>
+        <button type="button" class="btn btn-sm btn-gold" data-action="rest-home">Rest Free</button>
+      </div>
+
+      <div class="section-title">Stash Expedition Pack (${state.pack.length} Carried · ${enc.packCn} cn) ${state.pack.length > 0 ? `<button type="button" class="btn btn-sm" style="float:right;margin-top:-3px" data-action="house-stash-all">Stash All</button>` : ''}</div>
+      ${packRows}
+
+      <div class="section-title">${esc(town.name)} Armory Chest (${stash.length} Stored · 0 cn)</div>
+      ${stashRows}
+      ${benchHtml}
+      ${trophyHtml}
+      ${this.renderBuildingUpgradeCard(house)}
+    `;
+  }
+
+  private renderGraveyardBuilding(): string {
+    const town = getCurrentTown(this.controller.state)!;
+    const grave = town.buildings.graveyard;
+    const fallen = this.controller.state.fallen;
+    if (fallen.length === 0) {
+      return `
+        ${this.renderBuildingHeader(grave)}
+        <div class="section-title">Memorial Stones (0)</div>
+        <div class="town-row">
+          <div class="town-row-info">
+            <span class="town-row-title">No stones carved yet.</span>
+            <span class="town-row-sub">Careful play keeps your band alive. At 0 HP, death is permanent.</span>
+          </div>
+        </div>
+      `;
+    }
+
+    const cards = fallen
+      .map(
+        (f) => `
+          <div class="fallen-card">
+            <div class="title">${esc(f.name)} — ${esc(f.roleLabel)}${f.kind === 'hero' ? ` (Lv${f.level})` : ''}</div>
+            <div class="sub">Slain by ${esc(f.causeOfDeath)} on Floor ${f.floorDepth} of ${esc(f.dungeonName)} (Day ${f.day})</div>
+          </div>
+        `
+      )
+      .join('');
+
+    return `
+      ${this.renderBuildingHeader(grave)}
+      <div class="section-title">Memorial Stones (${fallen.length})</div>
+      ${cards}
+    `;
+  }
+
+  private renderTownActionHints(): void {
+    const state = this.controller.state;
+    const readyLevels = state.party.filter((m) => canLevelUp(m)).length;
+    this.actionBarEl.innerHTML = `
+      <button type="button" class="btn" data-action="rest-town">Rest &amp; Heal</button>
+      <button type="button" class="btn" data-action="open-sheet">Pack &amp; Spells (${state.pack.length})</button>
+      <button type="button" class="btn ${readyLevels > 0 ? 'btn-gold' : ''}" data-action="town-view" data-view="overview">
+        ${readyLevels > 0 ? `Level Up (${readyLevels})!` : 'Town Square'}
+      </button>
+    `;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Native <dialog>: Character Sheet, 5 Saving Throws, Spellbook & Pack
+  // ---------------------------------------------------------------------------
+
+  private renderSheetDialog(): void {
+    const state = this.controller.state;
+    const isTown = state.world.currentLocation.kind === 'town';
+    const living = this.controller.getLivingParty();
+    const member = living.find((m) => m.id === this.sheetHeroId) ?? living[0];
+    if (!member) {
+      this.dialogEl.close();
+      return;
+    }
+    this.sheetHeroId = member.id;
+
+    const saves = getSavingThrows(member);
+    const weapon = getMemberWeapon(member);
+    const backup = member.backupWeaponId ? WEAPONS[member.backupWeaponId] : null;
+    const armor = ARMORS[member.armorId] ?? ARMORS.unarmored;
+    const maxSlots = getMaxSpellSlots(member);
+
+    const pickerHtml = living
+      .map(
+        (m) =>
+          `<button type="button" class="btn btn-sm ${m.id === member.id ? 'active' : ''}" data-action="sheet-pick" data-member-id="${m.id}">${esc(m.name)} (${getRoleShortLabel(m)})</button>`
+      )
+      .join('');
+
+    let spellbookHtml = '';
+    if (member.kind === 'hero' && (maxSlots > 0 || member.spellbook.length > 0)) {
+      if (maxSlots === 0) {
+        spellbookHtml = `
+          <div class="section-title">Divine Prayers (Unlocks at Level 2)</div>
+          <div class="town-row-sub">Classic 1981 B/X: Clerics gain Turn Undead at Lv 1 and their first divine spell slot at Lv 2!</div>
+        `;
+      } else {
+        const slotLevels = getSpellSlotLevels(member);
+        const slotRows = slotLevels
+          .map((slotLv, slotIdx) => {
+            const currentSp = member.spellsMemorized[slotIdx] ?? member.spellbook[0];
+            const eligibleSpells = member.spellbook.filter((spId) => (SPELLS[spId]?.level ?? 1) <= slotLv);
+            const buttons = eligibleSpells
+              .map((spId) => {
+                const sp = SPELLS[spId];
+                const lvTag = sp.level >= 2 ? ` [L${sp.level}]` : '';
+                return `<button type="button" class="btn btn-sm ${currentSp === spId ? 'active' : ''}" data-action="memorize-spell" data-member-id="${member.id}" data-slot="${slotIdx}" data-spell="${spId}" title="${esc(sp.description)}" ${!isTown ? 'disabled' : ''}>${esc(sp.name)}${lvTag}</button>`;
+              })
+              .join('');
+            return `
+              <div class="town-row" style="flex-direction:column;align-items:stretch;">
+                <div class="town-row-title">Slot ${slotIdx + 1} <span class="pill-badge magic">LV ${slotLv}</span>: ${currentSp ? esc(SPELLS[currentSp].name) : 'Empty'}</div>
+                <div class="gear-hero-picker">${buttons}</div>
+              </div>
+            `;
+          })
+          .join('');
+
+        const utilityCastButtons: string[] = [];
+        const hasReady = (sp: SpellId) => member.spellsRemaining.includes(sp) || member.scrolls.includes(sp);
+        if (!state.combat.active) {
+          if (hasReady('cure-light-wounds')) {
+            const woundedAllies = living.filter((p) => p.hp < p.maxHp);
+            if (woundedAllies.length > 0) {
+              for (const w of woundedAllies) {
+                utilityCastButtons.push(
+                  `<button type="button" class="btn btn-sm btn-gold" data-action="cast-explore-cure" data-target-id="${w.id}">Heal ${esc(w.name)} (${w.hp}/${w.maxHp})</button>`
+                );
+              }
+            } else {
+              utilityCastButtons.push(
+                `<button type="button" class="btn btn-sm" disabled>Cure Light Wounds (All Full HP)</button>`
+              );
+            }
+          }
+          if (!isTown && hasReady('light')) {
+            utilityCastButtons.push(
+              `<button type="button" class="btn btn-sm btn-gold" data-action="cast-explore-light">Cast Light (60T)</button>`
+            );
+          }
+          if (!isTown && hasReady('floating-disc') && !state.supplies.floatingDiscActive) {
+            utilityCastButtons.push(
+              `<button type="button" class="btn btn-sm btn-gold" data-action="cast-explore-utility" data-spell="floating-disc">Floating Disc (+500 cn)</button>`
+            );
+          }
+          if (hasReady('detect-magic')) {
+            utilityCastButtons.push(
+              `<button type="button" class="btn btn-sm btn-gold" data-action="cast-explore-utility" data-spell="detect-magic">Detect Magic (ID Pack)</button>`
+            );
+          }
+          if (!isTown && hasReady('knock')) {
+            utilityCastButtons.push(
+              `<button type="button" class="btn btn-sm btn-gold" data-action="cast-explore-utility" data-spell="knock">Knock (Unlock)</button>`
+            );
+          }
+          if (!isTown && hasReady('find-traps')) {
+            utilityCastButtons.push(
+              `<button type="button" class="btn btn-sm btn-gold" data-action="cast-explore-utility" data-spell="find-traps">Find Traps (6T)</button>`
+            );
+          }
+          if (!isTown && hasReady('invisibility')) {
+            for (const ally of living.filter((p) => !p.invisible)) {
+              utilityCastButtons.push(
+                `<button type="button" class="btn btn-sm" data-action="cast-explore-utility" data-spell="invisibility" data-target-id="${ally.id}">Invis: ${esc(ally.name)}</button>`
+              );
+            }
+          }
+        }
+
+        const l2Count = slotLevels.filter((lv) => lv >= 2).length;
+        const tierLabel = l2Count > 0 ? `Lv1: ${slotLevels.length - l2Count}, Lv2: ${l2Count}` : `Lv1: ${slotLevels.length}`;
+        spellbookHtml = `
+          <div class="section-title">Vancian Spellbook (${member.spellsRemaining.length}/${maxSlots} Ready · ${tierLabel})${isTown ? ' — Pick Memorized Spells' : ''}</div>
+          ${utilityCastButtons.length > 0 ? `<div class="town-row" style="flex-wrap:wrap;gap:4px">${utilityCastButtons.join('')}</div>` : ''}
+          ${slotRows}
+        `;
+      }
+      if (isArcaneCaster(member)) {
+        const cap = getScrollCaseCapacity(member);
+        const scrollPills =
+          member.scrolls.length > 0
+            ? member.scrolls
+                .map((spId) => `<span class="pill-badge magic">${esc(SPELLS[spId]?.name ?? spId)}</span>`)
+                .join(' ')
+            : '<span class="town-row-sub">Empty — scribe scrolls at an Arcane Emporium or loot them in vaults.</span>';
+        const canCastExploreLight = !isTown && !state.combat.active && member.scrolls.includes('light');
+        spellbookHtml += `
+          <div class="section-title">Arcane Scroll Case (${member.scrolls.length}/${cap} Carried · Lv3: 4, Lv5: 5)</div>
+          <div class="town-row">
+            <div class="town-row-info">
+              <div style="display:flex;flex-wrap:wrap;gap:4px">${scrollPills}</div>
+            </div>
+            ${canCastExploreLight ? `<button type="button" class="btn btn-sm" data-action="cast-explore-light">Cast Light</button>` : ''}
+          </div>
+        `;
+      }
+    }
+
+    const idCost = this.controller.getIdentifyCost();
+    const packHtml =
+      state.pack.length > 0
+        ? state.pack
+            .map((item) => {
+              const displayName = item.identified
+                ? item.name
+                : `${item.unidentifiedName ?? 'Mysterious Relic'} (?)`;
+              let allowedHint = '';
+              let canSelectedUse = item.category !== 'relic';
+              if (item.category === 'weapon') {
+                const baseId = WEAPONS[item.templateId]
+                  ? item.templateId
+                  : (NAMED_ITEMS[item.templateId]?.baseTemplateId ?? item.templateId);
+                const def = WEAPONS[baseId];
+                if (def) {
+                  allowedHint = ` · ${def.allowedClasses.map((c) => CLASS_META[c].shortLabel).join('/')}`;
+                  canSelectedUse = Boolean(member.heroClass && def.allowedClasses.includes(member.heroClass));
+                }
+              } else if (item.category === 'armor') {
+                const baseId = ARMORS[item.templateId]
+                  ? item.templateId
+                  : (NAMED_ITEMS[item.templateId]?.baseTemplateId ?? item.templateId);
+                const def = ARMORS[baseId];
+                if (def) {
+                  allowedHint = ` · ${def.allowedClasses.map((c) => CLASS_META[c].shortLabel).join('/')}`;
+                  canSelectedUse = Boolean(member.heroClass && def.allowedClasses.includes(member.heroClass));
+                }
+              } else if (item.category === 'shield') {
+                canSelectedUse = Boolean(member.heroClass && CLASS_META[member.heroClass].canUseShield);
+                allowedHint = ' · Shield users';
+              } else if (item.category === 'ring' || item.category === 'trinket') {
+                canSelectedUse = member.kind === 'hero';
+              } else if (item.category === 'scroll' && item.spellId && item.spellId !== 'cure-light-wounds') {
+                canSelectedUse = isArcaneCaster(member);
+                allowedHint = ' · MU/Elf';
+              }
+
+              const actionLabel =
+                item.category === 'potion'
+                  ? 'Drink'
+                  : item.category === 'scroll'
+                    ? item.spellId === 'cure-light-wounds'
+                      ? 'Read'
+                      : 'To Case'
+                    : item.category === 'relic'
+                      ? item.trait === 'heavy_idol'
+                        ? 'Heavy Relic'
+                        : 'Quest Relic'
+                      : canSelectedUse
+                        ? 'Equip'
+                        : 'Class Blocked';
+              const traitNote = item.identified && item.trait ? ` · ${getItemTraitLabel(item.trait)}` : '';
+              const canSell = isTown && !item.questId && (item.category !== 'relic' || item.trait === 'heavy_idol');
+              const sellLabel = item.trait === 'heavy_idol' ? `Sell (${item.valueGp}g + XP!)` : 'Sell';
+              return `
+                <div class="town-row">
+                  <div class="town-row-info">
+                    <span class="town-row-title">${esc(displayName)} ${!item.identified ? '<span class="pill-badge magic">?</span>' : item.cursed ? '<span class="pill-badge danger">CURSED</span>' : ''}</span>
+                    <span class="town-row-sub">${item.category.toUpperCase()} · ${item.weightCn} cn · ${item.identified ? `Val ${item.valueGp.toLocaleString()} GP` : 'Unappraised (Identify at Chapel)'}${traitNote}${allowedHint}</span>
+                  </div>
+                  <div class="order-btns">
+                    ${item.category !== 'relic' ? `<button type="button" class="btn btn-sm ${canSelectedUse ? 'btn-gold' : ''}" data-action="use-pack-item" data-item-id="${item.id}" data-member-id="${member.id}">${actionLabel}</button>` : ''}
+                    ${isTown && !item.identified ? `<button type="button" class="btn btn-sm" data-action="identify-item" data-item-id="${item.id}" ${this.controller.getAvailableTownGp() < idCost ? 'disabled' : ''}>ID ${idCost}g</button>` : ''}
+                    ${canSell ? `<button type="button" class="btn btn-sm ${item.trait === 'heavy_idol' ? 'btn-gold' : ''}" data-action="sell-pack-item" data-item-id="${item.id}">${sellLabel}</button>` : ''}
+                  </div>
+                </div>
+              `;
+            })
+            .join('')
+        : `<div class="town-row-sub">Expedition pack is empty. Find potions, scrolls &amp; rare magic items in dungeon vaults!</div>`;
+
+    let masteryHtml = '';
+    if (member.kind === 'hero' && member.heroClass) {
+      const pts = member.masteryPoints ?? 0;
+      const cls = member.heroClass;
+      const allowedWeapons = Object.values(WEAPONS).filter(
+        (w) => w.allowedClasses.includes(cls) && w.id !== 'silver_dagger' && w.id !== 'silver_mace'
+      );
+      const equippedMasteryKey = getMasteryWeaponKey(member.weaponId);
+      const rows = allowedWeapons
+        .map((w) => {
+          const mb = getMasteryBonuses(member, w.id);
+          const silverNote = w.id === 'dagger' || w.id === 'mace' ? ' (incl. Silvered)' : '';
+          const bonusTxt =
+            mb.rank === 0
+              ? `Basic (+0)${silverNote}`
+              : `${mb.rankName} (+${mb.hitBonus} Hit/+${mb.dmgBonus} Dmg${mb.critMinRoll === 19 ? ', Crit 19-20' : ''}${mb.acParryBonus ? ', +1 AC' : ''})${silverNote}`;
+          return `
+            <div class="town-row">
+              <div class="town-row-info">
+                <span class="town-row-title">${w.name} ${w.id === equippedMasteryKey ? '<span class="pill-badge">EQUIPPED</span>' : ''}</span>
+                <span class="town-row-sub">${bonusTxt}</span>
+              </div>
+              <button type="button" class="btn btn-sm ${pts > 0 && mb.rank < 3 ? 'btn-gold' : ''}" data-action="train-mastery" data-member-id="${member.id}" data-weapon-id="${w.id}" ${pts <= 0 || mb.rank >= 3 ? 'disabled' : ''}>${mb.rank >= 3 ? 'MAX' : 'Train'}</button>
+            </div>
+          `;
+        })
+        .join('');
+      masteryHtml = `
+        <div class="section-title">BECMI Weapon Mastery (${pts} pt${pts === 1 ? '' : 's'} to spend)</div>
+        ${rows}
+      `;
+    }
+
+    const noticeHtml = this.sheetNotice
+      ? `<div class="town-banner" style="margin:8px 12px 0;${
+          this.sheetNotice.tone === 'warn'
+            ? 'background:#33181d;border-color:var(--accent-red);color:#ff9c9c'
+            : this.sheetNotice.tone === 'magic'
+              ? 'background:#241c38;border-color:var(--accent-magic);color:var(--accent-magic)'
+              : ''
+        }">${esc(this.sheetNotice.text)}</div>`
+      : '';
+
+    const weaponLabel =
+      member.weaponDisplayName ??
+      `${weapon.name}${member.weaponMagicBonus ? ` +${member.weaponMagicBonus}` : ''}`;
+    const backupLabel = backup
+      ? (member.backupWeaponDisplayName ??
+        `${backup.name}${member.backupWeaponMagicBonus ? ` +${member.backupWeaponMagicBonus}` : ''}`)
+      : null;
+    const armorLabel =
+      member.armorDisplayName ??
+      `${armor.name}${member.armorMagicBonus ? ` +${member.armorMagicBonus}` : ''}`;
+    const shieldBonusTotal = 1 + (member.shieldMagicBonus ?? 0);
+    const shieldLabel =
+      member.shieldDisplayName ??
+      ((member.shieldMagicBonus ?? 0) > 0 ? `Shield +${member.shieldMagicBonus}` : 'Shield');
+    const holdingTorch = this.controller.isMemberHoldingOffhandTorch(member);
+    const shieldActive = member.hasShield && !weapon.twoHanded && !holdingTorch;
+    const shieldStowedBy2H = member.hasShield && Boolean(weapon.twoHanded);
+    const shieldStowedByTorch = member.hasShield && !weapon.twoHanded && holdingTorch;
+    const ringLabel =
+      member.ringDisplayName ??
+      ((member.ringBonusAc ?? 0) > 0 ? `Ring of Protection +${member.ringBonusAc}` : null);
+    const trinketLabel = member.trinketDisplayName ?? null;
+    const trinketTraitNote = member.trinketTrait ? getItemTraitLabel(member.trinketTrait) : 'Actively equipped.';
+
+    const shieldBadge = shieldActive
+      ? `<span class="pill-badge" style="color:var(--accent-green);border-color:var(--accent-green)">ACTIVE (+${shieldBonusTotal} AC)</span>`
+      : shieldStowedByTorch
+        ? `<span class="pill-badge danger">STOWED (HOLDING TORCH!)</span>`
+        : shieldStowedBy2H
+          ? `<span class="pill-badge danger">STOWED (2H WEAPON!)</span>`
+          : holdingTorch
+            ? `<span class="pill-badge">HOLDING TORCH</span>`
+            : '';
+
+    const equipmentSlotsHtml = `
+      <div class="section-title">Equipment Slots (AC Breakdown: ${getMemberAc(member)})</div>
+      <div class="town-row">
+        <div class="town-row-info">
+          <span class="town-row-title">MAIN HAND: ${esc(weaponLabel)} ${weapon.twoHanded ? '<span class="pill-badge">2-HANDED</span>' : ''}</span>
+          <span class="town-row-sub">${weapon.damageDice}d${weapon.damageSides}${weapon.range > 1 ? ` · Ranged ${weapon.range}` : ' · Melee'} · ATK ${formatMod(getMemberAttackBonus(member))}</span>
+        </div>
+        <div class="order-btns">
+          <button type="button" class="btn btn-sm" data-action="swap-weapon" data-member-id="${member.id}" ${!backup ? 'disabled' : ''}>Swap [Q]</button>
+          <button type="button" class="btn btn-sm" data-action="unequip-slot" data-slot="weapon" data-member-id="${member.id}" ${!backup ? 'disabled' : ''} title="Move main weapon to Pack &amp; draw backup">To Pack</button>
+        </div>
+      </div>
+      <div class="town-row">
+        <div class="town-row-info">
+          <span class="town-row-title">OFF HAND: ${holdingTorch && !member.hasShield ? 'Lit Torch' : member.hasShield ? esc(shieldLabel) : 'Empty'} ${shieldBadge}</span>
+          <span class="town-row-sub">${
+            shieldActive
+              ? `Equipped and actively granting +${shieldBonusTotal} AC.`
+              : shieldStowedByTorch
+                ? `Stowed because ${esc(member.name)} is holding the off-hand torch! Hand the torch to another hero or hire a Torchbearer.`
+                : holdingTorch
+                  ? `Holding the party's torch (no Torchbearer hired${weapon.twoHanded ? ' · -2 ATK on 2H weapon!' : ''}).`
+                  : shieldStowedBy2H
+                    ? `Carried on back — swap to a 1-handed weapon to gain +${shieldBonusTotal} AC!`
+                    : member.heroClass && !CLASS_META[member.heroClass].canUseShield
+                      ? `${CLASS_META[member.heroClass].label} cannot use shields.`
+                      : 'Equip a shield from Outfitter or Pack for +1 AC.'
+          }</span>
+        </div>
+        <div class="order-btns">
+          ${member.kind === 'hero' && !this.controller.hasActiveTorchbearer() && !holdingTorch ? `<button type="button" class="btn btn-sm btn-gold" data-action="set-torch-carrier" data-member-id="${member.id}" title="Have ${esc(member.name)} carry the party torch in their off-hand">Hold Torch</button>` : ''}
+          ${member.hasShield ? `<button type="button" class="btn btn-sm" data-action="unequip-slot" data-slot="shield" data-member-id="${member.id}">Unequip</button>` : ''}
+        </div>
+      </div>
+      <div class="town-row">
+        <div class="town-row-info">
+          <span class="town-row-title">BACKUP: ${backupLabel ? esc(backupLabel) : 'Empty'}</span>
+          <span class="town-row-sub">${backup ? `${backup.damageDice}d${backup.damageSides}${backup.twoHanded ? ' · 2-Handed' : ' · 1-Handed'}` : 'Quick-swap weapon slot [Q].'}</span>
+        </div>
+        ${backup ? `<button type="button" class="btn btn-sm" data-action="unequip-slot" data-slot="backup" data-member-id="${member.id}">To Pack</button>` : ''}
+      </div>
+      <div class="town-row">
+        <div class="town-row-info">
+          <span class="town-row-title">ARMOR: ${esc(armorLabel)} ${member.armorId !== 'unarmored' ? `<span class="pill-badge" style="color:var(--accent-green);border-color:var(--accent-green)">BASE AC ${armor.baseAc + (member.armorMagicBonus ?? 0)}</span>` : ''}</span>
+          <span class="town-row-sub">${armor.weightCn} cn${member.armorId === 'plate' ? ' · Heavy (3 MV)' : ''}</span>
+        </div>
+        ${member.armorId !== 'unarmored' ? `<button type="button" class="btn btn-sm" data-action="unequip-slot" data-slot="armor" data-member-id="${member.id}">Unequip</button>` : ''}
+      </div>
+      <div class="town-row">
+        <div class="town-row-info">
+          <span class="town-row-title">RING: ${ringLabel ? `${esc(ringLabel)} <span class="pill-badge magic">+${member.ringBonusAc} AC</span>` : 'Empty'}</span>
+          <span class="town-row-sub">${ringLabel ? 'Actively attuned.' : 'Equip magical rings from Expedition Pack.'}</span>
+        </div>
+        ${ringLabel ? `<button type="button" class="btn btn-sm" data-action="unequip-slot" data-slot="ring" data-member-id="${member.id}">Unequip</button>` : ''}
+      </div>
+      <div class="town-row">
+        <div class="town-row-info">
+          <span class="town-row-title">BOOTS / GEAR: ${trinketLabel ? `${esc(trinketLabel)}${(member.trinketBonusAc ?? 0) > 0 ? ` <span class="pill-badge magic">+${member.trinketBonusAc} AC</span>` : ''}` : 'Empty'}</span>
+          <span class="town-row-sub">${trinketLabel ? esc(trinketTraitNote) : 'Equip utility relics (Boots of Elvenkind, Lantern of Revealing) from Pack.'}</span>
+        </div>
+        ${trinketLabel ? `<button type="button" class="btn btn-sm" data-action="unequip-slot" data-slot="trinket" data-member-id="${member.id}">Unequip</button>` : ''}
+      </div>
+    `;
+
+    const prevDialogScroll = this.dialogEl.open ? this.dialogEl.scrollTop : 0;
+    const prevBodyScroll = this.dialogEl.open
+      ? (this.dialogEl.querySelector<HTMLElement>('.dialog-body')?.scrollTop ?? 0)
+      : 0;
+
+    this.dialogEl.innerHTML = `
+      <div class="dialog-shell">
+        <div class="panel-header">
+          <span>CHARACTER SHEET &amp; EXPEDITION PACK</span>
+          <button type="button" class="btn btn-sm" data-action="close-sheet">Close [Esc]</button>
+        </div>
+        <div style="padding:8px 12px;background:#121824;border-block-end:1px solid var(--border-stone);display:flex;flex-wrap:wrap;gap:4px;">
+          ${pickerHtml}
+        </div>
+        ${noticeHtml}
+        <div class="dialog-body">
+          <div style="display:flex;flex-direction:column;gap:8px;">
+            <div class="town-row">
+              <div style="display:flex;gap:10px;align-items:center;">
+                <img class="portrait" src="${this.portraitFor(member)}" alt="${esc(member.name)}" />
+                <div class="town-row-info">
+                  <span class="town-row-title">${esc(member.name)} — ${esc(getClassTitle(member))} (Lv ${member.level}) ${member.blessedDelve ? '<span class="pill-badge">BLESSED</span>' : ''}</span>
+                  <span class="town-row-sub">HP ${member.hp}/${member.maxHp} · AC ${getMemberAc(member, false, 0, holdingTorch)} · ATK ${formatMod(getMemberAttackBonus(member, false, holdingTorch))} · MV ${member.maxMoves}</span>
+                  ${member.heroClass ? `<span class="town-row-sub">${esc(CLASS_META[member.heroClass].signatureSummary)}</span>` : ''}
+                </div>
+              </div>
+            </div>
+
+            <div class="section-title">1981 B/X Ability Scores</div>
+            <div class="stat-grid">
+              <div class="stat-box"><div class="k">STR</div><div class="v">${member.abilities.str} (${formatMod(abilityMod(member.abilities.str))})</div></div>
+              <div class="stat-box"><div class="k">INT</div><div class="v">${member.abilities.int} (${formatMod(abilityMod(member.abilities.int))})</div></div>
+              <div class="stat-box"><div class="k">WIS</div><div class="v">${member.abilities.wis} (${formatMod(abilityMod(member.abilities.wis))})</div></div>
+              <div class="stat-box"><div class="k">CON</div><div class="v">${member.abilities.con} (${formatMod(abilityMod(member.abilities.con))})</div></div>
+              <div class="stat-box"><div class="k">DEX</div><div class="v">${member.abilities.dex} (${formatMod(abilityMod(member.abilities.dex))})</div></div>
+              <div class="stat-box"><div class="k">CHA</div><div class="v">${member.abilities.cha} (${formatMod(abilityMod(member.abilities.cha))})</div></div>
+            </div>
+
+            <div class="section-title">5 Classic Saving Throws (d20 &gt;= target)</div>
+            <div class="save-grid">
+              <div class="save-box"><div class="k">POISON</div><div class="v">${saves.deathPoison}</div></div>
+              <div class="save-box"><div class="k">WANDS</div><div class="v">${saves.wands}</div></div>
+              <div class="save-box"><div class="k">PARALYZE</div><div class="v">${saves.paralysisStone}</div></div>
+              <div class="save-box"><div class="k">BREATH</div><div class="v">${saves.breath}</div></div>
+              <div class="save-box"><div class="k">SPELLS</div><div class="v">${saves.spells}</div></div>
+            </div>
+
+            ${equipmentSlotsHtml}
+          </div>
+
+          <div style="display:flex;flex-direction:column;gap:8px;">
+            ${spellbookHtml}
+            ${masteryHtml}
+            ${(() => {
+              const enc = computePartyEncumbrance(state);
+              const excess = Math.max(0, enc.loadCn - enc.capacityCn);
+              const looseCoins = state.carriedGp + state.treasuryGp;
+              if (!isTown && enc.tier === 'overloaded' && looseCoins > 0) {
+                const toDrop = Math.min(looseCoins, excess);
+                return `
+                  <div class="town-row" style="border-color:var(--accent-red);background:#33181d">
+                    <div class="town-row-info">
+                      <span class="town-row-title" style="color:#ff9c9c">OVERLOADED (${enc.loadCn}/${enc.capacityCn} cn)</span>
+                      <span class="town-row-sub">2x Torch burn &amp; wandering checks · -2 MV · -1 Init · -1 AC · Retreat drops 20% GP.</span>
+                    </div>
+                    <button type="button" class="btn btn-sm btn-danger" data-action="drop-excess-gold">Drop ${toDrop} GP</button>
+                  </div>
+                `;
+              }
+              return '';
+            })()}
+            <div class="section-title">Expedition Pack (Applies to ${esc(member.name)})</div>
+            ${packHtml}
+          </div>
+        </div>
+      </div>
+    `;
+
+    if (prevBodyScroll > 0) {
+      const nextBody = this.dialogEl.querySelector<HTMLElement>('.dialog-body');
+      if (nextBody) nextBody.scrollTop = prevBodyScroll;
+    }
+    if (prevDialogScroll > 0) {
+      this.dialogEl.scrollTop = prevDialogScroll;
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Delegated Click Events
+  // ---------------------------------------------------------------------------
+
+  private bindDelegatedEvents(): void {
+    this.dialogueEl.addEventListener('cancel', (e) => {
+      e.preventDefault();
+      this.controller.closeDialogue();
+    });
+
+    document.addEventListener('click', (e) => {
+      const target = (e.target as HTMLElement).closest<HTMLElement>('[data-action]');
+      if (!target) return;
+      const action = target.dataset.action;
+
+      switch (action) {
+        case 'new-campaign':
+          if (window.confirm('Start a brand-new world seed & fresh campaign?')) {
+            this.controller.startNewCampaign();
+          }
+          break;
+        case 'toggle-sfx':
+          sfx.toggleMute();
+          this.render();
+          break;
+        case 'toggle-crt':
+          this.onToggleCrt?.();
+          this.render();
+          break;
+        case 'toggle-glsl':
+          this.onToggleShaderFx?.();
+          this.render();
+          break;
+        case 'export-save': {
+          const json = this.controller.exportCampaignJson();
+          const blob = new Blob([json], { type: 'application/json' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `torch-and-dice-seed-${this.controller.state.world.seed}.json`;
+          a.click();
+          URL.revokeObjectURL(url);
+          break;
+        }
+        case 'import-save': {
+          const input = document.createElement('input');
+          input.type = 'file';
+          input.accept = '.json,application/json';
+          input.onchange = () => {
+            const file = input.files?.[0];
+            if (!file) return;
+            file.text().then((txt) => {
+              if (!this.controller.importCampaignJson(txt)) {
+                window.alert('Invalid campaign JSON file.');
+              }
+            });
+          };
+          input.click();
+          break;
+        }
+        case 'open-sheet':
+          e.stopPropagation();
+          this.openCharacterSheet(target.dataset.memberId);
+          break;
+        case 'close-sheet':
+          this.dialogEl.close();
+          break;
+        case 'talk-npc':
+          if (target.dataset.npcId) {
+            this.controller.startNpcDialogue(target.dataset.npcId, {
+              monsterId: target.dataset.monsterId,
+              dungeonNpcId: target.dataset.dungeonNpcId,
+            });
+          }
+          break;
+        case 'dialogue-choice': {
+          const idx = Number(target.dataset.choiceIdx);
+          if (!Number.isNaN(idx)) {
+            this.controller.chooseDialogueOption(idx);
+          }
+          break;
+        }
+        case 'dialogue-close':
+          this.controller.closeDialogue();
+          break;
+        case 'sheet-pick':
+          if (target.dataset.memberId) {
+            this.sheetHeroId = target.dataset.memberId;
+            this.sheetNotice = null;
+            this.renderSheetDialog();
+          }
+          break;
+        case 'memorize-spell': {
+          const memberId = target.dataset.memberId;
+          const slot = Number(target.dataset.slot);
+          const spell = target.dataset.spell as SpellId;
+          if (memberId && !Number.isNaN(slot) && spell) {
+            this.controller.setMemorizedSpell(memberId, slot, spell);
+          }
+          break;
+        }
+        case 'swap-weapon':
+          if (target.dataset.memberId) {
+            this.controller.swapMemberWeapon(target.dataset.memberId);
+          }
+          break;
+        case 'swap-active-weapon': {
+          const active = this.controller.getActiveCombatMember();
+          if (active) this.controller.swapMemberWeapon(active.id);
+          break;
+        }
+        case 'unequip-slot': {
+          const memberId = target.dataset.memberId;
+          const slot = target.dataset.slot as 'weapon' | 'backup' | 'shield' | 'armor' | 'ring' | 'trinket' | undefined;
+          if (memberId && slot) {
+            const res = this.controller.unequipSlotToPack(memberId, slot);
+            this.sheetNotice = { text: res.message, tone: res.tone };
+            this.renderSheetDialog();
+          }
+          break;
+        }
+        case 'use-pack-item':
+          if (target.dataset.itemId && target.dataset.memberId) {
+            const res = this.controller.useOrEquipPackItem(
+              target.dataset.itemId,
+              target.dataset.memberId
+            );
+            this.sheetNotice = { text: res.message, tone: res.tone };
+            this.renderSheetDialog();
+          }
+          break;
+        case 'identify-item':
+          if (target.dataset.itemId) {
+            this.controller.identifyPackItem(target.dataset.itemId);
+          }
+          break;
+        case 'sell-pack-item':
+          if (target.dataset.itemId) {
+            this.controller.sellPackItem(target.dataset.itemId);
+          }
+          break;
+        case 'drop-excess-gold':
+          this.controller.dropExcessCarriedGold();
+          this.renderSheetDialog();
+          break;
+        case 'dismiss-member':
+          e.stopPropagation();
+          if (target.dataset.memberId) {
+            this.controller.dismissMemberInTown(target.dataset.memberId);
+          }
+          break;
+        case 'town-view': {
+          const v = target.dataset.view as 'overview' | 'quests' | 'map' | undefined;
+          if (v) {
+            this.setTownView({ kind: v });
+          }
+          break;
+        }
+        case 'open-building': {
+          const bid = target.dataset.buildingId as BuildingId | undefined;
+          if (bid) {
+            this.setTownView({ kind: 'building', buildingId: bid });
+          }
+          break;
+        }
+        case 'pass-time':
+          this.controller.passTimePhase();
+          break;
+        case 'set-torch-carrier':
+          if (target.dataset.memberId) {
+            this.controller.setHeroTorchCarrier(target.dataset.memberId);
+            this.renderSheetDialog();
+          }
+          break;
+        case 'travel-town':
+          if (target.dataset.townId) {
+            this.controller.travelToTown(target.dataset.townId);
+            this.setTownView({ kind: 'overview' });
+          }
+          break;
+        case 'upgrade-building': {
+          const bid = target.dataset.buildingId as
+            | 'tavern'
+            | 'outfitter'
+            | 'temple'
+            | 'graveyard'
+            | 'watch'
+            | 'apothecary'
+            | 'emporium'
+            | 'bank'
+            | 'house'
+            | undefined;
+          if (bid) this.controller.upgradeBuilding(bid);
+          break;
+        }
+        case 'bank-deposit-gp': {
+          const raw = target.dataset.amount;
+          const amt = raw === 'all' ? this.controller.state.treasuryGp : Number(raw);
+          if (!Number.isNaN(amt)) this.controller.depositGoldToBank(amt);
+          break;
+        }
+        case 'bank-withdraw-gp': {
+          const raw = target.dataset.amount;
+          const amt = raw === 'all' ? (this.controller.state.bankedGp ?? 0) : Number(raw);
+          if (!Number.isNaN(amt)) this.controller.withdrawGoldFromBank(amt);
+          break;
+        }
+        case 'rest-home':
+          this.controller.restAtHome();
+          break;
+        case 'house-stash-item':
+          if (target.dataset.itemId) {
+            this.controller.stashPackItemInHouse(target.dataset.itemId);
+          }
+          break;
+        case 'house-withdraw-item':
+          if (target.dataset.itemId) {
+            this.controller.withdrawHouseItemToPack(target.dataset.itemId);
+          }
+          break;
+        case 'house-stash-all':
+          this.controller.stashAllPackItemsInHouse();
+          break;
+        case 'house-bench-hero':
+          if (target.dataset.memberId) {
+            this.controller.benchHeroAtHouse(target.dataset.memberId);
+          }
+          break;
+        case 'house-recall-hero':
+          if (target.dataset.memberId) {
+            this.controller.recallHeroFromHouse(target.dataset.memberId);
+          }
+          break;
+        case 'watch-patrol':
+          if (target.dataset.dungeonId) {
+            this.controller.dispatchWatchPatrol(target.dataset.dungeonId);
+          }
+          break;
+        case 'accept-quest':
+          if (target.dataset.questId) {
+            this.controller.acceptQuest(target.dataset.questId);
+          }
+          break;
+        case 'claim-quest':
+          if (target.dataset.questId) {
+            this.controller.claimQuestReward(target.dataset.questId);
+          }
+          break;
+        case 'descend':
+          this.setTownView({ kind: 'overview' });
+          this.controller.descendToDungeon(target.dataset.dungeonId || 'crypt_of_oakhaven');
+          break;
+        case 'rest-town':
+          this.controller.restInTown();
+          break;
+        case 'buy-rumor':
+          this.controller.buyTavernRumor();
+          break;
+        case 'remove-curse':
+          if (target.dataset.memberId) {
+            this.controller.removeCurseInTown(target.dataset.memberId);
+          }
+          break;
+        case 'carouse': {
+          const tier = target.dataset.tier as 'modest' | 'grand' | undefined;
+          if (tier) this.controller.carouseInTown(tier);
+          break;
+        }
+        case 'donate-blessing':
+          this.controller.donateForBlessing();
+          break;
+        case 'train-mastery':
+          if (target.dataset.memberId && target.dataset.weaponId) {
+            this.controller.trainWeaponMastery(target.dataset.memberId, target.dataset.weaponId);
+          }
+          break;
+        case 'recruit-hero':
+          if (target.dataset.candidateId) {
+            this.controller.recruitFromTavern(target.dataset.candidateId);
+          }
+          break;
+        case 'hire-hireling':
+          if (target.dataset.role === 'torchbearer' || target.dataset.role === 'porter') {
+            this.controller.hireHireling(target.dataset.role);
+          }
+          break;
+        case 'level-up':
+          e.stopPropagation();
+          if (target.dataset.memberId) {
+            this.controller.levelUpHero(target.dataset.memberId);
+          }
+          break;
+        case 'order-up': {
+          e.stopPropagation();
+          const idx = Number(target.dataset.idx);
+          if (!Number.isNaN(idx)) this.controller.swapPartyOrder(idx, idx - 1);
+          break;
+        }
+        case 'order-down': {
+          e.stopPropagation();
+          const idx = Number(target.dataset.idx);
+          if (!Number.isNaN(idx)) this.controller.swapPartyOrder(idx, idx + 1);
+          break;
+        }
+        case 'pick-gear-hero':
+          this.selectedOutfitterHeroId = target.dataset.memberId ?? null;
+          this.render();
+          break;
+        case 'pick-scribe-caster':
+          this.selectedScribeCasterId = target.dataset.memberId ?? null;
+          this.render();
+          break;
+        case 'scribe-scroll': {
+          const memberId = target.dataset.memberId;
+          const spell = target.dataset.spell as SpellId | undefined;
+          if (memberId && spell) {
+            this.controller.scribeScroll(memberId, spell);
+          }
+          break;
+        }
+        case 'buy-emporium-curio': {
+          const tier = Number(target.dataset.tier) as 1 | 2 | 3;
+          if (tier === 1 || tier === 2 || tier === 3) {
+            this.controller.buyEmporiumCurio(tier);
+          }
+          break;
+        }
+        case 'buy-supply': {
+          const sup = target.dataset.supply as
+            | 'torch'
+            | 'oil'
+            | 'holy_water'
+            | 'spikes'
+            | 'pole'
+            | 'thieves_tools'
+            | 'crowbar'
+            | 'rations'
+            | 'potion_heal'
+            | 'antidote';
+          if (sup) this.controller.buySupply(sup);
+          break;
+        }
+        case 'buy-gear': {
+          const memberId = target.dataset.memberId;
+          const slot = target.dataset.slot as 'weapon' | 'armor' | 'shield';
+          const itemId = target.dataset.itemId;
+          if (memberId && slot && itemId) {
+            this.controller.buyEquipmentForMember(memberId, slot, itemId);
+          }
+          break;
+        }
+        case 'probe-pole':
+          this.controller.probeTenFootPole();
+          break;
+        case 'search-traps':
+          this.controller.searchArea();
+          break;
+        case 'listen-door':
+          this.controller.listenAtAdjacentDoor();
+          break;
+        case 'interact-prop':
+          this.controller.interactWithAdjacentProp();
+          break;
+        case 'break-truce':
+          this.controller.breakTruceAndAttack();
+          break;
+        case 'parley-action': {
+          const act = target.dataset.parley as
+            | 'bribe'
+            | 'rations'
+            | 'negotiate'
+            | 'incite'
+            | 'attack'
+            | undefined;
+          if (act) this.controller.parleyAction(act);
+          break;
+        }
+        case 'disarm-trap':
+          this.controller.disarmAdjacentTrap();
+          break;
+        case 'cast-explore-cure':
+          this.controller.castExplorationUtilitySpell('cure-light-wounds', target.dataset.targetId);
+          if (this.dialogEl.open) this.renderSheetDialog();
+          break;
+        case 'cast-explore-light':
+          this.controller.castExplorationUtilitySpell('light');
+          if (this.dialogEl.open) this.renderSheetDialog();
+          break;
+        case 'cast-explore-utility': {
+          const sp = target.dataset.spell as
+            | 'floating-disc'
+            | 'detect-magic'
+            | 'knock'
+            | 'find-traps'
+            | 'invisibility'
+            | undefined;
+          if (sp) {
+            this.controller.castExplorationUtilitySpell(sp, target.dataset.targetId);
+            if (this.dialogEl.open) this.renderSheetDialog();
+          }
+          break;
+        }
+        case 'spike-door':
+          this.controller.spikeAdjacentDoor();
+          break;
+        case 'field-camp':
+          this.controller.makeFieldCamp();
+          break;
+        case 'light-torch':
+          this.controller.lightFreshTorch();
+          break;
+        case 'use-stairs':
+          this.controller.useStairs();
+          break;
+        case 'return-after-wipe':
+          this.controller.returnToTown(true);
+          break;
+        case 'select-combat-member':
+          if (target.dataset.memberId) {
+            this.controller.selectPartyMemberInCombat(target.dataset.memberId);
+          }
+          break;
+        case 'combat-mode': {
+          const mode = target.dataset.mode as CombatActionMode | undefined;
+          if (mode) this.controller.setCombatActionMode(mode);
+          break;
+        }
+        case 'combat-guard':
+          this.controller.performGuard();
+          break;
+        case 'combat-end-turn':
+          this.controller.endActiveMemberTurn();
+          break;
+        case 'combat-undo-turn':
+          this.controller.undoEndedTurn();
+          break;
+        case 'combat-retreat':
+          this.controller.attemptRetreat();
+          break;
+      }
+    });
+  }
+}
