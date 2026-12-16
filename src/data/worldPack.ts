@@ -1,4 +1,13 @@
-import { BuildingId, BuildingState, DungeonState, EmporiumCurioSlot, QuestState, TownState, WorldState } from '../engine/types';
+import {
+  BuildingId,
+  BuildingState,
+  DungeonState,
+  EmporiumCurioSlot,
+  QuestState,
+  SettlementTier,
+  TownState,
+  WorldState,
+} from '../engine/types';
 import { hashSeed, SeededRng } from '../engine/rng';
 import { rollTavernRecruits } from '../engine/world';
 import { EMPORIUM_TIER_POOLS } from './items';
@@ -16,6 +25,145 @@ function rollTownEmporiumStock(worldSeed: number, townId: string): EmporiumCurio
   });
 }
 
+export interface SettlementTierInfo {
+  tier: SettlementTier;
+  label: string;
+  population: number;
+  nextTierLabel: string | null;
+  nextPopNeeded: number | null;
+  weeklyIncomeGp: number;
+}
+
+export const RESIDENTIAL_BUILDING_IDS: BuildingId[] = [
+  'cottage_1',
+  'cottage_2',
+  'cottage_3',
+  'cottage_4',
+];
+
+export function isResidentialBuilding(id: BuildingId): boolean {
+  return id === 'cottage_1' || id === 'cottage_2' || id === 'cottage_3' || id === 'cottage_4';
+}
+
+export function computeTownPopulation(town: TownState): number {
+  const baseByStyle =
+    town.style === 'city'
+      ? 60
+      : town.style === 'keep'
+        ? 26
+        : town.style === 'elven'
+          ? 20
+          : 10;
+  let pop = baseByStyle;
+  for (const b of Object.values(town.buildings)) {
+    if (!b || b.level <= 0) continue;
+    if (isResidentialBuilding(b.id)) {
+      pop += b.level >= 3 ? 38 : b.level === 2 ? 20 : 10;
+    } else if (b.id === 'walls') {
+      pop += b.level >= 3 ? 42 : b.level === 2 ? 24 : 12;
+    } else if (b.id === 'market_hall') {
+      pop += b.level >= 3 ? 34 : b.level === 2 ? 20 : 10;
+    } else if (b.id === 'mage_tower') {
+      pop += b.level >= 3 ? 24 : b.level === 2 ? 14 : 6;
+    } else if (b.id === 'stables') {
+      pop += b.level >= 3 ? 20 : b.level === 2 ? 12 : 6;
+    } else if (b.id === 'house') {
+      pop += b.level >= 3 ? 14 : b.level === 2 ? 8 : 4;
+    } else if (b.id !== 'graveyard') {
+      pop += b.level * 3;
+    }
+  }
+  return pop;
+}
+
+export function getSettlementTierInfo(town: TownState): SettlementTierInfo {
+  const population = computeTownPopulation(town);
+  let weeklyIncomeGp = 0;
+  for (const cid of RESIDENTIAL_BUILDING_IDS) {
+    const lv = town.buildings[cid]?.level ?? 0;
+    if (lv >= 3) weeklyIncomeGp += 22;
+    else if (lv === 2) weeklyIncomeGp += 10;
+    else if (lv === 1) weeklyIncomeGp += 4;
+  }
+  const marketLv = town.buildings.market_hall?.level ?? 0;
+  if (marketLv >= 3) weeklyIncomeGp += 75;
+  else if (marketLv === 2) weeklyIncomeGp += 35;
+  else if (marketLv === 1) weeklyIncomeGp += 15;
+
+  if (population >= 250) {
+    return {
+      tier: 'metropolis',
+      label: 'Grand Metropolis',
+      population,
+      nextTierLabel: null,
+      nextPopNeeded: null,
+      weeklyIncomeGp,
+    };
+  }
+  if (population >= 150) {
+    return {
+      tier: 'city',
+      label: 'Large City',
+      population,
+      nextTierLabel: 'Grand Metropolis',
+      nextPopNeeded: 250,
+      weeklyIncomeGp,
+    };
+  }
+  if (population >= 90) {
+    return {
+      tier: 'market_town',
+      label: 'Market Town',
+      population,
+      nextTierLabel: 'Large City',
+      nextPopNeeded: 150,
+      weeklyIncomeGp,
+    };
+  }
+  if (population >= 45) {
+    return {
+      tier: 'town',
+      label: 'Medium Town',
+      population,
+      nextTierLabel: 'Market Town',
+      nextPopNeeded: 90,
+      weeklyIncomeGp,
+    };
+  }
+  return {
+    tier: 'village',
+    label: 'Small Village',
+    population,
+    nextTierLabel: 'Medium Town',
+    nextPopNeeded: 45,
+    weeklyIncomeGp,
+  };
+}
+
+function makeCottageBuilding(
+  id: 'cottage_1' | 'cottage_2' | 'cottage_3' | 'cottage_4',
+  name: string,
+  level = 0
+): BuildingState {
+  return {
+    id,
+    name,
+    level,
+    maxLevel: 3,
+    unlocked: level > 0,
+    buildCost: 140,
+    buildDays: 1,
+    description:
+      'Residential housing that grows town population (+10/+20/+38 citizens) and pays weekly civic rent (+4/+10/+22 GP every 7 days).',
+    upgradeCosts: [320, 720],
+    upgradeDays: [2, 3],
+    upgradeNotes: [
+      'Lv 2 (Timber Townhouse): Houses 20 citizens & pays +10 GP weekly rent.',
+      'Lv 3 (Stone Manor): Houses 38 citizens, converts walls to dressed stone & pays +22 GP weekly rent!',
+    ],
+  };
+}
+
 function makeTownBuildings(
   tavernName: string,
   outfitterName: string,
@@ -27,8 +175,16 @@ function makeTownBuildings(
   apothecaryLv = 0,
   emporiumLv = 0,
   carpenterLv = 1,
-  masonLv = 0
+  masonLv = 0,
+  blacksmithLv = 0,
+  bakeryLv = 0,
+  cottageLevels: [number, number, number, number] = [0, 0, 0, 0],
+  civic?: { stables?: number; mageTower?: number; marketHall?: number; walls?: number }
 ): Record<BuildingId, BuildingState> {
+  const stablesLv = civic?.stables ?? 0;
+  const mageTowerLv = civic?.mageTower ?? 0;
+  const marketHallLv = civic?.marketHall ?? 0;
+  const wallsLv = civic?.walls ?? 0;
   return {
     tavern: {
       id: 'tavern',
@@ -169,6 +325,112 @@ function makeTownBuildings(
       buildDays: 2,
       description: 'Master stonemason who converts wooden structures into dressed stone (Lv 3 & fortified stone towers/vaults/manors), one project at a time.',
     },
+    blacksmith: {
+      id: 'blacksmith',
+      name: 'Blacksmith & Armorer',
+      level: blacksmithLv,
+      maxLevel: 3,
+      unlocked: blacksmithLv > 0,
+      buildCost: 300,
+      buildDays: 2,
+      description:
+        'Dedicated forge: silver-plate blades vs Undead/Werewolves, repair splintered shields, and forge Masterwork +1 gear.',
+      upgradeCosts: [650, 1400],
+      upgradeDays: [3, 4],
+      upgradeNotes: [
+        'Lv 2 (Steel Forge): Unlocks Masterwork +1 weapon tempering, magic shield restoration & cheaper silver-plating!',
+        'Lv 3 (Stone Master Forge): Unlocks Masterwork +1 Armor fitting & lowest forging costs!',
+      ],
+    },
+    bakery: {
+      id: 'bakery',
+      name: 'Bakery & Provisioner',
+      level: bakeryLv,
+      maxLevel: 3,
+      unlocked: bakeryLv > 0,
+      buildCost: 220,
+      buildDays: 2,
+      description:
+        'Bakes Hearty Trail Rations (1d6+1 HP Field Camps), Waterproof Torch Pitch (prevents torch dousing) & Campfire Ale.',
+      upgradeCosts: [480, 950],
+      upgradeDays: [2, 3],
+      upgradeNotes: [
+        'Lv 2 (Timber Bakehouse): Unlocks Campfire Ale (+2 hireling morale & rallies panicking hirelings) and -15% provision prices!',
+        'Lv 3 (Grand Stone Provisioner): -25% provision prices & +1 extra Hearty Ration on every rest in town!',
+      ],
+    },
+    cottage_1: makeCottageBuilding('cottage_1', 'West Lane Cottage', cottageLevels[0]),
+    cottage_2: makeCottageBuilding('cottage_2', 'South Gate Cottage', cottageLevels[1]),
+    cottage_3: makeCottageBuilding('cottage_3', 'Millstream Cottage', cottageLevels[2]),
+    cottage_4: makeCottageBuilding('cottage_4', 'East Ward Cottage', cottageLevels[3]),
+    stables: {
+      id: 'stables',
+      name: 'Stables & Coach House',
+      level: stablesLv,
+      maxLevel: 3,
+      unlocked: stablesLv > 0,
+      buildCost: 260,
+      buildDays: 2,
+      description:
+        'Outfits a Borderland Pack Mule (+350 cn carry & +2 torch cap), protects highways, and runs Express Stagecoaches.',
+      upgradeCosts: [580, 1200],
+      upgradeDays: [2, 3],
+      upgradeNotes: [
+        'Lv 2 (Timber Coach House): Mounted highway escorts eliminate road ambush risk departing or arriving here!',
+        'Lv 3 (Stone Grand Post): Express Stagecoach lets you ride to ANY known settlement in 0 days (15 GP fare)!',
+      ],
+    },
+    mage_tower: {
+      id: 'mage_tower',
+      name: 'Mage’s Tower',
+      level: mageTowerLv,
+      maxLevel: 3,
+      unlocked: mageTowerLv > 0,
+      buildCost: 420,
+      buildDays: 3,
+      description:
+        'Arcane scriptorium for buying Lv 1–3 scrolls, transcribing spells directly into spellbooks, and opening an Arcane Waygate.',
+      upgradeCosts: [900, 1950],
+      upgradeDays: [3, 4],
+      upgradeNotes: [
+        'Lv 2 (Stone Arcane Spire): Unlocks Lv 2 Arcane Scrolls, Lv 2 Spellbook Scribing & half-price Relic Identification!',
+        'Lv 3 (Astral Observatory): Unlocks Lv 3 Scrolls & Scribing (Fireball, Lightning Bolt, Haste) + 0-day Arcane Waygate teleport!',
+      ],
+    },
+    market_hall: {
+      id: 'market_hall',
+      name: 'Market Square & Trade Hall',
+      level: marketHallLv,
+      maxLevel: 3,
+      unlocked: marketHallLv > 0,
+      buildCost: 340,
+      buildDays: 2,
+      description:
+        'Boosts loot sell values (+15%/+25%/+35%), pays weekly Merchant Guild tariffs (+15/+35/+75 GP/wk), and stocks exotic trade goods.',
+      upgradeCosts: [760, 1650],
+      upgradeDays: [3, 4],
+      upgradeNotes: [
+        'Lv 2 (Timber Exchange): +25% loot sell bonus, +35 GP/wk Guild Tariffs & unlocks Silvered Weapons and Elixir trade stock!',
+        'Lv 3 (Stone Grand Guildhall): +35% loot sell bonus, +75 GP/wk Guild Tariffs & Masterwork Trade Appraisal!',
+      ],
+    },
+    walls: {
+      id: 'walls',
+      name: 'Town Walls & Gatehouse',
+      level: wallsLv,
+      maxLevel: 3,
+      unlocked: wallsLv > 0,
+      buildCost: 380,
+      buildDays: 2,
+      description:
+        'Fortifies the settlement perimeter, slashes connected dungeon Threat growth (-35%/-50%/-70%), and draws settlers (+12/+24/+42 Pop).',
+      upgradeCosts: [880, 1850],
+      upgradeDays: [3, 4],
+      upgradeNotes: [
+        'Lv 2 (Stone Curtain Wall): Visually upgrades town perimeter to dressed stone battlements, -50% dungeon Threat & +24 Pop!',
+        'Lv 3 (Grand Citadel Gatehouse): -70% dungeon Threat, +42 Pop & Citadel Blessing (+1 starting Hireling Morale)!',
+      ],
+    },
   };
 }
 
@@ -185,8 +447,8 @@ export function buildBorderlandsWorld(worldSeed: number): WorldState {
     style: 'village',
     mapX: 0.25,
     mapY: 0.58,
-    connectedTownIds: ['ironford_keep', 'guidos_fort', 'specularum'],
-    connectedDungeonIds: ['crypt_of_oakhaven', 'caverns_of_quasqueton', 'ravine_of_chaos', 'forgotten_underkeep'],
+    connectedTownIds: ['ironford_keep', 'guidos_fort', 'specularum', 'kota_hutan'],
+    connectedDungeonIds: ['crypt_of_oakhaven', 'caverns_of_quasqueton', 'ravine_of_chaos', 'forgotten_underkeep', 'journey_to_the_rock'],
     buildings: makeTownBuildings('The Rusty Torch', 'Borderland Outfitter', 'Chapel of the Dawn', 1, 1, 1, 0, 0, 0, 1, 0),
     tavernRecruits: rollTavernRecruits(hashSeed(worldSeed, 'tavern:oakhaven:d1'), 6, 1),
     emporiumStock: rollTownEmporiumStock(worldSeed, 'oakhaven'),
@@ -201,9 +463,9 @@ export function buildBorderlandsWorld(worldSeed: number): WorldState {
     style: 'keep',
     mapX: 0.62,
     mapY: 0.44,
-    connectedTownIds: ['oakhaven', 'borderlands_keep', 'specularum'],
-    connectedDungeonIds: ['sunken_barrow', 'pit_of_palimdybis', 'palace_of_silver_princess', 'lost_city_cynidicea'],
-    buildings: makeTownBuildings('The Iron Flagon', 'Keep Quartermaster', 'Sanctuary of Law', 2, 2, 1, 1, 0, 1, 0, 1),
+    connectedTownIds: ['oakhaven', 'borderlands_keep', 'specularum', 'kota_hutan'],
+    connectedDungeonIds: ['sunken_barrow', 'pit_of_palimdybis', 'palace_of_silver_princess', 'lost_city_cynidicea', 'castle_caldwell'],
+    buildings: makeTownBuildings('The Iron Flagon', 'Keep Quartermaster', 'Sanctuary of Law', 2, 2, 1, 1, 0, 1, 0, 1, 1, 0, [1, 0, 0, 0], { stables: 1, walls: 2 }),
     tavernRecruits: rollTavernRecruits(hashSeed(worldSeed, 'tavern:ironford:d1'), 6, 2),
     emporiumStock: rollTownEmporiumStock(worldSeed, 'ironford_keep'),
     houseStash: [],
@@ -219,7 +481,7 @@ export function buildBorderlandsWorld(worldSeed: number): WorldState {
     mapY: 0.56,
     connectedTownIds: ['ironford_keep'],
     connectedDungeonIds: ['borderlands_wilds', 'caverns_of_chaos'],
-    buildings: makeTownBuildings('The Keep Tavern', 'Keep Provisioner & Smithy', 'Keep Chapel', 2, 2, 2, 2, 1, 1, 1, 1),
+    buildings: makeTownBuildings('The Keep Tavern', 'Keep Provisioner & Smithy', 'Keep Chapel', 2, 2, 2, 2, 1, 1, 1, 1, 1, 1, [1, 1, 0, 0], { stables: 1, walls: 2 }),
     tavernRecruits: rollTavernRecruits(hashSeed(worldSeed, 'tavern:borderlands_keep:d1'), 6, 2),
     emporiumStock: rollTownEmporiumStock(worldSeed, 'borderlands_keep'),
     houseStash: [],
@@ -233,7 +495,7 @@ export function buildBorderlandsWorld(worldSeed: number): WorldState {
     style: 'keep',
     mapX: 0.16,
     mapY: 0.18,
-    connectedTownIds: ['oakhaven'],
+    connectedTownIds: ['oakhaven', 'kota_hutan'],
     connectedDungeonIds: ['horror_on_the_hill'],
     buildings: makeTownBuildings('The Lion’s Den', 'Guido’s Frontier Outfitter', 'Fort Shrine of Light', 1, 1, 1, 1, 0, 0, 1, 0),
     tavernRecruits: rollTavernRecruits(hashSeed(worldSeed, 'tavern:guidos_fort:d1'), 6, 1),
@@ -251,9 +513,25 @@ export function buildBorderlandsWorld(worldSeed: number): WorldState {
     mapY: 0.86,
     connectedTownIds: ['oakhaven', 'ironford_keep'],
     connectedDungeonIds: ['veiled_society'],
-    buildings: makeTownBuildings('The Golden Griffin', 'Specularum Market Outfitter', 'Cathedral of Lucor', 2, 2, 2, 2, 1, 1, 1, 1),
+    buildings: makeTownBuildings('The Golden Griffin', 'Specularum Market Outfitter', 'Cathedral of Lucor', 2, 2, 2, 2, 1, 1, 1, 1, 2, 2, [2, 2, 1, 1], { stables: 2, mageTower: 2, marketHall: 2, walls: 2 }),
     tavernRecruits: rollTavernRecruits(hashSeed(worldSeed, 'tavern:specularum:d1'), 6, 2),
     emporiumStock: rollTownEmporiumStock(worldSeed, 'specularum'),
+    houseStash: [],
+    houseRoster: [],
+  };
+
+  const kotaHutan: TownState = {
+    id: 'kota_hutan',
+    name: 'Kota-Hutan',
+    description: 'A serene elven forest village nestled in Hantu Valley beneath Gray Mountain — where silver-barked trees whisper of the Rahib’s shadow and the kidnapped maidens.',
+    style: 'elven',
+    mapX: 0.38,
+    mapY: 0.16,
+    connectedTownIds: ['oakhaven', 'guidos_fort', 'ironford_keep'],
+    connectedDungeonIds: ['temple_of_gray_mountain'],
+    buildings: makeTownBuildings('Silverleaf Pavilion', 'Sylvan Bowyer & Outfitter', 'Shrine of the Quiet Way', 1, 1, 1, 0, 1, 0, 1, 0),
+    tavernRecruits: rollTavernRecruits(hashSeed(worldSeed, 'tavern:kota_hutan:d1'), 6, 2),
+    emporiumStock: rollTownEmporiumStock(worldSeed, 'kota_hutan'),
     houseStash: [],
     houseRoster: [],
   };
@@ -412,19 +690,20 @@ export function buildBorderlandsWorld(worldSeed: number): WorldState {
   const cavesOfChaos: DungeonState = {
     id: 'caverns_of_chaos',
     name: 'The Caves of Chaos',
-    subtitle: 'B2 4-level non-linear ravine sandbox — all 11 caves (A–K) from Kobolds to the Shrine of Evil Chaos',
+    subtitle: 'B2 iconic open-sky Ravine Gorge leading to all 11 cave lairs (A–K) from Kobolds to the Shrine of Evil Chaos',
     theme: 'caves_of_chaos',
     difficulty: 2,
     seed: hashSeed(worldSeed, 'dungeon:caverns_of_chaos'),
-    maxDepth: 4,
+    maxDepth: 5,
     connectedTownId: 'borderlands_keep',
     mapX: 0.90,
     mapY: 0.78,
     floorSpecs: {
-      1: { kind: 'blueprint', blueprintId: 'caves_of_chaos_f1', bossId: 'b2_kobold_chieftain', relicItemId: 'b2_hand_axe_1' },
-      2: { kind: 'blueprint', blueprintId: 'caves_of_chaos_f2', bossId: 'b2_mercenary_ogre', relicItemId: 'b2_wand_paralyzation' },
-      3: { kind: 'blueprint', blueprintId: 'caves_of_chaos_f3', bossId: 'b2_shunned_owlbear', relicItemId: 'b2_spear_1' },
-      4: { kind: 'blueprint', blueprintId: 'caves_of_chaos_f4', bossId: 'b2_evil_high_priest', relicItemId: 'b2_snake_staff' },
+      1: { kind: 'blueprint', blueprintId: 'caves_of_chaos_ravine' },
+      2: { kind: 'blueprint', blueprintId: 'caves_of_chaos_f1', bossId: 'b2_kobold_chieftain', relicItemId: 'b2_hand_axe_1' },
+      3: { kind: 'blueprint', blueprintId: 'caves_of_chaos_f2', bossId: 'b2_mercenary_ogre', relicItemId: 'b2_wand_paralyzation' },
+      4: { kind: 'blueprint', blueprintId: 'caves_of_chaos_f3', bossId: 'b2_shunned_owlbear', relicItemId: 'b2_spear_1' },
+      5: { kind: 'blueprint', blueprintId: 'caves_of_chaos_f4', bossId: 'b2_evil_high_priest', relicItemId: 'b2_snake_staff' },
     },
     floors: {},
   };
@@ -504,6 +783,70 @@ export function buildBorderlandsWorld(worldSeed: number): WorldState {
       1: { kind: 'blueprint', blueprintId: 'b6_cellars_f1' },
       2: { kind: 'blueprint', blueprintId: 'b6_streets_f2' },
       3: { kind: 'blueprint', blueprintId: 'b6_chambers_f3', bossId: 'b6_cartha_radu' },
+    },
+    floors: {},
+  };
+
+  const templeOfGrayMountain: DungeonState = {
+    id: 'temple_of_gray_mountain',
+    name: 'Temple of Gray Mountain',
+    subtitle: 'B7 Rahasia 6-level mystery & puzzle-box — 3-level Elven Temple, Elyas’ Buried Tower, Wine Teleport Mazes, Arena & Inner Sanctum!',
+    theme: 'rahasia_temple',
+    difficulty: 2,
+    seed: hashSeed(worldSeed, 'dungeon:temple_of_gray_mountain'),
+    maxDepth: 6,
+    connectedTownId: 'kota_hutan',
+    mapX: 0.48,
+    mapY: 0.08,
+    floorSpecs: {
+      1: { kind: 'blueprint', blueprintId: 'b7_upper_temple_f1', bossId: 'b7_courtyard_weird', relicItemId: 'b7_rahasia_pendant' },
+      2: { kind: 'blueprint', blueprintId: 'b7_middle_temple_f2', bossId: 'b7_bone_golem' },
+      3: { kind: 'blueprint', blueprintId: 'b7_lower_temple_f3', bossId: 'b7_the_rahib', relicItemId: 'b7_elyas_sword_1' },
+      4: { kind: 'blueprint', blueprintId: 'b7_elyas_tower_f4', bossId: 'b7_karelena', relicItemId: 'b7_wine_superb' },
+      5: { kind: 'blueprint', blueprintId: 'b7_treasury_arena_f5', bossId: 'b7_solorena', relicItemId: 'b7_black_opal_eye' },
+      6: { kind: 'blueprint', blueprintId: 'b7_inner_sanctum_f6', bossId: 'b7_trilena' },
+    },
+    floors: {},
+  };
+
+  const journeyToTheRock: DungeonState = {
+    id: 'journey_to_the_rock',
+    name: 'Journey to the Rock',
+    subtitle: 'B8 Overland Odyssey & Hall of The Rock — Sylvanhome Manor, 3 Branching Trails (Chameleon Caverns, Ghost City of Tuma, Barrens Sand-Ship), Crone of Chaos & Seven Chests!',
+    theme: 'journey_rock',
+    difficulty: 2,
+    seed: hashSeed(worldSeed, 'dungeon:journey_to_the_rock'),
+    maxDepth: 5,
+    connectedTownId: 'oakhaven',
+    mapX: 0.08,
+    mapY: 0.58,
+    floorSpecs: {
+      1: { kind: 'blueprint', blueprintId: 'b8_sylvanhome_f1', bossId: 'b8_helgarth_harpy', relicItemId: 'b8_helgarth_tiara' },
+      2: { kind: 'blueprint', blueprintId: 'b8_western_trail_f2', bossId: 'b8_chameleon_champion' },
+      3: { kind: 'blueprint', blueprintId: 'b8_northern_trail_f3', relicItemId: 'b8_potion_invis' },
+      4: { kind: 'blueprint', blueprintId: 'b8_southern_trail_f4', relicItemId: 'b8_dragonhide_shield' },
+      5: { kind: 'blueprint', blueprintId: 'b8_the_rock_f5', bossId: 'b8_king_alcidaxes', relicItemId: 'b8_sword_of_the_rock_2' },
+    },
+    floors: {},
+  };
+
+  const castleCaldwell: DungeonState = {
+    id: 'castle_caldwell',
+    name: 'Castle Caldwell & Beyond',
+    subtitle: 'B9 5-Adventure Anthology — Clearing Castle Caldwell, Dungeons of Terror, Abduction of Princess Sylvia, The Great Escape & Sanctuary of Elwyn the Ardent!',
+    theme: 'castle_caldwell',
+    difficulty: 2,
+    seed: hashSeed(worldSeed, 'dungeon:castle_caldwell'),
+    maxDepth: 5,
+    connectedTownId: 'ironford_keep',
+    mapX: 0.74,
+    mapY: 0.42,
+    floorSpecs: {
+      1: { kind: 'blueprint', blueprintId: 'b9_castle_caldwell_f1', bossId: 'b9_bandit_leader', relicItemId: 'b9_trader_axe_1' },
+      2: { kind: 'blueprint', blueprintId: 'b9_dungeons_terror_f2', bossId: 'b9_berserker_leader', relicItemId: 'b9_undead_sword_1' },
+      3: { kind: 'blueprint', blueprintId: 'b9_princess_sylvia_f3', bossId: 'b9_oliver_of_hom', relicItemId: 'b9_oliver_dagger_1' },
+      4: { kind: 'blueprint', blueprintId: 'b9_great_escape_f4', bossId: 'b9_outpost_commander', relicItemId: 'b9_ring_fire_resist' },
+      5: { kind: 'blueprint', blueprintId: 'b9_elwyn_sanctuary_f5', bossId: 'b9_black_dragon', relicItemId: 'b9_elwyn_warhammer_1' },
     },
     floors: {},
   };
@@ -892,6 +1235,206 @@ export function buildBorderlandsWorld(worldSeed: number): WorldState {
       rewardXpEach: 650,
       rewardItemId: 'b6_ducal_medal',
     },
+    quest_b7_rahasia_plea: {
+      id: 'quest_b7_rahasia_plea',
+      title: 'Rahasia’s Plea: Shadow of the Rahib',
+      giverName: 'Rahasia',
+      giverTitle: 'Maiden of Kota-Hutan',
+      townId: 'kota_hutan',
+      dungeonId: 'temple_of_gray_mountain',
+      description: 'Brave the Temple of Gray Mountain north of Kota-Hutan, defeat the evil cleric known as the Rahib (Floor 3), and learn the fate of Rahasia’s father and betrothed Hasan — sparing the charmed Siswa!',
+      objectiveType: 'slay_boss',
+      targetId: 'b7_the_rahib',
+      targetCount: 1,
+      progress: 0,
+      status: 'available',
+      rewardGp: 450,
+      rewardXpEach: 350,
+      rewardItemId: 'b7_rahib_mace_1',
+    },
+    quest_b7_rahasia_talisman: {
+      id: 'quest_b7_rahasia_talisman',
+      title: 'The Talisman of Rahasia',
+      giverName: 'Elder Tala',
+      giverTitle: 'Keeper of the Quiet Way',
+      townId: 'kota_hutan',
+      dungeonId: 'temple_of_gray_mountain',
+      description: 'Seek Ular-Taman in the Lower Temple (Floor 3) for Elyas’s Black Jade Ring, unlock Rahasia’s Golden Pendant in the Hall of the Truthful Way (Floor 1, Area 22e), and unite them into the Talisman of Rahasia!',
+      objectiveType: 'retrieve_relic',
+      targetId: 'b7_talisman_rahasia',
+      targetCount: 1,
+      progress: 0,
+      status: 'available',
+      rewardGp: 350,
+      rewardXpEach: 300,
+    },
+    quest_b7_free_maidens: {
+      id: 'quest_b7_free_maidens',
+      title: 'The Stolen Maidens of Hantu Valley',
+      giverName: 'Elder Tala',
+      giverTitle: 'Keeper of the Quiet Way',
+      townId: 'kota_hutan',
+      dungeonId: 'temple_of_gray_mountain',
+      description: 'Search the buried Tower of Elyas (Floor 4) to free captive maiden Miryala and rescue Rahasia’s betrothed Hasan from the Temple Prison Cells (Floor 3)!',
+      objectiveType: 'slay_boss',
+      targetId: 'b7_maidens_rescued',
+      targetCount: 1,
+      progress: 0,
+      status: 'available',
+      rewardGp: 400,
+      rewardXpEach: 320,
+      rewardItemId: 'potion_heal',
+    },
+    quest_b7_banish_witches: {
+      id: 'quest_b7_banish_witches',
+      title: 'The Black Opal Eye & The Three Witches',
+      giverName: 'Rahasia',
+      giverTitle: 'Maiden of Kota-Hutan',
+      townId: 'kota_hutan',
+      dungeonId: 'temple_of_gray_mountain',
+      description: 'Descend into Elyas’ Treasury (Floor 5), decode the Tower Wine Teleport Mazes, claim the Black Opal Eye from the South Treasury, purify it at the Speaking Obelisk (Floor 6), and socket it into the Dragon Throne to banish Karelena, Solorena & Trilena forever!',
+      objectiveType: 'slay_boss',
+      targetId: 'b7_witches_banished',
+      targetCount: 1,
+      progress: 0,
+      status: 'available',
+      rewardGp: 1100,
+      rewardXpEach: 750,
+      rewardItemId: 'b7_elven_blessing_ring',
+    },
+    quest_b8_secret_of_the_rock: {
+      id: 'quest_b8_secret_of_the_rock',
+      title: 'The Secret of The Rock',
+      giverName: 'Jenlar Temlin',
+      giverTitle: 'Steward of Lirdrium Arkayz',
+      townId: 'oakhaven',
+      dungeonId: 'journey_to_the_rock',
+      description: 'Travel west to The Manor of Lirdrium Arkayz, brave one of three perilous overland trails (Western Chameleon Caverns, Northern Ghost City of Tuma, or Southern Barrens Desert), pass the Crone of Chaos, enter the narrow face of The Rock (Floor 5), and bring back Arkayz’s T-Shaped Red-Stone Talisman & The Secret of The Rock!',
+      objectiveType: 'retrieve_relic',
+      targetId: 'b8_arkayz_talisman',
+      targetCount: 1,
+      progress: 0,
+      status: 'available',
+      rewardGp: 1600,
+      rewardXpEach: 750,
+      rewardItemId: 'b8_arkayz_signet',
+    },
+    quest_b8_harpy_queen: {
+      id: 'quest_b8_harpy_queen',
+      title: 'Helgarth, Queen of Harpies',
+      giverName: 'Jenlar Temlin',
+      giverTitle: 'Steward of Lirdrium Arkayz',
+      townId: 'oakhaven',
+      dungeonId: 'journey_to_the_rock',
+      description: 'A growth-swollen Harpy Queen named Helgarth has nested along the Sylvanhome Forest road just east of The Manor (Floor 1). Slay her so travelers can reach The Divided Trail safely!',
+      objectiveType: 'slay_boss',
+      targetId: 'b8_helgarth_harpy',
+      targetCount: 1,
+      progress: 0,
+      status: 'available',
+      rewardGp: 300,
+      rewardXpEach: 250,
+      rewardItemId: 'potion_heal',
+    },
+    quest_b8_crone_of_chaos: {
+      id: 'quest_b8_crone_of_chaos',
+      title: 'The Crone at The Rock’s Foot',
+      giverName: 'Jenlar Temlin',
+      giverTitle: 'Steward of Lirdrium Arkayz',
+      townId: 'oakhaven',
+      dungeonId: 'journey_to_the_rock',
+      description: 'Legends warn of a deceptive hag who guards the approaches to The Rock (Floor 5) with floating Daggers of Sorcery. Unmask and destroy The Crone of Chaos!',
+      objectiveType: 'slay_boss',
+      targetId: 'b8_crone_of_chaos',
+      targetCount: 1,
+      progress: 0,
+      status: 'available',
+      rewardGp: 500,
+      rewardXpEach: 400,
+    },
+    quest_b9_clear_castle: {
+      id: 'quest_b9_clear_castle',
+      title: 'The Clearing of Castle Caldwell',
+      giverName: 'Clifton Caldwell',
+      giverTitle: 'Merchant Lord of Castle Caldwell',
+      townId: 'ironford_keep',
+      dungeonId: 'castle_caldwell',
+      description: 'Wealthy merchant Clifton Caldwell overpaid for an abandoned castle east of Ironford Keep—only to find it overrun! Clear Floor 1, question the Speaking Shepherd Statue, deal with the Traders, and defeat the Bandit Leader!',
+      objectiveType: 'slay_boss',
+      targetId: 'b9_bandit_leader',
+      targetCount: 1,
+      progress: 0,
+      status: 'available',
+      rewardGp: 400,
+      rewardXpEach: 300,
+      rewardItemId: 'potion_heal',
+    },
+    quest_b9_dungeons_terror: {
+      id: 'quest_b9_dungeons_terror',
+      title: 'Dungeons of Terror (Room 21)',
+      giverName: 'Clifton Caldwell',
+      giverTitle: 'Merchant Lord of Castle Caldwell',
+      townId: 'ironford_keep',
+      dungeonId: 'castle_caldwell',
+      description: 'Descend through Castle Caldwell’s unlocked Room 21 Trapdoor (Floor 2), survive the Doppelganger & Ten Sarcophagi Tomb, uncover the Escape Riddle Scroll, and chant "OWAH TAGOO SIAM" to escape!',
+      objectiveType: 'slay_boss',
+      targetId: 'b9_dungeons_escaped',
+      targetCount: 1,
+      progress: 0,
+      status: 'available',
+      rewardGp: 450,
+      rewardXpEach: 350,
+    },
+    quest_b9_princess_sylvia: {
+      id: 'quest_b9_princess_sylvia',
+      title: 'The Abduction of Princess Sylvia',
+      giverName: 'Gerard the Peasant Scout',
+      giverTitle: 'Royal Dispatch (Ironford Keep)',
+      townId: 'ironford_keep',
+      dungeonId: 'castle_caldwell',
+      description: 'Storm the hill fortress of evil magic-user Oliver of Hom (Floor 3), pierce his Phantasmal Force trick, defeat or capture Oliver alive (+500 GP bonus via Subdue Mode [U]!), and free Princess Sylvia!',
+      objectiveType: 'slay_boss',
+      targetId: 'b9_sylvia_rescued',
+      targetCount: 1,
+      progress: 0,
+      status: 'available',
+      rewardGp: 800,
+      rewardXpEach: 450,
+    },
+    quest_b9_great_escape: {
+      id: 'quest_b9_great_escape',
+      title: 'The Great Escape (Enemy Outpost)',
+      giverName: 'Gerard the Peasant Scout',
+      giverTitle: 'Royal Dispatch (Ironford Keep)',
+      townId: 'ironford_keep',
+      dungeonId: 'castle_caldwell',
+      description: 'Outwit the distracted Gnoll Jailer in the Enemy Outpost (Floor 4), unlock the Armory, defeat the Outpost Commander, raid the hidden wine-rack Treasury, and break out the East Porch!',
+      objectiveType: 'slay_boss',
+      targetId: 'b9_outpost_commander',
+      targetCount: 1,
+      progress: 0,
+      status: 'available',
+      rewardGp: 700,
+      rewardXpEach: 450,
+      rewardItemId: 'b9_commander_shield_1',
+    },
+    quest_b9_elwyn_sanctuary: {
+      id: 'quest_b9_elwyn_sanctuary',
+      title: 'The Sanctuary of Elwyn the Ardent',
+      giverName: 'Gerard the Peasant Scout',
+      giverTitle: 'Royal Dispatch (Ironford Keep)',
+      townId: 'ironford_keep',
+      dungeonId: 'castle_caldwell',
+      description: 'Brave Elwyn’s double-spiral Black Iron Fortress (Floor 5), survive the hinged-floor Orc trap, Wood Golem, and sleeping Black Dragon, part the 4 Curtained Murals, recover the clapperless Sacred Platinum Bell of Namyats, and vanquish Elwyn the Ardent!',
+      objectiveType: 'retrieve_relic',
+      targetId: 'b9_bell_of_namyats',
+      targetCount: 1,
+      progress: 0,
+      status: 'available',
+      rewardGp: 1500,
+      rewardXpEach: 750,
+      rewardItemId: 'b9_king_medal',
+    },
   };
 
   return {
@@ -905,6 +1448,7 @@ export function buildBorderlandsWorld(worldSeed: number): WorldState {
       [borderlandsKeep.id]: borderlandsKeep,
       [guidosFort.id]: guidosFort,
       [specularum.id]: specularum,
+      [kotaHutan.id]: kotaHutan,
     },
     dungeons: {
       [cryptOfOakhaven.id]: cryptOfOakhaven,
@@ -919,6 +1463,9 @@ export function buildBorderlandsWorld(worldSeed: number): WorldState {
       [lostCityCynidicea.id]: lostCityCynidicea,
       [horrorOnTheHill.id]: horrorOnTheHill,
       [veiledSociety.id]: veiledSociety,
+      [templeOfGrayMountain.id]: templeOfGrayMountain,
+      [journeyToTheRock.id]: journeyToTheRock,
+      [castleCaldwell.id]: castleCaldwell,
     },
     quests,
     events: [],

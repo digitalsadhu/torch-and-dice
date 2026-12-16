@@ -933,3 +933,310 @@ body {
   color: var(--accent-cyan);
   text-transform: uppercase;
 }
+
+/* ==========================================================================
+   Animated Sleep-to-Morning Transition Overlay (Night -> Sunrise -> Dawn)
+   ========================================================================== */
+.sleep-transition {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  overflow: hidden;
+  animation: sleep-fade-lifecycle 2.3s ease-in-out forwards;
+}
+
+.sleep-sky {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, #060a18 0%, #111830 58%, #1e2340 100%);
+  animation: sleep-sky-dawn 2.3s ease-in-out forwards;
+}
+
+.sleep-stars {
+  position: absolute;
+  inset: 0;
+  background-image:
+    radial-gradient(2px 2px at 14% 22%, #fff8d6 90%, transparent),
+    radial-gradient(2px 2px at 28% 15%, #b8dcff 90%, transparent),
+    radial-gradient(1.5px 1.5px at 44% 28%, #ffffff 90%, transparent),
+    radial-gradient(2px 2px at 63% 18%, #ffe7a8 90%, transparent),
+    radial-gradient(2px 2px at 78% 26%, #d2e8ff 90%, transparent),
+    radial-gradient(1.5px 1.5px at 87% 14%, #ffffff 90%, transparent),
+    radial-gradient(2px 2px at 22% 40%, #d2e8ff 90%, transparent),
+    radial-gradient(1.5px 1.5px at 71% 38%, #fff4c2 90%, transparent);
+  animation: sleep-stars-fade 2.3s ease-in-out forwards;
+}
+
+.sleep-moon {
+  position: absolute;
+  top: 18%;
+  left: 26%;
+  font-size: 46px;
+  color: #dce9ff;
+  text-shadow: 0 0 18px rgba(170, 212, 255, 0.75);
+  animation: sleep-moon-set 2.3s ease-in-out forwards;
+}
+
+.sleep-sun {
+  position: absolute;
+  left: 50%;
+  bottom: -90px;
+  inline-size: 92px;
+  block-size: 92px;
+  margin-inline-start: -46px;
+  border-radius: 50%;
+  background: radial-gradient(circle, #fff8d6 15%, #ffd25a 55%, rgba(255, 138, 48, 0.25) 100%);
+  box-shadow: 0 0 65px 22px rgba(255, 196, 86, 0.58);
+  animation: sleep-sun-rise 2.3s ease-in-out forwards;
+}
+
+.sleep-horizon {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  block-size: 26%;
+  background: linear-gradient(180deg, rgba(16, 20, 32, 0.92) 0%, #0a0e18 100%);
+  border-block-start: 2px solid rgba(255, 208, 118, 0.35);
+}
+
+.sleep-card {
+  position: relative;
+  z-index: 2;
+  max-inline-size: min(520px, 90vw);
+  padding: 20px 28px;
+  text-align: center;
+  background: rgba(12, 16, 28, 0.86);
+  border: 2px solid var(--accent-gold);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.65);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sleep-kicker {
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  color: #a9c4eb;
+  font-weight: 700;
+}
+
+.sleep-dawn-title {
+  font-size: 20px;
+  font-weight: 700;
+  color: #ffe28a;
+  letter-spacing: 0.06em;
+  text-shadow: 0 2px 10px rgba(255, 178, 66, 0.45);
+}
+
+.sleep-season {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--accent-cyan);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.sleep-festival {
+  margin-block-start: 2px;
+  padding: 5px 10px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #fff2b8;
+  background: rgba(255, 206, 78, 0.18);
+  border: 1px solid var(--accent-gold);
+}
+
+.sleep-summary {
+  font-size: 12px;
+  color: var(--text-main);
+}
+
+.sleep-hint {
+  margin-block-start: 4px;
+  font-size: 10px;
+  color: var(--text-dim);
+  letter-spacing: 0.06em;
+}
+
+@keyframes sleep-fade-lifecycle {
+  0% { opacity: 0; }
+  14% { opacity: 1; }
+  82% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+@keyframes sleep-sky-dawn {
+  0% { filter: brightness(0.85); background: linear-gradient(180deg, #050814 0%, #10162c 62%, #1a213d 100%); }
+  40% { background: linear-gradient(180deg, #121733 0%, #3a2648 56%, #8f4842 100%); }
+  75% { background: linear-gradient(180deg, #273e6e 0%, #7d5c6c 54%, #e8a454 100%); }
+  100% { background: linear-gradient(180deg, #3c659c 0%, #a88774 52%, #ffd98a 100%); }
+}
+
+@keyframes sleep-stars-fade {
+  0% { opacity: 0.95; }
+  45% { opacity: 0.65; }
+  78% { opacity: 0; }
+  100% { opacity: 0; }
+}
+
+@keyframes sleep-moon-set {
+  0% { transform: translate(0, 0); opacity: 0.95; }
+  52% { transform: translate(-45px, 110px); opacity: 0.15; }
+  100% { transform: translate(-65px, 160px); opacity: 0; }
+}
+
+@keyframes sleep-sun-rise {
+  0% { transform: translateY(0) scale(0.82); opacity: 0; }
+  30% { transform: translateY(-20px) scale(0.9); opacity: 0.4; }
+  75% { transform: translateY(-230px) scale(1.06); opacity: 1; }
+  100% { transform: translateY(-265px) scale(1.1); opacity: 0.95; }
+}
+
+/* ---------- Non-Blocking Boss Defeat Spectacle Banner ---------- */
+.boss-defeat-banner {
+  --boss-accent: #ffd859;
+  --boss-glow: rgba(255, 206, 86, 0.52);
+  position: absolute;
+  top: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 45;
+  pointer-events: none;
+  min-inline-size: min(440px, 86%);
+  max-inline-size: min(560px, 92%);
+  padding: 12px 26px;
+  text-align: center;
+  background: linear-gradient(
+    90deg,
+    rgba(10, 12, 20, 0.08) 0%,
+    rgba(12, 14, 24, 0.92) 14%,
+    rgba(12, 14, 24, 0.94) 86%,
+    rgba(10, 12, 20, 0.08) 100%
+  );
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.58), 0 0 26px var(--boss-glow);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  animation: boss-banner-lifecycle 2.85s ease-in-out forwards;
+}
+
+.boss-defeat-banner.is-lord {
+  padding: 15px 32px;
+}
+
+.boss-defeat-banner.theme-fire {
+  --boss-accent: #ff8a38;
+  --boss-glow: rgba(255, 118, 42, 0.56);
+}
+
+.boss-defeat-banner.theme-acid {
+  --boss-accent: #7dff6b;
+  --boss-glow: rgba(108, 224, 84, 0.5);
+}
+
+.boss-defeat-banner.theme-undead {
+  --boss-accent: #67dcff;
+  --boss-glow: rgba(103, 220, 255, 0.54);
+}
+
+.boss-defeat-banner.theme-eldritch {
+  --boss-accent: #e076ff;
+  --boss-glow: rgba(214, 108, 255, 0.55);
+}
+
+.boss-defeat-banner.theme-construct {
+  --boss-accent: #ffe694;
+  --boss-glow: rgba(255, 224, 130, 0.52);
+}
+
+.boss-defeat-banner.theme-warlord {
+  --boss-accent: #ffcf5c;
+  --boss-glow: rgba(255, 160, 64, 0.54);
+}
+
+.boss-defeat-banner.theme-subdued {
+  --boss-accent: #7ef5a8;
+  --boss-glow: rgba(126, 245, 168, 0.48);
+}
+
+.boss-banner-rule {
+  inline-size: 100%;
+  block-size: 2px;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--boss-accent) 20%,
+    #fff7d6 50%,
+    var(--boss-accent) 80%,
+    transparent 100%
+  );
+  animation: boss-rule-expand 0.45s cubic-bezier(0.2, 0.85, 0.3, 1) forwards;
+}
+
+.boss-banner-kicker {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  color: var(--boss-accent);
+  text-shadow: 0 0 10px var(--boss-glow);
+}
+
+.boss-banner-name {
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  color: #fff8e2;
+  text-shadow: 0 2px 0 #090b12, 0 0 16px var(--boss-glow);
+}
+
+.boss-defeat-banner.is-lord .boss-banner-name {
+  font-size: 23px;
+}
+
+.boss-banner-meta {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #d7e2f4;
+  text-transform: uppercase;
+}
+
+@keyframes boss-banner-lifecycle {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -18px) scale(0.92);
+  }
+  12% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1.02);
+  }
+  18% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+  82% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -10px) scale(0.97);
+  }
+}
+
+@keyframes boss-rule-expand {
+  0% {
+    transform: scaleX(0.15);
+    opacity: 0.2;
+  }
+  100% {
+    transform: scaleX(1);
+    opacity: 1;
+  }
+}

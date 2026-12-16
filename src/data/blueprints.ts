@@ -23,6 +23,7 @@ export interface BlueprintPortalSpec {
   id: string;
   kind: PortalEntity['kind'];
   name: string;
+  shortLabel?: string;
   requiredKeyId?: string;
   requiredKeyName?: string;
   destinations: PortalDestination[];
@@ -1007,24 +1008,113 @@ export const FLOOR_BLUEPRINTS: Record<string, FloorBlueprint> = {
    * B2: THE CAVES OF CHAOS — Floor 1: Ravine Floor & Lower Caves (A: Kobolds, B: Orcs I, C: Orcs II)
    * Non-linear Ravine Hub (@) lets players climb to Mid-Ravine (F2), High Rim (F3), or Shrine (F4) at any time!
    */
+  /**
+   * B2: THE CAVES OF CHAOS — Floor 1: The Ravine of Chaos (Open-Sky Horseshoe Gorge)
+   * Walk the wooded ravine, cross the shallow stream, and physically approach all 4 cliff cave mouths!
+   */
+  caves_of_chaos_ravine: {
+    id: 'caves_of_chaos_ravine',
+    name: 'Caves of Chaos: The Ravine Gorge',
+    notes: [
+      'Stacked Skull Cairn: "North-east yawns the dead-end gorge of the Shrine of Evil Chaos (Cave K). East along the crags lurk Owlbears, Bugbears, Gnolls & the Minotaur’s Labyrinth (Caves G–J)."',
+      'Weathered Ravine Signpost: "THE RAVINE OF CHAOS — Four dark cave complexes riddle these cliffs! South-West: Kobolds & Orcs (A–C) · North-West Ledge: Goblins, Ogre & Hobgoblins (D–F) · East Rim: High Caves (G–J) · Far North-East: Shrine of Evil Chaos (K)."',
+    ],
+    portals: [
+      {
+        id: 'b2_ravine_mouth_df',
+        kind: 'cave_mouth',
+        shortLabel: 'CAVES D–F',
+        name: 'Mid-Ledge Cave Mouth — Caves D–F (Goblins, Ogre & Hobgoblins)',
+        destinations: [
+          {
+            label: 'Enter Caves D–F (Goblins, Mercenary Ogre & Hobgoblins)',
+            targetDepth: 3,
+            targetPortalId: 'b2_ravine_f2',
+          },
+        ],
+      },
+      {
+        id: 'b2_ravine_mouth_k',
+        kind: 'cave_mouth',
+        shortLabel: 'SHRINE K',
+        name: 'Obsidian Cliff Cleft — Cave K (The Shrine of Evil Chaos)',
+        destinations: [
+          {
+            label: 'Enter Cave K (The Shrine of Evil Chaos)',
+            targetDepth: 5,
+            targetPortalId: 'b2_ravine_f4',
+          },
+        ],
+      },
+      {
+        id: 'b2_ravine_mouth_gj',
+        kind: 'cave_mouth',
+        shortLabel: 'CAVES G–J',
+        name: 'High Rim Cave Mouth — Caves G–J (Owlbear, Bugbears, Minotaur & Gnolls)',
+        destinations: [
+          {
+            label: 'Enter Caves G–J (High Rim & Minotaur Labyrinth)',
+            targetDepth: 4,
+            targetPortalId: 'b2_ravine_f3',
+          },
+        ],
+      },
+      {
+        id: 'b2_ravine_mouth_ac',
+        kind: 'cave_mouth',
+        shortLabel: 'CAVES A–C',
+        name: 'Lower Cliff Cave Mouth — Caves A–C (Kobolds & Orc Tribes I–II)',
+        destinations: [
+          {
+            label: 'Enter Caves A–C (Kobold Lair & Orc Caves)',
+            targetDepth: 2,
+            targetPortalId: 'b2_ravine_f1',
+          },
+        ],
+      },
+    ],
+    rows: [
+      '                                       ',
+      '   #################################   ',
+      '  ######....#######.......###########  ',
+      '  ###...&..###..###..B.&.B....#######  ',
+      '  ##..g....##....##...........#######  ',
+      '  ##.......#..u..#....#...N...#######  ',
+      '  ###........uuu.....###......######   ',
+      '  ####....#..uu..#...####....######    ',
+      '  ###.....#..u...##.........&..####    ',
+      '  ##..C...#..u...##...o........####    ',
+      '  ###........u.......##.......#####    ',
+      '  #####.....uu..#....###.....######    ',
+      '  ####..d...u...##..........#######    ',
+      '  ###.&.....u....#...#.....#######     ',
+      '  ####......u........#....########     ',
+      '  #####....uu....#........#######      ',
+      '  ######...u.....##..N...#######       ',
+      '  #######..u..........#########        ',
+      '  #########...<.....###########        ',
+      '  #############################        ',
+      '                                       ',
+    ],
+  },
+
   caves_of_chaos_f1: {
     id: 'caves_of_chaos_f1',
-    name: 'Caves of Chaos: Ravine & Lower Caves (A–C)',
+    name: 'Caves of Chaos: Lower Caves (A–C: Kobolds & Orcs)',
     defaultBossId: 'b2_kobold_chieftain',
     extraBossIds: ['b2_orc_leader_c'],
     defaultRelicId: 'b2_hand_axe_1',
     notes: [
-      'Ravine Floor Signpost: "Dark cave mouths yawn along the 400-foot gorge! West leads to the Kobold Lair (A), North to Orc Tribe I (B), and East to Orc Tribe II (C). Follow the Ravine Trail (@) to reach higher caves!"',
+      'Scratched Chalk Mark: "West leads to the Kobold Lair (A), North to Orc Tribe I (B), and East to Orc Tribe II (C). Step back out the cave mouth to return to the Ravine Gorge."',
     ],
     elevators: [
       {
         id: 'b2_ravine_f1',
-        kind: 'elevator',
-        name: 'Ravine of Chaos Trailheads (Choose Your Cave Rim!)',
+        kind: 'cave_mouth',
+        shortLabel: 'TO RAVINE',
+        name: 'Cave Mouth Exit → Ravine of Chaos (Lower Cliff)',
         destinations: [
-          { label: 'Mid-Ravine Caves (D: Goblins · E: Ogre · F: Hobgoblins)', targetDepth: 2, targetPortalId: 'b2_ravine_f2' },
-          { label: 'High Rim & Labyrinth (G: Owlbear · H: Bugbears · I: Minotaur · J: Gnolls)', targetDepth: 3, targetPortalId: 'b2_ravine_f3' },
-          { label: 'Upper Ravine Gorge (K: Shrine of Evil Chaos)', targetDepth: 4, targetPortalId: 'b2_ravine_f4' },
+          { label: 'Step back out into the Ravine of Chaos', targetDepth: 1, targetPortalId: 'b2_ravine_mouth_ac' },
         ],
       },
     ],
@@ -1073,12 +1163,11 @@ export const FLOOR_BLUEPRINTS: Record<string, FloorBlueprint> = {
     elevators: [
       {
         id: 'b2_ravine_f2',
-        kind: 'elevator',
-        name: 'Mid-Ravine Ledge Trail (Choose Your Cave Rim!)',
+        kind: 'cave_mouth',
+        shortLabel: 'TO RAVINE',
+        name: 'Cave Mouth Exit → Ravine of Chaos (Mid-Ledge)',
         destinations: [
-          { label: 'Ravine Floor & Lower Caves (A: Kobolds · B–C: Orcs)', targetDepth: 1, targetPortalId: 'b2_ravine_f1' },
-          { label: 'High Rim & Labyrinth (G: Owlbear · H: Bugbears · I: Minotaur · J: Gnolls)', targetDepth: 3, targetPortalId: 'b2_ravine_f3' },
-          { label: 'Upper Ravine Gorge (K: Shrine of Evil Chaos)', targetDepth: 4, targetPortalId: 'b2_ravine_f4' },
+          { label: 'Step back out onto the Mid-Ravine Ledge', targetDepth: 1, targetPortalId: 'b2_ravine_mouth_df' },
         ],
       },
     ],
@@ -1125,12 +1214,11 @@ export const FLOOR_BLUEPRINTS: Record<string, FloorBlueprint> = {
     elevators: [
       {
         id: 'b2_ravine_f3',
-        kind: 'elevator',
-        name: 'High Rim Ravine Trail (Choose Your Cave Rim!)',
+        kind: 'cave_mouth',
+        shortLabel: 'TO RAVINE',
+        name: 'Cave Mouth Exit → Ravine of Chaos (High Rim)',
         destinations: [
-          { label: 'Ravine Floor & Lower Caves (A: Kobolds · B–C: Orcs)', targetDepth: 1, targetPortalId: 'b2_ravine_f1' },
-          { label: 'Mid-Ravine Caves (D: Goblins · E: Ogre · F: Hobgoblins)', targetDepth: 2, targetPortalId: 'b2_ravine_f2' },
-          { label: 'Upper Ravine Gorge (K: Shrine of Evil Chaos)', targetDepth: 4, targetPortalId: 'b2_ravine_f4' },
+          { label: 'Step back out onto the High Ravine Rim', targetDepth: 1, targetPortalId: 'b2_ravine_mouth_gj' },
         ],
       },
     ],
@@ -1140,7 +1228,7 @@ export const FLOOR_BLUEPRINTS: Record<string, FloorBlueprint> = {
         kind: 'pattern_portal',
         name: 'Hidden Gnoll-to-Shrine Tunnel (Area 50 → Area 63)',
         destinations: [
-          { label: 'Slip through the secret back tunnel into Shrine Storage (Floor 4, Area 63)', targetDepth: 4, targetPortalId: 'b2_shrine_storage_secret' },
+          { label: 'Slip through the secret back tunnel into Shrine Storage (Cave K, Area 63)', targetDepth: 5, targetPortalId: 'b2_shrine_storage_secret' },
         ],
       },
     ],
@@ -1198,12 +1286,11 @@ export const FLOOR_BLUEPRINTS: Record<string, FloorBlueprint> = {
     elevators: [
       {
         id: 'b2_ravine_f4',
-        kind: 'elevator',
-        name: 'Shrine Gorge Path (Return down the Ravine)',
+        kind: 'cave_mouth',
+        shortLabel: 'TO RAVINE',
+        name: 'Obsidian Cave Mouth Exit → Ravine of Chaos (Dead-End Gorge)',
         destinations: [
-          { label: 'Ravine Floor & Lower Caves (A: Kobolds · B–C: Orcs)', targetDepth: 1, targetPortalId: 'b2_ravine_f1' },
-          { label: 'Mid-Ravine Caves (D: Goblins · E: Ogre · F: Hobgoblins)', targetDepth: 2, targetPortalId: 'b2_ravine_f2' },
-          { label: 'High Rim & Labyrinth (G: Owlbear · H: Bugbears · I: Minotaur · J: Gnolls)', targetDepth: 3, targetPortalId: 'b2_ravine_f3' },
+          { label: 'Step back out into the Ravine of Chaos', targetDepth: 1, targetPortalId: 'b2_ravine_mouth_k' },
         ],
       },
     ],
@@ -1213,7 +1300,7 @@ export const FLOOR_BLUEPRINTS: Record<string, FloorBlueprint> = {
         kind: 'pattern_portal',
         name: 'Hidden Tunnel back to Gnoll Lair (Area 63 → Area 50)',
         destinations: [
-          { label: 'Slip back through the secret tunnel to Gnoll Lair (Floor 3, Area 50)', targetDepth: 3, targetPortalId: 'b2_gnoll_shrine_secret' },
+          { label: 'Slip back through the secret tunnel to Gnoll Lair (Caves G–J, Area 50)', targetDepth: 4, targetPortalId: 'b2_gnoll_shrine_secret' },
         ],
       },
     ],
@@ -2416,6 +2503,1736 @@ export const FLOOR_BLUEPRINTS: Record<string, FloorBlueprint> = {
       '                                           ',
     ],
   },
+
+  // =========================================================================
+  // B7: RAHASIA — 6 HANDCRAFTED FLOORS (Temple of Gray Mountain + Elyas' Tower)
+  // =========================================================================
+  b7_upper_temple_f1: {
+    id: 'b7_upper_temple_f1',
+    name: 'Temple of Gray Mountain — Courtyard & Upper Level (Areas 1–24)',
+    defaultBossId: 'b7_courtyard_weird',
+    defaultRelicId: 'b7_rahasia_pendant',
+    customMonsters: {
+      m: 'siswa',
+      d: 'gargoyle',
+    },
+    notes: [
+      'Compass Rose & Pointing Hand (Area 14): An ornate compass rose is carved into the stone floor; a painted hand on the north wall points EAST, directing Siswa on a counter-clockwise ritual circuit of the temple.',
+      'Dusty Footprints (Area 16/17): Tracks in the dust lead north toward shimmering one-way portal halls (Area 18). Remember: Siswa are charmed elves—use SUBDUE mode or Siswa Robes to spare them!',
+    ],
+    obstacles: [
+      {
+        name: 'Statue Holding Rahasia’s Golden Pendant (Area 22e)',
+        text: 'An elven sage statue wears a glittering golden pendant set with black jade (worth 1,300 GP). An indentation on the back matches a missing ring...',
+        dialogueNpcId: 'b7_pendant_statue',
+      },
+      {
+        name: 'The Well of Punishment (Area 23)',
+        text: 'Before the giant bearded statue yawns a 4-foot stone altar mouth dropping 50 feet straight down into damp darkness.',
+        dialogueNpcId: 'b7_well_of_punishment',
+      },
+      {
+        name: 'Folded Siswa Temple Robes (Area 16)',
+        text: 'Ten dusty brown hooded temple robes lie neatly folded before Elyas’s statue.',
+        dialogueNpcId: 'b7_siswa_robes_pile',
+      },
+      {
+        name: 'Hungry Gargoyle Shrine (Area 13)',
+        text: 'Low rasping breath echoes behind the 15-foot bearded statue beside half-chewed leather sacks stamped with twin black panthers.',
+        dialogueNpcId: 'b7_gargoyle_shrine',
+      },
+    ],
+    npcs: [
+      {
+        id: 'b7_npc_teikus',
+        npcId: 'b7_teikus_bandit',
+        name: 'Teikus the Lost Bandit',
+        title: 'Confused Temple Raider (Area 21)',
+        sprite: 'bandit',
+      },
+      {
+        id: 'b7_npc_alki',
+        npcId: 'b7_alki_elf',
+        name: 'Alki, Elven Warrior-Seer',
+        title: 'Stranded Devotee of Rahasia (Area 24)',
+        sprite: 'elf',
+      },
+    ],
+    portals: [
+      {
+        id: 'b7_f1_j21',
+        kind: 'pattern_portal',
+        name: 'Hall Junction 21 (Receiving Portal)',
+        destinations: [
+          {
+            label: 'Step through the shimmering archway back toward the Middle Temple (Area 32)',
+            targetDepth: 2,
+            targetPortalId: 'b7_f2_r32',
+            description: 'One-way magical hallway shimmer leading down to Floor 2.',
+          },
+        ],
+      },
+      {
+        id: 'b7_f1_j18',
+        kind: 'pattern_portal',
+        name: 'Hall Junction 18 (Sending Portals to Floor 2)',
+        destinations: [
+          {
+            label: 'North Portal → Middle Temple Southwest Junction (Area 32)',
+            targetDepth: 2,
+            targetPortalId: 'b7_f2_r32',
+            description: 'You see shadowy lantern-bearers far ahead—silently teleports to Floor 2!',
+          },
+          {
+            label: 'East Portal → Middle Temple Southeast Junction (Area 34)',
+            targetDepth: 2,
+            targetPortalId: 'b7_f2_t33',
+            description: 'One-way silent teleport down into the Great Temple outer ring!',
+          },
+        ],
+      },
+    ],
+    triggers: [
+      {
+        kind: 'b7_bandit_ambush',
+        once: true,
+        message: 'Four ragged bandits burst out of the north wall from a hidden portal, swords raised—then their leader Teikus yells: "Hold! They aren’t Siswa!"',
+      },
+      {
+        kind: 'b7_well_chute',
+        once: false,
+        targetDepth: 3,
+        targetX: 27,
+        targetY: 17,
+        message: 'You slip into the damp Well of Punishment and plummet 50 feet onto stuffed leather mats in Area 48 (Floor 3)!',
+      },
+    ],
+    rows: [
+      '                                 ',
+      '  #####   #############   #####  ',
+      '  #..&#   #..m..C..m..#   #&..#  ',
+      '  #.^.#   #.....m.....#   #...#  ',
+      '  #.?.#####.....+.....#####...#  ',
+      '  #...+.................+.....#  ',
+      '  ##+##   #############   ##+##  ',
+      '   #.#                     #.#   ',
+      '  ##+###                 ###+##  ',
+      '  #!...#   ###########   #..N.#  ',
+      '  #....#   #..?...C..#   #....#  ',
+      '  ##+###   ##+#####+##   ###+##  ',
+      '  #....#   #....N....#   #....#  ',
+      '  #.^!.#####...+....+#####.!..#  ',
+      '  #....+........+........+....#  ',
+      '  ######..#####+#####..########  ',
+      '  #..C.#..#.uuuuuuu.#..#......#  ',
+      '  #....+..+.uuXCuuu.+..+..!..d#  ',
+      '  #..>.#..#.uuuuuuu.#..#...C..#  ',
+      '  #....####....<....####......#  ',
+      '  #############################  ',
+    ],
+  },
+
+  b7_middle_temple_f2: {
+    id: 'b7_middle_temple_f2',
+    name: 'Temple of Gray Mountain — Middle Level & Great Temple (Areas 25–35)',
+    defaultBossId: 'b7_bone_golem',
+    customMonsters: {
+      m: 'siswa',
+      M: 'siswa_guard',
+    },
+    notes: [
+      'Great Temple Warning (Area 29): Two Siswa Guards flank the Compass Rose. Beyond lies the Great Temple (Area 35)—wearing Siswa Temple Robes fools both guards and Elyas’s monstrous Bone Golem!',
+    ],
+    obstacles: [
+      {
+        name: 'KESINI & KESANA Alcoves (Area 28 — Hall of the Siswa)',
+        text: 'Two 10-foot stone alcoves face each other across the stained dining tables: "KESINI" (West — receives food from Floor 3) and "KESANA" (East — magical garbage chute to the northern swamp).',
+        dialogueNpcId: 'b7_kesini_middle',
+      },
+    ],
+    portals: [
+      {
+        id: 'b7_f2_r32',
+        kind: 'pattern_portal',
+        name: 'Southwest Junction (Area 32 — Portal Receiver)',
+        destinations: [
+          {
+            label: 'Step north through the return shimmer to Upper Temple (Area 21)',
+            targetDepth: 1,
+            targetPortalId: 'b7_f1_j21',
+            description: 'One-way teleport hall returning to Floor 1.',
+          },
+        ],
+      },
+      {
+        id: 'b7_f2_t33',
+        kind: 'pattern_portal',
+        name: 'Northeast Junction (Area 33 — Sending Portal)',
+        destinations: [
+          {
+            label: 'Walk into the shadowy north hall → Upper Temple Junction 21 (Floor 1)',
+            targetDepth: 1,
+            targetPortalId: 'b7_f1_j21',
+            description: 'Silent teleport back up to Upper Temple Level.',
+          },
+        ],
+      },
+    ],
+    triggers: [
+      {
+        kind: 'b7_rahib_escape',
+        once: true,
+        message: 'Behind the altar of the Great Temple, a black-robed cleric—THE RAHIB—flings his arms wide and vanishes in a roaring flash of smoke and flame down a secret trapdoor! The 15-foot clay statue cracks open, revealing a FOUR-ARMED BONE GOLEM!',
+      },
+    ],
+    rows: [
+      '                                 ',
+      '  #############################  ',
+      '  #..&.........6...........&..#  ',
+      '  #..#######################..#  ',
+      '  #..#.........>...........#..#  ',
+      '  #..#.......B.X.B.........#..#  ',
+      '  #..+........^............+..#  ',
+      '  #..#.....................#..#  ',
+      '  #..#.........B...........#..#  ',
+      '  #..##########+############..#  ',
+      '  #..........M.N.M............#  ',
+      '  ###########++################  ',
+      '  #..P..#             #..m.m..#  ',
+      '  #..C..+#############+.......#  ',
+      '  #####+#..B...!..B...#+#######  ',
+      '  #..m..+.............+..m..m.#  ',
+      '  #.....#.............#.......#  ',
+      '  #######++++#####++++#########  ',
+      '  #....<.......#.......<......#  ',
+      '  #............#..............#  ',
+      '  #############################  ',
+    ],
+  },
+
+  b7_lower_temple_f3: {
+    id: 'b7_lower_temple_f3',
+    name: 'Temple of Gray Mountain — Lower Level, Rahib’s Sanctum & Cells (Areas 36–49)',
+    defaultBossId: 'b7_the_rahib',
+    defaultRelicId: 'b7_elyas_sword_1',
+    extraRelicIds: ['b7_elyas_sword_1', 'b7_elyas_snake_staff', 'b7_ring_animal_control'],
+    keyOverride: { id: 'b7_temple_keys', name: 'The Rahib’s Temple Master Keys' },
+    customMonsters: {
+      p: 'black_panther',
+      r: 'giant_rat',
+      M: 'siswa_guard',
+    },
+    notes: [
+      'The Rahib’s Study Diagrams (Area 39): Sketches of Merisa, Sylva, and Rahasia alongside maps of Kota-Hutan. Marginal notes reveal the command word "SULIT" opens the secret eastern door in his bedchamber to the Ancient Tunnel!',
+      'Stair of Locks Note (Area 45): Three heavy iron-locked doors seal the secret stairway connecting the Great Temple to Rahasia’s Father’s Treasure Room.',
+    ],
+    obstacles: [
+      {
+        name: 'Magic-Word Secret Wall (Area 40a — Ancient Tunnel)',
+        text: 'Smooth dwarven stone forms the east alcove of the Rahib’s bedchamber. Scuff marks in the plush red carpet stop right at the wall.',
+        dialogueNpcId: 'b7_magic_word_door',
+      },
+      {
+        name: 'Reception Room Portals & Iron Gong (Area 41)',
+        text: 'Three iron-barred alcoves bear "KESINI" (North — from Roadside Shrine) and "KESANA" (South → Hall of Siswa, West → Kota-Hutan Roadside Shrine). A bronze gong hangs beside them.',
+        dialogueNpcId: 'b7_reception_room_portals',
+      },
+    ],
+    npcs: [
+      {
+        id: 'b7_npc_ular_taman',
+        npcId: 'b7_ular_taman_npc',
+        name: 'Ular-Taman',
+        title: 'Wise Serpent Guardian of Elyas (Area 42)',
+        sprite: 'ular_taman',
+      },
+      {
+        id: 'b7_npc_baik_telor',
+        npcId: 'b7_baik_telor_npc',
+        name: 'Baik Telor',
+        title: 'Imprisoned Level 4 Fighter (Cell 49b)',
+        sprite: 'fighter',
+      },
+      {
+        id: 'b7_npc_hasan',
+        npcId: 'b7_hasan_npc',
+        name: 'Hasan',
+        title: 'Rahasia’s Betrothed (Cell 49q)',
+        sprite: 'elf',
+      },
+    ],
+    portals: [
+      {
+        id: 'b7_f3_tower_tunnel',
+        kind: 'pattern_portal',
+        name: 'Tower Tunnel (Area 44a → Gates of Elyas’ Tower)',
+        destinations: [
+          {
+            label: 'Squeeze through the 200-foot narrow tunnel to Elyas’ Buried Tower (Floor 4)',
+            targetDepth: 4,
+            description: 'The forgotten passage Ular-Taman guarded for generations.',
+          },
+        ],
+      },
+    ],
+    triggers: [
+      {
+        kind: 'b7_father_haunt',
+        once: true,
+        message: 'A stately elven apparition—the Haunt of Rahasia’s Father—materializes and recites: "By the Rahib’s hand was I here penned... Hasan is in the dungeon south; my gold is toward the north. An ally in the dragon guard waits before the gold. The Rahib is but a pawn; a darker evil lies below!"',
+      },
+    ],
+    rows: [
+      '                                 ',
+      '  #############################  ',
+      '  #..k.X..#....<....#...*..K..#  ',
+      '  #...B...#....^....#...C..&..#  ',
+      '  #.......#.........#...K..N..#  ',
+      '  ####+#######+++#######S###L##  ',
+      '  #...N...#.........#.........#  ',
+      '  #.......+.........+....?....#  ',
+      '  ####S####.........#.........#  ',
+      '  #..p....#....+....####+######  ',
+      '  #....p.!#...r.r...#....!....#  ',
+      '  #....>..+...r.r...+.........#  ',
+      '  #########+#######+###########  ',
+      '  #.....M...M.....#...........#  ',
+      '  #...............+...........#  ',
+      '  ####L#######L#####L##########  ',
+      '  #..?.#....C....#..?..L......#  ',
+      '  #....#.........#.....#..B...#  ',
+      '  #....+.........+.....#......#  ',
+      '  #....................#......#  ',
+      '  #############################  ',
+    ],
+  },
+
+  b7_elyas_tower_f4: {
+    id: 'b7_elyas_tower_f4',
+    name: 'Elyas’ Buried Tower — Halls of Grandeur (Areas 50–84)',
+    defaultBossId: 'b7_karelena',
+    defaultRelicId: 'b7_wine_superb',
+    extraRelicIds: ['b7_wine_superb', 'b7_merisa_bracelet', 'b7_wine_sour', 'b7_orc_mace_1', 'b7_wine_good'],
+    customMonsters: {
+      p: 'black_panther',
+      r: 'giant_rat',
+      s: 'giant_spider',
+    },
+    notes: [
+      'Scorched Parchment in Burned Library (Area 71): "Once the three are snared in the trap I have prepared for them, I... after this, I will take it to the throne and... the destruction shall signal... banished for all eternity."',
+      'Upper Hall of Statues (Area 83): Life-sized platinum-coated statues of smiling adventurers running with outstretched arms line the alcoves—victims of Elyas’s Transmuter Trap below!',
+    ],
+    obstacles: [
+      {
+        name: 'The Three Sealed Witch Coffins (Area 54A/B/C)',
+        text: 'Around a heatless blue-flamed brazier sit three stone coffins: Karelena (sealed in lead), Solorena (seals broken, skeleton clutching a scroll), and Trilena (sealed in lead).',
+        dialogueNpcId: 'b7_witch_coffins',
+      },
+      {
+        name: 'Hall of Rubble — Charred Beams (Area 52)',
+        text: 'Broken beams and granite rubble from Elyas’s collapsed upper tower lie heaped in the center—glints of gems sparkle beneath the stones.',
+        dialogueNpcId: 'b7_rubble_search',
+      },
+      {
+        name: 'Curtain of Blazing Red Light (Area 69)',
+        text: 'The entire southern wall blazes with a shimmering crimson curtain of light. Stepping straight into it flashes white and turns you right back around!',
+        dialogueNpcId: 'b7_curtain_of_light',
+      },
+      {
+        name: 'Elyas’s Laboratory & Pink-Feathered Hat (Area 70)',
+        text: 'Dusty glass coils and cracked alchemical jars line two tables. Between two east alcoves hangs a woman’s flashy hat with a bright pink feather.',
+        dialogueNpcId: 'b7_pink_hat_lab',
+      },
+    ],
+    npcs: [
+      {
+        id: 'b7_npc_miryala',
+        npcId: 'b7_miryala_npc',
+        name: 'Miryala',
+        title: 'Kidnapped Elven Maiden (Cell 63)',
+        sprite: 'elf',
+      },
+      {
+        id: 'b7_npc_merdiz',
+        npcId: 'b7_merdiz_npc',
+        name: 'Merdiz the Magician',
+        title: 'Chained Level 4 Wizard (Cell 65)',
+        sprite: 'magic-user',
+      },
+      {
+        id: 'b7_npc_book_years',
+        npcId: 'b7_book_of_years',
+        name: 'Book of Years & Windscribe',
+        title: 'Sentient Chronicle & Quill (Area 54)',
+        sprite: 'prop_note',
+      },
+    ],
+    elevators: [
+      {
+        id: 'b7_f4_well_whispers',
+        kind: 'elevator',
+        name: 'Well of Whispers — Blue Disc Elevator (Area 84)',
+        destinations: [
+          {
+            label: 'Speak "NWAD" — Descend 1,000 ft on the glowing blue disc → Elyas’ Treasury (Floor 5, Area 85)',
+            targetDepth: 5,
+            targetPortalId: 'b7_f5_well_bottom',
+            description: 'Moaning stone statues echo softly as the levitating blue disc sinks smoothly into the earth.',
+          },
+        ],
+      },
+    ],
+    portals: [
+      {
+        id: 'b7_f4_throne',
+        kind: 'altar_portal',
+        name: 'Cast-Iron Receiving Throne (Area 54)',
+        destinations: [
+          {
+            label: 'Examine the Iron Throne (receives travelers from the Inner Sanctum on Floor 6)',
+            targetDepth: 4,
+            targetPortalId: 'b7_f4_throne',
+            description: 'A one-way receiving throne paired with Room 100.',
+          },
+        ],
+      },
+    ],
+    triggers: [
+      {
+        kind: 'pendulum_blades',
+        once: false,
+        message: 'A hidden ceiling slot clicks open in the Inner East Vault (Area 59)—a razor-sharp PENDULUM BLADE swings directly across the doorway!',
+      },
+      {
+        kind: 'b7_slide_stairs',
+        once: false,
+        message: 'The top step of the East Stairs (Area 60) snaps flat into a greased stone chute! Heroes scramble to avoid sliding back into the Gelatinous Cube vault!',
+      },
+      {
+        kind: 'magic_mouth',
+        once: true,
+        message: 'EAST ILLUSION ROOM (Area 68): A titanic RED DRAGON rears up and unleashes a blinding torrent of flame! Heroes who fail Save vs. Spells collapse believing they are incinerated—until allies shake them awake from Elyas’s illusion!',
+      },
+      {
+        kind: 'b7_gas_room',
+        once: false,
+        message: 'A sickening sweet vapor chokes Area 77 (Gas-Filled Room) and torch flames gutter low!',
+      },
+    ],
+    rows: [
+      '                                   ',
+      '  ###############################  ',
+      '  #..?.#....?..#.&.?..!..#.^.*..#  ',
+      '  #..C.#...2s..#....B....#..S...#  ',
+      '  ###+#####+####.........#..6.^.#  ',
+      '  #............+.........+......#  ',
+      '  ###+#####+####+++++#####++#####  ',
+      '  #..I.#..^....#.........#..X.p.#  ',
+      '  #....+.......#....!....#......#  ',
+      '  #####+########.........###+####  ',
+      '  #....!.......#.........#..^r..#  ',
+      '  #............#....,..,.#...r..#  ',
+      '  ###+##########.........###+####  ',
+      '  #....!.......#....<....#..o.K.#  ',
+      '  #............###########..o...#  ',
+      '  ###+######+###         ###+####  ',
+      '  #..N.#..*....#         #..K...#  ',
+      '  #....+.......#         #..N...#  ',
+      '  ##############         ###+####  ',
+      '                         #...@..#  ',
+      '                         ########  ',
+    ],
+  },
+
+  b7_treasury_arena_f5: {
+    id: 'b7_treasury_arena_f5',
+    name: 'Elyas’ Treasury, Wine Teleport Mazes & The Arena (Areas 85–95, 101–106)',
+    defaultBossId: 'b7_solorena',
+    defaultRelicId: 'b7_black_opal_eye',
+    extraRelicIds: ['b7_potion_gaseous', 'b7_scroll_levitate', 'b7_perfume_cha', 'b7_scroll_levitate'],
+    notes: [
+      'Ancient Script Above the Silver Arch (Areas 102 & 105): "Once the portal is crossed, make no mistake, a part of my treasury you will make." (Warning: stepping through the glowing silver arches petrifies you into a platinum statue!)',
+    ],
+    obstacles: [
+      {
+        name: 'Karelena’s Pink-Hat Alcove (Area 89)',
+        text: 'An iron gate bars an east alcove with a wall lever and a wide-brimmed pink-feathered hat on a peg.',
+        dialogueNpcId: 'b7_karelena_alcove',
+      },
+      {
+        name: 'Teleport Maze Archways (Areas 92–94)',
+        text: 'Four numbered stone archways (1, 2, 3, 4) glow softly beyond the raised portcullis. One sequence reaches the Inner Sanctum; any wrong step drops you into The Arena!',
+        dialogueNpcId: 'b7_teleport_maze',
+      },
+      {
+        name: 'The Wine Taster Statue (Area 91)',
+        text: 'A colossal cross-legged stone gourmand gapes upward above three lowered steel portcullises (North, West, South). Its plaque reads: "I judge by taste."',
+        dialogueNpcId: 'b7_wine_taster',
+      },
+      {
+        name: 'The Hanging Black Opal Eye (Area 105 — South Treasury)',
+        text: 'Suspended on a 10-foot silver chain 40 feet above the polished marble floor glitters a fist-sized black opal—the source of the three witches’ power!',
+        dialogueNpcId: 'b7_hanging_opal_eye',
+      },
+    ],
+    npcs: [
+      {
+        id: 'b7_npc_solorena',
+        npcId: 'b7_solorena_npc',
+        name: '“Sylva” (Solorena)',
+        title: 'Weeping Elven Maiden on Silk Pillows (Area 90)',
+        sprite: 'witch_sister',
+      },
+    ],
+    elevators: [
+      {
+        id: 'b7_f5_well_bottom',
+        kind: 'elevator',
+        name: 'Bottom of the Well — Blue Disc Elevator (Area 85)',
+        destinations: [
+          {
+            label: 'Speak "PAH" — Ascend 1,000 ft on the glowing blue disc → Halls of Grandeur (Floor 4, Area 84)',
+            targetDepth: 4,
+            targetPortalId: 'b7_f4_well_whispers',
+            description: 'The blue disc rises softly up the moaning shaft back to Floor 4.',
+          },
+        ],
+      },
+    ],
+    portals: [
+      {
+        id: 'b7_f5_north_treasury_in',
+        kind: 'pattern_portal',
+        name: 'North Treasury Receiving Platform (Area 101)',
+        destinations: [
+          {
+            label: 'Return to Inner Sanctum (Floor 6, Area 100)',
+            targetDepth: 6,
+            targetPortalId: 'b7_f6_sanctum_west',
+            description: 'Step onto the silver disc back to the Dragon Sanctum.',
+          },
+        ],
+      },
+      {
+        id: 'b7_f5_north_treasury_out',
+        kind: 'pattern_portal',
+        name: 'North Treasury Exit Platform (Area 103)',
+        destinations: [
+          {
+            label: 'Teleport back to Inner Sanctum West Alcove (Floor 6, Area 100)',
+            targetDepth: 6,
+            targetPortalId: 'b7_f6_sanctum_west',
+            description: 'Instant warp back to the Inner Sanctum.',
+          },
+        ],
+      },
+      {
+        id: 'b7_f5_solorena_alcove',
+        kind: 'pattern_portal',
+        name: 'Solorena’s Lab-Receiving Alcove (Area 90)',
+        destinations: [
+          {
+            label: 'Return via Pink-Hat Teleport to Elyas’ Laboratory (Floor 4, Area 70)',
+            targetDepth: 4,
+            description: 'Shortcut back up to Elyas’ Laboratory.',
+          },
+        ],
+      },
+      {
+        id: 'b7_f5_arena_exit',
+        kind: 'pattern_portal',
+        name: 'North Arena Escape Platform (Area 95)',
+        destinations: [
+          {
+            label: 'Climb onto the North Arena Platform → Teleport back to Wine Taster (Area 91)',
+            targetDepth: 5,
+            targetX: 8,
+            targetY: 9,
+            description: 'Escapes the Arena combat pit and returns you to Area 91!',
+          },
+        ],
+      },
+      {
+        id: 'b7_f5_south_treasury_in',
+        kind: 'pattern_portal',
+        name: 'South Treasury Receiving Platform (Area 104)',
+        destinations: [
+          {
+            label: 'Return to Inner Sanctum (Floor 6, Area 100)',
+            targetDepth: 6,
+            targetPortalId: 'b7_f6_sanctum_west',
+            description: 'Warp back to the Dragon Sanctum.',
+          },
+        ],
+      },
+      {
+        id: 'b7_f5_south_treasury_out',
+        kind: 'pattern_portal',
+        name: 'South Treasury Exit Platform (Area 106)',
+        destinations: [
+          {
+            label: 'Teleport back to Inner Sanctum West Alcove (Floor 6, Area 100)',
+            targetDepth: 6,
+            targetPortalId: 'b7_f6_sanctum_west',
+            description: 'Carry the Black Opal Eye back to the Obelisk on Floor 6!',
+          },
+        ],
+      },
+    ],
+    triggers: [
+      {
+        kind: 'b7_transmuter_arch',
+        once: false,
+        message: 'A blinding silver flash erupts from Elyas’s Transmuter Archway (Area 102)—turning rash trespassers into gleaming PLATINUM STATUES!',
+      },
+      {
+        kind: 'b7_transmuter_arch',
+        once: false,
+        message: 'A blinding silver flash erupts from the Transmuter Trap (Area 87)—do NOT step through the glowing silver arches!',
+      },
+      {
+        kind: 'b7_transmuter_arch',
+        once: false,
+        message: 'A blinding silver flash erupts from the South Treasury Silver Archway (Area 105)—the ancient script warned you!',
+      },
+    ],
+    rows: [
+      '                                   ',
+      '  #############   ###############  ',
+      '  #&..K..C..&.#   #..K...!..B...#  ',
+      '  #..C..N..K..#   #.............#  ',
+      '  #.....^.....#   ######+########  ',
+      '  #############        #.#         ',
+      '  #############   ######+########  ',
+      '  #!..........+...+.....^.....@.#  ',
+      '  #.....!.....#   #...........<.#  ',
+      '  #...........#   ######L########  ',
+      '  #############   #..?.X..K..&..#  ',
+      '                  #.............#  ',
+      '  #############   ###############  ',
+      '  #.....&.....#                    ',
+      '  #...........#   ###############  ',
+      '  #...........#   #&.....!.....&#  ',
+      '  #.....B.....#   #.............#  ',
+      '  #...........#   #......^......#  ',
+      '  #...........#   #.............#  ',
+      '  #############   ###############  ',
+      '                                   ',
+    ],
+  },
+
+  b7_inner_sanctum_f6: {
+    id: 'b7_inner_sanctum_f6',
+    name: 'Elyas’ Inner Sanctum & Three Elemental Temples (Areas 96–100)',
+    defaultBossId: 'b7_trilena',
+    customMonsters: {
+      p: 'black_panther',
+    },
+    notes: [
+      'Starry Dome of the Outer Temple (Area 96): A constellations fresco gleams overhead. Ask the silent Obelisk a question to awaken its riddle test—and bring the Black Opal Eye here to ignite its purifying spark!',
+    ],
+    obstacles: [
+      {
+        name: 'Temple of Fire — Engraved Hand Imprint (Area 97)',
+        text: 'Frescoes of raging firestorms surround a stone altar. Behind it, a life-sized right hand is engraved in the west wall.',
+        dialogueNpcId: 'b7_temple_of_fire',
+      },
+      {
+        name: 'Three 20-Foot Dragon Head Statues (Area 100)',
+        text: 'Three colossal stone dragon heads glare inward around the Dragon Throne. Blue gems glow in the north (Merisa) and south (Sylva) eyes; a pulsing RED gem burns in the west eye (Trilena)!',
+        dialogueNpcId: 'b7_dragon_statues',
+      },
+      {
+        name: 'Temple of Earth — Shattered Rubble Wall (Area 99)',
+        text: 'Frescoes of towering crags surround a shattered west wall choked with boulders—narrow enough for a Halfling or Dwarf to squeeze through silently!',
+        dialogueNpcId: 'b7_temple_of_earth',
+      },
+      {
+        name: 'The Dragon Throne & Empty Right Eye Socket (Area 100)',
+        text: 'Within the smaller central dragon’s hollowed neck rests an iron throne. Its left eye holds a black stone; its right eye socket waits empty for the purified Black Opal Eye!',
+        dialogueNpcId: 'b7_dragon_throne',
+      },
+      {
+        name: 'The Speaking Obelisk (Area 96 — Outer Temple)',
+        text: 'A 15-foot unmarked stone obelisk stands beneath the painted night sky. A tiny depression crowns its apex.',
+        dialogueNpcId: 'b7_speaking_obelisk',
+      },
+      {
+        name: 'Temple of Wind — Engraved Hand Imprint (Area 98)',
+        text: 'Frescoes of hurricane-bent trees surround a wind-carved altar and a life-sized right hand engraved into the west wall.',
+        dialogueNpcId: 'b7_temple_of_wind',
+      },
+    ],
+    portals: [
+      {
+        id: 'b7_f6_sanctum_north',
+        kind: 'pattern_portal',
+        name: 'North Sanctum Alcove → North Treasury (Floor 5, Area 101)',
+        destinations: [
+          {
+            label: 'Step into the North Alcove → Teleport to Elyas’ North Treasury (Floor 5)',
+            targetDepth: 5,
+            targetPortalId: 'b7_f5_north_treasury_in',
+            description: 'Leads to the gold-filled North Treasury (watch the Silver Arch!).',
+          },
+        ],
+      },
+      {
+        id: 'b7_f6_sanctum_west',
+        kind: 'altar_portal',
+        name: 'West Sanctum Alcove (Treasury Receiver & Throne Warp)',
+        destinations: [
+          {
+            label: 'Sit in the Iron Dragon Throne → Warp up to Tomb of Souls (Floor 4, Area 54)',
+            targetDepth: 4,
+            targetPortalId: 'b7_f4_throne',
+            description: 'Instant escape back up to the Halls of Grandeur!',
+          },
+        ],
+      },
+      {
+        id: 'b7_f6_outer_return',
+        kind: 'pattern_portal',
+        name: 'Maze Receiving Alcove (Area 96)',
+        destinations: [
+          {
+            label: 'Step back through the shimmering alcove → Wine Taster Chamber (Floor 5, Area 91)',
+            targetDepth: 5,
+            targetX: 8,
+            targetY: 9,
+            description: 'Return to Elyas’ Treasury level.',
+          },
+        ],
+      },
+      {
+        id: 'b7_f6_sanctum_south',
+        kind: 'pattern_portal',
+        name: 'South Sanctum Alcove → South Treasury / Black Opal Eye (Floor 5, Area 104)',
+        destinations: [
+          {
+            label: 'Step into the South Alcove → Teleport to South Treasury (Floor 5, Area 104)',
+            targetDepth: 5,
+            targetPortalId: 'b7_f5_south_treasury_in',
+            description: 'Leads to the hanging Black Opal Eye!',
+          },
+        ],
+      },
+    ],
+    triggers: [
+      {
+        kind: 'b7_trilena_compulsion',
+        once: true,
+        message: 'The pulsing RED eye of the western dragon statue locks onto your most charismatic hero—TRILENA’s voice whispers inside their mind, pulling their hand toward the stone!',
+      },
+    ],
+    rows: [
+      '                               ',
+      '  ###########################  ',
+      '  #....&....#..!....B.......#  ',
+      '  #.........#...............#  ',
+      '  #.........G...............#  ',
+      '  #.........########+########  ',
+      '  #.........#               #  ',
+      '  #..&.!....#   #########   #  ',
+      '  #....^....#   #..!..p.#   #  ',
+      '  #....!....G...+.......+...#  ',
+      '  #....B....#   #.......#.<&#  ',
+      '  #.........#   #########..!.# ',
+      '  #.........#           #..N.# ',
+      '  #.........########+########  ',
+      '  #.........G...............#  ',
+      '  #.........#...............#  ',
+      '  #....&....#..!....B.......#  ',
+      '  ###########################  ',
+      '                               ',
+      '                               ',
+      '                               ',
+    ],
+  },
+
+  // =========================================================================
+  // MODULE B8: JOURNEY TO THE ROCK (1984) — 5 HANDCRAFTED OVERLAND & ROCK FLOORS
+  // =========================================================================
+  b8_sylvanhome_f1: {
+    id: 'b8_sylvanhome_f1',
+    name: 'Sylvanhome Forest: Arkayz’s Manor & The Divided Trail',
+    defaultBossId: 'b8_helgarth_harpy',
+    defaultRelicId: 'b8_helgarth_tiara',
+    customMonsters: {
+      y: 'harpy',
+    },
+    notes: [
+      'HARPY LAIR (W2): Beside the shattered shield of a fallen cleric lie 3 vials of Holy Water, a crumpled prayer scroll, and feathers from Helgarth’s brood.',
+      'THE MANOR OF LIRDRIUM ARKAYZ: Lifelike white-marble statues of legendary heroes and monsters line the sunlit courtyard. Speak with Jenlar Temlin before taking the forest road east!',
+      'W3 — THE DIVIDED TRAIL: Three weathered milestones point toward The Rock across the distant horizon — NORTH across the eerie Tuma Plain, WEST into Sylvanhome & Barkel Foothills, and SOUTH across the parched Barrens Desert. You may scout any or all three routes!',
+    ],
+    npcs: [
+      {
+        id: 'npc_b8_jenlar',
+        npcId: 'b8_jenlar_temlin',
+        name: 'Jenlar Temlin',
+        title: 'Steward of Lirdrium Arkayz',
+        sprite: 'fighter',
+      },
+      {
+        id: 'npc_b8_sprites',
+        npcId: 'b8_playful_sprites',
+        name: 'Playful Forest Sprites',
+        title: 'Sylvanhome Mischief-Makers',
+        sprite: 'elf',
+      },
+      {
+        id: 'npc_b8_elves',
+        npcId: 'b8_elf_patrol',
+        name: 'Sylvanhome Elf Patrol',
+        title: 'Rangers of the Western Bough',
+        sprite: 'elf',
+      },
+    ],
+    portals: [
+      {
+        id: 'b8_f1_to_north',
+        kind: 'pattern_portal',
+        name: 'Northern Trailhead (Tuma Plain & Krayzen Mountains)',
+        destinations: [
+          {
+            label: 'Take the Northern Trail → Ogre Camp, Winged Warriors & Ghost City of Tuma (Floor 3)',
+            targetDepth: 3,
+            targetPortalId: 'b8_f3_entry',
+            description: 'Highland road past the Western Bough toward the vanished metal city of Tuma.',
+          },
+        ],
+      },
+      {
+        id: 'b8_f1_to_west',
+        kind: 'pattern_portal',
+        name: 'Western Trailhead (Rendwood & Chameleon Caverns)',
+        destinations: [
+          {
+            label: 'Take the Western Trail → Chameleon Men Cavern, Western Bridge & Barkel Foothills (Floor 2)',
+            targetDepth: 2,
+            targetPortalId: 'b8_f2_entry',
+            description: 'Forested winding trail through Chameleon Men territory and Krevilan River.',
+          },
+        ],
+      },
+      {
+        id: 'b8_f1_to_south',
+        kind: 'pattern_portal',
+        name: 'Southern Trailhead (The Barrens Desert)',
+        destinations: [
+          {
+            label: 'Take the Southern Trail → The Barrens, Motherlode Rover & Rock Men Toll (Floor 4)',
+            targetDepth: 4,
+            targetPortalId: 'b8_f4_entry',
+            description: 'Sun-scorched desert wastes rumored to hide a land-sailing Gnome ship and living granite spires.',
+          },
+        ],
+      },
+    ],
+    rows: [
+      '                                   ',
+      '  ###############################  ',
+      '  #......#...C.*.N...#...&......#  ',
+      '  #..N...#...........#..........#  ',
+      '  #......#####+#######..........#  ',
+      '  #..B...#...X..y....#....B.....#  ',
+      '  #..?...#...........#..........#  ',
+      '  #..<...+...........+....N.....#  ',
+      '  #......#...........#..........#  ',
+      '  #......#...........#...&......#  ',
+      '  ###+####+++++++#####..........#  ',
+      '  #.........#........#..........#  ',
+      '  #..?..B...#...T....#..........#  ',
+      '  #.........#...g..a.#..........#  ',
+      '  #.........+........#...&......#  ',
+      '  #....?....#...C....#..........#  ',
+      '  #.........#........#..........#  ',
+      '  ###############################  ',
+      '                                   ',
+      '                                   ',
+      '                                   ',
+    ],
+  },
+
+  b8_western_trail_f2: {
+    id: 'b8_western_trail_f2',
+    name: 'Western Trail: Chameleon Caverns & Western Bridge',
+    defaultBossId: 'b8_chameleon_champion',
+    customMonsters: {
+      c: 'chameleon_man',
+      q: 'water_weird',
+    },
+    notes: [
+      'CAVERN OF THE CHAMELEON MEN (W5): Sunlight shafts pour down onto shimmering rainbow-striped ore walls and towering forest mushrooms. The silent ruler Lemullar the Omnerubesk sits beside a rushing waterfall; the eastern chamber is the Honor Duel Ring.',
+      'KREVILAN RIVER APPROACH (W6): An ancient gray-stone arch spans the foaming river ahead. Travelers whisper its Tuman runes demand a humble tribute to the water itself.',
+      'BARKEL FOOTHILLS (W7): A stacked stone cairn points east across the ridge — far ahead on the horizon rises the sheer, inexplicable silhouette of THE ROCK!',
+    ],
+    npcs: [
+      {
+        id: 'npc_b8_lemullar',
+        npcId: 'b8_chameleon_king',
+        name: 'Kanreon & Lemullar',
+        title: 'Lord of Shade and Hue (W5)',
+        sprite: 'chameleon_man',
+      },
+      {
+        id: 'npc_b8_cham_patrol',
+        npcId: 'b8_chameleon_patrol',
+        name: 'Chameleon Men Patrol',
+        title: 'Rainbow-Striped Forest Wardens (W4)',
+        sprite: 'chameleon_man',
+      },
+      {
+        id: 'npc_b8_dunnak',
+        npcId: 'b8_dunnak_ironhammer',
+        name: 'Dunnak Ironhammer',
+        title: 'Stealthy Dwarven Armorer (W7)',
+        sprite: 'dwarf',
+      },
+    ],
+    obstacles: [
+      {
+        name: 'The Western Bridge of Krevilan River (W6)',
+        text: 'An ancient gray stone bridge & archway carved with Tuman runes spanning rushing water.',
+        dialogueNpcId: 'b8_western_bridge',
+      },
+    ],
+    portals: [
+      {
+        id: 'b8_f2_entry',
+        kind: 'pattern_portal',
+        name: 'Western Trailhead (Return to Divided Trail)',
+        destinations: [
+          {
+            label: 'Backtrack to The Divided Trail & Arkayz’s Manor (Floor 1)',
+            targetDepth: 1,
+            targetPortalId: 'b8_f1_to_west',
+            description: 'Return east along the Rendwood road.',
+          },
+        ],
+      },
+      {
+        id: 'b8_f2_to_rock',
+        kind: 'pattern_portal',
+        name: 'Barkel Ridge Pass → The Rock (Floor 5)',
+        destinations: [
+          {
+            label: 'March up the Barkel Ridge to THE ROCK! (Floor 5)',
+            targetDepth: 5,
+            targetPortalId: 'b8_f5_entry',
+            description: 'Final approach to the monolith of Tuma.',
+          },
+        ],
+      },
+    ],
+    rows: [
+      '                                   ',
+      '  ###############################  ',
+      '  #....B...?....#....X.....K....#  ',
+      '  #....N........+...............#  ',
+      '  #.............#...............#  ',
+      '  #########+#####################  ',
+      '  #......#......#..u.u..#.......#  ',
+      '  #..<&..#..?...+..!.u..#..?....#  ',
+      '  #......+..c...#..u.u..G.......#  ',
+      '  #......#....c.#..u.u..#....B..#  ',
+      '  #......#..c...#..u.u..#....&..#  ',
+      '  ###+####......#..u.u..#.......#  ',
+      '  #......#......#..u.u..#.......#  ',
+      '  #..U...#..N...#..u.u..#....N..#  ',
+      '  #..C...+......#..u.u..#.......#  ',
+      '  #......#......#..u.u..#.......#  ',
+      '  ###############################  ',
+      '                                   ',
+      '                                   ',
+      '                                   ',
+      '                                   ',
+    ],
+  },
+
+  b8_northern_trail_f3: {
+    id: 'b8_northern_trail_f3',
+    name: 'Northern Trail: Ogre Trench & Ghost City of Tuma',
+    defaultRelicId: 'b8_potion_invis',
+    customMonsters: {
+      v: 'winged_warrior',
+      z: 'ghostly_horseman',
+    },
+    notes: [
+      'OGRE GARBAGE PIT (N2): Beneath piles of gnawed bones and torn caravan canvas lies a concealed stash of shimmering gems, platinum coins, and an intact Potion of Invisibility!',
+      'ABANDONED PEASANT HUT (N6): Bowls of cold stew sit half-eaten on a rough pine table. The family fled in terror the very night the gleaming metal towers of Tuma reappeared out of thin air!',
+    ],
+    npcs: [
+      {
+        id: 'npc_b8_winged',
+        npcId: 'b8_winged_warriors',
+        name: 'Winged Warrior Sentinel',
+        title: 'Faceted Crystal Guardian of Tuma (N4)',
+        sprite: 'winged_warrior',
+      },
+      {
+        id: 'npc_b8_stiv',
+        npcId: 'b8_stiv_jentir',
+        name: 'Stiv Jentir',
+        title: 'The Mad Hermit of the Bough',
+        sprite: 'fighter',
+      },
+      {
+        id: 'npc_b8_dwarf_patrol',
+        npcId: 'b8_dwarven_patrol',
+        name: 'Krayzen Dwarven Patrol',
+        title: 'Mountain Road Wardens',
+        sprite: 'dwarf',
+      },
+    ],
+    obstacles: [
+      {
+        name: 'The Ghostly Horde of Tuma (N5)',
+        text: 'Spectral silver-armored horsemen with glowing green sabers charge silently down Tuma’s doorless metal avenue!',
+        dialogueNpcId: 'b8_ghostly_horde',
+      },
+    ],
+    triggers: [
+      {
+        kind: 'b8_avalanche',
+        once: true,
+        message: 'ROCKSLIDE!! Loose shale and boulders thunder down the Krayzen slope directly across the Northern Trail!',
+      },
+      {
+        kind: 'b8_tuma_fear',
+        once: true,
+        message: 'A bone-chilling phantom trumpet echoes between the tall, doorless metal towers of TUMA — a ghostly cavalry horde materializes straight ahead!',
+      },
+    ],
+    portals: [
+      {
+        id: 'b8_f3_entry',
+        kind: 'pattern_portal',
+        name: 'Northern Trailhead (Return to Divided Trail)',
+        destinations: [
+          {
+            label: 'Backtrack to The Divided Trail & Arkayz’s Manor (Floor 1)',
+            targetDepth: 1,
+            targetPortalId: 'b8_f1_to_north',
+            description: 'Return south through the Western Bough.',
+          },
+        ],
+      },
+      {
+        id: 'b8_f3_to_rock',
+        kind: 'pattern_portal',
+        name: 'Tuma Plain Causeway → The Rock (Floor 5)',
+        destinations: [
+          {
+            label: 'Leave the Ghost City of Tuma behind and march to THE ROCK! (Floor 5)',
+            targetDepth: 5,
+            targetPortalId: 'b8_f5_entry',
+            description: 'Final approach across the silent Tuma Plain.',
+          },
+        ],
+      },
+    ],
+    rows: [
+      '                                   ',
+      '  ###############################  ',
+      '  #..*..K..S..U....#....v..K....#  ',
+      '  #..N.....#.....U.#.......v....#  ',
+      '  #........#.......####+#########  ',
+      '  #############+####............#  ',
+      '  #......#.........#....?.......#  ',
+      '  #..<&..+...^.....+............#  ',
+      '  #......#...?.....#####+########  ',
+      '  #......#.........#..x..x..x...#  ',
+      '  ###+####....g..a.#..x..^..x...#  ',
+      '  #......#.........#..x..!..x...#  ',
+      '  #..?..B#....C....#####+########  ',
+      '  #......+.........#..N....B..&.#  ',
+      '  #......#.........#............#  ',
+      '  ###############################  ',
+      '                                   ',
+      '                                   ',
+      '                                   ',
+      '                                   ',
+      '                                   ',
+    ],
+  },
+
+  b8_southern_trail_f4: {
+    id: 'b8_southern_trail_f4',
+    name: 'Southern Trail: The Barrens, Motherlode Rover & Rock Men',
+    defaultRelicId: 'b8_dragonhide_shield',
+    customMonsters: {
+      p: 'sand_spider',
+      r: 'rock_man',
+    },
+    notes: [
+      'THE MOTHERLODE ROVER (S2): Forty exuberant Gnomes are hauling a flat-bottomed wooden ship across the dry desert on rolling logs! Captain Robern "Stubborn Rob" Sternslate insists an ocean lies just over the next dune.',
+      'POISONED SPRING (S1): A crooked wooden board beside a white chemical-crusted desert pool reads "DANGER: Bad Water!" Just south of the spring, a recent sandstorm has uncovered a riveted iron chest!',
+      'CAVE OF SANCTUARY CLUE (S7): Desert vultures circle a fallen young Gnome courier clutching a charcoal sketch of a hidden cleft right behind the southern canyon wall!',
+    ],
+    npcs: [
+      {
+        id: 'npc_b8_robern',
+        npcId: 'b8_motherlode_rover',
+        name: 'Capt. Robern Sternslate',
+        title: 'Master of The Motherlode Rover (S2)',
+        sprite: 'gnome',
+      },
+      {
+        id: 'npc_b8_rahg',
+        npcId: 'b8_rahg_el_mahr',
+        name: 'Rahg El-Mahr',
+        title: '“The Enlightened One” (Desert Prophet, S1)',
+        sprite: 'cleric',
+      },
+      {
+        id: 'npc_b8_krag',
+        npcId: 'b8_rock_men_toll',
+        name: 'Krag of the Rock Men',
+        title: 'Seven-Foot Living Granite Spire (S5)',
+        sprite: 'rock_man',
+      },
+    ],
+    obstacles: [
+      {
+        name: 'The Singing Skulls Warband (S6)',
+        text: 'Two dozen primitive goblins whirl drilled-bone whistles from the ridge, howling for dwarves or "five stuffs"!',
+        dialogueNpcId: 'b8_singing_skulls',
+      },
+      {
+        name: 'The Southern Bridge of Krevilan River (S4)',
+        text: 'An identical gray-stone Tuman rune arch reading "Let no man cross the bridge without first giving to the water that which is its due."',
+        dialogueNpcId: 'b8_southern_bridge',
+      },
+    ],
+    triggers: [
+      {
+        kind: 'b8_singing_skulls',
+        once: true,
+        message: 'WHOOO-EEEE!! An unearthly chorus of twirling bone-skull whistles echoes off the canyon rim — 24 superstitious Singing Skulls Goblins leap onto the boulders!',
+      },
+    ],
+    portals: [
+      {
+        id: 'b8_f4_entry',
+        kind: 'pattern_portal',
+        name: 'Southern Trailhead (Return to Divided Trail)',
+        destinations: [
+          {
+            label: 'Backtrack to The Divided Trail & Arkayz’s Manor (Floor 1)',
+            targetDepth: 1,
+            targetPortalId: 'b8_f1_to_south',
+            description: 'Return north out of The Barrens.',
+          },
+        ],
+      },
+      {
+        id: 'b8_f4_to_rock',
+        kind: 'pattern_portal',
+        name: 'Southern Desert Pass → The Rock (Floor 5)',
+        destinations: [
+          {
+            label: 'Ascend from The Barrens toward THE ROCK! (Floor 5)',
+            targetDepth: 5,
+            targetPortalId: 'b8_f5_entry',
+            description: 'Final approach to the towering stone monolith.',
+          },
+        ],
+      },
+    ],
+    rows: [
+      '                                   ',
+      '  ###############################  ',
+      '  #....?....n..B..#..^..!....K..#  ',
+      '  #....N....n.....#.............#  ',
+      '  #...............#.............#  ',
+      '  #########+################+####  ',
+      '  #......#........#..u.u..#.....#  ',
+      '  #..<&..+...?....+..!.u..+..?..#  ',
+      '  #......#...N....#..u.u..#.....#  ',
+      '  #......#...*..C.#..u.u..#..B..#  ',
+      '  ########+++######..u.u..###+###  ',
+      '  #...............#..u.u..#.....#  ',
+      '  #...p......p....#..u.u..#.N.&.#  ',
+      '  #......p...K....#..u.u..###S###  ',
+      '  #...............#..u.u..#.C.B.#  ',
+      '  ###############################  ',
+      '                                   ',
+      '                                   ',
+      '                                   ',
+      '                                   ',
+      '                                   ',
+    ],
+  },
+
+  b8_the_rock_f5: {
+    id: 'b8_the_rock_f5',
+    name: 'THE ROCK & The Hall of The Rock (R1–R2)',
+    defaultBossId: 'b8_king_alcidaxes',
+    extraBossIds: ['b8_king_belkazar', 'b8_king_calobanes', 'b8_king_delophenes'],
+    defaultRelicId: 'b8_sword_of_the_rock_2',
+    customMonsters: {
+      d: 'dagger_of_sorcery',
+    },
+    notes: [
+      'INSCRIPTION ON THE SWORD OF THE ROCK: "Broad and wide the path to nowhere; thin and narrow the way to true riches. Unravel the riddle the riches to win."',
+      'HALL OF THE ROCK — FLOOR MOSAIC: Giant gold-inlaid letters read "HUBRELIS TUMASSEN" ("THE GREAT PRIDE OF TUMA"). Notice the left half of the sunlit marble hall is worn and simple, while the right half glitters extravagantly. Remember Arkayz’s Poem — and remember: a Natural 20 knocks a Living King’s animating Crown straight off!',
+    ],
+    npcs: [
+      {
+        id: 'npc_b8_crone',
+        npcId: 'b8_crone_disguised',
+        name: 'Chained Maiden',
+        title: 'Weeping Prisoner at The Rock’s Foot (R1)',
+        sprite: 'cleric',
+      },
+    ],
+    obstacles: [
+      {
+        name: 'The Sheer Faces of The Rock (50’ Wide vs. 15’ Narrow)',
+        text: 'The towering monolith stands 50 feet broad on its North/South faces and only 15 feet narrow on its East/West faces. Examine the rock to find the entrance!',
+        dialogueNpcId: 'b8_rock_entrance',
+      },
+      {
+        name: 'The Seven Chests of Tuma (Ending B)',
+        text: 'Seven chests stand upon the sunlit marble dais — from a humble, plain wooden box (#1) up to a blinding jewel-encrusted golden coffer (#7) whispering in your mind!',
+        dialogueNpcId: 'b8_seven_chests',
+      },
+    ],
+    portals: [
+      {
+        id: 'b8_f5_entry',
+        kind: 'pattern_portal',
+        name: 'Trailhead at the Base of The Rock',
+        destinations: [
+          {
+            label: 'Return directly to Arkayz’s Manor & Jenlar Temlin (Floor 1)',
+            targetDepth: 1,
+            targetX: 5,
+            targetY: 7,
+            description: 'Ride your war horses swiftly back to The Manor!',
+          },
+          {
+            label: 'Backtrack via the Western Trail (Floor 2)',
+            targetDepth: 2,
+            targetPortalId: 'b8_f2_to_rock',
+          },
+          {
+            label: 'Backtrack via the Northern Trail (Floor 3)',
+            targetDepth: 3,
+            targetPortalId: 'b8_f3_to_rock',
+          },
+          {
+            label: 'Backtrack via the Southern Trail (Floor 4)',
+            targetDepth: 4,
+            targetPortalId: 'b8_f4_to_rock',
+          },
+        ],
+      },
+    ],
+    rows: [
+      '                                   ',
+      '  ###############################  ',
+      '  #.........#...x..x..x..x..x...#  ',
+      '  #....*....#...x..X.....X..x...#  ',
+      '  #....N....#...x...........x...#  ',
+      '  #.........#...x..B.....B..x...#  ',
+      '  #.........#...x...........x...#  ',
+      '  #..<&.....#...x..N........x...#  ',
+      '  #......?.!G...x........!..x...#  ',
+      '  #.........#...x...........x...#  ',
+      '  #.........#...x..B.....B..x...#  ',
+      '  #.........#...x...........x...#  ',
+      '  #....B....#...x..X.....X..x...#  ',
+      '  #.........#...x..x..x..x..x...#  ',
+      '  ###############################  ',
+      '                                   ',
+      '                                   ',
+      '                                   ',
+      '                                   ',
+      '                                   ',
+      '                                   ',
+    ],
+  },
+
+  // =========================================================================
+  // MODULE B9: CASTLE CALDWELL AND BEYOND (1985) — ALL 5 CLASSIC ADVENTURES!
+  // =========================================================================
+  b9_castle_caldwell_f1: {
+    id: 'b9_castle_caldwell_f1',
+    name: 'Adv #1: The Clearing of Castle Caldwell (Ground Level)',
+    defaultBossId: 'b9_bandit_leader',
+    defaultRelicId: 'b9_trader_axe_1',
+    customMonsters: {
+      J: 'wolf',
+      D: 'giant_shrew',
+    },
+    notes: [
+      'ROOM 21 — WIZARD-LOCKED UTILITY ROOM: Clifton Caldwell’s hired Enchanter recently broke the Wizard Lock, uncovering a dark trapdoor in the floor leading down into Floor 2: Dungeons of Terror!',
+      'CASTLE CALDWELL FOYER: Clifton Caldwell overpaid wildly for this stone keep. Check Room 1’s overturned dining tables, speak with the Shepherd Statue in Room 7, parley with the Traders in Rooms 3–5, and root out the Bandits in Room 15!',
+    ],
+    npcs: [
+      {
+        id: 'npc_b9_acolyte',
+        npcId: 'b9_caldwell_acolyte',
+        name: 'Chaotic Acolyte',
+        title: 'Kneeling Cleric in Room 11 Chapel',
+        sprite: 'cleric',
+      },
+      {
+        id: 'npc_b9_traders',
+        npcId: 'b9_caldwell_traders',
+        name: 'Three Traveling Traders',
+        title: 'Temporary Castle Tenants (Rooms 3–5)',
+        sprite: 'fighter',
+      },
+    ],
+    obstacles: [
+      {
+        name: 'The Speaking Shepherd Statue (Room 7)',
+        text: 'A carved stone shepherd stands in the northeast corner—legend says it answers three truthful questions for Lawful visitors!',
+        dialogueNpcId: 'b9_shepherd_statue',
+      },
+    ],
+    portals: [
+      {
+        id: 'b9_f1_trapdoor_21',
+        kind: 'chasm_drop',
+        name: 'Room 21 Floor Trapdoor → Adv #2: Dungeons of Terror',
+        destinations: [
+          {
+            label: 'Climb down through Room 21’s Trapdoor → Adventure #2: Dungeons of Terror (Floor 2)',
+            targetDepth: 2,
+            targetPortalId: 'b9_f2_entry',
+            description: 'Warning: The trapdoor is magically one-way—you must discover the hidden escape phrase below!',
+          },
+        ],
+      },
+      {
+        id: 'b9_f1_anthology_hub',
+        kind: 'pattern_portal',
+        name: 'Castle Caldwell Road Signpost (B9 Anthology Adventures 3–5)',
+        destinations: [
+          {
+            label: 'Ride with Gerard → Adventure #3: Fortress of Oliver of Hom (Abduction of Princess Sylvia, Floor 3)',
+            targetDepth: 3,
+            targetPortalId: 'b9_f3_entry',
+            description: 'Rescue Princess Sylvia from the evil magic-user Oliver of Hom!',
+          },
+          {
+            label: 'March behind Enemy Lines → Adventure #4: Enemy Outpost (The Great Escape, Floor 4)',
+            targetDepth: 4,
+            targetPortalId: 'b9_f4_entry',
+            description: 'Captured by an enemy patrol—outwit the Gnoll Jailer and break out!',
+          },
+          {
+            label: 'Follow the Wilderness Guide → Adventure #5: Sanctuary of Elwyn the Ardent (Floor 5)',
+            targetDepth: 5,
+            targetPortalId: 'b9_f5_entry',
+            description: 'Storm Elwyn’s double-spiral Black Iron Fortress to recover the Sacred Bell of Namyats!',
+          },
+        ],
+      },
+    ],
+    rows: [
+      '                                   ',
+      '  ###############################  ',
+      '  #..&...#..X.,.K.#..d.p.#..?..C#  ',
+      '  #..N...#....,...#..d...#......#  ',
+      '  ###+#######+#######+######+####  ',
+      '  #.............................#  ',
+      '  #########.#####+#####.#########  ',
+      '  #..D....#.#.........#.#..v..K.#  ',
+      '  #.......+.+..J...J..+.+..v....#  ',
+      '  #########.#....B....#.#########  ',
+      '  #..).)..#.#.........#.#...!..B#  ',
+      '  #.......+.#####+#####.+.......#  ',
+      '  #########.#..?..*...#.#########  ',
+      '  #..-..A.#.#.........#.#..g.g..#  ',
+      '  #..C....+.#####+#####.+..g..C.#  ',
+      '  #.............................#  ',
+      '  #..C....+...<..&....+...N.....#  ',
+      '  ###############################  ',
+      '                                   ',
+      '                                   ',
+      '                                   ',
+    ],
+  },
+
+  b9_dungeons_terror_f2: {
+    id: 'b9_dungeons_terror_f2',
+    name: 'Adv #2: Dungeons of Terror (Beneath Room 21)',
+    defaultBossId: 'b9_berserker_leader',
+    defaultRelicId: 'b9_undead_sword_1',
+    keyOverride: {
+      id: 'b9_teleporter_key',
+      name: 'Ornate Chamber Key (Room 5)',
+    },
+    customMonsters: {
+      J: 'robber_fly',
+      D: 'thoul',
+      M: 'wight',
+    },
+    notes: [
+      'ROOM 1 — ONE-WAY TRAPDOOR: The ceiling trapdoor slammed shut and VANISHED! No spell can reopen it—explore the dark caverns, find the Ornate Key to Room 5, brave the Tomb of Ten Sarcophagi, and discover the secret escape phrase!',
+      'ROOM 14 — TOMB OF TEN SARCOPHAGI: No doors or windows pierce this sealed stone tomb—only a glowing green Teleport Circle in the floor and ten heavy stone coffins!',
+    ],
+    npcs: [
+      {
+        id: 'npc_b9_doppel',
+        npcId: 'b9_doppelganger_guide',
+        name: 'Friendly “Fellow Delver”',
+        title: 'Stranger Looking Suspiciously Familiar (Rm 1)',
+        sprite: 'thief',
+      },
+    ],
+    obstacles: [
+      {
+        name: 'Ten Ornate Stone Sarcophagi (Room 14)',
+        text: 'Ten heavy stone coffins line the sealed tomb—Coffin #1/#10 flips the green Teleport Circle, Coffin #7 holds the Escape Riddle Scroll, while others guard Wights & Rust-Spray!',
+        dialogueNpcId: 'b9_ten_coffins',
+      },
+      {
+        name: 'Glowing Green Illusory Treasure Cabinet (Room 5)',
+        text: 'A glowing green corner cabinet heaped with dazzling gems and coin sacks hums with teleportation magic!',
+        dialogueNpcId: 'b9_teleport_cabinet',
+      },
+      {
+        name: 'Blank Eastern Corridor Wall (Room 15 Escape)',
+        text: 'Solid rough-hewn stone blocks the eastern passage—unless you know the magic words from Coffin #7!',
+        dialogueNpcId: 'b9_owah_wall',
+      },
+    ],
+    portals: [
+      {
+        id: 'b9_f2_entry',
+        kind: 'chasm_drop',
+        name: 'Vanished Ceiling Trapdoor (Room 1)',
+        destinations: [
+          {
+            label: 'Inspect the blank stone ceiling (One-Way Trapdoor — find the Escape Tunnel in Room 15!)',
+            targetDepth: 2,
+            targetPortalId: 'b9_f2_entry',
+          },
+        ],
+      },
+      {
+        id: 'b9_f2_tomb_circle',
+        kind: 'pattern_portal',
+        name: 'Glowing Green Teleport Circle (Room 14 Tomb)',
+        destinations: [
+          {
+            label: 'Step into the green Teleport Circle → Return to Room 5 (Requires Switching Coffin #1/#10 opened!)',
+            targetDepth: 2,
+            targetX: 25,
+            targetY: 7,
+            requiredFlag: 'b9_switching_coffin_open',
+            description: 'Once Coffin #1 or #10 flips the teleporter direction, this circle returns you safely to Room 5!',
+          },
+        ],
+      },
+      {
+        id: 'b9_f2_escape_exit',
+        kind: 'pattern_portal',
+        name: 'Sunlit Forest Escape Door (Room 15)',
+        destinations: [
+          {
+            label: 'Push through the forest brush back up to Castle Caldwell! (Floor 1)',
+            targetDepth: 1,
+            targetX: 14,
+            targetY: 16,
+            description: 'You solved "OWAH TAGOO SIAM" and escaped the Dungeons of Terror!',
+          },
+        ],
+      },
+    ],
+    rows: [
+      '                                   ',
+      '  ###############################  ',
+      '  #..c.K.#..J...J...J..C.#......#  ',
+      '  #..c...#...............#......#  ',
+      '  ####+#########+++#######+######  ',
+      '  #..C.S.#..#.........#..#......#  ',
+      '  #..<&..+..#..N..!..B#..L..!..B#  ',
+      '  #..?.N.#..#....&....#..#......#  ',
+      '  ###+####..###########..###+####  ',
+      '  #..6.K.#...............#...####  ',
+      '  #......+...............+..!G.&#  ',
+      '  ####+#########+++#########+####  ',
+      '  #..9.X.#..C.......P.C..#..D.k.#  ',
+      '  #..9.*.+...............+..D.C.#  ',
+      '  #......#...............#......#  ',
+      '  ###############################  ',
+      '                                   ',
+      '                                   ',
+      '                                   ',
+      '                                   ',
+      '                                   ',
+    ],
+  },
+
+  b9_princess_sylvia_f3: {
+    id: 'b9_princess_sylvia_f3',
+    name: 'Adv #3: Fortress of Oliver of Hom (Abduction of Princess Sylvia)',
+    defaultBossId: 'b9_oliver_of_hom',
+    extraBossIds: ['b9_goblin_king'],
+    defaultRelicId: 'b9_oliver_dagger_1',
+    customMonsters: {
+      J: 'green_slime',
+    },
+    notes: [
+      'ROOM 13 — OLIVER’S LABORATORY: Toggle Subdue Mode [U] if you wish to capture Oliver of Hom ALIVE for the King’s +500 GP bonus! Beware the 8 unlabeled potion vials under the workbench.',
+      'ROOM 4 — OBSERVATION PEEPHOLE: A high wooden stool sits behind a narrow peephole overlooking the Training Room — Oliver watched you enter and cast Phantasmal Force from right here!',
+      'ROOM 2 — GUARD POST DESK: A clerical Scroll of Cure Disease lies inside the top desk drawer—kept handy in case someone brushes the Green Slime in Secret Tunnel 2a!',
+    ],
+    npcs: [
+      {
+        id: 'npc_b9_kp_goblin',
+        npcId: 'b9_kp_goblin',
+        name: 'Grumbling KP Goblin',
+        title: 'Disgruntled Kitchen & Dish-Duty Goblin (Rm 11/12)',
+        sprite: 'goblin',
+      },
+      {
+        id: 'npc_b9_sylvia',
+        npcId: 'b9_princess_sylvia',
+        name: 'Princess Sylvia',
+        title: 'Royal Captive of Oliver of Hom (Rm 13)',
+        sprite: 'cleric',
+      },
+    ],
+    obstacles: [
+      {
+        name: 'Eight Unlabeled Potion Vials (Room 13)',
+        text: 'Eight mismatched vials sit beneath Oliver’s alchemy bench (Healing, Invisibility, Diminution, Gaseous, Growth… and 1 Poison!).',
+        dialogueNpcId: 'b9_oliver_vials',
+      },
+      {
+        name: 'Metal Sliding-Wall Handle (Room 10 Treasure Vault)',
+        text: 'Sacks of gems and jewelry gleam in the corner beside a metal wall and a rotating iron wall-handle currently pointing UP!',
+        dialogueNpcId: 'b9_oliver_handle',
+      },
+      {
+        name: '“Princess Sylvia” & “Owlbear” (Room 3 Training Hall)',
+        text: 'A bound young woman sits in a chair along the west wall while a towering Owlbear snarls above her—something feels strangely hollow!',
+        dialogueNpcId: 'b9_illusory_sylvia',
+      },
+      {
+        name: 'Deep Spring-Fed Pool (Rooms 8–9)',
+        text: 'Cold clear water fills an 8-foot-deep domed grotto between the Lizard Men quarters—glints of sunken coins shimmer far below!',
+        dialogueNpcId: 'b9_lizard_pool',
+      },
+    ],
+    portals: [
+      {
+        id: 'b9_f3_entry',
+        kind: 'pattern_portal',
+        name: 'Hill Fortress Tunnel Exit (Return to Castle Caldwell)',
+        destinations: [
+          {
+            label: 'Escort Princess Sylvia out of the hill → Return to Castle Caldwell (Floor 1)',
+            targetDepth: 1,
+            targetPortalId: 'b9_f1_anthology_hub',
+            description: 'Return to Ironford Keep to claim the King’s reward!',
+          },
+        ],
+      },
+    ],
+    rows: [
+      '                                   ',
+      '  ###############################  ',
+      '  #..?.#....?..X..4..!.N.#..P...#  ',
+      '  #....S........*........S......#  ',
+      '  ###+#######+++##########+######  ',
+      '  #....#.................#..g.g.#  ',
+      '  #....#....!.......S.N..#......#  ',
+      '  #.S..+........B........+..g...#  ',
+      '  #.!..#.................####+###  ',
+      '  #.K..#.................#..X.g.#  ',
+      '  ###+#####++#######++####..g.K.#  ',
+      '  #..0..#...........#....S...J..#  ',
+      '  #..0..+...........+....#......#  ',
+      '  #.u!u.#...g...0...#.N..S..`...#  ',
+      '  #.0...#...<..&....#....#......#  ',
+      '  ###############################  ',
+      '                                   ',
+      '                                   ',
+      '                                   ',
+      '                                   ',
+      '                                   ',
+    ],
+  },
+
+  b9_great_escape_f4: {
+    id: 'b9_great_escape_f4',
+    name: 'Adv #4: The Great Escape (Enemy Outpost)',
+    defaultBossId: 'b9_outpost_commander',
+    extraBossIds: ['b9_visiting_officer'],
+    defaultRelicId: 'b9_ring_fire_resist',
+    extraRelicIds: ['b9_commander_sword_1'],
+    keyOverride: {
+      id: 'b9_armory_key',
+      name: 'Outpost Armory Key (Room 13)',
+    },
+    notes: [
+      'ROOM 1 — PRISON CELL: You were captured behind enemy lines and locked in leg-irons! Outwit your dim-witted Gnoll Jailer when he brings noon rations to grab his keys, then recover your gear from the Locked Armory (Room 13) and break out the East Porch!',
+      'ROOM 16 — WINE STORAGE SECRET DOOR: A scrawled steward’s tally notes: "Pull the SECOND wine bottle from the left on the bottom shelf to swing open the Treasury (Room 42)!"',
+      'ROOM 20a — COMMANDER’S BATH: A false drawer bottom conceals platinum coins alongside a deceptively gleaming Cursed Dagger -1!',
+    ],
+    npcs: [
+      {
+        id: 'npc_b9_gnoll_jailer',
+        npcId: 'b9_gnoll_jailer',
+        name: 'Distracted Gnoll Jailer',
+        title: 'Keeper of the Leg-Iron & Cell Keys (Rm 1)',
+        sprite: 'gnoll',
+      },
+    ],
+    portals: [
+      {
+        id: 'b9_f4_entry',
+        kind: 'pattern_portal',
+        name: 'Iron Prison Cell Wall (Room 1)',
+        destinations: [
+          {
+            label: 'Backtrack to Castle Caldwell Hub (Floor 1)',
+            targetDepth: 1,
+            targetPortalId: 'b9_f1_anthology_hub',
+            description: 'Abort the Outpost raid and return to the road signpost.',
+          },
+        ],
+      },
+      {
+        id: 'b9_f4_porch_exit',
+        kind: 'pattern_portal',
+        name: 'East Porch — Freedom Beyond the Outpost!',
+        destinations: [
+          {
+            label: 'Sprint off the East Porch into friendly woods! (Complete Escape → Castle Caldwell Floor 1)',
+            targetDepth: 1,
+            targetPortalId: 'b9_f1_anthology_hub',
+            description: 'Escape the Enemy Outpost with your gear and intel!',
+          },
+        ],
+      },
+    ],
+    rows: [
+      '                                   ',
+      '  ###############################  ',
+      '  #..*..K.#..C....#.,..k.#..C...#  ',
+      '  #.......L.......#......#......#  ',
+      '  ########+####+#####+######+####  ',
+      '  #.............................#  ',
+      '  #####G######+#########+########  ',
+      '  #..<&..?..#..,.,..B...#..X..X.#  ',
+      '  #..N......#...........+.......#  ',
+      '  ####+######+++++++#####+++#####  ',
+      '  #..P.C....#..,....#..N..#..K..#  ',
+      '  #.........+.......+.....+....&#  ',
+      '  ####+######+++++++#####+++#####  ',
+      '  #..N..S..*..K..#..,...C.#..C..#  ',
+      '  #.....#........+........+.....#  ',
+      '  ###############################  ',
+      '                                   ',
+      '                                   ',
+      '                                   ',
+      '                                   ',
+      '                                   ',
+    ],
+  },
+
+  b9_elwyn_sanctuary_f5: {
+    id: 'b9_elwyn_sanctuary_f5',
+    name: 'Adv #5: The Sanctuary of Elwyn the Ardent (Black Iron Fortress)',
+    defaultBossId: 'b9_black_dragon',
+    extraBossIds: ['b9_elwyn_ardent'],
+    defaultRelicId: 'b9_elwyn_warhammer_1',
+    extraRelicIds: ['b9_staff_of_healing', 'b9_ring_spell_storing', 'b9_wand_paralyzation'],
+    customMonsters: {
+      J: 'wood_golem',
+      D: 'gargoyle',
+      M: 'shadow',
+    },
+    notes: [
+      'ROOM 8 — WOOD GOLEM WARNING: The stiff three-foot wooden automaton is immune to mundane blades and sleep/charm spells — strike it with MAGIC WEAPONS or FLAMING OIL (Wood Golems burn fiercely)!',
+      'DECOY BELLS OF THE SPIRAL (Rooms 2, 4, 7, 10, 14): Five mahogany pedestals hold ordinary iron, copper, brass, silver, and gold bells—NONE is the clapperless Sacred Platinum Bell of Namyats! Keep pressing inward toward Area 21!',
+      'ELWYN’S SECRET OBSERVATION CORRIDOR (Area 16a): Elwyn spied on your every step through these iron spy-walls—defeat her to claim her Mace of Draining +1, her Staff of Healing, and the Fortress Iron Exit Key!',
+      'TREASURE MAP #1 (From Troglodyte Lair): Marks a loose waist-high stone on the north wall of Room 5 containing a War Hammer +1, Potion of Polymorph Self, and Treasure Map #2 (pointing to Room 9’s Wand of Paralyzation & Ring of Spell Storing)!',
+    ],
+    obstacles: [
+      {
+        name: 'Altar of the Sacred Platinum Bell of Namyats (Area 21)',
+        text: 'Upon the innermost marble altar rests the clapperless Sacred Platinum Bell of Namyats—picking it up will make it chime magically!',
+        dialogueNpcId: 'b9_sacred_bell',
+      },
+      {
+        name: 'The Four Curtained Murals (Areas 17–20)',
+        text: 'Four black curtains conceal vivid murals of a mysterious robed woman, six armed acolytes, Namyats fleeing skyward, and the chaotic beast Leptar!',
+        dialogueNpcId: 'b9_elwyn_murals',
+      },
+      {
+        name: 'Solid Bronze Horse Statue (Room 13)',
+        text: 'A gleaming golden-bronze horse statue stands in the corner—crackling faintly with trapped static lightning!',
+        dialogueNpcId: 'b9_bronze_horse',
+      },
+      {
+        name: 'Elwyn’s Iron Grate Cell Trap (Room 15)',
+        text: 'An iron grate slams down with a mocking laugh as a key gleams just outside the bars—solve the trap with Knock, Polymorph, Lasso, or pure Muscle!',
+        dialogueNpcId: 'b9_elwyn_cell',
+      },
+    ],
+    triggers: [
+      {
+        kind: 'b9_elwyn_hinge_floor',
+        once: true,
+        message: 'HINGED FLOOR TRAP (Room 5)!! The stone floor tilts downward, tumbling your party into the dark Lower Orc Lair (5b) while extinguishing your torches!',
+      },
+      {
+        kind: 'b9_elwyn_trap_door',
+        once: true,
+        message: 'BOOM!! A musical, low-pitched female voice laughs diabolically: "Who dares enter the Shrine of Elwyn unbidden? TURN BACK NOW, for ahead lies certain death!" An iron exit door slams shut behind you!',
+      },
+    ],
+    portals: [
+      {
+        id: 'b9_f5_entry',
+        kind: 'pattern_portal',
+        name: 'Wilderness Path Outside Black Iron Fortress',
+        destinations: [
+          {
+            label: 'Return through the wilderness → Castle Caldwell Hub (Floor 1)',
+            targetDepth: 1,
+            targetPortalId: 'b9_f1_anthology_hub',
+            description: 'Return to Ironford Keep with the Sacred Bell of Namyats!',
+          },
+        ],
+      },
+    ],
+    rows: [
+      '                                   ',
+      '  ###############################  ',
+      '  #..o.o.C.#..^.*...#..N....J...#  ',
+      '  #..o.....+........+...........#  ',
+      '  ####+##########+#########++####  ',
+      '  #..c.c.#..!...B...#..!.#......#  ',
+      '  #..c...#..........#....#..X.C.#  ',
+      '  ###+####....!.....###+###..S..#  ',
+      '  #..N...#..........#.._.#..X.*.#  ',
+      '  #......+..........+....#..K.N.#  ',
+      '  ###+####++++++#####..!.###+####  ',
+      '  #..^...#..........#...........#  ',
+      '  #......+..*.*..C..+...........#  ',
+      '  ###+###########################  ',
+      '  #.<&..q..q...C..N.............#  ',
+      '  ###############################  ',
+      '                                   ',
+      '                                   ',
+      '                                   ',
+      '                                   ',
+      '                                   ',
+    ],
+  },
 };
 
 export function compileBlueprintFloor(
@@ -2597,8 +4414,14 @@ export function compileBlueprintFloor(
         continue;
       }
       if (ch === '<') {
-        // On Pit Floor 4, '<' marks the future Sunlit Escape Shaft (starts as normal floor until Blue Warlock falls!)
-        tiles[y][x] = blueprintId === 'pit_f4' ? 'floor' : 'stairs_up';
+        // On Pit Floor 4 & Caves of Chaos interiors (which use dedicated 'TO RAVINE' cave mouths), '<' stays normal floor as spawn/retreat anchor!
+        const hideStairsUp =
+          blueprintId === 'pit_f4' ||
+          blueprintId === 'caves_of_chaos_f1' ||
+          blueprintId === 'caves_of_chaos_f2' ||
+          blueprintId === 'caves_of_chaos_f3' ||
+          blueprintId === 'caves_of_chaos_f4';
+        tiles[y][x] = hideStairsUp ? 'floor' : 'stairs_up';
         stairsUp = { x, y };
         continue;
       }
@@ -2680,6 +4503,7 @@ export function compileBlueprintFloor(
             y,
             kind: spec.kind,
             name: spec.name,
+            shortLabel: spec.shortLabel,
             requiredKeyId: spec.requiredKeyId,
             requiredKeyName: spec.requiredKeyName,
             destinations: spec.destinations.map((d) => ({ ...d })),
@@ -2695,6 +4519,7 @@ export function compileBlueprintFloor(
             y,
             kind: spec.kind,
             name: spec.name,
+            shortLabel: spec.shortLabel,
             requiredKeyId: spec.requiredKeyId,
             requiredKeyName: spec.requiredKeyName,
             destinations: spec.destinations.map((d) => ({ ...d })),
@@ -2858,6 +4683,14 @@ export function compileBlueprintFloor(
             : ch === 'K'
               ? createLootItem(rng, 'minor')
               : undefined;
+        const isLocked = ch === 'K' || ch === '*' || (!isRoyalFurnishing && rng.next() < 0.45);
+        const trapPool: Array<'poison_needle' | 'gas_blister' | 'spring_dart'> = [
+          'poison_needle',
+          'gas_blister',
+          'spring_dart',
+        ];
+        const chestTrap =
+          isLocked && !isRoyalFurnishing && rng.next() < 0.42 ? rng.pick(trapPool) : undefined;
         chests.push({
           id: makeId('chest'),
           x,
@@ -2870,7 +4703,8 @@ export function compileBlueprintFloor(
                 ? 220 + depth * 40
                 : 140,
           opened: false,
-          locked: ch === 'K' || ch === '*',
+          locked: isLocked,
+          trapped: chestTrap,
           lootItem,
           royalFurnishing: isRoyalFurnishing || undefined,
         });
@@ -2911,6 +4745,9 @@ export function compileBlueprintFloor(
           if (bossId === 'b6_zweis_radu') {
             boss.dialogueNpcId = 'b6_zweis_finale';
             boss.disposition = 'wary';
+          }
+          if (bossId === 'b9_black_dragon') {
+            boss.asleep = true;
           }
           monsters.push(boss);
         }
@@ -3097,6 +4934,36 @@ export function compileBlueprintFloor(
         x: bx,
         y: by,
       });
+    }
+  }
+
+  // Ensure classic B/X lock density: if a dungeon floor has fewer than 2 locked doors,
+  // deterministically lock 2–3 interior side-room doors (preferring vaults near chests, never the entry room!).
+  let existingLockedDoors = 0;
+  const candidateDoors: Array<{ x: number; y: number; nearChest: boolean }> = [];
+  for (let y = 1; y < height - 1; y++) {
+    for (let x = 1; x < width - 1; x++) {
+      if (tiles[y][x] === 'door_locked') {
+        existingLockedDoors += 1;
+      } else if (
+        tiles[y][x] === 'door_closed' &&
+        Math.hypot(x - stairsUp.x, y - stairsUp.y) >= 5
+      ) {
+        const nearChest = chests.some((c) => Math.hypot(c.x - x, c.y - y) <= 7);
+        candidateDoors.push({ x, y, nearChest });
+      }
+    }
+  }
+  if (existingLockedDoors < 2 && candidateDoors.length >= 2) {
+    candidateDoors.sort((a, b) => Number(b.nearChest) - Number(a.nearChest));
+    const targetTotal = Math.min(3, Math.max(2, Math.floor(candidateDoors.length * 0.3)));
+    let toLock = targetTotal - existingLockedDoors;
+    for (const d of candidateDoors) {
+      if (toLock <= 0) break;
+      if (d.nearChest || rng.next() < 0.45) {
+        tiles[d.y][d.x] = 'door_locked';
+        toLock -= 1;
+      }
     }
   }
 

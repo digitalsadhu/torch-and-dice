@@ -21,7 +21,9 @@ import {
 } from './bxRules';
 import { generateDungeonFloor } from './dungeonGen';
 import { compileBlueprintFloor } from '../data/blueprints';
+import { rollInitialWanderingPool } from '../data/wanderingTables';
 import { buildBorderlandsWorld } from '../data/worldPack';
+import { buildInitialOverworldState } from '../data/overworldMap';
 import { hashSeed, SeededRng } from './rng';
 
 const STORAGE_KEY = 'torch_and_dice_bx_campaign_v1';
@@ -58,6 +60,7 @@ export function createNewCampaign(customSeed?: number): CampaignState {
   const seed = customSeed ?? ((Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) >>> 0);
   const rng = new SeededRng(hashSeed(seed, 'starter_party'));
   const world = buildBorderlandsWorld(seed);
+  world.overworld = buildInitialOverworldState(world);
 
   const party = [
     createHero('fighter', rng, 'Garen', true),
@@ -98,6 +101,10 @@ export function createNewCampaign(customSeed?: number): CampaignState {
       ironSpikes: 4,
       hasTenFootPole: true,
       rations: 6,
+      heartyRations: 0,
+      waterproofPitchCharges: 0,
+      campfireAleCharges: 0,
+      hasPackMule: false,
     },
     keys: [],
     fallen: [],
@@ -136,7 +143,14 @@ export function createNewCampaign(customSeed?: number): CampaignState {
  */
 export function getOrGenerateFloor(dungeon: DungeonState, depth: number): DungeonFloor {
   const existing = dungeon.floors[depth];
-  if (existing) return existing;
+  if (existing) {
+    if (!existing.wanderingPool) {
+      const init = rollInitialWanderingPool(existing, dungeon.theme, dungeon.seed);
+      existing.wanderingPool = init.pool;
+      existing.wanderingPoolMax = init.max;
+    }
+    return existing;
+  }
 
   const spec = dungeon.floorSpecs?.[depth];
   let generated: DungeonFloor | null = null;
@@ -159,6 +173,9 @@ export function getOrGenerateFloor(dungeon: DungeonState, depth: number): Dungeo
       spec?.relicItemId
     );
   }
+  const init = rollInitialWanderingPool(generated, dungeon.theme, dungeon.seed);
+  generated.wanderingPool = init.pool;
+  generated.wanderingPoolMax = init.max;
   dungeon.floors[depth] = generated;
   return generated;
 }
@@ -170,11 +187,40 @@ export function getCurrentTown(state: CampaignState): TownState | null {
 
 export function getCurrentDungeon(state: CampaignState): DungeonState | null {
   if (state.world.currentLocation.kind !== 'dungeon') return null;
+  if (state.world.currentLocation.dungeonId === '__wilderness__') {
+    const sk = state.world.overworld?.activeSkirmish;
+    if (!sk) return null;
+    const theme =
+      sk.terrain === 'desert'
+        ? 'lost_city'
+        : sk.terrain === 'swamp' || sk.terrain === 'forest'
+          ? 'borderlands_wilds'
+          : sk.terrain === 'mountain' || sk.terrain === 'hills'
+            ? 'cavern'
+            : 'borderlands_wilds';
+    return {
+      id: '__wilderness__',
+      name: sk.title,
+      subtitle: 'Wilderness Tactical Skirmish',
+      theme,
+      difficulty: 1,
+      seed: sk.floor.seed,
+      maxDepth: 1,
+      connectedTownId: 'oakhaven',
+      mapX: 0.5,
+      mapY: 0.5,
+      floorSpecs: {},
+      floors: { 1: sk.floor },
+    };
+  }
   return state.world.dungeons[state.world.currentLocation.dungeonId] ?? null;
 }
 
 export function getCurrentFloor(state: CampaignState): DungeonFloor | null {
   if (state.world.currentLocation.kind !== 'dungeon') return null;
+  if (state.world.currentLocation.dungeonId === '__wilderness__') {
+    return state.world.overworld?.activeSkirmish?.floor ?? null;
+  }
   const dungeon = state.world.dungeons[state.world.currentLocation.dungeonId];
   if (!dungeon) return null;
   return getOrGenerateFloor(dungeon, state.world.currentLocation.depth);
@@ -216,9 +262,26 @@ export function loadCampaign(): CampaignState | null {
       }
     }
     if (!Array.isArray(parsed.world.events)) parsed.world.events = [];
+    if (!parsed.world.overworld) {
+      parsed.world.overworld = buildInitialOverworldState(parsed.world);
+    } else {
+      // Ensure any dungeons already mapped in existing saves are marked discovered on the hex map!
+      const disc = new Set(parsed.world.overworld.discoveredDungeons ?? []);
+      for (const [did, d] of Object.entries(parsed.world.dungeons ?? {})) {
+        if (Object.keys(d.floors ?? {}).length > 0 || d.bossDefeated) disc.add(did);
+      }
+      parsed.world.overworld.discoveredDungeons = [...disc];
+      parsed.world.overworld.exploredHexes ??= [];
+      parsed.world.overworld.visitedPois ??= [];
+      if (typeof parsed.world.overworld.dayProgress !== 'number') parsed.world.overworld.dayProgress = 0;
+    }
     if (typeof parsed.delveStreak !== 'number') parsed.delveStreak = 0;
     if (!Array.isArray(parsed.keys)) parsed.keys = [];
     if (typeof parsed.supplies.lightSpellTurns !== 'number') parsed.supplies.lightSpellTurns = 0;
+    if (typeof parsed.supplies.heartyRations !== 'number') parsed.supplies.heartyRations = 0;
+    if (typeof parsed.supplies.waterproofPitchCharges !== 'number') parsed.supplies.waterproofPitchCharges = 0;
+    if (typeof parsed.supplies.campfireAleCharges !== 'number') parsed.supplies.campfireAleCharges = 0;
+    if (typeof parsed.supplies.hasPackMule !== 'boolean') parsed.supplies.hasPackMule = false;
 
     // Ensure new towns & dungeons from the world pack exist while preserving already-explored floors!
     for (const [tid, town] of Object.entries(freshWorld.towns)) {
@@ -232,6 +295,7 @@ export function loadCampaign(): CampaignState | null {
         existing.connectedTownIds = town.connectedTownIds;
         existing.connectedDungeonIds = town.connectedDungeonIds;
         existing.emporiumStock ??= town.emporiumStock;
+        existing.lastTaxDay ??= parsed.world.day ?? 1;
         if (!Array.isArray(existing.houseStash)) existing.houseStash = [];
         if (!Array.isArray(existing.houseRoster)) existing.houseRoster = [];
         for (const [bid, bDef] of Object.entries(town.buildings)) {
@@ -262,6 +326,78 @@ export function loadCampaign(): CampaignState | null {
         ed.mapX = dDef.mapX;
         ed.mapY = dDef.mapY;
         ed.floorSpecs ??= dDef.floorSpecs;
+
+        // Migrate legacy 4-floor Caves of Chaos saves -> new 5-floor Open-Sky Ravine Gorge (Floor 1) + Caves (Floors 2-5)!
+        if (
+          did === 'caverns_of_chaos' &&
+          (ed.maxDepth < 5 ||
+            ed.floorSpecs?.[1]?.kind !== 'blueprint' ||
+            ed.floorSpecs[1].blueprintId !== 'caves_of_chaos_ravine')
+        ) {
+          const oldFloors = { ...ed.floors };
+          const shifted: Record<number, DungeonFloor> = {};
+          const mouthByBp: Record<string, { portalId: string; targetPortalId: string }> = {
+            caves_of_chaos_f1: { portalId: 'b2_ravine_f1', targetPortalId: 'b2_ravine_mouth_ac' },
+            caves_of_chaos_f2: { portalId: 'b2_ravine_f2', targetPortalId: 'b2_ravine_mouth_df' },
+            caves_of_chaos_f3: { portalId: 'b2_ravine_f3', targetPortalId: 'b2_ravine_mouth_gj' },
+            caves_of_chaos_f4: { portalId: 'b2_ravine_f4', targetPortalId: 'b2_ravine_mouth_k' },
+          };
+          for (const [k, fl] of Object.entries(oldFloors)) {
+            const oldDepth = Number(k);
+            if (oldDepth >= 1 && oldDepth <= 4 && fl.blueprintId !== 'caves_of_chaos_ravine') {
+              const newDepth = oldDepth + 1;
+              fl.depth = newDepth;
+              const mouth = fl.blueprintId ? mouthByBp[fl.blueprintId] : undefined;
+              for (const p of fl.portals ?? []) {
+                if (mouth && p.id === mouth.portalId) {
+                  p.kind = 'cave_mouth';
+                  p.shortLabel = 'TO RAVINE';
+                  p.name = 'Cave Mouth Exit → Ravine of Chaos';
+                  p.destinations = [
+                    { label: 'Step back out into the Ravine of Chaos', targetDepth: 1, targetPortalId: mouth.targetPortalId },
+                  ];
+                } else if (p.id === 'b2_gnoll_shrine_secret') {
+                  p.destinations = p.destinations.map((dest) => ({ ...dest, targetDepth: 5 }));
+                } else if (p.id === 'b2_shrine_storage_secret') {
+                  p.destinations = p.destinations.map((dest) => ({ ...dest, targetDepth: 4 }));
+                }
+              }
+              shifted[newDepth] = fl;
+            }
+          }
+          ed.floors = shifted;
+          ed.maxDepth = dDef.maxDepth;
+          ed.floorSpecs = dDef.floorSpecs;
+          ed.subtitle = dDef.subtitle;
+          if (
+            parsed.world.currentLocation.kind === 'dungeon' &&
+            parsed.world.currentLocation.dungeonId === 'caverns_of_chaos' &&
+            parsed.world.currentLocation.depth >= 1 &&
+            parsed.world.currentLocation.depth <= 4
+          ) {
+            parsed.world.currentLocation.depth += 1;
+          }
+        }
+
+        // Remove legacy duplicate stairs_up tiles from Caves of Chaos cave interiors (use the single TO RAVINE cave mouth!)
+        if (did === 'caverns_of_chaos') {
+          for (const fl of Object.values(ed.floors)) {
+            if (
+              fl.blueprintId === 'caves_of_chaos_f1' ||
+              fl.blueprintId === 'caves_of_chaos_f2' ||
+              fl.blueprintId === 'caves_of_chaos_f3' ||
+              fl.blueprintId === 'caves_of_chaos_f4'
+            ) {
+              for (let y = 0; y < fl.height; y++) {
+                for (let x = 0; x < fl.width; x++) {
+                  if (fl.tiles[y]?.[x] === 'stairs_up') {
+                    fl.tiles[y][x] = 'floor';
+                  }
+                }
+              }
+            }
+          }
+        }
       }
     }
 

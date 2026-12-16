@@ -525,6 +525,47 @@ export const SPELLS: Record<SpellId, SpellDef> = {
     range: 1,
     description: 'Renders self or adjacent ally unseen until they attack (+4 ATK on first strike; foes ignore you).',
   },
+  // Level 3 Arcane (Unlocks at Magic-User / Elf Level 5!)
+  fireball: {
+    id: 'fireball',
+    name: 'Fireball',
+    school: 'arcane',
+    level: 3,
+    range: 6,
+    description: '3×3 blazing blast dealing 1d6/level fire dmg (Save vs Spells for half; blocks cast if an ally is in the blast!).',
+  },
+  'lightning-bolt': {
+    id: 'lightning-bolt',
+    name: 'Lightning Bolt',
+    school: 'arcane',
+    level: 3,
+    range: 6,
+    description: '6-tile crackling bolt piercing all foes in a line for 1d6/level dmg (Save vs Spells for half; blocks cast if an ally is in line!).',
+  },
+  haste: {
+    id: 'haste',
+    name: 'Haste',
+    school: 'arcane',
+    level: 3,
+    range: 0,
+    description: 'Hastens nearby allies (within 3 tiles) for 3 rounds: +2 MV, +2 ATK & +2 DMG!',
+  },
+  'prot-normal-missiles': {
+    id: 'prot-normal-missiles',
+    name: 'Prot. Normal Missiles',
+    school: 'arcane',
+    level: 3,
+    range: 1,
+    description: 'Wards self or adjacent ally for the battle — immune to non-magical arrows, darts & thrown weapons!',
+  },
+  'dispel-magic': {
+    id: 'dispel-magic',
+    name: 'Dispel Magic',
+    school: 'arcane',
+    level: 3,
+    range: 6,
+    description: 'Clears magical holds, fear, paralysis, silence & webs in a 3×3 area and interrupts enemy rituals!',
+  },
   // Level 1 Divine
   'cure-light-wounds': {
     id: 'cure-light-wounds',
@@ -567,6 +608,39 @@ export const SPELLS: Record<SpellId, SpellDef> = {
     range: 0,
     description: 'Instantly reveals every concealed trap within 6 tiles of the party!',
   },
+  // Level 3 Divine (Unlocks at Cleric Level 6!)
+  striking: {
+    id: 'striking',
+    name: 'Striking',
+    school: 'divine',
+    level: 3,
+    range: 1,
+    description: 'Enchants self or adjacent ally’s weapon for combat: +1d6 bonus dmg & strikes as a magic weapon!',
+  },
+  'cure-disease': {
+    id: 'cure-disease',
+    name: 'Cure Disease',
+    school: 'divine',
+    level: 3,
+    range: 1,
+    description: 'Cures Disease (Sewer Fever) & Poison on an ally and restores 1d6 HP (in or out of combat).',
+  },
+  'continual-light': {
+    id: 'continual-light',
+    name: 'Continual Light',
+    school: 'divine',
+    level: 3,
+    range: 6,
+    description: 'Delve-long daylight orb (out of combat), OR cast at a foe in battle to Blind (-4 ATK, Save negates)!',
+  },
+  'remove-curse': {
+    id: 'remove-curse',
+    name: 'Remove Curse',
+    school: 'divine',
+    level: 3,
+    range: 1,
+    description: 'Uncurses cursed weapons/gear on an ally and lifts dark afflictions (Doom of Palimdybis / Petrification).',
+  },
 };
 
 export const ARCANE_SPELLS: SpellId[] = [
@@ -582,6 +656,11 @@ export const ARCANE_SPELLS: SpellId[] = [
   'knock',
   'mirror-image',
   'invisibility',
+  'fireball',
+  'lightning-bolt',
+  'haste',
+  'prot-normal-missiles',
+  'dispel-magic',
 ];
 
 export const DIVINE_SPELLS: SpellId[] = [
@@ -593,20 +672,27 @@ export const DIVINE_SPELLS: SpellId[] = [
   'hold-person',
   'bless',
   'find-traps',
+  'striking',
+  'cure-disease',
+  'continual-light',
+  'remove-curse',
 ];
 
-/** Authentic 1981 B/X spell slot tiers (e.g. Lv3 MU = [1, 1, 2]; Lv4 Cleric = [1, 1, 2]). */
+/** Authentic 1981 B/X spell slot tiers (MU/Elf Lv5 = [1,1,2,2,3]; Cleric Lv5 = [1,1,2,2], Lv6 = [1,1,2,2,3]). */
 export function getSpellSlotLevels(member: PartyMember): number[] {
   if (member.kind !== 'hero' || !member.heroClass) return [];
   if (member.heroClass === 'magic-user' || member.heroClass === 'elf') {
-    if (member.level >= 5) return [1, 1, 2, 2, 2];
+    if (member.level >= 6) return [1, 1, 2, 2, 3, 3];
+    if (member.level === 5) return [1, 1, 2, 2, 3];
     if (member.level === 4) return [1, 1, 2, 2];
     if (member.level === 3) return [1, 1, 2];
     if (member.level === 2) return [1, 1];
     return [1];
   }
   if (member.heroClass === 'cleric') {
-    if (member.level >= 5) return [1, 1, 2, 2];
+    if (member.level >= 7) return [1, 1, 2, 2, 3, 3];
+    if (member.level === 6) return [1, 1, 2, 2, 3];
+    if (member.level === 5) return [1, 1, 2, 2];
     if (member.level === 4) return [1, 1, 2];
     if (member.level === 3) return [1, 1];
     if (member.level === 2) return [1];
@@ -631,6 +717,35 @@ export function getScrollCaseCapacity(member: PartyMember): number {
   return 3;
 }
 
+export interface ThiefSkillsSummary {
+  openLocksPct: number;
+  findRemoveTrapsPct: number;
+  stealthPct: number;
+  pickPocketsPct: number;
+  hearNoiseIn6: number;
+  backstabMult: number;
+}
+
+/** Authentic B/X-inspired Thief Skills summary, scaling cleanly by Level, DEX, Thieves' Tools & Point position. */
+export function getThiefSkills(
+  member: PartyMember,
+  hasThievesTools: boolean,
+  onPoint = false
+): ThiefSkillsSummary {
+  const lv = Math.max(1, member.level);
+  const dexBonus = Math.max(0, abilityMod(member.abilities.dex)) * 5;
+  const toolsBonus = hasThievesTools ? 15 : 0;
+  const pointBonus = onPoint ? 10 : 0;
+  return {
+    openLocksPct: Math.min(95, 50 + (lv - 1) * 9 + dexBonus + toolsBonus),
+    findRemoveTrapsPct: Math.min(95, 50 + (lv - 1) * 9 + dexBonus + toolsBonus + pointBonus),
+    stealthPct: Math.min(95, 48 + (lv - 1) * 9 + dexBonus + (onPoint ? 5 : 0)),
+    pickPocketsPct: Math.min(95, 42 + (lv - 1) * 9 + dexBonus),
+    hearNoiseIn6: Math.min(5, (lv >= 5 ? 5 : lv >= 2 ? 4 : 3) + (onPoint ? 1 : 0)),
+    backstabMult: lv >= 5 ? 3 : 2,
+  };
+}
+
 export interface EncumbranceSummary {
   loadCn: number;
   capacityCn: number;
@@ -643,6 +758,22 @@ export interface EncumbranceSummary {
   acPenalty: number;
   initPenalty: number;
   torchMult: number;
+}
+
+export function getMaxTorchCapacity(state: CampaignState): number {
+  const living = state.party.filter((m) => m.alive);
+  let cap = 0;
+  for (const m of living) {
+    if (m.kind === 'hero') {
+      cap += 2;
+    } else if (m.hirelingRole === 'torchbearer' || m.hirelingRole === 'porter') {
+      cap += 4;
+    }
+  }
+  if (state.supplies.hasPackMule && living.length > 0) {
+    cap += 2;
+  }
+  return Math.max(2, cap);
 }
 
 export function computePartyEncumbrance(state: CampaignState): EncumbranceSummary {
@@ -675,6 +806,9 @@ export function computePartyEncumbrance(state: CampaignState): EncumbranceSummar
   if (state.supplies.floatingDiscActive && living.length > 0) {
     capacityCn += 500;
   }
+  if (state.supplies.hasPackMule && living.length > 0) {
+    capacityCn += 350;
+  }
 
   for (const item of state.pack) {
     packCn += item.weightCn;
@@ -683,7 +817,7 @@ export function computePartyEncumbrance(state: CampaignState): EncumbranceSummar
   // Supplies & unbanked coins (authentic B/X: 1 GP = 1 cn; ONLY Banked Gold weighs 0 cn!)
   const goldCn = state.carriedGp + state.treasuryGp;
   const suppliesCn =
-    state.supplies.torches * 10 +
+    state.supplies.torches * 30 +
     state.supplies.oilFlasks * 10 +
     (state.supplies.holyWaterVials ?? 0) * 10 +
     state.supplies.ironSpikes * 5 +
@@ -748,8 +882,9 @@ export function getMemberMaxMoves(member: PartyMember, encumbrancePenalty = 0): 
   } else if (member.armorId === 'plate') {
     base = 3;
   }
+  const hasteBonus = (member.hasteRounds ?? 0) > 0 ? 2 : 0;
   const minMoves = encumbrancePenalty >= 2 ? 1 : 2;
-  return Math.max(minMoves, base - encumbrancePenalty);
+  return Math.max(minMoves, base + hasteBonus - encumbrancePenalty);
 }
 
 export interface DelveMomentum {
@@ -827,6 +962,7 @@ export function getMemberAc(
       : 0;
   const dexMod = abilityMod(member.abilities.dex);
   const guardBonus = member.guarding ? 2 : 0;
+  const chargePenalty = member.chargeAcPenalty ? 2 : 0;
   const shieldSpell = (member.shieldBuffRounds ?? 0) > 0 ? 4 : 0;
   const protEvilBonus = (member.protEvilRounds ?? 0) > 0 ? 2 : 0;
   const diminishedBonus = (member.diminishedRounds ?? 0) > 0 ? 4 : 0;
@@ -845,6 +981,7 @@ export function getMemberAc(
     diminishedBonus +
     halflingLargeBonus +
     parryBonus -
+    chargePenalty -
     acPenalty
   );
 }
@@ -864,6 +1001,7 @@ export function getMemberAttackBonus(
   const halflingMissile = isRanged && member.heroClass === 'halfling' ? 1 : 0;
   const masteryHit = member.kind === 'hero' ? getMasteryBonuses(member).hitBonus : 0;
   const blessingHit = (member.blessedDelve ? 1 : 0) + ((member.blessCombatRounds ?? 0) > 0 ? 1 : 0);
+  const hasteHit = (member.hasteRounds ?? 0) > 0 ? 2 : 0;
   const invisHit = member.invisible ? 4 : 0;
   const torchTwoHandPenalty = holdingOffhandTorch && weapon.twoHanded ? -2 : 0;
   const blindPenalty = (member.blindedRounds ?? 0) > 0 ? -4 : 0;
@@ -877,6 +1015,7 @@ export function getMemberAttackBonus(
     halflingMissile +
     masteryHit +
     blessingHit +
+    hasteHit +
     invisHit +
     torchTwoHandPenalty +
     blindPenalty +
@@ -983,16 +1122,18 @@ export function applyLevelUp(member: PartyMember): {
   member.nextLevelXp = meta.xpTable[member.level + 1] ?? member.nextLevelXp * 2;
   member.masteryPoints = (member.masteryPoints ?? 0) + 1;
 
-  // Fill any newly unlocked spell slots automatically (respecting Lv 1 vs Lv 2 slot tiers!)
+  // Fill any newly unlocked spell slots automatically (respecting Lv 1 / Lv 2 / Lv 3 slot tiers!)
   const slotLevels = getSpellSlotLevels(member);
   if (meta.spellSchool === 'arcane') {
     while (member.spellsMemorized.length < slotLevels.length) {
       const slotLv = slotLevels[member.spellsMemorized.length];
       const nextSpell =
-        slotLv >= 2
-          ? 'web'
-          : (member.spellbook.find((sp) => SPELLS[sp]?.level === 1 && !member.spellsMemorized.includes(sp)) ??
-              'magic-missile');
+        slotLv >= 3
+          ? 'fireball'
+          : slotLv === 2
+            ? 'web'
+            : (member.spellbook.find((sp) => SPELLS[sp]?.level === 1 && !member.spellsMemorized.includes(sp)) ??
+                'magic-missile');
       member.spellsMemorized.push(nextSpell);
     }
     member.spellsRemaining = [...member.spellsMemorized];
@@ -1002,7 +1143,7 @@ export function applyLevelUp(member: PartyMember): {
     }
     while (member.spellsMemorized.length < slotLevels.length) {
       const slotLv = slotLevels[member.spellsMemorized.length];
-      const nextSpell = slotLv >= 2 ? 'bless' : 'cure-light-wounds';
+      const nextSpell = slotLv >= 3 ? 'striking' : slotLv === 2 ? 'bless' : 'cure-light-wounds';
       member.spellsMemorized.push(nextSpell);
     }
     member.spellsRemaining = [...member.spellsMemorized];
@@ -1320,7 +1461,12 @@ export interface MonsterTemplate {
   undead: boolean;
   unholy?: boolean;
   resistMundane?: 'half' | 'immune';
+  charmedInnocent?: boolean;
+  bluntVulnerable?: boolean;
+  magicImmune?: boolean;
   weakFire?: boolean;
+  fireImmune?: boolean;
+  crownKnockout?: boolean;
   regenPerRound?: number;
   spawnOnDeath?: MonsterKind;
   recoilThreshold?: number;
@@ -2517,6 +2663,377 @@ export const MONSTER_TEMPLATES: Record<MonsterKind, MonsterTemplate> = {
     special: 'siren_snare',
     hitDice: 5,
   },
+  // B7: Rahasia — Temple of Gray Mountain & Elyas' Tower Monsters
+  siswa: {
+    kind: 'siswa',
+    name: 'Charmed Siswa',
+    hpDiceCount: 1,
+    hpDiceSides: 6,
+    hpBonus: 1,
+    ac: 12,
+    attackBonus: 1,
+    damageSides: 8,
+    range: 1,
+    xpValue: 25,
+    morale: 8,
+    undead: false,
+    charmedInnocent: true,
+    hitDice: 1,
+  },
+  siswa_guard: {
+    kind: 'siswa_guard',
+    name: 'Charmed Siswa Guard',
+    hpDiceCount: 2,
+    hpDiceSides: 6,
+    hpBonus: 2,
+    ac: 16,
+    attackBonus: 2,
+    damageSides: 8,
+    range: 1,
+    xpValue: 45,
+    morale: 10,
+    undead: false,
+    charmedInnocent: true,
+    hitDice: 2,
+  },
+  water_weird: {
+    kind: 'water_weird',
+    name: 'Water Weird',
+    hpDiceCount: 3,
+    hpDiceSides: 8,
+    hpBonus: 2,
+    ac: 15,
+    attackBonus: 3,
+    damageSides: 6,
+    range: 2,
+    xpValue: 135,
+    morale: 12,
+    undead: false,
+    bluntVulnerable: true,
+    special: 'drown_grab',
+    hitDice: 3,
+  },
+  black_panther: {
+    kind: 'black_panther',
+    name: 'Black Panther',
+    hpDiceCount: 4,
+    hpDiceSides: 6,
+    hpBonus: 2,
+    ac: 16,
+    attackBonus: 4,
+    damageSides: 8,
+    range: 1,
+    xpValue: 125,
+    morale: 8,
+    undead: false,
+    special: 'panther_rake',
+    hitDice: 4,
+  },
+  bone_golem: {
+    kind: 'bone_golem',
+    name: 'Four-Armed Bone Golem',
+    hpDiceCount: 8,
+    hpDiceSides: 6,
+    hpBonus: 8,
+    ac: 18,
+    attackBonus: 7,
+    damageSides: 8,
+    range: 1,
+    xpValue: 1750,
+    morale: 12,
+    undead: false,
+    resistMundane: 'immune',
+    magicImmune: true,
+    large: true,
+    boss: true,
+    special: 'bone_flurry',
+    hitDice: 8,
+  },
+  witch_sister: {
+    kind: 'witch_sister',
+    name: 'Possessed Witch-Sister',
+    hpDiceCount: 2,
+    hpDiceSides: 4,
+    hpBonus: 3,
+    ac: 11,
+    attackBonus: 2,
+    damageSides: 4,
+    range: 3,
+    xpValue: 125,
+    morale: 8,
+    undead: false,
+    charmedInnocent: true,
+    special: 'witch_hex',
+    hitDice: 2,
+  },
+  tarantella: {
+    kind: 'tarantella',
+    name: 'Tarantella Spider',
+    hpDiceCount: 4,
+    hpDiceSides: 8,
+    hpBonus: 0,
+    ac: 15,
+    attackBonus: 4,
+    damageSides: 8,
+    range: 1,
+    xpValue: 175,
+    morale: 8,
+    undead: false,
+    special: 'tarantella_dance',
+    hitDice: 4,
+  },
+  green_dragon: {
+    kind: 'green_dragon',
+    name: 'Arena Green Dragon',
+    hpDiceCount: 8,
+    hpDiceSides: 6,
+    hpBonus: 12,
+    ac: 18,
+    attackBonus: 6,
+    damageSides: 10,
+    range: 3,
+    xpValue: 1750,
+    morale: 9,
+    undead: false,
+    large: true,
+    boss: true,
+    special: 'dragon_gas_breath',
+    hitDice: 8,
+  },
+  ular_taman: {
+    kind: 'ular_taman',
+    name: 'Ular-Taman (Temple Guardian)',
+    hpDiceCount: 6,
+    hpDiceSides: 6,
+    hpBonus: 10,
+    ac: 18,
+    attackBonus: 5,
+    damageSides: 8,
+    range: 1,
+    xpValue: 275,
+    morale: 10,
+    undead: false,
+    large: true,
+    hitDice: 6,
+  },
+  // B8: Journey to the Rock (1984) — Overland Trails, Ghost City of Tuma & Hall of The Rock
+  harpy: {
+    kind: 'harpy',
+    name: 'Harpy',
+    hpDiceCount: 3,
+    hpDiceSides: 6,
+    hpBonus: 2,
+    ac: 13,
+    attackBonus: 3,
+    damageSides: 6,
+    range: 2,
+    xpValue: 125,
+    morale: 7,
+    undead: false,
+    special: 'harpy_song',
+    hitDice: 3,
+  },
+  chameleon_man: {
+    kind: 'chameleon_man',
+    name: 'Chameleon Man',
+    hpDiceCount: 2,
+    hpDiceSides: 6,
+    hpBonus: 1,
+    ac: 11,
+    attackBonus: 2,
+    damageSides: 4,
+    range: 1,
+    xpValue: 55,
+    morale: 8,
+    undead: false,
+    special: 'chameleon_blink',
+    hitDice: 2,
+  },
+  winged_warrior: {
+    kind: 'winged_warrior',
+    name: 'Winged Warrior of Tuma',
+    hpDiceCount: 2,
+    hpDiceSides: 8,
+    hpBonus: 2,
+    ac: 15,
+    attackBonus: 3,
+    damageSides: 6,
+    range: 1,
+    xpValue: 115,
+    morale: 11,
+    undead: false,
+    magicImmune: true,
+    special: 'wing_slash',
+    hitDice: 2,
+  },
+  ghostly_horseman: {
+    kind: 'ghostly_horseman',
+    name: 'Ghostly Horseman of Tuma',
+    hpDiceCount: 3,
+    hpDiceSides: 8,
+    hpBonus: 4,
+    ac: 16,
+    attackBonus: 4,
+    damageSides: 8,
+    range: 1,
+    xpValue: 185,
+    morale: 12,
+    undead: true,
+    special: 'fear_blade',
+    hitDice: 3,
+  },
+  sand_spider: {
+    kind: 'sand_spider',
+    name: 'Burrowing Sand Spider',
+    hpDiceCount: 2,
+    hpDiceSides: 6,
+    hpBonus: 2,
+    ac: 14,
+    attackBonus: 2,
+    damageSides: 6,
+    range: 1,
+    xpValue: 85,
+    morale: 8,
+    undead: false,
+    special: 'paralyze',
+    hitDice: 2,
+  },
+  rock_man: {
+    kind: 'rock_man',
+    name: 'Granite Rock Man',
+    hpDiceCount: 3,
+    hpDiceSides: 8,
+    hpBonus: 2,
+    ac: 18,
+    attackBonus: 3,
+    damageSides: 8,
+    range: 1,
+    xpValue: 165,
+    morale: 10,
+    undead: false,
+    fireImmune: true,
+    large: true,
+    hitDice: 3,
+  },
+  crone_of_chaos: {
+    kind: 'crone_of_chaos',
+    name: 'The Crone of Chaos',
+    hpDiceCount: 6,
+    hpDiceSides: 6,
+    hpBonus: 4,
+    ac: 13,
+    attackBonus: 5,
+    damageSides: 8,
+    range: 2,
+    xpValue: 500,
+    morale: 11,
+    undead: false,
+    unholy: true,
+    boss: true,
+    special: 'crone_sorcery',
+    hitDice: 6,
+  },
+  dagger_of_sorcery: {
+    kind: 'dagger_of_sorcery',
+    name: 'Dagger of Sorcery',
+    hpDiceCount: 1,
+    hpDiceSides: 1,
+    hpBonus: 0,
+    ac: 18,
+    attackBonus: 4,
+    damageSides: 4,
+    range: 1,
+    xpValue: 45,
+    morale: 12,
+    undead: false,
+    special: 'dagger_dizzy',
+    hitDice: 1,
+  },
+  king_statue: {
+    kind: 'king_statue',
+    name: 'Living King Statue of Tuma',
+    hpDiceCount: 4,
+    hpDiceSides: 6,
+    hpBonus: 2,
+    ac: 16,
+    attackBonus: 4,
+    damageSides: 8,
+    range: 1,
+    xpValue: 240,
+    morale: 12,
+    undead: false,
+    crownKnockout: true,
+    large: true,
+    hitDice: 4,
+  },
+  // B9: Castle Caldwell and Beyond (1985) Monsters
+  wolf: {
+    kind: 'wolf',
+    name: 'Hungry Wolf',
+    hpDiceCount: 2,
+    hpDiceSides: 6,
+    hpBonus: 4,
+    ac: 13,
+    attackBonus: 2,
+    damageSides: 6,
+    range: 1,
+    xpValue: 45,
+    morale: 7,
+    undead: false,
+    hitDice: 2,
+  },
+  giant_shrew: {
+    kind: 'giant_shrew',
+    name: 'Giant Shrew',
+    hpDiceCount: 1,
+    hpDiceSides: 6,
+    hpBonus: 2,
+    ac: 16,
+    attackBonus: 2,
+    damageSides: 6,
+    range: 1,
+    xpValue: 45,
+    morale: 10,
+    undead: false,
+    special: 'shrew_ferocity',
+    hitDice: 1,
+  },
+  wood_golem: {
+    kind: 'wood_golem',
+    name: 'Wood Golem',
+    hpDiceCount: 2,
+    hpDiceSides: 8,
+    hpBonus: 4,
+    ac: 13,
+    attackBonus: 3,
+    damageSides: 8,
+    range: 1,
+    xpValue: 135,
+    morale: 12,
+    undead: false,
+    resistMundane: 'immune',
+    magicImmune: true,
+    weakFire: true,
+    hitDice: 3,
+  },
+  black_dragon: {
+    kind: 'black_dragon',
+    name: 'Young Black Dragon',
+    hpDiceCount: 7,
+    hpDiceSides: 4,
+    hpBonus: 6,
+    ac: 17,
+    attackBonus: 5,
+    damageSides: 10,
+    range: 3,
+    xpValue: 1250,
+    morale: 8,
+    undead: false,
+    large: true,
+    boss: true,
+    special: 'dragon_acid_breath',
+    hitDice: 7,
+  },
 };
 
 export function getDefaultFactionForKind(kind: MonsterKind): MonsterFaction {
@@ -2533,7 +3050,20 @@ export function getDefaultFactionForKind(kind: MonsterKind): MonsterFaction {
   ) {
     return 'goblinoid';
   }
-  if (kind === 'bandit' || kind === 'berserker' || kind === 'gnome' || kind === 'lizard_man' || kind === 'werewolf' || kind === 'werefox') return 'humanoid';
+  if (
+    kind === 'bandit' ||
+    kind === 'berserker' ||
+    kind === 'gnome' ||
+    kind === 'lizard_man' ||
+    kind === 'werewolf' ||
+    kind === 'werefox' ||
+    kind === 'siswa' ||
+    kind === 'siswa_guard' ||
+    kind === 'chameleon_man' ||
+    kind === 'rock_man'
+  ) {
+    return 'humanoid';
+  }
   if (kind === 'ogre' || kind === 'minotaur' || kind === 'troll') return 'giant';
   if (
     kind === 'giant_spider' ||
@@ -2555,7 +3085,12 @@ export function getDefaultFactionForKind(kind: MonsterKind): MonsterFaction {
     kind === 'piranha_bird' ||
     kind === 'steam_weevil' ||
     kind === 'lava_lizard' ||
-    kind === 'robber_fly'
+    kind === 'robber_fly' ||
+    kind === 'black_panther' ||
+    kind === 'tarantella' ||
+    kind === 'sand_spider' ||
+    kind === 'wolf' ||
+    kind === 'giant_shrew'
   ) {
     return 'vermin';
   }
@@ -2566,7 +3101,8 @@ export function getDefaultFactionForKind(kind: MonsterKind): MonsterFaction {
     kind === 'cultist_yellow' ||
     kind === 'cultist_blue' ||
     kind === 'pit_person' ||
-    kind === 'pit_assassin'
+    kind === 'pit_assassin' ||
+    kind === 'witch_sister'
   ) {
     return 'cult';
   }
@@ -2585,7 +3121,18 @@ export function getDefaultFactionForKind(kind: MonsterKind): MonsterFaction {
     kind === 'gargoyle' ||
     kind === 'zargon' ||
     kind === 'red_dragon' ||
-    kind === 'sirenflower'
+    kind === 'sirenflower' ||
+    kind === 'water_weird' ||
+    kind === 'bone_golem' ||
+    kind === 'green_dragon' ||
+    kind === 'ular_taman' ||
+    kind === 'harpy' ||
+    kind === 'winged_warrior' ||
+    kind === 'crone_of_chaos' ||
+    kind === 'dagger_of_sorcery' ||
+    kind === 'king_statue' ||
+    kind === 'wood_golem' ||
+    kind === 'black_dragon'
   ) {
     return 'aberration';
   }
@@ -2640,6 +3187,12 @@ export function getItemTraitLabel(trait?: ItemTrait): string {
   if (trait === 'fire_ward') return 'Fire Resistance (+1 AC, halves Fire/Oil/Dragon Breath damage!)';
   if (trait === 'dragon_bane') return 'Dragonslayer (+3 ATK & +3 DMG vs Red Dragons!)';
   if (trait === 'ogre_strength') return 'Ogre Power (STR 18: +3 Melee ATK & DMG, +300 cn Carry!)';
+  if (trait === 'rahasia_ward') return 'Talisman of Rahasia (Use for 10-round Anti-Evil-Magic Ward!)';
+  if (trait === 'animal_control') return 'Animal Control (+1 AC, Pacifies Panthers, Rats & Beasts!)';
+  if (trait === 'rock_sword') return 'Sword of The Rock (+2 Golden Blade; never sticks to Iron Living Statues!)';
+  if (trait === 'undead_bane') return 'Undead-Bane (+2 vs. Wights, Shadows, Zombies & Skeletons!)';
+  if (trait === 'life_drain') return 'Mace of Draining (+1, +2 bonus necrotic dmg & restores 1 HP on hit!)';
+  if (trait === 'spell_storing') return 'Ring of Spell Storing (+1 AC & +1 All Saving Throws)';
   return '';
 }
 
@@ -2655,7 +3208,7 @@ export function spawnMonster(
   for (let i = 0; i < t.hpDiceCount; i++) {
     hp += rng.int(1, t.hpDiceSides);
   }
-  hp = kind === 'octo_mass' ? 1 : Math.max(2, hp);
+  hp = kind === 'octo_mass' || kind === 'dagger_of_sorcery' ? 1 : Math.max(2, hp);
   const faction = getDefaultFactionForKind(kind);
   const isFriendlyGnome = kind === 'gnome';
   return {
@@ -2679,7 +3232,12 @@ export function spawnMonster(
     undead: t.undead,
     unholy: t.unholy,
     resistMundane: t.resistMundane,
+    charmedInnocent: t.charmedInnocent,
+    bluntVulnerable: t.bluntVulnerable,
+    magicImmune: t.magicImmune,
     weakFire: t.weakFire,
+    fireImmune: t.fireImmune,
+    crownKnockout: t.crownKnockout,
     regenPerRound: t.regenPerRound,
     spawnOnDeath: t.spawnOnDeath,
     recoilThreshold: t.recoilThreshold,

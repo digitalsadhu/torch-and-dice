@@ -1,0 +1,548 @@
+import { GameController } from '../engine/gameController';
+import { HexTerrain } from '../engine/types';
+import {
+  DUNGEON_HEXES,
+  findDungeonAtHex,
+  findOverworldPath,
+  findPoiAtHex,
+  findTownAtHex,
+  getHexNeighbors,
+  getHexTerrain,
+  hexKey,
+  isHexPassable,
+  OVERWORLD_HEIGHT,
+  OVERWORLD_POIS,
+  OVERWORLD_WIDTH,
+  TERRAIN_META,
+  TOWN_HEXES,
+} from '../data/overworldMap';
+import { getCalendarDate } from '../data/calendar';
+import { getSpriteAtlas, SpriteKey } from './sprites';
+
+const SQRT3 = Math.sqrt(3);
+
+export class OverworldRenderer {
+  private lastHexR = 26;
+  private lastOriginX = 40;
+  private lastOriginY = 40;
+
+  private computeLayout(viewW: number, viewH: number): { r: number; ox: number; oy: number } {
+    const padX = 28;
+    const padY = 38;
+    const availW = Math.max(200, viewW - padX * 2);
+    const availH = Math.max(160, viewH - padY * 2 - 26); // leave room for bottom tooltip strip
+    const rByW = availW / ((OVERWORLD_WIDTH + 0.5) * SQRT3);
+    const rByH = availH / (OVERWORLD_HEIGHT * 1.5 + 0.5);
+    const r = Math.max(16, Math.min(34, Math.min(rByW, rByH)));
+    const gridW = (OVERWORLD_WIDTH + 0.5) * SQRT3 * r;
+    const gridH = (OVERWORLD_HEIGHT * 1.5 + 0.5) * r;
+    const ox = Math.floor((viewW - gridW) / 2 + (SQRT3 * r) / 2);
+    const oy = Math.floor((viewH - 22 - gridH) / 2 + r);
+    this.lastHexR = r;
+    this.lastOriginX = ox;
+    this.lastOriginY = oy;
+    return { r, ox, oy };
+  }
+
+  public hexToPixel(q: number, rRow: number, hexR = this.lastHexR, ox = this.lastOriginX, oy = this.lastOriginY): { x: number; y: number } {
+    const x = ox + hexR * SQRT3 * (q + 0.5 * (rRow & 1));
+    const y = oy + hexR * 1.5 * rRow;
+    return { x, y };
+  }
+
+  public screenToHex(px: number, py: number): { q: number; r: number } | null {
+    const r = this.lastHexR;
+    let best: { q: number; r: number } | null = null;
+    let bestDist = r * 1.04;
+    for (let row = 0; row < OVERWORLD_HEIGHT; row++) {
+      for (let col = 0; col < OVERWORLD_WIDTH; col++) {
+        const c = this.hexToPixel(col, row);
+        const d = Math.hypot(px - c.x, py - c.y);
+        if (d < bestDist) {
+          bestDist = d;
+          best = { q: col, r: row };
+        }
+      }
+    }
+    return best;
+  }
+
+  private traceHexPath(ctx: CanvasRenderingContext2D, cx: number, cy: number, radius: number): void {
+    ctx.beginPath();
+    for (let i = 0; i < 6; i++) {
+      const angle = ((60 * i - 30) * Math.PI) / 180;
+      const vx = cx + radius * Math.cos(angle);
+      const vy = cy + radius * Math.sin(angle);
+      if (i === 0) ctx.moveTo(vx, vy);
+      else ctx.lineTo(vx, vy);
+    }
+    ctx.closePath();
+  }
+
+  private drawTerrainArt(
+    ctx: CanvasRenderingContext2D,
+    terrain: HexTerrain,
+    cx: number,
+    cy: number,
+    r: number,
+    q: number,
+    row: number,
+    season: string,
+    now: number
+  ): void {
+    const isWinter = season === 'winter';
+    const isAutumn = season === 'autumn';
+    const hash = (q * 31 + row * 17) % 13;
+
+    // Base seasonal hex fill
+    const fillMap: Record<HexTerrain, string> = {
+      road: isWinter ? '#787e8a' : '#856b46',
+      plains: isWinter ? '#8ca0b5' : isAutumn ? '#7d7a3c' : '#4a7a42',
+      forest: isWinter ? '#4c6966' : isAutumn ? '#4c6330' : '#295735',
+      hills: isWinter ? '#768291' : '#6c6848',
+      swamp: '#314f44',
+      desert: '#c9a259',
+      mountain: '#565c6b',
+      river: '#2c6f9e',
+      coast: '#22598a',
+      deep_sea: '#122f52',
+    };
+
+    this.traceHexPath(ctx, cx, cy, r - 0.5);
+    ctx.fillStyle = fillMap[terrain];
+    ctx.fill();
+
+    // Subtle top-left bevel highlight
+    ctx.strokeStyle =
+      terrain === 'deep_sea' ? 'rgba(255,255,255,0.04)' : 'rgba(12, 16, 24, 0.34)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    // Pixel terrain details inside the hex
+    if (terrain === 'plains') {
+      ctx.fillStyle = isWinter ? 'rgba(235,245,255,0.45)' : 'rgba(142, 194, 102, 0.35)';
+      ctx.fillRect(cx - r * 0.3, cy - r * 0.1 + (hash % 3), 3, 2);
+      ctx.fillRect(cx + r * 0.15, cy + r * 0.2, 3, 2);
+    } else if (terrain === 'forest') {
+      const trees = [
+        [-0.3, -0.15],
+        [0.22, -0.2],
+        [-0.05, 0.2],
+      ];
+      for (const [ox, oy] of trees) {
+        const tx = cx + ox * r;
+        const ty = cy + oy * r;
+        ctx.fillStyle = '#3a2818';
+        ctx.fillRect(tx - 1.5, ty + 3, 3, 4);
+        ctx.fillStyle = isWinter ? '#39574e' : isAutumn ? '#8a5c28' : '#1b3f24';
+        ctx.beginPath();
+        ctx.moveTo(tx, ty - 6);
+        ctx.lineTo(tx - 6, ty + 4);
+        ctx.lineTo(tx + 6, ty + 4);
+        ctx.closePath();
+        ctx.fill();
+        if (isWinter) {
+          ctx.fillStyle = '#dceaff';
+          ctx.fillRect(tx - 2, ty - 5, 4, 2);
+        }
+      }
+    } else if (terrain === 'hills') {
+      ctx.fillStyle = isWinter ? '#9aa9ba' : '#857d52';
+      ctx.beginPath();
+      ctx.arc(cx - r * 0.2, cy + r * 0.15, r * 0.34, Math.PI, 0);
+      ctx.arc(cx + r * 0.24, cy + r * 0.22, r * 0.28, Math.PI, 0);
+      ctx.fill();
+    } else if (terrain === 'mountain') {
+      // Twin jagged granite peaks with snowcaps
+      ctx.fillStyle = '#3a404f';
+      ctx.beginPath();
+      ctx.moveTo(cx - r * 0.52, cy + r * 0.35);
+      ctx.lineTo(cx - r * 0.12, cy - r * 0.45);
+      ctx.lineTo(cx + r * 0.28, cy + r * 0.35);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#6b7387';
+      ctx.beginPath();
+      ctx.moveTo(cx - r * 0.05, cy + r * 0.38);
+      ctx.lineTo(cx + r * 0.26, cy - r * 0.28);
+      ctx.lineTo(cx + r * 0.56, cy + r * 0.38);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#e6f0ff';
+      ctx.beginPath();
+      ctx.moveTo(cx - r * 0.12, cy - r * 0.45);
+      ctx.lineTo(cx - r * 0.25, cy - r * 0.16);
+      ctx.lineTo(cx + r * 0.01, cy - r * 0.16);
+      ctx.closePath();
+      ctx.fill();
+    } else if (terrain === 'swamp') {
+      ctx.fillStyle = '#1f3830';
+      ctx.beginPath();
+      ctx.ellipse(cx, cy + r * 0.12, r * 0.44, r * 0.2, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#5c8248';
+      ctx.fillRect(cx - r * 0.3, cy - r * 0.2, 2, 7);
+      ctx.fillRect(cx + r * 0.2, cy - r * 0.12, 2, 6);
+    } else if (terrain === 'desert') {
+      ctx.strokeStyle = 'rgba(255, 232, 168, 0.55)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(cx - r * 0.45, cy + r * 0.1);
+      ctx.quadraticCurveTo(cx, cy - r * 0.2, cx + r * 0.45, cy + r * 0.1);
+      ctx.stroke();
+    } else if (terrain === 'river' || terrain === 'coast' || terrain === 'deep_sea') {
+      const wave = Math.sin(now * 0.003 + q * 0.8 + row * 1.1) * 2.5;
+      ctx.strokeStyle =
+        terrain === 'deep_sea' ? 'rgba(116, 184, 240, 0.16)' : 'rgba(176, 226, 255, 0.42)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(cx - r * 0.35 + wave, cy - r * 0.12);
+      ctx.lineTo(cx + r * 0.15 + wave, cy - r * 0.12);
+      ctx.moveTo(cx - r * 0.15 - wave, cy + r * 0.18);
+      ctx.lineTo(cx + r * 0.35 - wave, cy + r * 0.18);
+      ctx.stroke();
+    } else if (terrain === 'road') {
+      // Draw crisp highway links to neighboring road hexes
+      ctx.strokeStyle = '#d9be8b';
+      ctx.lineWidth = Math.max(3, r * 0.18);
+      ctx.lineCap = 'round';
+      for (const nb of getHexNeighbors(q, row)) {
+        if (getHexTerrain(nb.q, nb.r) === 'road') {
+          const nc = this.hexToPixel(nb.q, nb.r, r);
+          ctx.beginPath();
+          ctx.moveTo(cx, cy);
+          ctx.lineTo((cx + nc.x) / 2, (cy + nc.y) / 2);
+          ctx.stroke();
+        }
+      }
+      ctx.fillStyle = '#e8d0a0';
+      ctx.beginPath();
+      ctx.arc(cx, cy, Math.max(2, r * 0.11), 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  public render(
+    ctx: CanvasRenderingContext2D,
+    viewW: number,
+    viewH: number,
+    controller: GameController,
+    hoverPos: { x: number; y: number } | null
+  ): void {
+    const ow = controller.getOverworldState();
+    const world = controller.state.world;
+    const cal = getCalendarDate(world.day);
+    const now = performance.now();
+    const { r, ox, oy } = this.computeLayout(viewW, viewH);
+
+    // Rich antique maritime parchment-slate background
+    const bgGrad = ctx.createRadialGradient(viewW / 2, viewH / 2, 40, viewW / 2, viewH / 2, Math.max(viewW, viewH) * 0.72);
+    bgGrad.addColorStop(0, '#182436');
+    bgGrad.addColorStop(1, '#0b111c');
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, viewW, viewH);
+
+    // Title Banner
+    ctx.fillStyle = '#f2d38a';
+    ctx.font = 'bold 14px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(
+      `THE ${world.regionName.toUpperCase()} — HEXCRAWL ATLAS (${cal.seasonIcon} ${cal.formattedDate})`,
+      viewW / 2,
+      20
+    );
+
+    const exploredSet = new Set(ow.exploredHexes);
+    const discoveredSet = new Set(ow.discoveredDungeons);
+    const visitedPoiSet = new Set(ow.visitedPois);
+    const hoverHex = hoverPos ? this.screenToHex(hoverPos.x, hoverPos.y) : null;
+
+    // 1. Draw all Hexes + Fog of War
+    for (let row = 0; row < OVERWORLD_HEIGHT; row++) {
+      for (let col = 0; col < OVERWORLD_WIDTH; col++) {
+        const { x: cx, y: cy } = this.hexToPixel(col, row, r, ox, oy);
+        const k = hexKey(col, row);
+        const isExplored = exploredSet.has(k);
+        const terrain = getHexTerrain(col, row);
+
+        if (isExplored || terrain === 'deep_sea') {
+          this.drawTerrainArt(ctx, terrain, cx, cy, r, col, row, cal.season, now);
+        } else {
+          // Fog of War — uncharted parchment clouds
+          this.traceHexPath(ctx, cx, cy, r - 0.5);
+          ctx.fillStyle = '#151c29';
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(130, 150, 185, 0.16)';
+          ctx.lineWidth = 1;
+          ctx.stroke();
+          if ((col + row) % 3 === 0) {
+            ctx.fillStyle = 'rgba(170, 188, 220, 0.08)';
+            ctx.font = 'bold 10px monospace';
+            ctx.textAlign = 'center';
+            ctx.fillText('?', cx, cy + 3);
+          }
+        }
+      }
+    }
+
+    // 2. Preview / Active Auto-March Path
+    const activePath = controller.getOverworldAutoPath();
+    let previewPath: Array<{ q: number; r: number }> = activePath;
+    if (
+      previewPath.length === 0 &&
+      hoverHex &&
+      (hoverHex.q !== ow.partyHex.q || hoverHex.r !== ow.partyHex.r) &&
+      isHexPassable(hoverHex.q, hoverHex.r, Boolean(ow.hasBoat))
+    ) {
+      previewPath =
+        findOverworldPath(
+          ow.partyHex.q,
+          ow.partyHex.r,
+          hoverHex.q,
+          hoverHex.r,
+          Boolean(ow.hasBoat)
+        ) ?? [];
+    }
+
+    if (previewPath.length > 0) {
+      ctx.save();
+      ctx.strokeStyle = activePath.length > 0 ? '#ffd859' : 'rgba(255, 224, 118, 0.78)';
+      ctx.lineWidth = 3;
+      ctx.setLineDash([6, 5]);
+      ctx.beginPath();
+      const startP = this.hexToPixel(ow.partyHex.q, ow.partyHex.r, r, ox, oy);
+      ctx.moveTo(startP.x, startP.y);
+      let estDays = 0;
+      for (const step of previewPath) {
+        const sp = this.hexToPixel(step.q, step.r, r, ox, oy);
+        ctx.lineTo(sp.x, sp.y);
+        estDays += TERRAIN_META[getHexTerrain(step.q, step.r)].baseDays;
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+      const endP = this.hexToPixel(
+        previewPath[previewPath.length - 1].q,
+        previewPath[previewPath.length - 1].r,
+        r,
+        ox,
+        oy
+      );
+      ctx.fillStyle = 'rgba(12, 17, 26, 0.88)';
+      ctx.fillRect(endP.x - 20, endP.y - r - 14, 40, 15);
+      ctx.strokeStyle = '#ffd859';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(endP.x - 20, endP.y - r - 14, 40, 15);
+      ctx.fillStyle = '#ffd859';
+      ctx.font = 'bold 10px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(`${estDays.toFixed(1)}d`, endP.x, endP.y - r - 3);
+      ctx.restore();
+    }
+
+    // 3. Hover Hex Highlight
+    if (hoverHex) {
+      const hc = this.hexToPixel(hoverHex.q, hoverHex.r, r, ox, oy);
+      const passable = isHexPassable(hoverHex.q, hoverHex.r, Boolean(ow.hasBoat));
+      this.traceHexPath(ctx, hc.x, hc.y, r - 1.5);
+      ctx.strokeStyle = passable ? '#ffd859' : '#ff5c5c';
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+    }
+
+    // 4. Discovered Wilderness POIs
+    for (const poi of OVERWORLD_POIS) {
+      if (!exploredSet.has(hexKey(poi.q, poi.r))) continue;
+      const visited = visitedPoiSet.has(poi.id);
+      const { x: px, y: py } = this.hexToPixel(poi.q, poi.r, r, ox, oy);
+      ctx.save();
+      ctx.translate(px, py);
+      ctx.rotate(Math.PI / 4);
+      ctx.fillStyle = visited ? 'rgba(120, 145, 165, 0.65)' : '#62e5ff';
+      ctx.fillRect(-5, -5, 10, 10);
+      ctx.strokeStyle = '#111722';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(-5, -5, 10, 10);
+      ctx.restore();
+    }
+
+    // 5. Discovered Dungeons
+    for (const [did, pos] of Object.entries(DUNGEON_HEXES)) {
+      if (!discoveredSet.has(did)) continue;
+      const d = world.dungeons[did];
+      if (!d) continue;
+      const { x: dx, y: dy } = this.hexToPixel(pos.q, pos.r, r, ox, oy);
+      const isPacified = Boolean(d.bossDefeated);
+      const highThreat = !isPacified && (d.threat ?? 0) >= 60;
+
+      if (highThreat) {
+        const pulse = 0.4 + 0.35 * Math.sin(now * 0.008);
+        ctx.strokeStyle = `rgba(255, 86, 86, ${pulse.toFixed(2)})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(dx, dy, r * 0.56, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // Dungeon entrance arch icon
+      ctx.fillStyle = '#141923';
+      ctx.beginPath();
+      ctx.arc(dx, dy + 2, r * 0.36, Math.PI, 0);
+      ctx.lineTo(dx + r * 0.36, dy + r * 0.32);
+      ctx.lineTo(dx - r * 0.36, dy + r * 0.32);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = isPacified ? '#66e088' : '#ff6b57';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      ctx.fillStyle = isPacified ? '#66e088' : '#ffb8a8';
+      ctx.font = 'bold 9px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(isPacified ? '✓' : '⚔', dx, dy + 5);
+
+      const hovered = hoverHex?.q === pos.q && hoverHex?.r === pos.r;
+      if (hovered || (ow.partyHex.q === pos.q && ow.partyHex.r === pos.r)) {
+        this.drawPill(ctx, dx, dy + r * 0.72, d.name, isPacified ? '#66e088' : '#ffb8a8');
+      }
+    }
+
+    // 6. Towns & Caravan Destination Beacon
+    for (const [tid, pos] of Object.entries(TOWN_HEXES)) {
+      const town = world.towns[tid];
+      if (!town) continue;
+      const { x: tx, y: ty } = this.hexToPixel(pos.q, pos.r, r, ox, oy);
+      const isCaravanGoal = ow.activeCaravan?.toTownId === tid;
+
+      if (isCaravanGoal) {
+        const pulse = 0.5 + 0.45 * Math.sin(now * 0.008);
+        ctx.strokeStyle = `rgba(114, 255, 160, ${pulse.toFixed(2)})`;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(tx, ty, r * 0.72, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // Keep / City / Village turret icon
+      ctx.fillStyle = '#252c3b';
+      ctx.fillRect(tx - 9, ty - 6, 18, 13);
+      ctx.fillStyle = town.style === 'city' ? '#ffd859' : town.style === 'keep' ? '#b8c9e0' : '#d69954';
+      ctx.fillRect(tx - 10, ty - 9, 5, 5);
+      ctx.fillRect(tx - 2.5, ty - 11, 5, 7);
+      ctx.fillRect(tx + 5, ty - 9, 5, 5);
+      ctx.strokeStyle = '#ffd859';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(tx - 9, ty - 6, 18, 13);
+
+      const portMark = pos.isPort ? ' ⚓' : '';
+      this.drawPill(
+        ctx,
+        tx,
+        ty + r * 0.74,
+        `${town.name}${portMark}`,
+        isCaravanGoal ? '#7dffb2' : '#ffd859'
+      );
+    }
+
+    // 7. Party Token (with Boat hull on water or Caravan flag when escorting!)
+    const { x: px, y: py } = this.hexToPixel(ow.partyHex.q, ow.partyHex.r, r, ox, oy);
+    const partyTerrain = getHexTerrain(ow.partyHex.q, ow.partyHex.r);
+    const onWater = partyTerrain === 'river' || partyTerrain === 'coast';
+    const bob = Math.sin(now * 0.007) * 2;
+    const atlas = getSpriteAtlas();
+    const leader = controller.getLeader();
+    const spKey: SpriteKey =
+      leader?.kind === 'hero' && leader.heroClass ? leader.heroClass : 'fighter';
+
+    ctx.save();
+    // Pulsing golden medallion
+    ctx.fillStyle = 'rgba(12, 18, 30, 0.88)';
+    ctx.beginPath();
+    ctx.arc(px, py - 2, r * 0.56, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#ffd859';
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+
+    if (onWater) {
+      // Tiny wooden boat hull beneath the party sprite
+      ctx.fillStyle = '#8f5d32';
+      ctx.beginPath();
+      ctx.moveTo(px - 11, py + 4);
+      ctx.lineTo(px + 11, py + 4);
+      ctx.lineTo(px + 7, py + 10);
+      ctx.lineTo(px - 7, py + 10);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    const spriteSize = Math.max(18, Math.round(r * 0.92));
+    ctx.drawImage(
+      atlas.canvases[spKey],
+      0,
+      0,
+      16,
+      16,
+      px - spriteSize / 2,
+      py - spriteSize / 2 - 3 + bob,
+      spriteSize,
+      spriteSize
+    );
+
+    if (ow.activeCaravan) {
+      this.drawPill(ctx, px, py - r * 0.82, 'CARAVAN ESCORT', '#7dffb2');
+    }
+    ctx.restore();
+
+    // 8. Bottom Info Strip (Hovered Hex or Current Hex Status)
+    const inspectHex = hoverHex ?? ow.partyHex;
+    const inspectKey = hexKey(inspectHex.q, inspectHex.r);
+    const isExp = exploredSet.has(inspectKey);
+    const t = getHexTerrain(inspectHex.q, inspectHex.r);
+    const meta = TERRAIN_META[t];
+    const tId = findTownAtHex(inspectHex.q, inspectHex.r);
+    const dId = findDungeonAtHex(inspectHex.q, inspectHex.r);
+    const poi = findPoiAtHex(inspectHex.q, inspectHex.r);
+
+    let stripText = '';
+    if (!isExp && t !== 'deep_sea') {
+      stripText = `Uncharted Frontier (${inspectHex.q},${inspectHex.r}) — Click or march with WASD to scout!`;
+    } else {
+      const feature = tId
+        ? `Settlement: ${world.towns[tId]?.name}`
+        : dId && discoveredSet.has(dId)
+          ? `Dungeon: ${world.dungeons[dId]?.name}`
+          : poi
+            ? `Landmark: ${poi.name}${visitedPoiSet.has(poi.id) ? ' (Visited)' : ''}`
+            : meta.flavor;
+      const boatTag = meta.requiresBoat && !meta.impassable ? (ow.hasBoat ? ' · Sailing by Boat!' : ' · Needs River Skiff!') : '';
+      stripText = `${meta.label} (${meta.baseDays}d/hex${meta.lostChance > 0 ? ` · ${Math.round(meta.lostChance * 100)}% Lost` : ''}${boatTag}) — ${feature}`;
+    }
+
+    ctx.fillStyle = 'rgba(10, 15, 24, 0.92)';
+    ctx.fillRect(0, viewH - 26, viewW, 26);
+    ctx.strokeStyle = 'rgba(218, 178, 96, 0.35)';
+    ctx.beginPath();
+    ctx.moveTo(0, viewH - 26);
+    ctx.lineTo(viewW, viewH - 26);
+    ctx.stroke();
+    ctx.fillStyle = '#d7e3f5';
+    ctx.font = '11px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(stripText, viewW / 2, viewH - 9);
+  }
+
+  private drawPill(ctx: CanvasRenderingContext2D, cx: number, cy: number, text: string, color: string): void {
+    ctx.save();
+    ctx.font = 'bold 9.5px monospace';
+    const w = ctx.measureText(text).width + 10;
+    ctx.fillStyle = 'rgba(10, 15, 24, 0.86)';
+    ctx.fillRect(cx - w / 2, cy - 8, w, 13);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(cx - w / 2, cy - 8, w, 13);
+    ctx.fillStyle = color;
+    ctx.textAlign = 'center';
+    ctx.fillText(text, cx, cy + 1.5);
+    ctx.restore();
+  }
+}

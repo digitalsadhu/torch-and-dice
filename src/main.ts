@@ -2,6 +2,7 @@ import './style.css';
 import { GameController } from './engine/gameController';
 import { CanvasRenderer } from './render/canvasRenderer';
 import { HudController } from './ui/hud';
+import { music } from './audio/music';
 import { CombatActionMode, SpellId } from './engine/types';
 
 function spellToMode(spell: SpellId): CombatActionMode | null {
@@ -24,6 +25,16 @@ function spellToMode(spell: SpellId): CombatActionMode | null {
       return 'cast_mirror';
     case 'invisibility':
       return 'cast_invis';
+    case 'fireball':
+      return 'cast_fireball';
+    case 'lightning-bolt':
+      return 'cast_lightning';
+    case 'haste':
+      return 'cast_haste';
+    case 'prot-normal-missiles':
+      return 'cast_prot_missiles';
+    case 'dispel-magic':
+      return 'cast_dispel';
     case 'cure-light-wounds':
       return 'cast_cure';
     case 'remove-fear':
@@ -32,6 +43,14 @@ function spellToMode(spell: SpellId): CombatActionMode | null {
       return 'cast_hold';
     case 'bless':
       return 'cast_bless';
+    case 'striking':
+      return 'cast_striking';
+    case 'cure-disease':
+      return 'cast_cure_disease';
+    case 'continual-light':
+      return 'cast_continual_light';
+    case 'remove-curse':
+      return 'cast_remove_curse';
     default:
       return null;
   }
@@ -49,7 +68,7 @@ function bootstrap(): void {
     } else if (action.kind === 'quests') {
       hudRef?.setTownView({ kind: 'quests' });
     } else if (action.kind === 'map') {
-      hudRef?.setTownView({ kind: 'map' });
+      controller.enterOverworld();
     } else if (action.kind === 'overview') {
       hudRef?.setTownView({ kind: 'overview' });
     } else if (action.kind === 'dungeon') {
@@ -95,7 +114,7 @@ function bootstrap(): void {
     } else if (action.kind === 'quests') {
       hudRef?.setTownView({ kind: 'quests' });
     } else if (action.kind === 'map') {
-      hudRef?.setTownView({ kind: 'map' });
+      controller.enterOverworld();
     } else if (action.kind === 'overview') {
       hudRef?.setTownView({ kind: 'overview' });
     }
@@ -103,10 +122,75 @@ function bootstrap(): void {
 
   controller.subscribe(() => {
     hud.render();
+    music.syncToGameState(controller.state);
   });
 
   hud.render();
+  music.syncToGameState(controller.state);
   renderer.start();
+
+  // Smooth held-key directional walk loop (eliminates OS key-repeat stall while keeping 1-tile-per-press precision!)
+  const dirKeys: Record<string, [number, number]> = {
+    arrowup: [0, -1],
+    w: [0, -1],
+    arrowdown: [0, 1],
+    s: [0, 1],
+    arrowleft: [-1, 0],
+    a: [-1, 0],
+    arrowright: [1, 0],
+    d: [1, 0],
+  };
+  const heldDirStack: string[] = [];
+  let lastHoldStepAt = 0;
+  let lastHoldSceneKey = '';
+  const clearHeldDirs = () => {
+    heldDirStack.length = 0;
+  };
+  window.addEventListener('blur', clearHeldDirs);
+  window.addEventListener('keyup', (e) => {
+    const k = e.key.toLowerCase();
+    const idx = heldDirStack.indexOf(k);
+    if (idx !== -1) heldDirStack.splice(idx, 1);
+  });
+
+  const holdWalkTick = (now: number) => {
+    const loc = controller.state.world.currentLocation;
+    const sceneKey =
+      loc.kind === 'town'
+        ? `town:${loc.townId}:${loc.buildingId ?? 'street'}`
+        : loc.kind === 'overworld'
+          ? 'overworld:hex'
+          : `dungeon:${loc.dungeonId}:${loc.depth}`;
+    if (sceneKey !== lastHoldSceneKey) {
+      lastHoldSceneKey = sceneKey;
+      clearHeldDirs();
+    }
+
+    const dialog = document.getElementById('sheet-dialog') as HTMLDialogElement | null;
+    if (
+      heldDirStack.length > 0 &&
+      !dialog?.open &&
+      !controller.activeDialogue &&
+      !controller.state.combat.active &&
+      !(loc.kind === 'town' && hud.getTownView().kind === 'map')
+    ) {
+      const topKey = heldDirStack[heldDirStack.length - 1];
+      const vec = dirKeys[topKey];
+        const stepIntervalMs = loc.kind === 'town' ? 120 : loc.kind === 'overworld' ? 220 : 135;
+        if (vec && now - lastHoldStepAt >= stepIntervalMs) {
+          lastHoldStepAt = now;
+          if (loc.kind === 'town') {
+            controller.moveTownInput(vec[0], vec[1]);
+          } else if (loc.kind === 'overworld') {
+            controller.moveOverworldDirection(vec[0], vec[1]);
+          } else {
+            controller.moveInput(vec[0], vec[1]);
+          }
+        }
+    }
+    requestAnimationFrame(holdWalkTick);
+  };
+  requestAnimationFrame(holdWalkTick);
 
   window.addEventListener('keydown', (e) => {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
@@ -143,6 +227,28 @@ function bootstrap(): void {
     }
 
     const loc = controller.state.world.currentLocation;
+    const dirVec = dirKeys[key];
+    if (dirVec) {
+      if (loc.kind === 'town' && hud.getTownView().kind === 'map') return;
+      e.preventDefault();
+      // Ignore OS key-repeat so our smooth RAF loop handles held movement without jitter (and combat stays 1-tile-per-press!)
+      if (e.repeat) return;
+      if (!controller.state.combat.active) {
+        const existingIdx = heldDirStack.indexOf(key);
+        if (existingIdx !== -1) heldDirStack.splice(existingIdx, 1);
+        heldDirStack.push(key);
+        lastHoldStepAt = performance.now();
+      }
+      if (loc.kind === 'town') {
+        controller.moveTownInput(dirVec[0], dirVec[1]);
+      } else if (loc.kind === 'overworld') {
+        controller.moveOverworldDirection(dirVec[0], dirVec[1]);
+      } else if (loc.kind === 'dungeon') {
+        controller.moveInput(dirVec[0], dirVec[1]);
+      }
+      return;
+    }
+
     if (loc.kind === 'town') {
       if (key === 'escape') {
         if (hud.getTownView().kind === 'map') {
@@ -164,26 +270,6 @@ function bootstrap(): void {
         }
       }
       if (hud.getTownView().kind === 'map') return;
-      if (key === 'arrowup' || key === 'w') {
-        e.preventDefault();
-        controller.moveTownInput(0, -1);
-        return;
-      }
-      if (key === 'arrowdown' || key === 's') {
-        e.preventDefault();
-        controller.moveTownInput(0, 1);
-        return;
-      }
-      if (key === 'arrowleft' || key === 'a') {
-        e.preventDefault();
-        controller.moveTownInput(-1, 0);
-        return;
-      }
-      if (key === 'arrowright' || key === 'd') {
-        e.preventDefault();
-        controller.moveTownInput(1, 0);
-        return;
-      }
       if (key === 'e' || key === 'enter') {
         e.preventDefault();
         controller.interactAdjacentInTown();
@@ -191,28 +277,21 @@ function bootstrap(): void {
       }
       return;
     }
+    if (loc.kind === 'overworld') {
+      if (key === 'c') {
+        controller.overworldCamp();
+      } else if (key === 'f') {
+        controller.overworldForage();
+      } else if (key === 'escape') {
+        controller.cancelOverworldAutoPath();
+      } else if (key === 'e' || key === 'enter') {
+        e.preventDefault();
+        const ow = controller.getOverworldState();
+        controller.setOverworldAutoPath(ow.partyHex.q, ow.partyHex.r);
+      }
+      return;
+    }
     if (loc.kind !== 'dungeon') return;
-
-    if (key === 'arrowup' || key === 'w') {
-      e.preventDefault();
-      controller.moveInput(0, -1);
-      return;
-    }
-    if (key === 'arrowdown' || key === 's') {
-      e.preventDefault();
-      controller.moveInput(0, 1);
-      return;
-    }
-    if (key === 'arrowleft' || key === 'a') {
-      e.preventDefault();
-      controller.moveInput(-1, 0);
-      return;
-    }
-    if (key === 'arrowright' || key === 'd') {
-      e.preventDefault();
-      controller.moveInput(1, 0);
-      return;
-    }
 
     if (!controller.state.combat.active) {
       if (key === 'p') controller.probeTenFootPole();
@@ -222,6 +301,8 @@ function bootstrap(): void {
       else if (key === 'k') controller.spikeAdjacentDoor();
       else if (key === 'c') controller.makeFieldCamp();
       else if (key === 't') controller.lightFreshTorch();
+      else if (key === 'x') controller.toggleThiefStealth();
+      else if (key === 'v') controller.attemptPickPocket();
       else if (key === 'e' || key === 'enter') {
         const nearbyNpc = controller.getNearbyDungeonNpc();
         const nearbyProp = controller.getNearbyInteractiveProp();
@@ -236,6 +317,10 @@ function bootstrap(): void {
 
     if (key === 'z') {
       controller.undoEndedTurn();
+      return;
+    }
+    if (key === 'u') {
+      controller.toggleSubdueMode();
       return;
     }
     if (key === '5' || key === ' ' || key === 'enter') {
@@ -283,6 +368,20 @@ function bootstrap(): void {
       }
     } else if (key === '4') {
       controller.performGuard();
+    } else if (key === 'h') {
+      if (controller.state.combat.actionMode === 'charge') {
+        controller.setCombatActionMode('move_or_attack');
+      } else if (controller.canActorCharge(actor)) {
+        controller.setCombatActionMode('charge');
+      }
+    } else if (key === 't') {
+      if (controller.canActorTaunt(actor)) {
+        controller.performTaunt(actor);
+      }
+    } else if (key === 'x') {
+      if (actor.heroClass === 'thief') {
+        controller.toggleThiefStealth();
+      }
     } else if (key === 'q') {
       controller.swapMemberWeapon(actor.id);
     }

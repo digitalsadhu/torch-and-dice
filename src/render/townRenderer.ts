@@ -24,6 +24,8 @@ import {
   isInteriorExitTile,
 } from '../data/buildingInteriors';
 import { NPCS } from '../data/npcs';
+import { getCalendarDate, SEASON_META } from '../data/calendar';
+import { computeTownPopulation } from '../data/worldPack';
 import { getSpriteAtlas, SpriteKey } from './sprites';
 import { getTownSprites } from './townSprites';
 
@@ -41,9 +43,11 @@ export class TownRenderer {
   private lightCtx: CanvasRenderingContext2D;
   private cameraX = 0;
   private cameraY = 0;
+  private lastFrameTime = 0;
   private lastTownId: string | null = null;
   private lastViewW = 800;
   private lastViewH = 600;
+  private promenadeCache = new Map<string, Array<{ x1: number; y1: number; x2: number; y2: number }>>();
 
   constructor() {
     this.lightCanvas = document.createElement('canvas');
@@ -103,12 +107,22 @@ export class TownRenderer {
     return m.hirelingRole === 'porter' ? 'porter' : 'torchbearer';
   }
 
-  private updateCamera(layout: TownMapLayout, controller: GameController, viewW: number, viewH: number): void {
+  private updateCamera(
+    layout: TownMapLayout,
+    controller: GameController,
+    now: number,
+    dt: number,
+    viewW: number,
+    viewH: number
+  ): void {
     this.lastViewW = viewW;
     this.lastViewH = viewH;
     const leader = controller.getLeader();
-    const fx = (leader?.x ?? layout.spawnX) * TILE_PX + TILE_PX / 2;
-    const fy = (leader?.y ?? layout.spawnY) * TILE_PX + TILE_PX / 2;
+    const leaderVis = leader
+      ? controller.vfx.getVisualTilePos(leader.id, leader.x, leader.y, now, 110)
+      : { x: layout.spawnX, y: layout.spawnY, hopPx: 0, moving: false };
+    const fx = leaderVis.x * TILE_PX + TILE_PX / 2;
+    const fy = leaderVis.y * TILE_PX + TILE_PX / 2;
 
     const mapPxW = layout.width * TILE_PX;
     const mapPxH = layout.height * TILE_PX;
@@ -133,8 +147,9 @@ export class TownRenderer {
       this.cameraY = desiredY;
       this.lastTownId = layout.townId;
     } else {
-      this.cameraX += (desiredX - this.cameraX) * 0.18;
-      this.cameraY += (desiredY - this.cameraY) * 0.18;
+      const smooth = 1 - Math.exp(-12 * dt);
+      this.cameraX += (desiredX - this.cameraX) * smooth;
+      this.cameraY += (desiredY - this.cameraY) * smooth;
     }
   }
 
@@ -147,6 +162,9 @@ export class TownRenderer {
     hoverPos: { x: number; y: number } | null,
     selectedHotspotId: string | null = null
   ): void {
+    const dt = this.lastFrameTime > 0 ? Math.min(0.05, Math.max(0.001, (now - this.lastFrameTime) / 1000)) : 1 / 60;
+    this.lastFrameTime = now;
+
     const town = getCurrentTown(controller.state);
     if (!town) return;
     controller.ensureTownPartyPositions(false);
@@ -158,7 +176,7 @@ export class TownRenderer {
     }
 
     const layout = getTownMapLayout(town.id);
-    this.updateCamera(layout, controller, viewW, viewH);
+    this.updateCamera(layout, controller, now, dt, viewW, viewH);
 
     if (
       this.lightCanvas.width !== Math.max(1, Math.floor(viewW)) ||
@@ -194,9 +212,14 @@ export class TownRenderer {
     ).length;
     const villageUpgradedToStone =
       town.style === 'village' &&
-      (stoneCount >= 4 || (town.buildings.watch?.level ?? 0) >= 2);
+      (stoneCount >= 4 || (town.buildings.watch?.level ?? 0) >= 2 || (town.buildings.walls?.level ?? 0) >= 2);
+    const pavedCityStreets =
+      town.style === 'village' &&
+      ((town.buildings.market_hall?.level ?? 0) >= 2 || (town.buildings.walls?.level ?? 0) >= 3);
+    const cal = getCalendarDate(controller.state.world.day);
+    const seasonMeta = SEASON_META[cal.season];
 
-    // 1. Ground & Terrain Tiles
+    // 1. Ground & Terrain Tiles (with Seasonal Foliage / Autumn Amber / Winter Snow!)
     for (let y = minY; y <= maxY; y++) {
       for (let x = minX; x <= maxX; x++) {
         const tile = layout.tiles[y][x];
@@ -205,12 +228,35 @@ export class TownRenderer {
         const hash = (x * 17 + y * 31) % 11;
 
         if (tile === 'grass' || tile === 'tree' || tile === 'fence' || tile === 'garden') {
-          const sp = hash === 0 ? ts.grass_flower : hash % 2 === 0 ? ts.grass_0 : ts.grass_1;
+          const sp = hash === 0 || (town.style === 'elven' && hash % 3 === 0) ? ts.grass_flower : hash % 2 === 0 ? ts.grass_0 : ts.grass_1;
           ctx.drawImage(sp, 0, 0, 16, 16, sx, sy, TILE_PX, TILE_PX);
+          if (town.style === 'elven') {
+            ctx.fillStyle = 'rgba(26, 128, 92, 0.14)';
+            ctx.fillRect(sx, sy, TILE_PX, TILE_PX);
+          }
+          if (seasonMeta.townGrassTint) {
+            ctx.fillStyle = seasonMeta.townGrassTint;
+            ctx.fillRect(sx, sy, TILE_PX, TILE_PX);
+          }
           if (tile === 'garden') {
             ctx.drawImage(ts.herb_garden, 0, 0, 16, 16, sx + 4, sy + 4, TILE_PX - 8, TILE_PX - 8);
           } else if (tile === 'tree') {
             ctx.drawImage(ts.pine_tree, 0, 0, 16, 16, sx + 2, sy - 4, TILE_PX - 4, TILE_PX + 2);
+            if (town.style === 'elven') {
+              // Silvery-white elven birch trunk gleam!
+              ctx.fillStyle = 'rgba(225, 240, 248, 0.85)';
+              ctx.fillRect(sx + TILE_PX * 0.44, sy + TILE_PX * 0.56, 5, TILE_PX * 0.34);
+              ctx.fillStyle = 'rgba(130, 235, 195, 0.18)';
+              ctx.fillRect(sx + 6, sy + 2, TILE_PX - 12, TILE_PX * 0.52);
+            }
+            if (cal.season === 'autumn') {
+              ctx.fillStyle = 'rgba(224, 114, 38, 0.36)';
+              ctx.fillRect(sx + 6, sy + 2, TILE_PX - 12, TILE_PX * 0.58);
+            } else if (cal.season === 'winter') {
+              ctx.fillStyle = 'rgba(235, 244, 255, 0.52)';
+              ctx.fillRect(sx + 10, sy, TILE_PX - 20, 10);
+              ctx.fillRect(sx + 6, sy + 10, TILE_PX - 12, 8);
+            }
           } else if (tile === 'fence') {
             ctx.drawImage(
               villageUpgradedToStone ? ts.keep_battlement : ts.fence_h,
@@ -225,10 +271,19 @@ export class TownRenderer {
             );
           }
         } else if (tile === 'dirt_road') {
-          ctx.drawImage(ts.dirt_path, 0, 0, 16, 16, sx, sy, TILE_PX, TILE_PX);
+          const roadSp = pavedCityStreets ? (hash % 3 === 0 ? ts.cobble_1 : ts.cobble_0) : ts.dirt_path;
+          ctx.drawImage(roadSp, 0, 0, 16, 16, sx, sy, TILE_PX, TILE_PX);
+          if (cal.season === 'winter') {
+            ctx.fillStyle = 'rgba(218, 234, 255, 0.22)';
+            ctx.fillRect(sx, sy, TILE_PX, TILE_PX);
+          }
         } else if (tile === 'cobble') {
           const sp = hash % 3 === 0 ? ts.cobble_1 : ts.cobble_0;
           ctx.drawImage(sp, 0, 0, 16, 16, sx, sy, TILE_PX, TILE_PX);
+          if (cal.season === 'winter') {
+            ctx.fillStyle = 'rgba(218, 234, 255, 0.16)';
+            ctx.fillRect(sx, sy, TILE_PX, TILE_PX);
+          }
         } else if (tile === 'wall_stone') {
           ctx.drawImage(ts.keep_battlement, 0, 0, 16, 16, sx, sy, TILE_PX, TILE_PX);
         } else if (tile === 'planks' || tile === 'bridge') {
@@ -311,7 +366,8 @@ export class TownRenderer {
         isSelected,
         isStoneConverted,
         lightPoints,
-        flicker
+        flicker,
+        cal.season === 'winter'
       );
     }
 
@@ -346,6 +402,9 @@ export class TownRenderer {
       ctx.lineWidth = 2;
       ctx.strokeRect(hsx + 2, hsy + 2, TILE_PX - 4, TILE_PX - 4);
     }
+
+    // 7b. Ambient Strolling Townsfolk (scales with Town Population — villagers rest indoors at night!)
+    this.drawAmbientTownsfolk(ctx, layout, town, camX, camY, now, tod, lightPoints);
 
     // 8. Street NPCs
     const streetNpcs = getActiveTownStreetNpcs(layout, town, controller.state.world.flags);
@@ -395,12 +454,13 @@ export class TownRenderer {
       }
     }
 
-    // 9. Walkable Party Members (reverse order so Leader renders crisp on top!)
-    const living = controller.getLivingParty();
+    // 9. Walkable Party Heroes (Leader strictly in front; hirelings rest in the Tavern!)
+    const living = controller.getTownWalkingParty();
     for (let i = living.length - 1; i >= 0; i--) {
       const m = living[i];
-      const sx = m.x * TILE_PX - camX;
-      const sy = m.y * TILE_PX - camY;
+      const vis = controller.vfx.getVisualTilePos(m.id, m.x, m.y, now, 110);
+      const sx = Math.round(vis.x * TILE_PX - camX);
+      const sy = Math.round(vis.y * TILE_PX - camY);
       const isLeader = i === 0;
       const spKey = this.memberSpriteKey(m);
 
@@ -423,7 +483,7 @@ export class TownRenderer {
         });
       }
 
-      const memberBob = Math.floor((now + i * 130) / 360) % 2 === 0 ? 0 : -2;
+      const memberBob = vis.moving ? vis.hopPx : (Math.floor((now + i * 130) / 360) % 2 === 0 ? 0 : -2);
       ctx.drawImage(
         atlas.canvases[spKey],
         0,
@@ -437,8 +497,9 @@ export class TownRenderer {
       );
     }
 
-    // 10. Day/Night Atmospheric Lighting & Warm Streetlamps
+    // 10. Day/Night Atmospheric Lighting, Warm Streetlamps, Seasonal Weather & Festival Pennants!
     this.renderTownLighting(ctx, viewW, viewH, tod, lightPoints);
+    this.renderTownSeasonAndFestivalFx(ctx, viewW, viewH, now, cal.season, tod, Boolean(cal.activeFestival));
 
     // 11. Town Minimap (top-right)
     this.renderTownMinimap(ctx, layout, town, controller, viewW);
@@ -478,6 +539,221 @@ export class TownRenderer {
     ctx.fillRect(sx + 8, sy + 11 + Math.round(wave * 3), 8, 2);
   }
 
+  private renderTownSeasonAndFestivalFx(
+    ctx: CanvasRenderingContext2D,
+    viewW: number,
+    viewH: number,
+    now: number,
+    season: 'spring' | 'summer' | 'autumn' | 'winter',
+    tod: TimeOfDay,
+    isFestival: boolean
+  ): void {
+    const meta = SEASON_META[season];
+    if (meta.townAmbientTint) {
+      ctx.fillStyle = meta.townAmbientTint;
+      ctx.fillRect(0, 0, viewW, viewH);
+    }
+
+    if (season === 'winter') {
+      for (let i = 0; i < 42; i++) {
+        const seed = i * 71.3;
+        const x = ((seed * 31 + Math.sin(now * 0.0014 + i) * 28 + now * 0.014) % viewW + viewW) % viewW;
+        const y = ((seed * 47 + now * (0.042 + (i % 3) * 0.015)) % viewH + viewH) % viewH;
+        ctx.fillStyle = i % 3 === 0 ? 'rgba(244, 250, 255, 0.78)' : 'rgba(202, 224, 255, 0.56)';
+        const sz = i % 4 === 0 ? 3 : 2;
+        ctx.fillRect(Math.round(x), Math.round(y), sz, sz);
+      }
+    } else if (season === 'autumn') {
+      const cols = ['rgba(232, 118, 38, 0.74)', 'rgba(212, 68, 42, 0.68)', 'rgba(245, 186, 56, 0.72)'];
+      for (let i = 0; i < 24; i++) {
+        const seed = i * 83.1;
+        const x = ((seed * 37 + Math.sin(now * 0.0018 + i) * 34 + now * 0.022) % viewW + viewW) % viewW;
+        const y = ((seed * 53 + now * (0.025 + (i % 3) * 0.009)) % viewH + viewH) % viewH;
+        ctx.fillStyle = cols[i % cols.length];
+        ctx.fillRect(Math.round(x), Math.round(y), 3, 2);
+      }
+    } else if (season === 'spring') {
+      const cols = ['rgba(255, 200, 224, 0.66)', 'rgba(255, 242, 198, 0.56)', 'rgba(182, 240, 186, 0.52)'];
+      for (let i = 0; i < 18; i++) {
+        const seed = i * 97.7;
+        const x = ((seed * 29 + Math.sin(now * 0.0015 + i) * 30 + now * 0.016) % viewW + viewW) % viewW;
+        const y = ((seed * 43 + now * (0.018 + (i % 3) * 0.007)) % viewH + viewH) % viewH;
+        ctx.fillStyle = cols[i % cols.length];
+        ctx.fillRect(Math.round(x), Math.round(y), 2, 2);
+      }
+    } else if (season === 'summer' && (tod === 'dusk' || tod === 'night')) {
+      for (let i = 0; i < 20; i++) {
+        const seed = i * 61.9;
+        const pulse = 0.35 + 0.55 * Math.abs(Math.sin(now * 0.003 + i));
+        const x = ((seed * 41 + Math.sin(now * 0.001 + i) * 26) % viewW + viewW) % viewW;
+        const y = ((seed * 59 + Math.cos(now * 0.0012 + i) * 22) % viewH + viewH) % viewH;
+        ctx.fillStyle = `rgba(255, 232, 118, ${pulse.toFixed(2)})`;
+        ctx.fillRect(Math.round(x), Math.round(y), 2, 2);
+      }
+    }
+
+    // Celebratory Festival Pennant String along the top viewport edge on Calendar Festival days!
+    if (isFestival) {
+      const pennantCols = ['#ff5964', '#ffd859', '#67dcff', '#8fff6b', '#d96bff'];
+      const step = 36;
+      ctx.strokeStyle = 'rgba(255, 228, 160, 0.55)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(0, 6);
+      for (let x = 0; x <= viewW; x += step) {
+        const sag = 8 + Math.sin((x / viewW) * Math.PI * 3) * 4;
+        ctx.lineTo(x, sag);
+      }
+      ctx.stroke();
+      for (let x = 14, idx = 0; x < viewW - 14; x += step, idx++) {
+        const sway = Math.sin(now * 0.004 + idx) * 2;
+        const py = 8 + Math.sin((x / viewW) * Math.PI * 3) * 4;
+        ctx.fillStyle = pennantCols[idx % pennantCols.length];
+        ctx.beginPath();
+        ctx.moveTo(x - 6, py);
+        ctx.lineTo(x + 6, py);
+        ctx.lineTo(x + sway, py + 12);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+  }
+
+  private getTownPromenades(layout: TownMapLayout): Array<{ x1: number; y1: number; x2: number; y2: number }> {
+    const cached = this.promenadeCache.get(layout.townId);
+    if (cached) return cached;
+
+    const blocked = new Set<string>();
+    for (const b of layout.buildings) {
+      for (let by = b.y; by < b.y + b.h; by++) {
+        for (let bx = b.x; bx < b.x + b.w; bx++) blocked.add(`${bx},${by}`);
+      }
+    }
+    for (const p of layout.props) {
+      if (p.solid) blocked.add(`${p.x},${p.y}`);
+    }
+
+    const isRoadTile = (x: number, y: number): boolean => {
+      if (blocked.has(`${x},${y}`)) return false;
+      const t = layout.tiles[y]?.[x];
+      return t === 'dirt_road' || t === 'cobble';
+    };
+
+    const segs: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
+    // Scan horizontal road/cobble corridors of length >= 4
+    for (let y = 2; y < layout.height - 2; y++) {
+      let runStart = -1;
+      for (let x = 2; x <= layout.width - 2; x++) {
+        if (x < layout.width - 2 && isRoadTile(x, y)) {
+          if (runStart < 0) runStart = x;
+        } else {
+          if (runStart >= 0 && x - runStart >= 4) {
+            const x1 = runStart;
+            const x2 = x - 1;
+            const mid = Math.floor((x1 + x2) / 2);
+            if (x2 - x1 >= 10) {
+              segs.push({ x1, y1: y, x2: mid - 1, y2: y });
+              segs.push({ x1: mid + 1, y1: y, x2, y2: y });
+            } else {
+              segs.push({ x1, y1: y, x2, y2: y });
+            }
+          }
+          runStart = -1;
+        }
+      }
+    }
+    // Scan vertical avenues of length >= 5
+    for (let x = 2; x < layout.width - 2; x += 2) {
+      let runStart = -1;
+      for (let y = 2; y <= layout.height - 2; y++) {
+        if (y < layout.height - 2 && isRoadTile(x, y)) {
+          if (runStart < 0) runStart = y;
+        } else {
+          if (runStart >= 0 && y - runStart >= 5) {
+            segs.push({ x1: x, y1: runStart, x2: x, y2: y - 1 });
+          }
+          runStart = -1;
+        }
+      }
+    }
+
+    this.promenadeCache.set(layout.townId, segs);
+    return segs;
+  }
+
+  private drawAmbientTownsfolk(
+    ctx: CanvasRenderingContext2D,
+    layout: TownMapLayout,
+    town: TownState,
+    camX: number,
+    camY: number,
+    now: number,
+    tod: TimeOfDay,
+    lightPoints: Array<{ x: number; y: number; r: number; rgb: string }>
+  ): void {
+    const segs = this.getTownPromenades(layout);
+    if (segs.length === 0) return;
+
+    const pop = computeTownPopulation(town);
+    // At night, citizens shelter indoors except 1 night watchman carrying a lantern
+    const count = tod === 'night' ? 1 : Math.min(10, Math.max(2, Math.floor(pop / 22)));
+    const atlas = getSpriteAtlas();
+    const citizenSprites: SpriteKey[] = [
+      'porter',
+      'halfling',
+      'torchbearer',
+      'dwarf',
+      'thief',
+      'porter',
+      'cleric',
+      'elf',
+      'halfling',
+      'torchbearer',
+    ];
+
+    ctx.save();
+    for (let i = 0; i < count; i++) {
+      // Spread citizens across distinct promenade segments deterministically
+      const seg = segs[(i * 7 + 3) % segs.length];
+      const len = Math.max(1, Math.abs(seg.x2 - seg.x1) + Math.abs(seg.y2 - seg.y1));
+      const speed = (0.00018 + (i % 4) * 0.00004) / Math.max(1, len / 6);
+      const phase = (i * 0.6180339) % 2;
+      const cycle = (now * speed + phase) % 2;
+      const t = cycle <= 1 ? cycle : 2 - cycle;
+      const wx = seg.x1 + (seg.x2 - seg.x1) * t;
+      const wy = seg.y1 + (seg.y2 - seg.y1) * t;
+      const sx = wx * TILE_PX - camX;
+      const sy = wy * TILE_PX - camY;
+      if (sx < -TILE_PX || sy < -TILE_PX || sx > this.lastViewW + TILE_PX || sy > this.lastViewH + TILE_PX) {
+        continue;
+      }
+
+      const stepHop = -Math.abs(Math.sin(now * 0.009 + i * 1.7)) * 2.5;
+      const spKey: SpriteKey = tod === 'night' ? 'torchbearer' : citizenSprites[i % citizenSprites.length];
+
+      // Subtle ground shadow
+      ctx.globalAlpha = 0.36;
+      ctx.fillStyle = '#000000';
+      ctx.beginPath();
+      ctx.ellipse(sx + TILE_PX / 2, sy + TILE_PX - 8, 10, 4, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Citizen sprite (slightly smaller than heroes/story NPCs so it reads cleanly as ambient bustle)
+      ctx.globalAlpha = tod === 'night' ? 0.92 : 0.88;
+      ctx.drawImage(atlas.canvases[spKey], 0, 0, 16, 16, sx + 6, sy + 5 + stepHop, TILE_PX - 12, TILE_PX - 12);
+
+      if (tod === 'night') {
+        lightPoints.push({
+          x: sx + TILE_PX / 2,
+          y: sy + TILE_PX / 2,
+          r: 115,
+          rgb: '255, 198, 102',
+        });
+      }
+    }
+    ctx.restore();
+  }
+
   private drawBuildingPlot(
     ctx: CanvasRenderingContext2D,
     plot: TownBuildingPlot,
@@ -490,7 +766,8 @@ export class TownRenderer {
     isSelected: boolean,
     isStoneConverted: boolean,
     lightPoints: Array<{ x: number; y: number; r: number; rgb: string }>,
-    flicker: number
+    flicker: number,
+    isWinter = false
   ): void {
     const ts = getTownSprites();
     const sx = plot.x * TILE_PX - camX;
@@ -610,6 +887,13 @@ export class TownRenderer {
       }
     }
 
+    // Subtle welcome threshold mat on the doorstep tile (doorX, doorY) so doorways read cleanly!
+    ctx.fillStyle = isHovered || isSelected ? 'rgba(255, 216, 89, 0.24)' : 'rgba(255, 214, 128, 0.10)';
+    ctx.fillRect(dSx + 8, dSy + 2, TILE_PX - 16, 12);
+    ctx.strokeStyle = isHovered || isSelected ? 'rgba(255, 224, 120, 0.72)' : 'rgba(255, 214, 128, 0.28)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(dSx + 8, dSy + 2, TILE_PX - 16, 12);
+
     // Recessed Front Door right above (doorX, doorY)
     const doorW = 28;
     const doorH = Math.min(wallH - 6, 40);
@@ -644,6 +928,14 @@ export class TownRenderer {
     ctx.strokeStyle = '#141923';
     ctx.lineWidth = 2;
     ctx.strokeRect(sx - 2, sy + 2, pw + 4, roofH + 2);
+
+    // Crisp Winter snow cap & frosted eaves on rooftops!
+    if (isWinter) {
+      ctx.fillStyle = 'rgba(232, 242, 255, 0.56)';
+      ctx.fillRect(sx, sy + 3, pw, Math.round(roofH * 0.45));
+      ctx.fillStyle = 'rgba(244, 250, 255, 0.85)';
+      ctx.fillRect(sx - 1, sy + roofH - 3, pw + 2, 5);
+    }
 
     // Upgrade Banner / Trim for Lv 2+ buildings!
     if (bState.level >= 2) {
@@ -956,7 +1248,7 @@ export class TownRenderer {
     }
 
     if (!text) {
-      text = `${town.name} · WASD / Click to Walk · Bump doors or NPCs to interact`;
+      text = `${town.name} · WASD / Click to Walk · Step into doorways (W/↑) or press [E] at doorsteps`;
     }
 
     ctx.font = 'bold 12px monospace';
@@ -1380,12 +1672,69 @@ export class TownRenderer {
       this.drawLabelPill(ctx, sx + TILE_PX / 2, sy + TILE_PX + 7, def.name, hovered, '#8ee8ff');
     }
 
-    // 7. Walkable Party Inside Building
-    const living = controller.getLivingParty();
+    // 6b. Party Hirelings Relaxing by the Tavern Hearth & East Rug!
+    if (bid === 'tavern') {
+      const hirelings = controller.getLivingHirelings();
+      const loungeSpots: Array<{ x: number; y: number }> = [
+        { x: 11, y: 2 },
+        { x: 12, y: 2 },
+        { x: 11, y: 7 },
+        { x: 10, y: 7 },
+        { x: 12, y: 7 },
+        { x: 10, y: 6 },
+      ];
+      for (let hi = 0; hi < hirelings.length && hi < loungeSpots.length; hi++) {
+        const h = hirelings[hi];
+        const spot = loungeSpots[hi];
+        const sx = spot.x * TILE_PX - camX;
+        const sy = spot.y * TILE_PX - camY;
+        const spKey = this.memberSpriteKey(h);
+        const hBob = Math.floor((now + hi * 170) / 480) % 2 === 0 ? 0 : -1;
+        const hovered = hoverTile?.x === spot.x && hoverTile?.y === spot.y;
+
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.4)';
+        ctx.beginPath();
+        ctx.ellipse(sx + TILE_PX / 2, sy + TILE_PX - 6, 12, 4.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.drawImage(
+          atlas.canvases[spKey],
+          0,
+          0,
+          16,
+          16,
+          sx + 4,
+          sy + 2 + hBob,
+          TILE_PX - 8,
+          TILE_PX - 8
+        );
+
+        if (hovered) {
+          this.drawLabelPill(
+            ctx,
+            sx + TILE_PX / 2,
+            sy + TILE_PX + 7,
+            `${h.name} (${h.hirelingRole === 'porter' ? 'Porter' : 'Torch-Bearer'} · Resting)`,
+            true,
+            '#ffd859'
+          );
+        } else {
+          ctx.font = 'bold 9px monospace';
+          ctx.textAlign = 'center';
+          ctx.fillStyle = '#ffe28a';
+          ctx.fillText(h.name.split(' ')[0], sx + TILE_PX / 2, sy + 9);
+          ctx.textAlign = 'start';
+        }
+      }
+    }
+
+    // 7. Walkable Party Heroes Inside Building (Leader in front; hirelings stay in Tavern!)
+    const living = controller.getTownWalkingParty();
     for (let i = living.length - 1; i >= 0; i--) {
       const m = living[i];
-      const sx = m.x * TILE_PX - camX;
-      const sy = m.y * TILE_PX - camY;
+      const vis = controller.vfx.getVisualTilePos(m.id, m.x, m.y, now, 110);
+      const sx = Math.round(vis.x * TILE_PX - camX);
+      const sy = Math.round(vis.y * TILE_PX - camY);
       const isLeader = i === 0;
       const spKey = this.memberSpriteKey(m);
 
@@ -1408,7 +1757,7 @@ export class TownRenderer {
         });
       }
 
-      const memberBob = Math.floor((now + i * 130) / 360) % 2 === 0 ? 0 : -2;
+      const memberBob = vis.moving ? vis.hopPx : (Math.floor((now + i * 130) / 360) % 2 === 0 ? 0 : -2);
       ctx.drawImage(
         atlas.canvases[spKey],
         0,

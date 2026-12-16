@@ -48,7 +48,13 @@ export type ItemTrait =
   | 'silver_honor'
   | 'fire_ward'
   | 'dragon_bane'
-  | 'ogre_strength';
+  | 'ogre_strength'
+  | 'rahasia_ward'
+  | 'animal_control'
+  | 'rock_sword'
+  | 'undead_bane'
+  | 'life_drain'
+  | 'spell_storing';
 
 export interface WeaponDef {
   id: string;
@@ -90,11 +96,20 @@ export type SpellId =
   | 'knock'
   | 'mirror-image'
   | 'invisibility'
+  | 'fireball'
+  | 'lightning-bolt'
+  | 'haste'
+  | 'prot-normal-missiles'
+  | 'dispel-magic'
   | 'cure-light-wounds'
   | 'remove-fear'
   | 'hold-person'
   | 'bless'
-  | 'find-traps';
+  | 'find-traps'
+  | 'striking'
+  | 'cure-disease'
+  | 'continual-light'
+  | 'remove-curse';
 
 export interface SpellDef {
   id: SpellId;
@@ -122,10 +137,25 @@ export interface InventoryItem {
   weightCn: number;
   valueGp: number;
   spellId?: SpellId;
-  potionEffect?: 'heal' | 'antidote' | 'silvery_elixir' | 'control_tentacle' | 'invisibility' | 'stone_to_flesh' | 'diminution';
+  potionEffect?:
+    | 'heal'
+    | 'antidote'
+    | 'silvery_elixir'
+    | 'control_tentacle'
+    | 'invisibility'
+    | 'stone_to_flesh'
+    | 'diminution'
+    | 'gaseous_form'
+    | 'levitate'
+    | 'perfume_cha'
+    | 'tower_wine_superb'
+    | 'tower_wine_good'
+    | 'tower_wine_sour';
   charges?: number;
   questId?: string;
 }
+
+export type FacingDir = 'N' | 'S' | 'E' | 'W';
 
 export interface PartyMember {
   id: string;
@@ -177,11 +207,19 @@ export interface PartyMember {
   maxMoves: number;
   hasActed: boolean;
   guarding: boolean;
+  facing?: FacingDir;
+  /** Reckless Charge trade-off: -2 AC until start of next round */
+  chargeAcPenalty?: boolean;
   shieldBuffRounds?: number;
   protEvilRounds?: number;
   mirrorImages?: number;
   invisible?: boolean;
+  /** Thief Hide in Shadows / Move Silently stealth state (reduces enemy aggro range & grants opening Backstab!) */
+  stealthed?: boolean;
   blessCombatRounds?: number;
+  hasteRounds?: number;
+  protNormalMissilesRounds?: number;
+  strikingRounds?: number;
   fearWardRounds?: number;
   paralyzedRounds?: number;
   blindedRounds?: number;
@@ -233,6 +271,14 @@ export interface PartySupplies {
   hasThievesTools?: boolean;
   hasCrowbar?: boolean;
   rations: number;
+  /** Bakery Hearty Trail Rations: used first on [C] Field Camp for 1d6+1 HP healing! */
+  heartyRations?: number;
+  /** Bakery Waterproof Torch Pitch charges: prevents water/pit torch dousing! */
+  waterproofPitchCharges?: number;
+  /** Bakery Campfire Ale charges: rallies hireling morale & spirits! */
+  campfireAleCharges?: number;
+  /** Stables Pack Mule: permanent +350 cn carrying capacity & +2 torch carry cap! */
+  hasPackMule?: boolean;
 }
 
 export type TileKind =
@@ -280,6 +326,10 @@ export interface ChestEntity {
   gold: number;
   opened: boolean;
   locked?: boolean;
+  /** Optional classic B/X lock trap on treasure chests (poison needle, sleep gas blister, or spring dart!) */
+  trapped?: 'poison_needle' | 'gas_blister' | 'spring_dart';
+  trapDetected?: boolean;
+  trapDisarmed?: boolean;
   bonusItem?: 'oil' | 'torch' | 'scroll_mm';
   lootItem?: InventoryItem;
   /** B1 Area VII: Permanent illusionary hoard that vanishes the instant it's touched! */
@@ -326,7 +376,20 @@ export interface TriggerEntity {
     | 'zargon_slide'
     | 'steam_geyser'
     | 'trapdoor_chute'
-    | 'chamber_darkness';
+    | 'chamber_darkness'
+    | 'b7_gas_room'
+    | 'b7_transmuter_arch'
+    | 'b7_trilena_compulsion'
+    | 'b7_rahib_escape'
+    | 'b7_bandit_ambush'
+    | 'b7_well_chute'
+    | 'b7_slide_stairs'
+    | 'b7_father_haunt'
+    | 'b8_avalanche'
+    | 'b8_tuma_fear'
+    | 'b8_singing_skulls'
+    | 'b9_elwyn_trap_door'
+    | 'b9_elwyn_hinge_floor';
   once?: boolean;
   triggered?: boolean;
   message?: string;
@@ -392,8 +455,9 @@ export interface PortalEntity {
   id: string;
   x: number;
   y: number;
-  kind: 'elevator' | 'egg_portal' | 'pattern_portal' | 'altar_portal' | 'chasm_drop';
+  kind: 'elevator' | 'egg_portal' | 'pattern_portal' | 'altar_portal' | 'chasm_drop' | 'cave_mouth';
   name: string;
+  shortLabel?: string;
   requiredKeyId?: string;
   requiredKeyName?: string;
   destinations: PortalDestination[];
@@ -470,7 +534,29 @@ export type MonsterKind =
   | 'lava_lizard'
   | 'robber_fly'
   | 'red_dragon'
-  | 'sirenflower';
+  | 'sirenflower'
+  | 'siswa'
+  | 'siswa_guard'
+  | 'water_weird'
+  | 'black_panther'
+  | 'bone_golem'
+  | 'witch_sister'
+  | 'tarantella'
+  | 'green_dragon'
+  | 'ular_taman'
+  | 'harpy'
+  | 'chameleon_man'
+  | 'winged_warrior'
+  | 'ghostly_horseman'
+  | 'sand_spider'
+  | 'rock_man'
+  | 'crone_of_chaos'
+  | 'dagger_of_sorcery'
+  | 'king_statue'
+  | 'wolf'
+  | 'giant_shrew'
+  | 'wood_golem'
+  | 'black_dragon';
 
 export type MonsterFaction =
   | 'goblinoid'
@@ -528,7 +614,25 @@ export type MonsterSpecial =
   | 'steam_burn'
   | 'lava_bite'
   | 'dragon_fire_breath'
-  | 'siren_snare';
+  | 'siren_snare'
+  | 'drown_grab'
+  | 'bone_flurry'
+  | 'tarantella_dance'
+  | 'dragon_gas_breath'
+  | 'witch_hex'
+  | 'panther_rake'
+  | 'rahib_curse'
+  | 'harpy_song'
+  | 'chameleon_blink'
+  | 'wing_slash'
+  | 'fear_blade'
+  | 'crone_sorcery'
+  | 'dagger_dizzy'
+  | 'iron_stick'
+  | 'shrew_ferocity'
+  | 'dragon_acid_breath'
+  | 'elwyn_drain'
+  | 'oliver_spells';
 
 export type MonsterDisposition = 'hostile' | 'wary' | 'truce' | 'surrendered';
 
@@ -542,6 +646,8 @@ export interface MonsterEntity {
   reactionRolled?: boolean;
   /** Optional bonus from a friendly 9+ Reaction roll (cheaper bribes & easier Parley!) */
   friendlyReaction?: boolean;
+  /** Whether a Thief has already successfully Pick-Pocketed this creature. */
+  pickpocketed?: boolean;
   /** Target room/rival coordinates if incited to march against a rival faction! */
   incitedTarget?: { x: number; y: number };
   /** Optional dialogue NPC definition ID for named intelligent monster parley! */
@@ -559,10 +665,22 @@ export interface MonsterEntity {
   undead: boolean;
   /** Turnable unholy cultists/aberrations (Cleric Turn Undead works on them too!). */
   unholy?: boolean;
-  /** Mundane weapon resistance: 'half' (Wights/Toans) or 'immune' (Mindless Ghosts/Green Slime). */
+  /** Mundane weapon resistance: 'half' (Wights/Toans) or 'immune' (Mindless Ghosts/Green Slime/Bone Golem). */
   resistMundane?: 'half' | 'immune';
+  /** Charmed or possessed innocent (B7 Siswa / Witch-Sisters): killing penalizes XP; non-lethal capture gives full XP! */
+  charmedInnocent?: boolean;
+  /** True when subdued/bound alive via Non-Lethal Subdue Mode. */
+  captured?: boolean;
+  /** Sharp weapons deal only 1 + bonus dmg; blunt weapons deal full damage (Water Weird!). */
+  bluntVulnerable?: boolean;
+  /** Immune to sleep, charm, hold, fire, cold, gas, and turn undead (Bone Golem!). */
+  magicImmune?: boolean;
   /** Vulnerable to fire/oil/magic flame (x2 damage — Oozes, Mummies & Trolls!). */
   weakFire?: boolean;
+  /** Immune to fire/oil/flame attacks (Rock Men, Granite Living Statues!). */
+  fireImmune?: boolean;
+  /** Natural 20 knocks off animating Crown, instantly deactivating the Living King Statue (B8!). */
+  crownKnockout?: boolean;
   /** Regenerates HP each combat round unless suppressed by Fire/Oil (Thouls, Trolls, Vampires!). */
   regenPerRound?: number;
   fireSuppressedRounds?: number;
@@ -578,10 +696,24 @@ export interface MonsterEntity {
   hitDice: number;
   alive: boolean;
   asleep: boolean;
+  facing?: FacingDir;
+  /** Taunted by a Fighter/Elf/Dwarf — forced to prioritize that hero while active! */
+  tauntedById?: string;
+  tauntedRounds?: number;
+  blindedRounds?: number;
   heldRounds?: number;
   fleeing: boolean;
+  /** Number of turns fleeing while unseen by the party (escapes into depths after 5). */
+  fleeTurnsOutOfSight?: number;
+  /** True once this foe has already blown a reinforcement horn / sounded alarm. */
+  alarmSounded?: boolean;
+  /** Active patrol/reinforcement destination for mobilized room groups. */
+  patrolTarget?: { x: number; y: number };
+  /** Guards against double-awarding XP if a routed/surrendered foe is later fought again. */
+  xpAwarded?: boolean;
   moraleCheckedHalf?: boolean;
   moraleCheckedFirstDeath?: boolean;
+  moraleCheckedLowHp?: boolean;
   alerted: boolean;
 }
 
@@ -595,7 +727,32 @@ export interface RoomRect {
   secret?: boolean;
 }
 
-export type BiomeId = 'crypt' | 'cavern' | 'ruins' | 'pit' | 'quasqueton' | 'borderlands_wilds' | 'caves_of_chaos' | 'silver_palace' | 'lost_city' | 'horror_hill' | 'city_streets';
+export type TilesetId =
+  | 'stone_crypt'
+  | 'cavern_rock'
+  | 'wilderness_forest'
+  | 'desert_sandstone'
+  | 'marble_palace'
+  | 'urban_street'
+  | 'eldritch_iron';
+
+export type SeasonId = 'spring' | 'summer' | 'autumn' | 'winter';
+
+export type BiomeId =
+  | 'crypt'
+  | 'cavern'
+  | 'ruins'
+  | 'pit'
+  | 'quasqueton'
+  | 'borderlands_wilds'
+  | 'caves_of_chaos'
+  | 'silver_palace'
+  | 'lost_city'
+  | 'horror_hill'
+  | 'city_streets'
+  | 'rahasia_temple'
+  | 'journey_rock'
+  | 'castle_caldwell';
 
 export type FloorSpec =
   | {
@@ -619,6 +776,17 @@ export interface DungeonNpcEntity {
   x: number;
   y: number;
   removed?: boolean;
+  talked?: boolean;
+}
+
+export interface WanderingGroupMember {
+  kind: MonsterKind;
+  count: number;
+}
+
+export interface WanderingGroupEntry {
+  label: string;
+  members: WanderingGroupMember[];
 }
 
 export interface DungeonFloor {
@@ -640,8 +808,16 @@ export interface DungeonFloor {
   triggers?: TriggerEntity[];
   npcs?: DungeonNpcEntity[];
   monsters: MonsterEntity[];
+  /** Predetermined finite wandering encounter pool for this floor (depletes to 0!). */
+  wanderingPool?: WanderingGroupEntry[];
+  /** Original size cap of the wandering pool (used when The Dark Stirs restocks Floor 1). */
+  wanderingPoolMax?: number;
   /** Blueprint ID if handcrafted (used for scripted encounters & puzzles). */
   blueprintId?: string;
+  /** Optional per-floor visual tileset override (otherwise inherits dungeon biome default). */
+  tileset?: TilesetId;
+  /** Open-sky outdoor floor (uses Day/Night sunlight instead of underground darkness!). */
+  openSky?: boolean;
   /** Looping Maze progress trail (visited white marble coordinates in current run). */
   mazeVisited?: string[];
   mazeSolved?: boolean;
@@ -690,7 +866,19 @@ export type BuildingId =
   | 'bank'
   | 'house'
   | 'carpenter'
-  | 'mason';
+  | 'mason'
+  | 'blacksmith'
+  | 'bakery'
+  | 'cottage_1'
+  | 'cottage_2'
+  | 'cottage_3'
+  | 'cottage_4'
+  | 'stables'
+  | 'mage_tower'
+  | 'market_hall'
+  | 'walls';
+
+export type SettlementTier = 'village' | 'town' | 'market_town' | 'city' | 'metropolis';
 
 export type ArtisanId = 'carpenter' | 'mason';
 
@@ -742,7 +930,7 @@ export interface QuestState {
   rewardItemId?: string;
 }
 
-export type TownStyle = 'village' | 'keep' | 'city';
+export type TownStyle = 'village' | 'keep' | 'city' | 'elven';
 
 export type TownTileKind =
   | 'grass'
@@ -881,7 +1069,14 @@ export type InteriorStationId =
   | 'house_roster'
   | 'graveyard_memorial'
   | 'carpenter_bench'
-  | 'mason_desk';
+  | 'mason_desk'
+  | 'forge_anvil'
+  | 'bakery_counter'
+  | 'cottage_hearth'
+  | 'stables_yard'
+  | 'mage_study'
+  | 'market_counter'
+  | 'walls_battlement';
 
 export interface InteriorProp {
   x: number;
@@ -959,11 +1154,104 @@ export interface TownState {
   /** Actionable dungeon rumors heard at this town's Tavern. */
   rumorsHeard?: string[];
   lastRumorDay?: number;
+  /** Last calendar day weekly residential/civic tax income was collected in this town. */
+  lastTaxDay?: number;
+}
+
+export type HexTerrain =
+  | 'road'
+  | 'plains'
+  | 'forest'
+  | 'hills'
+  | 'swamp'
+  | 'desert'
+  | 'mountain'
+  | 'river'
+  | 'coast'
+  | 'deep_sea';
+
+export type OverworldPoiKind =
+  | 'standing_stones'
+  | 'bandit_toll'
+  | 'wayfarer_shrine'
+  | 'abandoned_wagon'
+  | 'hermit_hut'
+  | 'sunken_wreck'
+  | 'river_ferry'
+  | 'desert_oasis'
+  | 'ruined_watchtower'
+  | 'orc_raider_camp'
+  | 'elven_glade'
+  | 'hot_springs';
+
+export interface OverworldPoiDef {
+  id: string;
+  q: number;
+  r: number;
+  kind: OverworldPoiKind;
+  name: string;
+  description: string;
+  /** Optional dungeon ID whose threat drops or location is revealed when resolved. */
+  relatedDungeonId?: string;
+}
+
+export interface CaravanContract {
+  id: string;
+  fromTownId: string;
+  toTownId: string;
+  cargoName: string;
+  rewardGp: number;
+  rewardXpEach: number;
+  ambushesRemaining: number;
+  startedDay: number;
+}
+
+export interface OverworldEncounterState {
+  id: string;
+  title: string;
+  description: string;
+  terrain: HexTerrain;
+  friendly: boolean;
+  /** If friendly, what kind of interaction it offers */
+  friendlyKind?: 'peddler' | 'pilgrims' | 'elven_wardens' | 'smuggler_skiff';
+  /** If hostile/wary, monster squad that spawns on the tactical battlemap */
+  monsters?: Array<{ kind: MonsterKind; count: number; name?: string }>;
+  bribeGp?: number;
+  rewardGp?: number;
+  poiId?: string;
+  isCaravanAmbush?: boolean;
+}
+
+export interface WildernessSkirmishContext {
+  returnQ: number;
+  returnR: number;
+  title: string;
+  terrain: HexTerrain;
+  rewardGp: number;
+  poiId?: string;
+  isCaravanAmbush?: boolean;
+  floor: DungeonFloor;
+}
+
+export interface OverworldState {
+  partyHex: { q: number; r: number };
+  /** Fractional day accumulator for half-day road/river hexes (advances world day every 1.0!) */
+  dayProgress: number;
+  exploredHexes: string[];
+  discoveredDungeons: string[];
+  visitedPois: string[];
+  /** Owns a River Skiff / Coastal Sloop for 2x water travel along rivers & Bay of Specularum! */
+  hasBoat?: boolean;
+  activeCaravan?: CaravanContract | null;
+  pendingEncounter?: OverworldEncounterState | null;
+  /** Active tactical wilderness skirmish map when fighting an overworld ambush or POI! */
+  activeSkirmish?: WildernessSkirmishContext | null;
 }
 
 export type LocationRef =
   | { kind: 'town'; townId: string; buildingId?: BuildingId }
-  | { kind: 'dungeon'; dungeonId: string; depth: number };
+  | { kind: 'dungeon'; dungeonId: string; depth: number }
+  | { kind: 'overworld'; q: number; r: number };
 
 export type WorldEventEffect =
   | 'road_danger'
@@ -997,6 +1285,8 @@ export interface WorldState {
   events?: ActiveWorldEvent[];
   /** Persistent roleplay memory flags (NPC deals, rescues, haggling, lore). */
   flags?: Record<string, boolean | number | string>;
+  /** BECMI Hexcrawl overworld state (fog of war, boat, caravan escort, wilderness encounters). */
+  overworld?: OverworldState;
   currentLocation: LocationRef;
 }
 
@@ -1068,6 +1358,25 @@ export type DialogueEffect =
   | { type: 'sabotage_supplies'; xpBonus: number; label: string }
   | { type: 'consume_item'; itemId: string }
   | { type: 'subdue_b5_dragon' }
+  | { type: 'b7_capture_party_to_cells'; message?: string }
+  | { type: 'b7_join_talisman' }
+  | { type: 'b7_purify_opal' }
+  | { type: 'b7_socket_opal' }
+  | { type: 'b7_open_maze_portcullis'; maze: 'north' | 'west' | 'south' }
+  | { type: 'b7_teleport_maze_step'; maze: 'north' | 'west' | 'south'; step: number; choice: number }
+  | { type: 'b7_force_witch_into_statue'; witch: 'karelena' | 'solorena' }
+  | { type: 'b7_retrieve_opal_eye'; method: 'thief' | 'rope' | 'levitate' }
+  | { type: 'b7_spawn_arena_wave'; tier: 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G' | 'H' }
+  | { type: 'b8_chameleon_duel' }
+  | { type: 'b8_dunnak_contest' }
+  | { type: 'b8_crone_reveal' }
+  | { type: 'b8_magic_scare_goblins' }
+  | { type: 'b8_open_seven_chests'; chestIndex: number }
+  | { type: 'b8_sprites_blessing' }
+  | { type: 'b9_open_coffin'; coffin: number }
+  | { type: 'b9_oliver_vial_sip' }
+  | { type: 'b9_lizard_pool_dive'; method: 'light' | 'swim' }
+  | { type: 'b9_ring_sacred_bell' }
   | { type: 'mark_quest_complete'; questId: string }
   | { type: 'exit_to_town'; message?: string }
   | { type: 'log'; text: string; tone?: LogTone };
@@ -1125,6 +1434,8 @@ export interface ActiveDialogueState {
 export type CombatActionMode =
   | 'move_or_attack'
   | 'attack'
+  | 'charge'
+  | 'taunt'
   | 'cast_sleep'
   | 'cast_mm'
   | 'cast_light'
@@ -1135,9 +1446,18 @@ export type CombatActionMode =
   | 'cast_web'
   | 'cast_mirror'
   | 'cast_invis'
+  | 'cast_fireball'
+  | 'cast_lightning'
+  | 'cast_haste'
+  | 'cast_prot_missiles'
+  | 'cast_dispel'
   | 'cast_bless'
   | 'cast_cure'
   | 'cast_hold'
+  | 'cast_striking'
+  | 'cast_cure_disease'
+  | 'cast_continual_light'
+  | 'cast_remove_curse'
   | 'turn_undead'
   | 'throw_oil'
   | 'throw_holy_water';
@@ -1150,6 +1470,8 @@ export interface CombatState {
   phase: 'party' | 'monsters';
   activeMemberId: string | null;
   actionMode: CombatActionMode;
+  /** Non-lethal B/X Subdue Mode: melee strikes knock living foes unconscious/bound instead of killing! */
+  subdueMode?: boolean;
   firstMonsterKilledThisCombat: boolean;
   initialMonsterCount: number;
 }

@@ -6026,7 +6026,19 @@ export const NPCS: Record<string, NpcDefinition> = {
       safe: {
         id: 'safe',
         text: '“Flaviare lies defeated and the ambush is broken! Return to **Theosius** in Specularum for your **500 GP**—and strike straight at the **Blue Water Mead Hall (Floor 3)**!”',
-        choices: [{ label: 'Safe travels, Lord Simion.' }],
+        choices: [
+          {
+            label: 'Safe travels, Lord Simion.',
+            effects: [
+              { type: 'remove_dungeon_npc' },
+              {
+                type: 'log',
+                text: 'Simion Torenescu bows gratefully and hurries safely down the lane to Senator Eipistlo’s house.',
+                tone: 'good',
+              },
+            ],
+          },
+        ],
       },
       slain: {
         id: 'slain',
@@ -6288,6 +6300,3684 @@ export const NPCS: Record<string, NpcDefinition> = {
           },
           { label: 'Remain in the Secret Chamber.' },
         ],
+      },
+    },
+  },
+
+  // =========================================================================
+  // B7: RAHASIA — KOTA-HUTAN, TEMPLE OF GRAY MOUNTAIN & ELYAS' TOWER
+  // =========================================================================
+  b7_rahasia: {
+    id: 'b7_rahasia',
+    name: 'Rahasia',
+    title: 'Veiled Maiden of Kota-Hutan',
+    sprite: 'elf',
+    attitude: 'Friendly',
+    townId: 'kota_hutan',
+    questIds: ['quest_b7_rahasia_plea', 'quest_b7_banish_witches'],
+    entryRules: [
+      { condition: { flag: 'b7_witches_banished' }, nodeId: 'victory' },
+      { condition: { questStatus: { questId: 'quest_b7_banish_witches', status: 'completed' } }, nodeId: 'victory' },
+      { condition: { questStatus: { questId: 'quest_b7_rahasia_plea', status: 'completed' } }, nodeId: 'rahib_fallen' },
+      { condition: { flag: 'b7_met_rahasia' }, nodeId: 'return_visit' },
+    ],
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'Her veiled grace outshines every lantern in Kota-Hutan, yet grief shadows her eyes. “Bless the stars you found my messenger’s letter! Four weeks ago a black-robed human cleric—**the Rahib**—seized the **Temple of Gray Mountain** and bewitched our **Siswa** students. Two nights past they stole my sisters **Merisa** and **Sylva**, and neither my father nor my betrothed **Hasan** has returned from the temple. **Will you aid me?**”',
+        choices: [
+          {
+            label: '“We swear it, Rahasia—we will brave Gray Mountain and spare the charmed Siswa!”',
+            tag: 'Accept Quest + Provisions',
+            tone: 'gold',
+            effects: [
+              { type: 'set_flag', key: 'b7_met_rahasia', value: true },
+              { type: 'accept_quest', questId: 'quest_b7_rahasia_plea' },
+              { type: 'accept_quest', questId: 'quest_b7_banish_witches' },
+              { type: 'give_rations', amount: 4 },
+              { type: 'give_torches', amount: 3 },
+              { type: 'log', text: 'Rahasia gifts you trail rations, torches, and sketches of Merisa & Sylva. Remember: toggle SUBDUE mode in combat to capture charmed Siswa & possessed maidens without killing them!', tone: 'good' },
+            ],
+            nextNodeId: 'accepted',
+          },
+          {
+            label: 'Refuse and turn away into the dark Hantu Woods… (B7 Ambush!)',
+            tag: 'Refuse → Ambush!',
+            tone: 'danger',
+            effects: [
+              {
+                type: 'b7_capture_party_to_cells',
+                message: 'Politely turned away from Kota-Hutan, your band is ambushed in the dark woods by charmed Siswa and the Rahib! Sleeping-gas vials shatter at your feet—you awaken locked inside the Temple Prison Cells (Floor 3, Area 49)!',
+              },
+            ],
+          },
+        ],
+      },
+      accepted: {
+        id: 'accepted',
+        text: '“Thank you! Take the **north trail** past the **Roadside Shrine of Elyas**—do not walk past the Old One’s gaze at the shrine, for it is forbidden. Inside the temple, **please try to capture or bypass the Siswa rather than slaying them**; they act in a magical trance.”',
+        choices: [{ label: 'To the Temple of Gray Mountain!' }],
+      },
+      return_visit: {
+        id: 'return_visit',
+        text: 'Rahasia clasps her hands anxiously. “Have you news of my father, **Hasan**, or of **Merisa** and **Sylva**? Rumors say ancient ruins lie buried beneath Gray Mountain itself.”',
+        choices: [
+          {
+            label: '“We defeated the Rahib!” (Claim Quest Reward)',
+            tag: 'Claim Reward',
+            tone: 'gold',
+            condition: { questStatus: { questId: 'quest_b7_rahasia_plea', status: 'completed' } },
+            effects: [{ type: 'claim_quest', questId: 'quest_b7_rahasia_plea' }],
+            nextNodeId: 'rahib_fallen',
+          },
+          {
+            label: 'Ask about the Temple and the Roadside Shrine.',
+            nextNodeId: 'lore',
+          },
+          { label: 'We return to the mountain at once.' },
+        ],
+      },
+      lore: {
+        id: 'lore',
+        text: '“Generations ago, the sage-wizard **Elyas** lived here before three evil witches called Gray Mountain down upon his tower. Friendly dwarves helped build our temple atop the peak—and they say **a great guardian** once watched its deeper vaults. Also, **my father carried our family’s golden black-jade pendant** when he went up the trail.”',
+        choices: [{ label: 'We will uncover the truth.' }],
+      },
+      rahib_fallen: {
+        id: 'rahib_fallen',
+        text: 'Tears shine in Rahasia’s eyes as she hears of the Rahib’s defeat and her father’s noble spirit. “So the Rahib was merely a pawn of the **Three Witches** beneath the mountain! Please—find the **Black Opal Eye** in Elyas’s Tower and banish **Karelena, Solorena, and Trilena** so Merisa and Sylva can come home!”',
+        choices: [
+          {
+            label: 'Claim Reward for defeating the Rahib!',
+            tag: 'Claim Quest',
+            tone: 'gold',
+            condition: { questStatus: { questId: 'quest_b7_rahasia_plea', status: 'completed' } },
+            effects: [{ type: 'claim_quest', questId: 'quest_b7_rahasia_plea' }],
+          },
+          { label: 'We will finish what Elyas began.' },
+        ],
+      },
+      victory: {
+        id: 'victory',
+        text: 'Sunlight pours through the silver birches of Kota-Hutan! **Merisa, Sylva, Miryala, and Hasan** stand reunited beside Rahasia as freed **Siswa** shed their dark trance. “The Black Opal Eye is shattered and the witches are banished forever! All Hantu Valley sings your names!”',
+        choices: [
+          {
+            label: 'Claim Rahasia’s Grand Reward (1,100 GP + Starleaf Ring +2)!',
+            tag: 'Claim Finale Reward',
+            tone: 'gold',
+            condition: { questStatus: { questId: 'quest_b7_banish_witches', status: 'completed' } },
+            effects: [{ type: 'claim_quest', questId: 'quest_b7_banish_witches' }],
+          },
+          {
+            label: 'Claim Reward for defeating the Rahib!',
+            tag: 'Claim Quest',
+            tone: 'gold',
+            condition: { questStatus: { questId: 'quest_b7_rahasia_plea', status: 'completed' } },
+            effects: [{ type: 'claim_quest', questId: 'quest_b7_rahasia_plea' }],
+          },
+          { label: 'Peace returns to Kota-Hutan.' },
+        ],
+      },
+    },
+  },
+
+  b7_elder_tala: {
+    id: 'b7_elder_tala',
+    name: 'Elder Tala',
+    title: 'Keeper of the Quiet Way',
+    sprite: 'cleric',
+    attitude: 'Friendly',
+    townId: 'kota_hutan',
+    questIds: ['quest_b7_rahasia_talisman', 'quest_b7_free_maidens'],
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'The white-haired elven elder bows over a staff of silver birch. “Outsiders of honor are rare in these dark days. Two sacred burdens weigh upon us: recovering **Rahasia’s Two-Part Talisman** (a golden pendant and black jade ring forged by Elyas to nullify evil magic), and rescuing **Hasan** and the newly-missing maiden **Miryala**.”',
+        choices: [
+          {
+            label: 'Accept Quest: The Talisman of Rahasia',
+            tag: 'Quest',
+            tone: 'magic',
+            condition: { questStatus: { questId: 'quest_b7_rahasia_talisman', status: 'available' } },
+            effects: [{ type: 'accept_quest', questId: 'quest_b7_rahasia_talisman' }],
+          },
+          {
+            label: 'Accept Quest: The Stolen Maidens of Hantu Valley',
+            tag: 'Quest',
+            tone: 'gold',
+            condition: { questStatus: { questId: 'quest_b7_free_maidens', status: 'available' } },
+            effects: [{ type: 'accept_quest', questId: 'quest_b7_free_maidens' }],
+          },
+          {
+            label: 'Claim Reward: The Talisman of Rahasia',
+            tag: 'Claim',
+            tone: 'gold',
+            condition: { questStatus: { questId: 'quest_b7_rahasia_talisman', status: 'completed' } },
+            effects: [{ type: 'claim_quest', questId: 'quest_b7_rahasia_talisman' }],
+          },
+          {
+            label: 'Claim Reward: The Stolen Maidens of Hantu Valley',
+            tag: 'Claim',
+            tone: 'gold',
+            condition: { questStatus: { questId: 'quest_b7_free_maidens', status: 'completed' } },
+            effects: [{ type: 'claim_quest', questId: 'quest_b7_free_maidens' }],
+          },
+          { label: 'Farewell, Elder.' },
+        ],
+      },
+    },
+  },
+
+  b7_fallen_elf_clue: {
+    id: 'b7_fallen_elf_clue',
+    name: 'Fallen Elven Messenger',
+    title: 'Slain on the Hantu Forest Trail',
+    sprite: 'prop_note',
+    attitude: 'Neutral',
+    townId: 'kota_hutan',
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'Dappled sunlight flashes off crumpled elven mail on the mossy path. Clutched in the messenger’s hand is **Rahasia’s Letter** in Common and Elvish: *“To thee of valor and honor: I am Rahasia of Kota-Hutan beneath Gray Mountain. A cruel stranger has enslaved our temple Siswa, stolen our maidens, and taken my father and betrothed. Aid us, I beg thee!”*',
+        choices: [
+          {
+            label: 'Honor the fallen scout and hurry to speak with Rahasia in the square.',
+            effects: [{ type: 'set_flag', key: 'b7_read_rahasia_letter', value: true }],
+          },
+        ],
+      },
+    },
+  },
+
+  b7_roadside_shrine: {
+    id: 'b7_roadside_shrine',
+    name: 'The Roadside Shrine of Elyas',
+    title: 'Cross-Legged Statue of the Old One',
+    sprite: 'prop_shrine',
+    attitude: 'Neutral',
+    townId: 'kota_hutan',
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'Halfway up the trail sits a quiet stone shrine. Before the **northern alcove** rests a cross-legged statue of a bearded sage—**Elyas, Founder of the Quiet Way**. Rahasia warns you softly: *“Offer incense if you wish, but never disgrace the Old One by stepping behind his gaze into the northern alcove!”*',
+        choices: [
+          {
+            label: 'Offer incense respectfully to the Old One (+4 HP & blessing of calm).',
+            tag: 'Respect Custom',
+            tone: 'gold',
+            effects: [
+              { type: 'heal_party', amount: 4 },
+              { type: 'log', text: 'Fragrant cedar smoke curls around Elyas’s statue. Your band feels refreshed for the climb to the Temple.', tone: 'good' },
+            ],
+          },
+          {
+            label: 'Defy custom and step into the Northern Alcove behind the statue!',
+            tag: 'Hidden Portal → Risk!',
+            tone: 'danger',
+            effects: [
+              {
+                type: 'b7_capture_party_to_cells',
+                message: 'FLASH! The northern alcove is a one-way KESINI portal! You materialize inside a locked iron cage in Area 41 (Floor 3) as a bronze gong BOOMS! Charmed Siswa rush in with sleeping-gas vials—you awaken in Temple Prison Cells (Area 49), your spare gear piled in unlocked Cell S!',
+              },
+            ],
+          },
+          { label: 'Continue up the mountain path to the Silver Gates.' },
+        ],
+      },
+    },
+  },
+
+  b7_pendant_statue: {
+    id: 'b7_pendant_statue',
+    name: 'Elven Sage Statue (Area 22e)',
+    title: 'Guardian of Rahasia’s Golden Pendant',
+    sprite: 'prop_shrine',
+    attitude: 'Neutral',
+    entryRules: [{ condition: { flag: 'b7_talisman_forged' }, nodeId: 'taken' }],
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'Around the neck of this stone elven sage hangs a **golden pendant set with black jade** (worth 1,300 GP). On its back is a ring-shaped indentation and verse: *“Stone of power, stone of bright… Putting ring into the back, vengeance give to those in black.”* Blue static crackles around the stone!',
+        choices: [
+          {
+            label: 'Press Elyas’s Black Jade Ring into the indentation to forge the TALISMAN OF RAHASIA!',
+            tag: 'Requires Black Jade Ring',
+            tone: 'magic',
+            condition: { hasItem: 'b7_black_jade_ring' },
+            effects: [{ type: 'b7_join_talisman' }],
+            nextNodeId: 'taken',
+          },
+          {
+            label: 'Try to yank the golden pendant straight off the statue!',
+            tag: 'Danger: Lightning Ward!',
+            tone: 'danger',
+            effects: [
+              { type: 'damage_party', amount: 5, source: 'Blue Lightning Bolt from the Sage Statue' },
+              { type: 'log', text: 'CRACK! A blue bolt of lightning jolts your hand away! Only inserting the matching Black Jade Ring (held by Ular-Taman on Floor 3) will release the pendant safely.', tone: 'danger' },
+            ],
+          },
+          { label: 'Leave the pendant protected until we find the Black Jade Ring.' },
+        ],
+      },
+      taken: {
+        id: 'taken',
+        text: 'The elven sage’s stone face seems to smile serenely now that the **Talisman of Rahasia** has been united.',
+        choices: [{ label: 'Move on.' }],
+      },
+    },
+  },
+
+  b7_well_of_punishment: {
+    id: 'b7_well_of_punishment',
+    name: 'The Well of Punishment (Area 23)',
+    title: '50-Foot Slippery Stone Shaft',
+    sprite: 'prop_obstacle',
+    attitude: 'Neutral',
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'What looks like an altar before the giant statue is actually a **4-foot stone mouth dropping 50 feet straight down** into wet darkness—far too slick even for a thief to climb back up.',
+        choices: [
+          {
+            label: 'Drop down the Well of Punishment onto Floor 3 (Area 48 — One-Way Drop!)',
+            tag: 'Drop to Floor 3',
+            tone: 'danger',
+            effects: [
+              { type: 'log', text: 'You plunge 50 feet down the slick shaft—and land safely on thick stuffed leather mats at the Well Bottom (Area 48, Floor 3)!', tone: 'warn' },
+              { type: 'teleport_party', targetDepth: 3, targetX: 27, targetY: 17 },
+            ],
+          },
+          { label: 'Step back from the rim.' },
+        ],
+      },
+    },
+  },
+
+  b7_siswa_robes_pile: {
+    id: 'b7_siswa_robes_pile',
+    name: 'Folded Siswa Temple Robes (Area 16)',
+    title: 'Ten Hooded Brown Ceremonial Robes',
+    sprite: 'prop_obstacle',
+    attitude: 'Friendly',
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'Neatly folded before the bearded sage’s altar lie **ten dusty brown hooded temple robes** with wide sleeves. Wearing them lets a quiet party pass as charmed Siswa—even fooling the deadly guardian of the Great Temple!',
+        choices: [
+          {
+            label: 'Pull on the hooded Siswa Temple Robes! (Activates Siswa Disguise)',
+            tag: 'Disguise!',
+            tone: 'magic',
+            effects: [
+              { type: 'set_disguise', disguise: 'siswa_robes', message: 'Your band pulls deep brown Siswa hoods over their armor! Charmed Siswa and the Great Temple’s Bone Golem will mistake you for initiates—until you draw steel!' },
+              { type: 'give_item', itemId: 'b7_siswa_robes' },
+              { type: 'mark_prop_used' },
+            ],
+          },
+          { label: 'Leave the robes untouched.' },
+        ],
+      },
+    },
+  },
+
+  b7_gargoyle_shrine: {
+    id: 'b7_gargoyle_shrine',
+    name: 'Hungry Gargoyle Behind the Statue (Area 13)',
+    title: 'Southeast Courtyard Shrine',
+    sprite: 'gargoyle',
+    attitude: 'Hostile',
+    entryRules: [{ condition: { flag: 'b7_gargoyle_fed' }, nodeId: 'fed' }],
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'Behind the 15-foot stone sage squats a **starving stone-winged Gargoyle** amidst half-chewed tithe sacks stamped with twin black panthers! It can only be harmed by magical weapons—but it’s drooling hungrily.',
+        choices: [
+          {
+            label: 'Toss 1 Trail Ration into the corner to distract the Gargoyle!',
+            tag: 'Spend 1 Ration · Safe',
+            tone: 'gold',
+            condition: { minRations: 1 },
+            effects: [
+              { type: 'spend_rations', amount: 1 },
+              { type: 'set_flag', key: 'b7_gargoyle_fed', value: true },
+              { type: 'truce_faction', faction: 'aberration' },
+              { type: 'mark_prop_used' },
+              { type: 'log', text: 'The ravenous Gargoyle pounces on the salted rations and devours them loudly, letting you slip right past its hoard!', tone: 'good' },
+            ],
+            nextNodeId: 'fed',
+          },
+          { label: 'Back away slowly.' },
+        ],
+      },
+      fed: {
+        id: 'fed',
+        text: 'The Gargoyle gnaws contentedly on your trail rations behind the statue, ignoring your party.',
+        choices: [{ label: 'Leave it be.' }],
+      },
+    },
+  },
+
+  b7_teikus_bandit: {
+    id: 'b7_teikus_bandit',
+    name: 'Teikus the Lost Bandit',
+    title: 'Confused Raider in Junction 21',
+    sprite: 'bandit',
+    attitude: 'Wary',
+    entryRules: [{ condition: { flag: 'b7_helped_teikus' }, nodeId: 'grateful' }],
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'A sweaty leather-clad rogue lowers his short sword, his three mates clutching leather sacks stamped *“Tithe”* with twin black panthers. “Hold steel! You aren’t those creepy chanting elves! We sneaked in through the courtyard shrines to rob the place, ran through a weird hallway, and now **we’re hopelessly lost in these cursed teleporter halls**! Show us the way out and I’ll split our haul!”',
+        choices: [
+          {
+            label: 'Give Teikus directions south down the Hall of the Truthful Way → Courtyard (+125 GP & Intel!)',
+            tag: 'Trade Directions · +125 GP',
+            tone: 'gold',
+            effects: [
+              { type: 'set_flag', key: 'b7_helped_teikus', value: true },
+              { type: 'give_gold', amount: 125 },
+              { type: 'truce_faction', faction: 'humanoid' },
+              { type: 'log', text: 'Teikus tosses you two panther-stamped sacks (125 GP worth of electrum): "Beware the Great Temple down below—a giant clay statue came alive with FOUR SWORDS and chased us right into the portal!"', tone: 'gold' },
+            ],
+            nextNodeId: 'grateful',
+          },
+          {
+            label: '“Drop ALL the stolen temple tithes, thieves!” (Attack!)',
+            tag: 'Combat',
+            tone: 'danger',
+            effects: [
+              { type: 'spawn_monsters', kind: 'bandit', count: 3, name: 'Teikus’s Bandit' },
+              { type: 'remove_dungeon_npc' },
+            ],
+          },
+        ],
+      },
+      grateful: {
+        id: 'grateful',
+        text: '“Much obliged! Watch out for that four-armed monster in the Great Temple below—those brown robes in the east cavern seemed to keep it quiet when the Siswa walked past!”',
+        choices: [{ label: 'Safe escape, Teikus.' }],
+      },
+    },
+  },
+
+  b7_alki_elf: {
+    id: 'b7_alki_elf',
+    name: 'Alki, Elven Warrior-Seer',
+    title: 'Level 2 Elf Devoted to Rahasia (Area 24)',
+    sprite: 'elf',
+    attitude: 'Wary',
+    entryRules: [{ condition: { flag: 'b7_alki_recruited' }, nodeId: 'joined' }],
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'A slender chain-mailed elf bursts from behind the cloak pegs with sword raised—then pauses as you speak Rahasia’s name! “You came from **Kota-Hutan** to aid Lady Rahasia? Forgive my blade—I arrived late, spent my spells dodging patrols, and hid in this cloakroom. **Let me fight beside you!**”',
+        choices: [
+          {
+            label: '“Welcome to the band, Alki!” (Recruit Lv 2 Elf Hero)',
+            tag: 'Recruit Lv 2 Elf',
+            tone: 'gold',
+            condition: { hasOpenHeroSlot: true },
+            effects: [
+              { type: 'set_flag', key: 'b7_alki_recruited', value: true },
+              { type: 'recruit_hero', heroClass: 'elf', name: 'Alki', level: 2 },
+              { type: 'remove_dungeon_npc' },
+            ],
+            nextNodeId: 'joined',
+          },
+          {
+            label: '“Our party is full—scout the upper halls and watch our retreat!” (+50 XP Intel)',
+            tag: 'Party Full · Intel',
+            tone: 'normal',
+            effects: [
+              { type: 'set_flag', key: 'b7_alki_recruited', value: true },
+              { type: 'reveal_secrets' },
+              { type: 'remove_dungeon_npc' },
+              { type: 'log', text: 'Alki marks the hidden chambers on your parchment before slipping back to guard the courtyard gate!', tone: 'good' },
+            ],
+          },
+        ],
+      },
+      joined: {
+        id: 'joined',
+        text: '“For Rahasia and the silver woods of Kota-Hutan!”',
+        choices: [{ label: 'Onward!' }],
+      },
+    },
+  },
+
+  b7_kesini_middle: {
+    id: 'b7_kesini_middle',
+    name: 'KESINI & KESANA Alcoves (Area 28)',
+    title: 'Magical Food & Disposal Portals',
+    sprite: 'prop_obstacle',
+    attitude: 'Neutral',
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'Two arched alcoves face across the Hall of the Siswa: **KESINI** (West — receives food deliveries from Floor 3) and **KESANA** (East — smells faintly of rotting vegetables and marsh reeds).',
+        choices: [
+          {
+            label: 'Step into KESANA (East) — Escape straight into the Northern Swamp → Kota-Hutan!',
+            tag: 'Emergency Exit to Town',
+            tone: 'gold',
+            effects: [
+              {
+                type: 'exit_to_town',
+                message: 'WHOOSH! You drop 15 feet into a squishy garbage marsh north of Gray Mountain—smelly, unharmed, and an easy walk back to Kota-Hutan!',
+              },
+            ],
+          },
+          { label: 'Step back from the alcoves.' },
+        ],
+      },
+    },
+  },
+
+  b7_magic_word_door: {
+    id: 'b7_magic_word_door',
+    name: 'East Alcove Stone Wall (Area 40a)',
+    title: 'Hidden Entrance to the Ancient Tunnel',
+    sprite: 'prop_obstacle',
+    attitude: 'Neutral',
+    entryRules: [{ condition: { flag: 'b7_tunnel_opened' }, nodeId: 'opened' }],
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'Plush crimson carpet stops abruptly at a seamless granite wall in the Rahib’s bedchamber. Faint runes glow when spoken to—a command word is required to reveal the Rahib’s secret tunnel down to **Elyas’s Tower**.',
+        choices: [
+          {
+            label: 'Speak the magic word from the Rahib’s Study notes: “SULIT!”',
+            tag: 'Open Ancient Tunnel!',
+            tone: 'magic',
+            effects: [
+              { type: 'set_flag', key: 'b7_tunnel_opened', value: true },
+              { type: 'reveal_secrets' },
+              { type: 'mark_prop_used' },
+              { type: 'log', text: 'GRIND! At the word "SULIT", the eastern stone wall slides aside, revealing the narrow 180-foot Ancient Tunnel descending straight to Elyas’s Tower (Floor 4)!', tone: 'magic' },
+            ],
+            nextNodeId: 'opened',
+          },
+          { label: 'Search the Rahib’s Study (Area 39) for the word first.' },
+        ],
+      },
+      opened: {
+        id: 'opened',
+        text: 'The Ancient Tunnel stands open—use the nearby stairs down (`>`) to descend 180 feet to the **Gates of Elyas’s Tower (Floor 4)**!',
+        choices: [{ label: 'Descend!' }],
+      },
+    },
+  },
+
+  b7_reception_room_portals: {
+    id: 'b7_reception_room_portals',
+    name: 'Reception Room Portals & Gong (Area 41)',
+    title: 'KESINI / KESANA Delivery Hub',
+    sprite: 'prop_obstacle',
+    attitude: 'Neutral',
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'Three barred alcoves surround this octagonal chamber: **KESINI** (North, receiving from the Roadside Shrine), **KESANA South** (sends to the Hall of the Siswa on Floor 2), and **KESANA West** (returns directly to the Roadside Shrine outside Kota-Hutan!).',
+        choices: [
+          {
+            label: 'Step into KESANA West → Teleport straight back to Kota-Hutan Roadside Shrine!',
+            tag: 'Warp to Kota-Hutan',
+            tone: 'gold',
+            effects: [
+              {
+                type: 'exit_to_town',
+                message: 'In a silver shimmer, KESANA West deposits you cleanly in the southern alcove of the Roadside Shrine in Kota-Hutan!',
+              },
+            ],
+          },
+          {
+            label: 'Step into KESANA South → Teleport up to Hall of the Siswa (Floor 2, Area 28)',
+            tag: 'Warp to Floor 2',
+            tone: 'magic',
+            effects: [{ type: 'teleport_party', targetDepth: 2, targetX: 14, targetY: 15 }],
+          },
+          { label: 'Leave the portals alone.' },
+        ],
+      },
+    },
+  },
+
+  b7_ular_taman_npc: {
+    id: 'b7_ular_taman_npc',
+    name: 'Ular-Taman',
+    title: 'Wise Lawful Serpent Guardian (Area 42)',
+    sprite: 'ular_taman',
+    attitude: 'Friendly',
+    entryRules: [{ condition: { flag: 'b7_ular_taman_ally' }, nodeId: 'ally' }],
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'A glittering emerald-scaled serpent weaves gracefully in the bare stone room, speaking in calm, ancient resonance: “Stay your weapons, travelers! I am **Ular-Taman**, servant of **Elyas the Mage**. I fought the Rahib and his black panthers when they invaded, and **Rahasia’s father** healed my wounds before he was taken. Tell me—do you come as friends of Rahasia and Hasan?”',
+        choices: [
+          {
+            label: '“We came to save Rahasia’s people, free Hasan, and defeat the Rahib!”',
+            tag: 'Gain Ally + Black Jade Ring!',
+            tone: 'gold',
+            effects: [
+              { type: 'set_flag', key: 'b7_ular_taman_ally', value: true },
+              { type: 'give_item', itemId: 'b7_black_jade_ring' },
+              { type: 'reveal_secrets' },
+              { type: 'heal_party', amount: 8 },
+              { type: 'log', text: 'Ular-Taman lifts a loose central floorstone and entrusts you with ELYAS’S BLACK JADE RING (+8 HP healing grace)! "Press it into the pendant on Floor 1 (Area 22e) to forge the Talisman of Rahasia!"', tone: 'magic' },
+            ],
+            nextNodeId: 'story',
+          },
+          {
+            label: 'Attack the great serpent! (Dangerous: Slaying Ular-Taman raises a fearsome Haunt!)',
+            tag: 'Attack Guardian',
+            tone: 'danger',
+            effects: [
+              { type: 'spawn_monsters', kind: 'ular_taman', count: 1, name: 'Ular-Taman (Temple Guardian)' },
+              { type: 'remove_dungeon_npc' },
+            ],
+          },
+        ],
+      },
+      story: {
+        id: 'story',
+        text: '“Hear the truth: **Three Witches** attacked Elyas’s tower seeking his **Black Opal Eye**. As they dropped Gray Mountain upon him, Elyas trapped their souls inside stone dragon statues—yet died before finishing the ritual. The **rockslide secret door north** leads to Rahasia’s father’s treasure room (Area 44) and the **Tower Tunnel** down to Elyas’s buried ruins!”',
+        choices: [{ label: 'Thank you, noble Ular-Taman!' }],
+      },
+      ally: {
+        id: 'ally',
+        text: '“Pass safely through the northern secret door to Area 44’s treasure and the Tower Tunnel down to Elyas’s Tower. And remember—combine my **Black Jade Ring** with the **Pendant in Area 22e** on Floor 1!”',
+        choices: [{ label: 'May the Quiet Way guard you.' }],
+      },
+    },
+  },
+
+  b7_baik_telor_npc: {
+    id: 'b7_baik_telor_npc',
+    name: 'Baik Telor',
+    title: 'Imprisoned Level 4 Human Fighter (Cell 49b)',
+    sprite: 'fighter',
+    attitude: 'Friendly',
+    entryRules: [{ condition: { flag: 'b7_baik_freed' }, nodeId: 'freed' }],
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'Behind the locked cell door stands a tall, broad-shouldered warrior in chainmail, loose silk breeches, and a travel-worn turban. “Aha! Rescuers! I am **Baik Telor**—I stepped behind that blasted roadside statue and woke up unarmed in a cell. Put a blade in my hand and I’ll cleave through every panther in this mountain!”',
+        choices: [
+          {
+            label: 'Free Baik Telor and invite him into your party! (Recruit Lv 4 Fighter!)',
+            tag: 'Recruit Lv 4 Fighter',
+            tone: 'gold',
+            condition: { hasOpenHeroSlot: true },
+            effects: [
+              { type: 'set_flag', key: 'b7_baik_freed', value: true },
+              { type: 'recruit_hero', heroClass: 'fighter', name: 'Baik Telor', level: 4 },
+              { type: 'remove_dungeon_npc' },
+            ],
+            nextNodeId: 'freed',
+          },
+          {
+            label: 'Unlock his cell and hand him a spare blade to guard the cells while you delve!',
+            tag: 'Free Prisoner',
+            tone: 'normal',
+            effects: [
+              { type: 'set_flag', key: 'b7_baik_freed', value: true },
+              { type: 'remove_dungeon_npc' },
+              { type: 'log', text: 'Baik Telor claps your shoulder gratefully and escorts freed prisoners safely up toward the courtyard!', tone: 'good' },
+            ],
+          },
+        ],
+      },
+      freed: {
+        id: 'freed',
+        text: '“Steel in hand at last! Lead the way!”',
+        choices: [{ label: 'Onward!' }],
+      },
+    },
+  },
+
+  b7_hasan_npc: {
+    id: 'b7_hasan_npc',
+    name: 'Hasan',
+    title: 'Rahasia’s Betrothed (Cell 49q)',
+    sprite: 'elf',
+    attitude: 'Friendly',
+    entryRules: [{ condition: { flag: 'b7_hasan_freed' }, nodeId: 'freed' }],
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'Pale and bruised yet unbroken, **Hasan** grips the bars as you unlock Cell 49q. “By the silver woods—Rahasia sent you! The Rahib dragged me here after taking **Merisa** and **Sylva** deeper into **Elyas’s buried tower** below. And last night I heard guards whisper they seized **Miryala** too! Please free her in the tower cells while I make my way back to Kota-Hutan!”',
+        choices: [
+          {
+            label: 'Free Hasan and escort him to safety! (+150 XP & Updates Quest!)',
+            tag: 'Rescue Hasan!',
+            tone: 'gold',
+            effects: [
+              { type: 'set_flag', key: 'b7_hasan_freed', value: true },
+              { type: 'remove_dungeon_npc' },
+              { type: 'log', text: 'RESCUED HASAN!! Rahasia’s betrothed slips safely back toward Kota-Hutan. Now rescue Miryala in Elyas’s Tower (Floor 4, Cell 63)!', tone: 'good' },
+            ],
+            nextNodeId: 'freed',
+          },
+        ],
+      },
+      freed: {
+        id: 'freed',
+        text: '“Save Miryala, Merisa, and Sylva—I will tell Rahasia you are descending into Elyas’s Tower!”',
+        choices: [{ label: 'We won’t fail.' }],
+      },
+    },
+  },
+
+  b7_witch_coffins: {
+    id: 'b7_witch_coffins',
+    name: 'The Three Stone Coffins (Area 54A/B/C)',
+    title: 'Karelena, Solorena & Trilena’s Crypts',
+    sprite: 'prop_obstacle',
+    attitude: 'Neutral',
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'Three rune-carved coffins form a triangle around a heatless blue-flamed brazier: **Coffin A (Karelena, lead-sealed)**, **Coffin B (Solorena, seals broken)**, and **Coffin C (Trilena, lead-sealed)**.',
+        choices: [
+          {
+            label: 'Break Karelena’s lead seals (54A) & search the false bottom! (+590 GP)',
+            tag: 'Loot 54A',
+            tone: 'gold',
+            condition: { notFlag: 'b7_coffin_54a_looted' },
+            effects: [
+              { type: 'set_flag', key: 'b7_coffin_54a_looted', value: true },
+              { type: 'give_gold', amount: 590 },
+              { type: 'log', text: 'Beneath Karelena’s tattered blue robes, a secret bottom panel yields 590 GP in ancient coinage!', tone: 'gold' },
+            ],
+          },
+          {
+            label: 'Lift Solorena’s broken lid (54B) and read the skeleton’s scroll!',
+            tag: 'Read Scroll · Ambush!',
+            tone: 'danger',
+            condition: { notFlag: 'b7_coffin_54b_opened' },
+            effects: [
+              { type: 'set_flag', key: 'b7_coffin_54b_opened', value: true },
+              { type: 'spawn_monsters', kind: 'skeleton', count: 1, name: 'Solorena’s Armored Skeleton' },
+              { type: 'log', text: 'As you read the ominous scroll of Elyas’s curse, the chain-mailed female skeleton lunges up out of Coffin 54B!', tone: 'danger' },
+            ],
+          },
+          {
+            label: 'Inspect Trilena’s lead-sealed coffin (54C) and pocket a heatless blue coal (+2 Torches eq.)',
+            tag: 'Take Blue Coal',
+            tone: 'magic',
+            condition: { notFlag: 'b7_blue_coal_taken' },
+            effects: [
+              { type: 'set_flag', key: 'b7_blue_coal_taken', value: true },
+              { type: 'give_torches', amount: 2 },
+              { type: 'log', text: 'Trilena’s coffin holds only red-robed bones—but two heatless blue coals from the brazier glow brightly like flameless torches!', tone: 'magic' },
+            ],
+          },
+          { label: 'Step back from the coffins.' },
+        ],
+      },
+    },
+  },
+
+  b7_rubble_search: {
+    id: 'b7_rubble_search',
+    name: 'Hall of Rubble — Charred Beams (Area 52)',
+    title: 'Collapsed Upper Tower Debris',
+    sprite: 'prop_obstacle',
+    attitude: 'Neutral',
+    entryRules: [{ condition: { flag: 'b7_rubble_cleared' }, nodeId: 'done' }],
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'Fire-blackened beams and cut granite lie heaped in the hall. Sparkling facets glint between the stones—though shifting rubble echoes loudly down the corridors.',
+        choices: [
+          {
+            label: 'Dig carefully through the rubble for gems! (+300 GP, risks noise!)',
+            tag: 'Search (+300 GP)',
+            tone: 'gold',
+            effects: [
+              { type: 'set_flag', key: 'b7_rubble_cleared', value: true },
+              { type: 'give_gold', amount: 300 },
+              { type: 'mark_prop_used' },
+              { type: 'summon_wandering', message: 'You pry three 100-GP gems from the charred granite—and the clatter draws prowling monsters!' },
+            ],
+            nextNodeId: 'done',
+          },
+          { label: 'Leave the noisy rubble undisturbed.' },
+        ],
+      },
+      done: {
+        id: 'done',
+        text: 'Only scorched granite and soot remain.',
+        choices: [{ label: 'Move on.' }],
+      },
+    },
+  },
+
+  b7_curtain_of_light: {
+    id: 'b7_curtain_of_light',
+    name: 'Curtain of Blazing Red Light (Area 69)',
+    title: 'Elyas’s Reversing Barrier',
+    sprite: 'prop_obstacle',
+    attitude: 'Neutral',
+    entryRules: [{ condition: { flag: 'b7_curtain_solved' }, nodeId: 'solved' }],
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'The southern wall blazes with solid crimson light. Anyone who steps straight into it sees a dazzling flash—and walks right back out into the same chamber!',
+        choices: [
+          {
+            label: 'Walk STRAIGHT forward into the red light.',
+            tag: 'Walk Forward',
+            tone: 'normal',
+            effects: [
+              { type: 'log', text: 'FLASH! You stride forward into the crimson glow—and find yourself stepping right back out the way you came!', tone: 'warn' },
+            ],
+          },
+          {
+            label: 'Turn around and walk BACKWARD through the Curtain of Light!',
+            tag: 'Walk Backward!',
+            tone: 'magic',
+            effects: [
+              { type: 'set_flag', key: 'b7_curtain_solved', value: true },
+              { type: 'mark_prop_used' },
+              { type: 'log', text: 'CLEVER!! Walking backward through Elyas’s Curtain of Light slips you cleanly through to Area 70: Elyas’s Laboratory!', tone: 'magic' },
+              { type: 'teleport_party', targetDepth: 4, targetX: 7, targetY: 13 },
+            ],
+            nextNodeId: 'solved',
+          },
+          { label: 'Step back and ponder.' },
+        ],
+      },
+      solved: {
+        id: 'solved',
+        text: 'Now that you know Elyas’s trick, walking backward slips effortlessly between the Curtain Room and Elyas’s Laboratory.',
+        choices: [
+          {
+            label: 'Back through to Elyas’s Laboratory (Area 70)',
+            tone: 'magic',
+            effects: [{ type: 'teleport_party', targetDepth: 4, targetX: 7, targetY: 13 }],
+          },
+          { label: 'Stay here.' },
+        ],
+      },
+    },
+  },
+
+  b7_pink_hat_lab: {
+    id: 'b7_pink_hat_lab',
+    name: 'Elyas’s Laboratory & Pink-Feathered Hat (Area 70)',
+    title: 'Whimsical Wizard Teleporter',
+    sprite: 'prop_obstacle',
+    attitude: 'Friendly',
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'Between cracked retorts and tarnished brass coils stand two east alcoves. Hanging on a peg between them is a **woman’s flashy hat with a bright pink feather**!',
+        choices: [
+          {
+            label: 'Put on the Pink-Feathered Hat and step into the South Alcove → Floor 5 (Solorena’s Bedroom)!',
+            tag: 'Teleport to Floor 5!',
+            tone: 'magic',
+            effects: [
+              { type: 'log', text: 'POP! As you don Elyas’s whimsical pink-feathered hat and step into the south alcove, you materialize inside Solorena’s Bedroom (Floor 5, Area 90) while the hat snaps back onto its peg!', tone: 'magic' },
+              { type: 'teleport_party', targetDepth: 5, targetPortalId: 'b7_f5_solorena_alcove' },
+            ],
+          },
+          {
+            label: 'Walk backward north out through the Curtain of Light (Area 69).',
+            effects: [{ type: 'teleport_party', targetDepth: 4, targetX: 7, targetY: 10 }],
+          },
+          { label: 'Examine the dusty lab bench.' },
+        ],
+      },
+    },
+  },
+
+  b7_miryala_npc: {
+    id: 'b7_miryala_npc',
+    name: 'Miryala',
+    title: 'Kidnapped Elven Maiden (Cell 63)',
+    sprite: 'elf',
+    attitude: 'Friendly',
+    entryRules: [{ condition: { flag: 'b7_miryala_freed' }, nodeId: 'freed' }],
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'Chained by leg irons in the damp soot-stained cell, young **Miryala** weeps softly. “Please—don’t let the black-robed man feed me to the red-eyed dragon statue! He said a witch named **Trilena** is waiting for a maiden’s body…”',
+        choices: [
+          {
+            label: 'Strike off Miryala’s chains and guide her to safety! (Completes Maiden Rescue!)',
+            tag: 'Rescue Miryala!',
+            tone: 'gold',
+            effects: [
+              { type: 'set_flag', key: 'b7_miryala_freed', value: true },
+              { type: 'mark_quest_complete', questId: 'quest_b7_free_maidens' },
+              { type: 'remove_dungeon_npc' },
+              { type: 'log', text: 'MIRYALA RESCUED!! She flees safely up the tower tunnel toward Kota-Hutan—Quest "The Stolen Maidens of Hantu Valley" can be claimed from Elder Tala!', tone: 'good' },
+            ],
+            nextNodeId: 'freed',
+          },
+        ],
+      },
+      freed: {
+        id: 'freed',
+        text: '“Thank you, heroes of Kota-Hutan!”',
+        choices: [{ label: 'Stay safe, Miryala.' }],
+      },
+    },
+  },
+
+  b7_merdiz_npc: {
+    id: 'b7_merdiz_npc',
+    name: 'Merdiz the Magician',
+    title: 'Chained Level 4 Human Wizard (Cell 65)',
+    sprite: 'magic-user',
+    attitude: 'Wary',
+    entryRules: [{ condition: { flag: 'b7_merdiz_freed' }, nodeId: 'freed' }],
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'Chains rattle in the dark cell—a gaunt human wizard snaps his fingers, sparks dancing for a *Sleep* spell! “Back, lackeys of those two witches! Feed me to the giant widow next door, will you?!”',
+        choices: [
+          {
+            label: '“Hold your spell, Merdiz! We fight the witches—here, take a ration!” (Spend 1 Ration)',
+            tag: 'Calm & Free · Intel',
+            tone: 'gold',
+            condition: { minRations: 1 },
+            effects: [
+              { type: 'spend_rations', amount: 1 },
+              { type: 'set_flag', key: 'b7_merdiz_freed', value: true },
+              { type: 'reveal_secrets' },
+              { type: 'log', text: 'Merdiz lowers his hands and devours the rations: "Thank the stars! Listen: the Book of Years & Windscribe quill in the Tomb of Souls (Area 54) answered only Lawful hands—and the witches use the BLUE DISC ELEVATOR east of the wine cellar to reach Elyas’s Treasury! Say NWAD to go down, PAH to rise!"', tone: 'good' },
+            ],
+            nextNodeId: 'freed',
+          },
+          {
+            label: 'Recruit Merdiz into your expedition! (Lv 4 Magic-User)',
+            tag: 'Recruit Lv 4 MU',
+            tone: 'magic',
+            condition: { hasOpenHeroSlot: true, flag: 'b7_merdiz_freed' },
+            effects: [
+              { type: 'recruit_hero', heroClass: 'magic-user', name: 'Merdiz', level: 4 },
+              { type: 'remove_dungeon_npc' },
+            ],
+          },
+          {
+            label: 'Rush the paranoid wizard before he casts!',
+            tag: 'Combat',
+            tone: 'danger',
+            effects: [
+              { type: 'spawn_monsters', kind: 'cultist_yellow', count: 1, name: 'Merdiz the Desperate Wizard' },
+              { type: 'remove_dungeon_npc' },
+            ],
+          },
+        ],
+      },
+      freed: {
+        id: 'freed',
+        text: '“Remember the Well of Whispers east of the wine cellar: speak **NWAD** to descend to Elyas’s Treasury, and **PAH** to rise! And **check the serial numbers on the Tower Wine labels**—they’re codes!”',
+        choices: [
+          {
+            label: '“Join our band, Merdiz!” (Recruit Lv 4 Magic-User)',
+            tag: 'Recruit Lv 4 MU',
+            tone: 'magic',
+            condition: { hasOpenHeroSlot: true },
+            effects: [
+              { type: 'recruit_hero', heroClass: 'magic-user', name: 'Merdiz', level: 4 },
+              { type: 'remove_dungeon_npc' },
+            ],
+          },
+          { label: 'Godspeed, Merdiz!' },
+        ],
+      },
+    },
+  },
+
+  b7_book_of_years: {
+    id: 'b7_book_of_years',
+    name: 'The Book of Years & Windscribe',
+    title: 'Sentient Chronicle & Quill (Area 54)',
+    sprite: 'prop_note',
+    attitude: 'Friendly',
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'A cracked leather tome rests on an iron lectern beneath a floating silver quill. As you open its blank pages, a resonant voice declares: *“Receive the tale of years! The Black Opal was held by Elyas the Mage… Three witches rained flame and stone upon his tower… Elyas trapped each witch in a dragon’s eye, but without the Opal they did not die!”* **Windscribe** hovers eagerly, ready to answer your questions.',
+        choices: [
+          {
+            label: 'Ask Windscribe to sketch Elyas’s hidden secrets & Treasury map!',
+            tag: 'Reveal Floor Secrets',
+            tone: 'magic',
+            effects: [
+              { type: 'reveal_secrets' },
+              { type: 'set_flag', key: 'b7_windscribe_mapped', value: true },
+              { type: 'log', text: 'Windscribe dances across your map: "Beware the SILVER ARCHES in Area 87, 102 & 105—they turn flesh to platinum! The Black Opal Eye hangs from the ceiling of the South Treasury (Area 105), reached only via the Inner Sanctum (Area 100)!"', tone: 'magic' },
+            ],
+            nextNodeId: 'mapped',
+          },
+          {
+            label: 'Ask Windscribe how to destroy the three witches permanently.',
+            nextNodeId: 'how_to_win',
+          },
+          { label: 'Close the Book of Years.' },
+        ],
+      },
+      mapped: {
+        id: 'mapped',
+        text: 'Windscribe scratches one last note: *“Pour fine Tower Wine into the **Wine Taster** on Floor 5, walk the **numbered archways** printed on that bottle’s label, purify the **Black Opal Eye** atop the **Speaking Obelisk** (Area 96), and place it in the **Dragon Throne’s empty right eye** (Area 100)!”*',
+        choices: [{ label: 'Invaluable wisdom!' }],
+      },
+      how_to_win: {
+        id: 'how_to_win',
+        text: 'Windscribe writes in glowing ink: *“1) Claim the **Black Opal Eye** from the South Treasury ceiling (Area 105). 2) Bring it to the **Speaking Obelisk** in the Outer Temple (Area 96) to kindle Elyas’s spark. 3) Insert the purified Eye into the small dragon’s right eye socket in the **Inner Sanctum** (Area 100). All three witches will be banished forever and Merisa & Sylva restored!”*',
+        choices: [{ label: 'We know what must be done.' }],
+      },
+    },
+  },
+
+  b7_karelena_alcove: {
+    id: 'b7_karelena_alcove',
+    name: 'Karelena’s Pink-Hat Alcove (Area 89)',
+    title: 'Teleporter Back to Elyas’s Laboratory',
+    sprite: 'prop_obstacle',
+    attitude: 'Neutral',
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'A wide-brimmed feathered hat hangs beside a wall lever controlling the alcove’s iron gate.',
+        choices: [
+          {
+            label: 'Raise the gate, don the Pink-Feathered Hat & warp back to Elyas’s Lab (Floor 4)!',
+            tag: 'Warp to Floor 4',
+            tone: 'magic',
+            effects: [
+              { type: 'log', text: 'POP! The pink-feathered hat teleports you cleanly back up to Elyas’s Laboratory (Floor 4, Area 70)!', tone: 'magic' },
+              { type: 'teleport_party', targetDepth: 4, targetX: 7, targetY: 13 },
+            ],
+          },
+          { label: 'Leave the alcove closed.' },
+        ],
+      },
+    },
+  },
+
+  b7_solorena_npc: {
+    id: 'b7_solorena_npc',
+    name: '“Sylva” (Solorena in Disguise)',
+    title: 'Golden-Haired Maiden in Area 90',
+    sprite: 'witch_sister',
+    attitude: 'Wary',
+    entryRules: [{ condition: { flag: 'b7_solorena_captured' }, nodeId: 'captured' }],
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'A willowy, golden-haired elven maiden rises from embroidered phoenix-silk cushions, dark circles under her sleepless eyes. “Oh, thank the heavens! I am **Sylva**—the wicked Rahib locked me in here! Please, let me walk past you to safety…” *(Something about her sly smile feels wrong—this is **Solorena** inhabiting Sylva’s body!)*',
+        choices: [
+          {
+            label: '“Drop the act, Solorena! Bind her gently without harming Sylva’s body!” (Non-Lethal Capture!)',
+            tag: 'Capture Alive!',
+            tone: 'gold',
+            effects: [
+              { type: 'set_flag', key: 'b7_solorena_captured', value: true },
+              { type: 'give_item', itemId: 'b7_scroll_levitate' },
+              { type: 'remove_dungeon_npc' },
+              { type: 'log', text: 'CAPTURED SOLORENA ALIVE!! Before she can cast Sleep, your party binds her wrists safely—unearthing her hidden SCROLL OF LEVITATE! You can force her hand onto the South Dragon Statue in Area 100 or banish all three witches with the Black Opal Eye!', tone: 'good' },
+            ],
+            nextNodeId: 'captured',
+          },
+          {
+            label: 'Draw weapons and confront the witch! (Remember: toggle SUBDUE mode to spare Sylva!)',
+            tag: 'Combat',
+            tone: 'danger',
+            effects: [
+              { type: 'spawn_monsters', kind: 'black_panther', count: 1, name: 'Solorena’s Telepathic Panther' },
+              { type: 'remove_dungeon_npc' },
+              { type: 'log', text: 'Solorena hisses and telepathically summons her Black Panther to defend her!', tone: 'danger' },
+            ],
+          },
+        ],
+      },
+      captured: {
+        id: 'captured',
+        text: 'Solorena glares in silence from her silk bindings—Sylva’s body is unharmed.',
+        choices: [{ label: 'Press on to the Wine Taster.' }],
+      },
+    },
+  },
+
+  b7_wine_taster: {
+    id: 'b7_wine_taster',
+    name: 'The Wine Taster Statue (Area 91)',
+    title: '“I Judge By Taste” — Maze Gatekeeper',
+    sprite: 'prop_shrine',
+    attitude: 'Neutral',
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'A huge cross-legged stone statue gapes at the ceiling above three steel portcullises (North, West, South). Its bronze plaque reads: **“I judge by taste.”** Pouring finer Tower Wine unlocks a shorter, safer **Teleport Maze** to the Inner Sanctum!',
+        choices: [
+          {
+            label: 'Pour CHAMPAGNE DU LE STOMP (3132-N) → Unlock NORTH MAZE (4 Steps — Shortest!)',
+            tag: 'Superb Wine · 3-1-3-2',
+            tone: 'gold',
+            condition: { hasItem: 'b7_wine_superb' },
+            effects: [{ type: 'b7_open_maze_portcullis', maze: 'north' }],
+          },
+          {
+            label: 'Pour RED DRAGON CRUSH (331422-W) → Unlock WEST MAZE (6 Steps)',
+            tag: 'Good Wine · 3-3-1-4-2-2',
+            tone: 'magic',
+            condition: { hasItem: 'b7_wine_good' },
+            effects: [{ type: 'b7_open_maze_portcullis', maze: 'west' }],
+          },
+          {
+            label: 'Pour SOUR GRAPEMASH (14231241-S) → Unlock SOUTH MAZE (8 Steps)',
+            tag: 'Sour Wine · 1-4-2-3-1-2-4-1',
+            tone: 'normal',
+            condition: { hasItem: 'b7_wine_sour' },
+            effects: [{ type: 'b7_open_maze_portcullis', maze: 'south' }],
+          },
+          {
+            label: 'Pour ordinary tavern/canteen wine → Unlock SOUTH MAZE (8 Steps — No Label!)',
+            tag: 'Default South Maze',
+            tone: 'danger',
+            effects: [{ type: 'b7_open_maze_portcullis', maze: 'south' }],
+          },
+          { label: 'Step back and inspect our wine bottle labels first.' },
+        ],
+      },
+    },
+  },
+
+  b7_teleport_maze: {
+    id: 'b7_teleport_maze',
+    name: 'Elyas’s Coded Teleport Maze (Areas 92–94)',
+    title: 'Numbered Teleport Archways (1 · 2 · 3 · 4)',
+    sprite: 'prop_obstacle',
+    attitude: 'Neutral',
+    entryRules: [
+      { condition: { flag: 'b7_maze_unlocked_north' }, nodeId: 'north_0' },
+      { condition: { flag: 'b7_maze_unlocked_west' }, nodeId: 'west_0' },
+      { condition: { flag: 'b7_maze_unlocked_south' }, nodeId: 'south_0' },
+    ],
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'All three steel portcullises stand lowered! Pour a bottle of **Tower Wine** into the **Wine Taster Statue** in this chamber first to raise a portcullis.',
+        choices: [{ label: 'Visit the Wine Taster Statue first.' }],
+      },
+      // NORTH MAZE (92): 3 - 1 - 3 - 2 (4 steps!)
+      north_0: {
+        id: 'north_0',
+        text: '**NORTH MAZE — Chamber 92A (Step 1 of 4)**\nThree numbered stone archways shimmer before you. *(Check your Champagne du le Stomp label!)* Any wrong archway hurls you into **The Arena**!',
+        choices: [
+          { label: 'Step through Archway #1', effects: [{ type: 'b7_teleport_maze_step', maze: 'north', step: 0, choice: 1 }] },
+          { label: 'Step through Archway #2', effects: [{ type: 'b7_teleport_maze_step', maze: 'north', step: 0, choice: 2 }] },
+          { label: 'Step through Archway #3', nextNodeId: 'north_1', effects: [{ type: 'log', text: 'FLASH! Archway #3 carries you smoothly to Chamber 92B!', tone: 'magic' }] },
+        ],
+      },
+      north_1: {
+        id: 'north_1',
+        text: '**NORTH MAZE — Chamber 92B (Step 2 of 4)**\nFour numbered archways glow in the stone walls (1, 2, 3, 4).',
+        choices: [
+          { label: 'Step through Archway #1', nextNodeId: 'north_2', effects: [{ type: 'log', text: 'FLASH! Archway #1 advances you to Chamber 92C!', tone: 'magic' }] },
+          { label: 'Step through Archway #2', effects: [{ type: 'b7_teleport_maze_step', maze: 'north', step: 1, choice: 2 }] },
+          { label: 'Step through Archway #3', effects: [{ type: 'b7_teleport_maze_step', maze: 'north', step: 1, choice: 3 }] },
+          { label: 'Step through Archway #4', effects: [{ type: 'b7_teleport_maze_step', maze: 'north', step: 1, choice: 4 }] },
+        ],
+      },
+      north_2: {
+        id: 'north_2',
+        text: '**NORTH MAZE — Chamber 92C (Step 3 of 4)**\nFour numbered archways hum with arcane static.',
+        choices: [
+          { label: 'Step through Archway #1', effects: [{ type: 'b7_teleport_maze_step', maze: 'north', step: 2, choice: 1 }] },
+          { label: 'Step through Archway #2', effects: [{ type: 'b7_teleport_maze_step', maze: 'north', step: 2, choice: 2 }] },
+          { label: 'Step through Archway #3', nextNodeId: 'north_3', effects: [{ type: 'log', text: 'FLASH! Archway #3 advances you to Chamber 92D (final step)!', tone: 'magic' }] },
+          { label: 'Step through Archway #4', effects: [{ type: 'b7_teleport_maze_step', maze: 'north', step: 2, choice: 4 }] },
+        ],
+      },
+      north_3: {
+        id: 'north_3',
+        text: '**NORTH MAZE — Chamber 92D (Final Step 4 of 4!)**\nStarlight glimmers faintly beyond one of these four archways!',
+        choices: [
+          { label: 'Step through Archway #1', effects: [{ type: 'b7_teleport_maze_step', maze: 'north', step: 3, choice: 1 }] },
+          { label: 'Step through Archway #2', effects: [{ type: 'b7_teleport_maze_step', maze: 'north', step: 3, choice: 2 }] },
+          { label: 'Step through Archway #3', effects: [{ type: 'b7_teleport_maze_step', maze: 'north', step: 3, choice: 3 }] },
+          { label: 'Step through Archway #4', effects: [{ type: 'b7_teleport_maze_step', maze: 'north', step: 3, choice: 4 }] },
+        ],
+      },
+      // WEST MAZE (93): 3 - 3 - 1 - 4 - 2 - 2 (6 steps!)
+      west_0: {
+        id: 'west_0',
+        text: '**WEST MAZE — Chamber 93A (Step 1 of 6)**\nThree numbered archways glow softly. *(Red Dragon Crush serial code!)*',
+        choices: [
+          { label: 'Step through Archway #1', effects: [{ type: 'b7_teleport_maze_step', maze: 'west', step: 0, choice: 1 }] },
+          { label: 'Step through Archway #2', effects: [{ type: 'b7_teleport_maze_step', maze: 'west', step: 0, choice: 2 }] },
+          { label: 'Step through Archway #3', nextNodeId: 'west_1', effects: [{ type: 'log', text: 'FLASH! Archway #3 brings you to Chamber 93B!', tone: 'magic' }] },
+        ],
+      },
+      west_1: {
+        id: 'west_1',
+        text: '**WEST MAZE — Chamber 93B (Step 2 of 6)**\nChoose Archway 1–4:',
+        choices: [
+          { label: 'Archway #1', effects: [{ type: 'b7_teleport_maze_step', maze: 'west', step: 1, choice: 1 }] },
+          { label: 'Archway #2', effects: [{ type: 'b7_teleport_maze_step', maze: 'west', step: 1, choice: 2 }] },
+          { label: 'Archway #3', nextNodeId: 'west_2', effects: [{ type: 'log', text: 'FLASH! Chamber 93C!', tone: 'magic' }] },
+          { label: 'Archway #4', effects: [{ type: 'b7_teleport_maze_step', maze: 'west', step: 1, choice: 4 }] },
+        ],
+      },
+      west_2: {
+        id: 'west_2',
+        text: '**WEST MAZE — Chamber 93C (Step 3 of 6)**\nChoose Archway 1–4:',
+        choices: [
+          { label: 'Archway #1', nextNodeId: 'west_3', effects: [{ type: 'log', text: 'FLASH! Chamber 93D!', tone: 'magic' }] },
+          { label: 'Archway #2', effects: [{ type: 'b7_teleport_maze_step', maze: 'west', step: 2, choice: 2 }] },
+          { label: 'Archway #3', effects: [{ type: 'b7_teleport_maze_step', maze: 'west', step: 2, choice: 3 }] },
+          { label: 'Archway #4', effects: [{ type: 'b7_teleport_maze_step', maze: 'west', step: 2, choice: 4 }] },
+        ],
+      },
+      west_3: {
+        id: 'west_3',
+        text: '**WEST MAZE — Chamber 93D (Step 4 of 6)**\nChoose Archway 1–4:',
+        choices: [
+          { label: 'Archway #1', effects: [{ type: 'b7_teleport_maze_step', maze: 'west', step: 3, choice: 1 }] },
+          { label: 'Archway #2', effects: [{ type: 'b7_teleport_maze_step', maze: 'west', step: 3, choice: 2 }] },
+          { label: 'Archway #3', effects: [{ type: 'b7_teleport_maze_step', maze: 'west', step: 3, choice: 3 }] },
+          { label: 'Archway #4', nextNodeId: 'west_4', effects: [{ type: 'log', text: 'FLASH! Chamber 93E!', tone: 'magic' }] },
+        ],
+      },
+      west_4: {
+        id: 'west_4',
+        text: '**WEST MAZE — Chamber 93E (Step 5 of 6)**\nChoose Archway 1–4:',
+        choices: [
+          { label: 'Archway #1', effects: [{ type: 'b7_teleport_maze_step', maze: 'west', step: 4, choice: 1 }] },
+          { label: 'Archway #2', nextNodeId: 'west_5', effects: [{ type: 'log', text: 'FLASH! Chamber 93F (final step)!', tone: 'magic' }] },
+          { label: 'Archway #3', effects: [{ type: 'b7_teleport_maze_step', maze: 'west', step: 4, choice: 3 }] },
+          { label: 'Archway #4', effects: [{ type: 'b7_teleport_maze_step', maze: 'west', step: 4, choice: 4 }] },
+        ],
+      },
+      west_5: {
+        id: 'west_5',
+        text: '**WEST MAZE — Chamber 93F (Final Step 6 of 6!)**\nChoose Archway 1–4:',
+        choices: [
+          { label: 'Archway #1', effects: [{ type: 'b7_teleport_maze_step', maze: 'west', step: 5, choice: 1 }] },
+          { label: 'Archway #2', effects: [{ type: 'b7_teleport_maze_step', maze: 'west', step: 5, choice: 2 }] },
+          { label: 'Archway #3', effects: [{ type: 'b7_teleport_maze_step', maze: 'west', step: 5, choice: 3 }] },
+          { label: 'Archway #4', effects: [{ type: 'b7_teleport_maze_step', maze: 'west', step: 5, choice: 4 }] },
+        ],
+      },
+      // SOUTH MAZE (94): 1 - 4 - 2 - 3 - 1 - 2 - 4 - 1 (8 steps — wrong step H spawns the Arena Green Dragon!)
+      south_0: {
+        id: 'south_0',
+        text: '**SOUTH MAZE — Chamber 94A (Step 1 of 8)**\n*(Sour Grapemash label: 14231241-S!)* Choose Archway 1–3:',
+        choices: [
+          { label: 'Archway #1', nextNodeId: 'south_1', effects: [{ type: 'log', text: 'FLASH! Chamber 94B!', tone: 'magic' }] },
+          { label: 'Archway #2', effects: [{ type: 'b7_teleport_maze_step', maze: 'south', step: 0, choice: 2 }] },
+          { label: 'Archway #3', effects: [{ type: 'b7_teleport_maze_step', maze: 'south', step: 0, choice: 3 }] },
+        ],
+      },
+      south_1: {
+        id: 'south_1',
+        text: '**SOUTH MAZE — Chamber 94B (Step 2 of 8)** — Choose Archway 1–4:',
+        choices: [
+          { label: 'Archway #1', effects: [{ type: 'b7_teleport_maze_step', maze: 'south', step: 1, choice: 1 }] },
+          { label: 'Archway #2', effects: [{ type: 'b7_teleport_maze_step', maze: 'south', step: 1, choice: 2 }] },
+          { label: 'Archway #3', effects: [{ type: 'b7_teleport_maze_step', maze: 'south', step: 1, choice: 3 }] },
+          { label: 'Archway #4', nextNodeId: 'south_2', effects: [{ type: 'log', text: 'FLASH! Chamber 94C!', tone: 'magic' }] },
+        ],
+      },
+      south_2: {
+        id: 'south_2',
+        text: '**SOUTH MAZE — Chamber 94C (Step 3 of 8)** — Choose Archway 1–4:',
+        choices: [
+          { label: 'Archway #1', effects: [{ type: 'b7_teleport_maze_step', maze: 'south', step: 2, choice: 1 }] },
+          { label: 'Archway #2', nextNodeId: 'south_3', effects: [{ type: 'log', text: 'FLASH! Chamber 94D!', tone: 'magic' }] },
+          { label: 'Archway #3', effects: [{ type: 'b7_teleport_maze_step', maze: 'south', step: 2, choice: 3 }] },
+          { label: 'Archway #4', effects: [{ type: 'b7_teleport_maze_step', maze: 'south', step: 2, choice: 4 }] },
+        ],
+      },
+      south_3: {
+        id: 'south_3',
+        text: '**SOUTH MAZE — Chamber 94D (Step 4 of 8)** — Choose Archway 1–4:',
+        choices: [
+          { label: 'Archway #1', effects: [{ type: 'b7_teleport_maze_step', maze: 'south', step: 3, choice: 1 }] },
+          { label: 'Archway #2', effects: [{ type: 'b7_teleport_maze_step', maze: 'south', step: 3, choice: 2 }] },
+          { label: 'Archway #3', nextNodeId: 'south_4', effects: [{ type: 'log', text: 'FLASH! Chamber 94E!', tone: 'magic' }] },
+          { label: 'Archway #4', effects: [{ type: 'b7_teleport_maze_step', maze: 'south', step: 3, choice: 4 }] },
+        ],
+      },
+      south_4: {
+        id: 'south_4',
+        text: '**SOUTH MAZE — Chamber 94E (Step 5 of 8)** — Choose Archway 1–4:',
+        choices: [
+          { label: 'Archway #1', nextNodeId: 'south_5', effects: [{ type: 'log', text: 'FLASH! Chamber 94F!', tone: 'magic' }] },
+          { label: 'Archway #2', effects: [{ type: 'b7_teleport_maze_step', maze: 'south', step: 4, choice: 2 }] },
+          { label: 'Archway #3', effects: [{ type: 'b7_teleport_maze_step', maze: 'south', step: 4, choice: 3 }] },
+          { label: 'Archway #4', effects: [{ type: 'b7_teleport_maze_step', maze: 'south', step: 4, choice: 4 }] },
+        ],
+      },
+      south_5: {
+        id: 'south_5',
+        text: '**SOUTH MAZE — Chamber 94F (Step 6 of 8)** — Choose Archway 1–4:',
+        choices: [
+          { label: 'Archway #1', effects: [{ type: 'b7_teleport_maze_step', maze: 'south', step: 5, choice: 1 }] },
+          { label: 'Archway #2', nextNodeId: 'south_6', effects: [{ type: 'log', text: 'FLASH! Chamber 94G!', tone: 'magic' }] },
+          { label: 'Archway #3', effects: [{ type: 'b7_teleport_maze_step', maze: 'south', step: 5, choice: 3 }] },
+          { label: 'Archway #4', effects: [{ type: 'b7_teleport_maze_step', maze: 'south', step: 5, choice: 4 }] },
+        ],
+      },
+      south_6: {
+        id: 'south_6',
+        text: '**SOUTH MAZE — Chamber 94G (Step 7 of 8)** — Choose Archway 1–4:',
+        choices: [
+          { label: 'Archway #1', effects: [{ type: 'b7_teleport_maze_step', maze: 'south', step: 6, choice: 1 }] },
+          { label: 'Archway #2', effects: [{ type: 'b7_teleport_maze_step', maze: 'south', step: 6, choice: 2 }] },
+          { label: 'Archway #3', effects: [{ type: 'b7_teleport_maze_step', maze: 'south', step: 6, choice: 3 }] },
+          { label: 'Archway #4', nextNodeId: 'south_7', effects: [{ type: 'log', text: 'FLASH! Chamber 94H (Final Step — Beware the Green Dragon)!', tone: 'magic' }] },
+        ],
+      },
+      south_7: {
+        id: 'south_7',
+        text: '**SOUTH MAZE — Chamber 94H (Final Step 8 of 8!)** — Choose Archway 1–4:',
+        choices: [
+          { label: 'Archway #1', effects: [{ type: 'b7_teleport_maze_step', maze: 'south', step: 7, choice: 1 }] },
+          { label: 'Archway #2', effects: [{ type: 'b7_teleport_maze_step', maze: 'south', step: 7, choice: 2 }] },
+          { label: 'Archway #3', effects: [{ type: 'b7_teleport_maze_step', maze: 'south', step: 7, choice: 3 }] },
+          { label: 'Archway #4', effects: [{ type: 'b7_teleport_maze_step', maze: 'south', step: 7, choice: 4 }] },
+        ],
+      },
+    },
+  },
+
+  b7_hanging_opal_eye: {
+    id: 'b7_hanging_opal_eye',
+    name: 'The Hanging Black Opal Eye (Area 105)',
+    title: 'Suspended 40 Feet Above the South Treasury',
+    sprite: 'prop_shrine',
+    attitude: 'Neutral',
+    entryRules: [{ condition: { flag: 'b7_opal_claimed' }, nodeId: 'claimed' }],
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'Golden light from the 50-foot carved ceiling sparkles off a **fist-sized Black Opal** suspended on a 10-foot chain **40 feet straight overhead**! How will you reach it?',
+        choices: [
+          {
+            label: 'Send your Thief climbing across the ceiling carvings to pry loose the Black Opal Eye!',
+            tag: 'Thief Climb',
+            tone: 'gold',
+            condition: { hasClass: 'thief' },
+            effects: [{ type: 'b7_retrieve_opal_eye', method: 'thief' }],
+            nextNodeId: 'claimed',
+          },
+          {
+            label: 'Read a Scroll of Levitate and float smoothly up to the Black Opal Eye!',
+            tag: 'Use Scroll of Levitate',
+            tone: 'magic',
+            condition: { hasItem: 'b7_scroll_levitate' },
+            effects: [{ type: 'b7_retrieve_opal_eye', method: 'levitate' }],
+            nextNodeId: 'claimed',
+          },
+          {
+            label: 'Lash a makeshift grapple/rope with Iron Spikes & 10-Foot Pole to snag the carvings and climb up!',
+            tag: 'OSR Rope & Spikes',
+            tone: 'normal',
+            effects: [{ type: 'b7_retrieve_opal_eye', method: 'rope' }],
+            nextNodeId: 'claimed',
+          },
+          { label: 'Step back (and avoid that glowing silver archway!).' },
+        ],
+      },
+      claimed: {
+        id: 'claimed',
+        text: 'The silver ceiling chain hangs empty. Now carry the **Black Opal Eye** back to the **Speaking Obelisk** on Floor 6 (Area 96) to purify it!',
+        choices: [{ label: 'To the Speaking Obelisk!' }],
+      },
+    },
+  },
+
+  b7_speaking_obelisk: {
+    id: 'b7_speaking_obelisk',
+    name: 'The Speaking Obelisk (Area 96)',
+    title: 'Oracle of Elyas’s Outer Temple',
+    sprite: 'prop_shrine',
+    attitude: 'Friendly',
+    entryRules: [
+      { condition: { flag: 'b7_opal_purified' }, nodeId: 'purified' },
+      { condition: { hasItem: 'b7_black_opal_eye' }, nodeId: 'purify_ready' },
+      { condition: { flag: 'b7_obelisk_passed' }, nodeId: 'oracle' },
+    ],
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'Beneath the constellation-painted dome stands a 15-foot unmarked stone obelisk. When you speak, a deep hollow voice echoes: **“Answer me and I’ll answer thee in truth, if but to questions three: What is your name?”**',
+        choices: [
+          { label: 'Speak your party’s true names honestly.', nextNodeId: 'q2' },
+          { label: 'Step back in silence.' },
+        ],
+      },
+      q2: {
+        id: 'q2',
+        text: 'The obelisk rumbles approvingly. **“Second question: What is your quest?”**',
+        choices: [
+          { label: '“To free Rahasia’s people, rescue the stolen maidens, and banish the Three Witches!”', nextNodeId: 'q3' },
+        ],
+      },
+      q3: {
+        id: 'q3',
+        text: 'A mischievous resonance hums in the stone. **“Third and final question: Do you know the FIRST NAME of the last creature you killed?”**',
+        choices: [
+          {
+            label: '“No! Honestly, I have no idea.”',
+            tag: 'Truthful Answer!',
+            tone: 'gold',
+            effects: [
+              { type: 'set_flag', key: 'b7_obelisk_passed', value: true },
+              { type: 'log', text: 'The Speaking Obelisk booms with mirth: "A truthful soul! Ask of me what thou wilt!"', tone: 'magic' },
+            ],
+            nextNodeId: 'oracle',
+          },
+          {
+            label: '“Uh… Kevin?”',
+            tag: 'Bluff',
+            tone: 'danger',
+            effects: [{ type: 'log', text: 'The Obelisk rumbles skeptically: "Speak truth, mortal, and try again."', tone: 'warn' }],
+            nextNodeId: 'q3',
+          },
+        ],
+      },
+      oracle: {
+        id: 'oracle',
+        text: 'The Speaking Obelisk hums with ancient starlight. **“Ask, seeker of truth!”**',
+        choices: [
+          {
+            label: '“By what names are the three elemental temples called?”',
+            tag: 'Riddle Answer!',
+            tone: 'magic',
+            effects: [
+              { type: 'set_flag', key: 'b7_knows_temple_names', value: true },
+              { type: 'log', text: 'The Obelisk intones: "They are called EARTH, WIND, AND FIRE. Speak those names with your right hand in the wall imprint!"', tone: 'magic' },
+            ],
+            nextNodeId: 'oracle',
+          },
+          {
+            label: '“How do we complete our quest and destroy the three witches?”',
+            nextNodeId: 'prophecy',
+          },
+          {
+            label: 'Place the BLACK OPAL EYE atop the glowing tip of the Obelisk!',
+            tag: 'Purify Black Opal Eye!',
+            tone: 'gold',
+            condition: { hasItem: 'b7_black_opal_eye' },
+            effects: [{ type: 'b7_purify_opal' }],
+            nextNodeId: 'purified',
+          },
+          { label: 'Thank you, Obelisk.' },
+        ],
+      },
+      prophecy: {
+        id: 'prophecy',
+        text: '*“Beyond the three temples of the elements, the Black Dragon’s Eye waits for thee. Find its secret through nearby magical ways… Beware the tricks of old Elyas, and **return here with the Black Opal Eye to give it power**. Then set it in its place upon the Dragon Throne and behold the end of strife!”*',
+        choices: [{ label: 'Into the Three Elemental Temples!' }],
+      },
+      purify_ready: {
+        id: 'purify_ready',
+        text: 'As you carry the **Black Opal Eye** into the Outer Temple, the apex of the **Speaking Obelisk** blazes with pure white starlight! A small gem-sized depression awaits at its tip.',
+        choices: [
+          {
+            label: 'Set the BLACK OPAL EYE into the glowing tip of the Obelisk!',
+            tag: 'Purify the Opal!',
+            tone: 'gold',
+            effects: [{ type: 'b7_purify_opal' }],
+            nextNodeId: 'purified',
+          },
+          { label: 'Not yet.' },
+        ],
+      },
+      purified: {
+        id: 'purified',
+        text: 'A brilliant white spark dances inside the **Purified Black Opal Eye**! Carry it into the **Inner Sanctum (Area 100)** and socket it into the **Dragon Throne’s empty right eye**!',
+        choices: [{ label: 'To the Dragon Throne!' }],
+      },
+    },
+  },
+
+  b7_temple_of_fire: {
+    id: 'b7_temple_of_fire',
+    name: 'Temple of Fire — Wall Hand Imprint (Area 97)',
+    title: 'Elemental Gate Riddle',
+    sprite: 'prop_obstacle',
+    attitude: 'Neutral',
+    entryRules: [{ condition: { flag: 'b7_fire_gate_open' }, nodeId: 'opened' }],
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'As you press your right hand into the engraved stone palm behind the flame-frescoed altar, a hollow voice booms: **“Answer me and I’ll answer thee. By what name call ye these temples three?”**',
+        choices: [
+          {
+            label: 'Speak clearly: “EARTH, WIND, AND FIRE!”',
+            tag: 'Solve Riddle!',
+            tone: 'gold',
+            effects: [
+              { type: 'set_flag', key: 'b7_fire_gate_open', value: true },
+              { type: 'open_floor_gates' },
+              { type: 'mark_prop_used' },
+              { type: 'log', text: 'CLICK! The secret gate into the Inner Sanctum (Area 100) slides silently open!', tone: 'good' },
+            ],
+            nextNodeId: 'opened',
+          },
+          {
+            label: 'Guess: “Water, Flame, and Stone?”',
+            tag: 'Wrong Answer!',
+            tone: 'danger',
+            effects: [
+              { type: 'damage_party', amount: 6, source: 'Temple of Fire Pillar of Flame' },
+              { type: 'log', text: 'WHOOSH! A searing column of flame blasts from the ceiling! (Ask the Speaking Obelisk in Area 96 for the true names!)', tone: 'danger' },
+            ],
+          },
+          { label: 'Pull your hand back.' },
+        ],
+      },
+      opened: {
+        id: 'opened',
+        text: 'The elemental gate into the Inner Sanctum stands open!',
+        choices: [{ label: 'Proceed!' }],
+      },
+    },
+  },
+
+  b7_temple_of_wind: {
+    id: 'b7_temple_of_wind',
+    name: 'Temple of Wind — Wall Hand Imprint (Area 98)',
+    title: 'Elemental Gate Riddle',
+    sprite: 'prop_obstacle',
+    attitude: 'Neutral',
+    entryRules: [{ condition: { flag: 'b7_wind_gate_open' }, nodeId: 'opened' }],
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'Gales howl softly across frescoes of hurricane-bent trees. Placing your right hand in the wall carving summons the voice: **“Answer me and I’ll answer thee. By what name call ye these temples three?”**',
+        choices: [
+          {
+            label: 'Speak clearly: “EARTH, WIND, AND FIRE!”',
+            tag: 'Solve Riddle!',
+            tone: 'gold',
+            effects: [
+              { type: 'set_flag', key: 'b7_wind_gate_open', value: true },
+              { type: 'open_floor_gates' },
+              { type: 'mark_prop_used' },
+              { type: 'log', text: 'WHOOSH! The secret gate into the Inner Sanctum (Area 100) glides smoothly open!', tone: 'good' },
+            ],
+            nextNodeId: 'opened',
+          },
+          {
+            label: 'Guess: “Sky, Storm, and Mountain?”',
+            tag: 'Wrong Answer!',
+            tone: 'danger',
+            effects: [
+              { type: 'damage_party', amount: 7, source: 'Temple of Wind Howling Tornado' },
+              { type: 'log', text: 'A roaring TORNADO whips through the chamber, battering everyone! (Ask the Speaking Obelisk in Area 96!)', tone: 'danger' },
+            ],
+          },
+          { label: 'Withdraw your hand.' },
+        ],
+      },
+      opened: {
+        id: 'opened',
+        text: 'The gale subsides and the passage into the Inner Sanctum stands open.',
+        choices: [{ label: 'Proceed!' }],
+      },
+    },
+  },
+
+  b7_temple_of_earth: {
+    id: 'b7_temple_of_earth',
+    name: 'Temple of Earth — Shattered Rubble Wall (Area 99)',
+    title: 'Collapsed Passage to the Inner Sanctum',
+    sprite: 'prop_obstacle',
+    attitude: 'Neutral',
+    entryRules: [{ condition: { flag: 'b7_earth_gate_open' }, nodeId: 'opened' }],
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'Behind the mountain-frescoed altar, the west stone wall has shattered into a narrow crawlspace choked with rubble.',
+        choices: [
+          {
+            label: 'Send your Halfling or Dwarf crawling through to unbar the Sanctum silently!',
+            tag: 'Halfling / Dwarf Shortcut',
+            tone: 'gold',
+            condition: { hasClass: 'halfling' },
+            effects: [
+              { type: 'set_flag', key: 'b7_earth_gate_open', value: true },
+              { type: 'open_floor_gates' },
+              { type: 'mark_prop_used' },
+              { type: 'log', text: 'Your nimble Halfling slips straight through the rubble and unbars the Inner Sanctum gate without a sound!', tone: 'good' },
+            ],
+            nextNodeId: 'opened',
+          },
+          {
+            label: 'Send your Dwarf squeezing through to clear the keystones silently!',
+            tag: 'Dwarf Shortcut',
+            tone: 'gold',
+            condition: { hasClass: 'dwarf' },
+            effects: [
+              { type: 'set_flag', key: 'b7_earth_gate_open', value: true },
+              { type: 'open_floor_gates' },
+              { type: 'mark_prop_used' },
+              { type: 'log', text: 'Your stout Dwarf reads the stonework, shifts two keystones, and opens the Inner Sanctum gate silently!', tone: 'good' },
+            ],
+            nextNodeId: 'opened',
+          },
+          {
+            label: 'Haul away the heavy boulders by hand (noisy—may draw monsters!)',
+            tag: 'Clear Rubble',
+            tone: 'danger',
+            effects: [
+              { type: 'set_flag', key: 'b7_earth_gate_open', value: true },
+              { type: 'open_floor_gates' },
+              { type: 'mark_prop_used' },
+              { type: 'summon_wandering', message: 'You heave the boulders aside to open the Inner Sanctum—the clatter draws prowling monsters!' },
+            ],
+            nextNodeId: 'opened',
+          },
+          { label: 'Try the Temple of Fire or Wind instead.' },
+        ],
+      },
+      opened: {
+        id: 'opened',
+        text: 'The passage through the Temple of Earth into the Inner Sanctum is clear.',
+        choices: [{ label: 'Enter the Inner Sanctum!' }],
+      },
+    },
+  },
+
+  b7_dragon_statues: {
+    id: 'b7_dragon_statues',
+    name: 'The Three 20-Foot Stone Dragon Heads (Area 100)',
+    title: 'Prisons of Merisa, Sylva & Trilena',
+    sprite: 'prop_shrine',
+    attitude: 'Wary',
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'Three colossal carved dragon necks tower around the Inner Sanctum, each bearing a hand imprint. **North Dragon (dim blue eye — Merisa’s trapped soul)**, **South Dragon (dim blue eye — Sylva’s trapped soul)**, and **West Dragon (pulsing RED eye — the witch Trilena!)**.',
+        choices: [
+          {
+            label: 'Touch the North & South Dragon imprints to commune with Merisa & Sylva.',
+            tag: 'Telepathy',
+            tone: 'magic',
+            effects: [
+              { type: 'log', text: 'Faint, weeping elven voices echo in your mind: "Merisa and Sylva are trapped inside the blue gems! Purify the Black Opal Eye at the Obelisk and place it in the small dragon’s right eye to destroy all three witches and restore us!"', tone: 'magic' },
+            ],
+          },
+          {
+            label: 'Force captured Solorena’s hand onto the South Dragon to re-trap her & free Sylva!',
+            tag: 'Re-Trap Solorena!',
+            tone: 'gold',
+            condition: { flag: 'b7_solorena_captured', notFlag: 'b7_solorena_retrapped' },
+            effects: [{ type: 'b7_force_witch_into_statue', witch: 'solorena' }],
+          },
+          {
+            label: 'Force captured Karelena’s hand onto the North Dragon to re-trap her & free Merisa!',
+            tag: 'Re-Trap Karelena!',
+            tone: 'gold',
+            condition: { flag: 'b7_karelena_captured', notFlag: 'b7_karelena_retrapped' },
+            effects: [{ type: 'b7_force_witch_into_statue', witch: 'karelena' }],
+          },
+          {
+            label: 'Press your hand against the Western Red-Eyed Dragon (Trilena)!',
+            tag: 'Danger: Lightning!',
+            tone: 'danger',
+            effects: [
+              { type: 'damage_party', amount: 6, source: 'Trilena’s Mocking Red Dragon Eye' },
+              { type: 'log', text: 'A mocking female voice shrieks: "Fool! Think ye your feeble wits can overcome my powers?" A jagged bolt streaks from the red gem!', tone: 'danger' },
+            ],
+          },
+          { label: 'Step back toward the Dragon Throne.' },
+        ],
+      },
+    },
+  },
+
+  b7_dragon_throne: {
+    id: 'b7_dragon_throne',
+    name: 'The Small Dragon & Iron Throne (Area 100)',
+    title: 'Elyas’s Final Banishment Mechanism',
+    sprite: 'prop_shrine',
+    attitude: 'Friendly',
+    entryRules: [{ condition: { flag: 'b7_witches_banished' }, nodeId: 'banished' }],
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'An ornate iron throne sits inside the hollowed neck of the central stone dragon. Its left eye holds a dull black stone; its **right eye socket gapes empty**, awaiting the **Purified Black Opal Eye**! *(Remember: use the North & South Sanctum alcoves to reach the Treasuries!)*',
+        choices: [
+          {
+            label: 'SOCKET THE PURIFIED BLACK OPAL EYE!! (BANISH ALL THREE WITCHES FOREVER!)',
+            tag: 'GRAND FINALE!',
+            tone: 'gold',
+            condition: { hasItem: 'b7_black_opal_purified' },
+            effects: [{ type: 'b7_socket_opal' }],
+            nextNodeId: 'banished',
+          },
+          {
+            label: 'Try to socket the UNPURIFIED Black Opal Eye…',
+            tag: 'Needs Obelisk First!',
+            tone: 'magic',
+            condition: { hasItem: 'b7_black_opal_eye', notFlag: 'b7_opal_purified' },
+            effects: [
+              { type: 'log', text: 'The unpurified Black Opal Eye refuses to ignite! Carry it east to the SPEAKING OBELISK (Area 96) first to kindle Elyas’s spark!', tone: 'warn' },
+            ],
+          },
+          {
+            label: 'Sit in the Iron Dragon Throne → Instant Escape to Tomb of Souls (Floor 4, Area 54)',
+            tag: 'Escape to Floor 4',
+            tone: 'normal',
+            effects: [
+              { type: 'log', text: 'WHOOSH! The Iron Dragon Throne teleports your entire party straight back up to the matching throne in Area 54 (Floor 4)!', tone: 'magic' },
+              { type: 'teleport_party', targetDepth: 4, targetPortalId: 'b7_f4_throne' },
+            ],
+          },
+          { label: 'Step back.' },
+        ],
+      },
+      banished: {
+        id: 'banished',
+        text: 'The three colossal dragon heads have crumbled into harmless dust, the Black Opal Eye has shattered into starlight, and **Merisa, Sylva, all petrified adventurers, and the Siswa of Gray Mountain are free**! Sit on the Iron Throne to warp up to Floor 4 or walk back to Kota-Hutan in triumph!',
+        choices: [
+          {
+            label: 'Return in triumph to Kota-Hutan!',
+            tag: 'Return to Town',
+            tone: 'gold',
+            effects: [
+              {
+                type: 'exit_to_town',
+                message: 'With the Three Witches banished forever and the freed adventurers escorting the maidens home, your band returns to Kota-Hutan as legends of Hantu Valley!',
+              },
+            ],
+          },
+          { label: 'Explore the ruins a little longer.' },
+        ],
+      },
+    },
+  },
+
+  // =========================================================================
+  // MODULE B8: JOURNEY TO THE ROCK (1984) — ALL 20 OVERLAND & ROCK NPCS / RIDDLES
+  // =========================================================================
+
+  b8_hakeem_merchant: {
+    id: 'b8_hakeem_merchant',
+    name: 'Hakeem the Merchant',
+    title: 'Caravan Courier of Sylvanhome (B8)',
+    sprite: 'thief',
+    attitude: 'Friendly',
+    townId: 'oakhaven',
+    buildingId: 'tavern',
+    questIds: ['quest_b8_secret_of_the_rock'],
+    entryRules: [
+      { condition: { questStatus: { questId: 'quest_b8_secret_of_the_rock', status: 'completed' } }, nodeId: 'claim_secret' },
+      { condition: { flag: 'b8_letter_delivered' }, nodeId: 'after_letter' },
+    ],
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'A dusty silk-cloaked caravan merchant hurries across Oakhaven square holding a wax-sealed parchment and a hand-drawn trail map. “Ah, stout adventurers! A wealthy sage in Sylvanhome Forest—**Lirdrium Arkayz**—paid me well to deliver this summons from his steward, **Jenlar Temlin**. They seek bold souls to uncover **The Secret of The Rock** for 400 to 500 gold pieces per hero!”',
+        choices: [
+          {
+            label: 'Accept Jenlar Temlin’s Letter & Map (Begin: Journey to the Rock!)',
+            tag: '1,600+ GP · 750 XP',
+            tone: 'gold',
+            condition: { questStatus: { questId: 'quest_b8_secret_of_the_rock', status: 'available' } },
+            effects: [
+              { type: 'set_flag', key: 'b8_letter_delivered', value: true },
+              { type: 'accept_quest', questId: 'quest_b8_secret_of_the_rock' },
+              { type: 'log', text: 'HAKEEM’S LETTER: Marked "Journey to the Rock" west of Oakhaven on the World Map! Report to Jenlar Temlin at Arkayz’s Manor.', tone: 'gold' },
+            ],
+            nextNodeId: 'after_letter',
+          },
+          { label: 'Tell me about Lirdrium Arkayz and The Rock.', nextNodeId: 'lore' },
+          { label: 'Maybe later, Hakeem.' },
+        ],
+      },
+      lore: {
+        id: 'lore',
+        text: '“Arkayz lives in a gleaming white marble manor surrounded by lifelike statues west of Oakhaven. Beyond his woods, the road splits into three wild trails—West through Chameleon Men caverns, North past the vanished metal city of Tuma, and South across the parched Barrens—all converging on a colossal monolith called **The Rock**!”',
+        choices: [{ label: 'Intriguing!', nextNodeId: 'root' }],
+      },
+      after_letter: {
+        id: 'after_letter',
+        text: '“Follow the western road from Oakhaven to **Journey to the Rock** on the World Map! **Jenlar Temlin** awaits you at **The Manor of Lirdrium Arkayz** (Floor 1) with war horses, gold, and Arkayz’s cryptic poem!”',
+        choices: [{ label: 'We ride west!' }],
+      },
+      claim_secret: {
+        id: 'claim_secret',
+        text: 'Hakeem’s jaw drops at the glowing red-stone talisman. “By the sands, you actually unlocked **The Secret of The Rock**! Deliver it straight to **Jenlar Temlin** at the Manor—or let me settle Arkayz’s grand purse right here in Oakhaven!”',
+        choices: [
+          {
+            label: 'Claim Arkayz’s Grand Reward through Hakeem!',
+            tag: '1,600 GP · Signet of Tuma',
+            tone: 'gold',
+            effects: [{ type: 'claim_quest', questId: 'quest_b8_secret_of_the_rock' }],
+          },
+          { label: 'I will deliver it personally to Jenlar Temlin at The Manor!' },
+        ],
+      },
+    },
+  },
+
+  b8_jenlar_temlin: {
+    id: 'b8_jenlar_temlin',
+    name: 'Jenlar Temlin',
+    title: 'Steward of Lirdrium Arkayz (Lv 7 Fighter)',
+    sprite: 'fighter',
+    attitude: 'Friendly',
+    questIds: ['quest_b8_secret_of_the_rock', 'quest_b8_harpy_queen', 'quest_b8_crone_of_chaos'],
+    entryRules: [
+      { condition: { questStatus: { questId: 'quest_b8_secret_of_the_rock', status: 'completed' } }, nodeId: 'claim_secret' },
+      { condition: { flag: 'b8_hall_sealed', notFlag: 'b8_consolation_paid' }, nodeId: 'consolation' },
+      { condition: { flag: 'b8_poem_heard' }, nodeId: 'briefed' },
+    ],
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'A broad-shouldered veteran with fiery red hair, a drooping mustache, and keen green eyes greets you on the marble steps of **Arkayz’s Manor**. “I am **Jenlar Temlin**, steward to **Lirdrium Arkayz**. My master cannot approach **The Rock** himself due to an ancient ward—he offers **1,600 GP (400 GP each)** plus fresh mounts to whoever enters The Rock and returns with **The Secret of The Rock**!”',
+        choices: [
+          {
+            label: 'Haggle sharply for 500 GP per hero (+400 GP bonus on completion!)',
+            tag: 'CHA 12+ · +400 GP Bonus!',
+            tone: 'gold',
+            condition: { minLeaderCha: 12, notFlag: 'b8_negotiated_bonus' },
+            effects: [
+              { type: 'set_flag', key: 'b8_negotiated_bonus', value: true },
+              { type: 'set_flag', key: 'b8_poem_heard', value: true },
+              { type: 'accept_quest', questId: 'quest_b8_secret_of_the_rock' },
+              { type: 'log', text: 'Jenlar chuckles admiringly: "Shrewd terms! 500 GP each (+400 GP bonus) when you return with The Secret of The Rock!"', tone: 'gold' },
+            ],
+            nextNodeId: 'poem',
+          },
+          {
+            label: 'Accept the commission and hear Arkayz’s Cryptic Poem!',
+            tag: 'Accept Quest & Poem',
+            tone: 'gold',
+            effects: [
+              { type: 'set_flag', key: 'b8_poem_heard', value: true },
+              { type: 'accept_quest', questId: 'quest_b8_secret_of_the_rock' },
+            ],
+            nextNodeId: 'poem',
+          },
+          { label: 'Tell us what dangers block the road ahead.', nextNodeId: 'bounties' },
+        ],
+      },
+      poem: {
+        id: 'poem',
+        text: 'Jenlar lowers his voice and recites **Lirdrium Arkayz’s Cryptic Poem**:\n\n*“Golden dreams can quickly turn to nightmares filled with flames that burn.\nDark clouds may not bring you light, but watch for silver linings bright.\nStrength is not as strength might look; remember falsely-covered books!\nSimple treasures won’t grow old, and all that glitters is not gold.”*\n\n“Legends also say **the secret is in two parts—visible and invisible.** Remember every word when you stand inside The Rock!”',
+        choices: [
+          { label: 'Ask about road bounties (Harpy Queen & Crone of Chaos)', nextNodeId: 'bounties' },
+          { label: 'We will remember the poem. Onward to The Divided Trail!' },
+        ],
+      },
+      bounties: {
+        id: 'bounties',
+        text: '“Two wicked foes plague our expedition: **Helgarth, Queen of Harpies** has nested just east of the Manor (W1), and **The Crone of Chaos** guards the very foot of The Rock (Floor 5) with floating Daggers of Sorcery!”',
+        choices: [
+          {
+            label: 'Accept Bounty: Helgarth, Queen of Harpies (Floor 1)',
+            tag: '300 GP · 250 XP',
+            tone: 'gold',
+            condition: { questStatus: { questId: 'quest_b8_harpy_queen', status: 'available' } },
+            effects: [{ type: 'accept_quest', questId: 'quest_b8_harpy_queen' }],
+            nextNodeId: 'bounties',
+          },
+          {
+            label: 'Claim Bounty: Helgarth, Queen of Harpies!',
+            tag: '300 GP · Potion',
+            tone: 'gold',
+            condition: { questStatus: { questId: 'quest_b8_harpy_queen', status: 'completed' } },
+            effects: [{ type: 'claim_quest', questId: 'quest_b8_harpy_queen' }],
+            nextNodeId: 'bounties',
+          },
+          {
+            label: 'Accept Bounty: The Crone of Chaos (Floor 5)',
+            tag: '500 GP · 400 XP',
+            tone: 'gold',
+            condition: { questStatus: { questId: 'quest_b8_crone_of_chaos', status: 'available' } },
+            effects: [{ type: 'accept_quest', questId: 'quest_b8_crone_of_chaos' }],
+            nextNodeId: 'bounties',
+          },
+          {
+            label: 'Claim Bounty: The Crone of Chaos!',
+            tag: '500 GP · 400 XP',
+            tone: 'gold',
+            condition: { questStatus: { questId: 'quest_b8_crone_of_chaos', status: 'completed' } },
+            effects: [{ type: 'claim_quest', questId: 'quest_b8_crone_of_chaos' }],
+            nextNodeId: 'bounties',
+          },
+          { label: 'Recite Arkayz’s Poem again.', nextNodeId: 'poem' },
+          { label: 'Back to the trail!' },
+        ],
+      },
+      briefed: {
+        id: 'briefed',
+        text: 'Jenlar polishes his +2 dagger on the Manor steps. “How fares the journey? Remember **The Divided Trail** east of Harpy Clearing lets you choose Western, Northern, or Southern routes to The Rock—and we can rest you cleanly right here if needed!”',
+        choices: [
+          {
+            label: 'Rest briefly in Arkayz’s Guest Wing (+6 HP & 2 Rations)',
+            tag: 'Manor Hospitality',
+            tone: 'magic',
+            condition: { notFlag: 'b8_manor_rested' },
+            effects: [
+              { type: 'set_flag', key: 'b8_manor_rested', value: true },
+              { type: 'heal_party', amount: 6 },
+              { type: 'give_rations', amount: 2 },
+              { type: 'log', text: 'Jenlar’s servants bring hot broth and trail rations (+6 HP & +2 Rations)!', tone: 'good' },
+            ],
+          },
+          { label: 'Recite Arkayz’s Cryptic Poem again.', nextNodeId: 'poem' },
+          { label: 'Check Road Bounties (Harpy Queen & Crone of Chaos).', nextNodeId: 'bounties' },
+          { label: 'We head back out on the trail.' },
+        ],
+      },
+      claim_secret: {
+        id: 'claim_secret',
+        text: 'The marble doors swing wide and **Lirdrium Arkayz** himself steps forth in silver robes, eyes shining with ancient relief! “You broke the ancient ward of Tuma AND brought back my **T-Shaped Red-Stone Talisman** and its wisdom! Now Tuma’s two councilors can at last reunite our banished city. Take our full gold, my own **Signet of Tuma**, and eternal gratitude!”',
+        choices: [
+          {
+            label: 'Claim Grand Reward (+400 GP Negotiated Bonus!)',
+            tag: '2,000 GP · Signet of Tuma!',
+            tone: 'gold',
+            condition: { flag: 'b8_negotiated_bonus' },
+            effects: [
+              { type: 'give_gold', amount: 400 },
+              { type: 'claim_quest', questId: 'quest_b8_secret_of_the_rock' },
+              { type: 'log', text: 'NEGOTIATED BONUS: Jenlar adds +400 GP extra as promised (500 GP/hero)!', tone: 'gold' },
+            ],
+            nextNodeId: 'bounties',
+          },
+          {
+            label: 'Claim Grand Reward: The Secret of The Rock!',
+            tag: '1,600 GP · Signet of Tuma!',
+            tone: 'gold',
+            condition: { notFlag: 'b8_negotiated_bonus' },
+            effects: [{ type: 'claim_quest', questId: 'quest_b8_secret_of_the_rock' }],
+            nextNodeId: 'bounties',
+          },
+        ],
+      },
+      consolation: {
+        id: 'consolation',
+        text: 'Lirdrium Arkayz listens solemnly as you recount being cast out by the greedy chests. “Though the Hall sealed its treasure, your footsteps inside STILL shattered the ward keeping Tuma’s councilors away! Accept 600 GP for your courage—I shall recover my talisman myself.”',
+        choices: [
+          {
+            label: 'Accept Arkayz’s 600 GP Consolation Purse',
+            tag: '+600 GP',
+            tone: 'gold',
+            effects: [
+              { type: 'set_flag', key: 'b8_consolation_paid', value: true },
+              { type: 'give_gold', amount: 600 },
+              { type: 'mark_quest_complete', questId: 'quest_b8_secret_of_the_rock' },
+              { type: 'log', text: 'Lirdrium Arkayz awards 600 GP for breaking the ward of The Rock!', tone: 'gold' },
+            ],
+            nextNodeId: 'bounties',
+          },
+        ],
+      },
+    },
+  },
+
+  b8_playful_sprites: {
+    id: 'b8_playful_sprites',
+    name: 'Playful Forest Sprites',
+    title: 'Sylvanhome Woodland Fae',
+    sprite: 'elf',
+    attitude: 'Friendly',
+    entryRules: [{ condition: { flag: 'b8_sprites_played' }, nodeId: 'after' }],
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'Five gossamer-winged **Sprites** dart out of the oaks, tossing acorns at your boots and giggling wildly. “Tag! Tag! Catch us, big heavy boots, or we’ll untie your packs!”',
+        choices: [
+          {
+            label: 'Laugh and play along with a spirited game of forest tag!',
+            tag: 'Fae Blessing!',
+            tone: 'magic',
+            effects: [
+              { type: 'set_flag', key: 'b8_sprites_played', value: true },
+              { type: 'set_flag', key: 'b8_sprites_friendly', value: true },
+              { type: 'b8_sprites_blessing' },
+            ],
+            nextNodeId: 'after',
+          },
+          {
+            label: 'Share a trail ration crumb with the sprites and bow politely.',
+            tag: '1 Ration · Fae Blessing',
+            tone: 'gold',
+            condition: { minRations: 1 },
+            effects: [
+              { type: 'spend_rations', amount: 1 },
+              { type: 'set_flag', key: 'b8_sprites_played', value: true },
+              { type: 'set_flag', key: 'b8_sprites_friendly', value: true },
+              { type: 'b8_sprites_blessing' },
+            ],
+            nextNodeId: 'after',
+          },
+          {
+            label: 'Swat angrily at the pesky faeries and shoo them away.',
+            tag: 'Rude',
+            tone: 'danger',
+            effects: [
+              { type: 'set_flag', key: 'b8_sprites_played', value: true },
+              { type: 'log', text: 'The Sprites hiss and vanish into the canopy, muttering mischievous curses!', tone: 'warn' },
+            ],
+          },
+        ],
+      },
+      after: {
+        id: 'after',
+        text: 'The Sprites chime merrily from the boughs: “Good friends! We’ll tell the Sylvanhome Elf Patrol you’re kind—and we’ve blessed your blades against the next monster you fight!”',
+        choices: [{ label: 'Thank you, little friends!' }],
+      },
+    },
+  },
+
+  b8_elf_patrol: {
+    id: 'b8_elf_patrol',
+    name: 'Sylvanhome Elf Patrol',
+    title: 'Rangers of the Western Bough',
+    sprite: 'elf',
+    attitude: 'Friendly',
+    entryRules: [{ condition: { flag: 'b8_elf_gift_given' }, nodeId: 'after' }],
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'Three green-cloaked Elven archers drop silently from the canopy, longbows lowered in greeting. “Hail, travelers of the Western Bough! Watch for the **Goblin Pit Trap** just east of this glade, and **Helgarth’s Harpies** north of the road!”',
+        choices: [
+          {
+            label: 'Accept the Elf Patrol’s Potion of Healing (Kindness to the Sprites!)',
+            tag: 'Free Potion of Healing!',
+            tone: 'gold',
+            condition: { flag: 'b8_sprites_friendly' },
+            effects: [
+              { type: 'set_flag', key: 'b8_elf_gift_given', value: true },
+              { type: 'give_item', itemId: 'potion_heal' },
+              { type: 'log', text: 'SYLVANHOME ELF PATROL: "The sprites sang of your kindness! Take this Potion of Healing with our blessing!"', tone: 'gold' },
+            ],
+            nextNodeId: 'after',
+          },
+          { label: 'Thank you for the warning, rangers.' },
+        ],
+      },
+      after: {
+        id: 'after',
+        text: '“Walk lightly beneath the boughs, friends. If you take the Western Trail, remember the **Chameleon Men** respect honor far more than bloodshed!”',
+        choices: [{ label: 'Farewell!' }],
+      },
+    },
+  },
+
+  b8_chameleon_patrol: {
+    id: 'b8_chameleon_patrol',
+    name: 'Chameleon Men Wardens (W4)',
+    title: 'Rainbow-Striped Forest Patrol',
+    sprite: 'chameleon_man',
+    attitude: 'Wary',
+    entryRules: [{ condition: { flag: 'b8_chameleon_truce' }, nodeId: 'truce' }],
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'Tall, lean, rainbow-striped humanoids shimmer out of thin air all around your party—blinking between trees in dazzling flashes of color! “Halt, outlanders! You trespass in the domain of **Lemullar the Omnerubesk**! Yield peacefully to stand before our Lord in the Rainbow Cavern north of here, or face our daggers!”',
+        choices: [
+          {
+            label: 'Lower weapons peacefully and accept escort to Lemullar’s Cavern (W5)!',
+            tag: 'Peaceful Truce · W5 Cavern',
+            tone: 'magic',
+            effects: [
+              { type: 'set_flag', key: 'b8_chameleon_truce', value: true },
+              { type: 'truce_faction', faction: 'humanoid' },
+              { type: 'log', text: 'CHAMELEON MEN: The rainbow-striped wardens lower their daggers (Truce!) and guide you north into the Cavern of the Chameleon Men!', tone: 'good' },
+            ],
+            nextNodeId: 'truce',
+          },
+          {
+            label: 'Refuse to surrender—stand ready to fight!',
+            tag: 'Combat',
+            tone: 'danger',
+            effects: [
+              { type: 'remove_dungeon_npc' },
+              { type: 'log', text: 'The Chameleon Men shimmer and vanish into ambush positions!', tone: 'danger' },
+            ],
+          },
+        ],
+      },
+      truce: {
+        id: 'truce',
+        text: '“Proceed north through the cavern doorway to stand before **Kanreon** and **Lemullar the Omnerubesk**, Lord of Shade and Hue!”',
+        choices: [{ label: 'North into the Rainbow Cavern!' }],
+      },
+    },
+  },
+
+  b8_chameleon_king: {
+    id: 'b8_chameleon_king',
+    name: 'Kanreon & Lemullar the Omnerubesk',
+    title: 'Lord of Shade and Hue (W5)',
+    sprite: 'chameleon_man',
+    attitude: 'Neutral',
+    entryRules: [{ condition: { flag: 'b8_chameleon_freed' }, nodeId: 'freed' }],
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'Beneath shafts of sunlit rainbow ore and giant glowing mushrooms sits the silent ruler **Lemullar the Omnerubesk** beside a waterfall. His speaker **Kanreon** steps forward: “Trespassers must answer to Shade and Hue! Pay a **150 GP fine**, OR step into our eastern **Honor Duel Ring** to best our **Chameleon Champion** (toggle Non-Lethal Subdue Mode `[U]` for true honor!) to win your freedom and safe passage!”',
+        choices: [
+          {
+            label: 'Pay the 150 GP trespass fine to Lemullar for instant freedom & passage!',
+            tag: '150 GP · Safe Passage',
+            tone: 'gold',
+            condition: { minGold: 150 },
+            effects: [
+              { type: 'spend_gold', amount: 150 },
+              { type: 'set_flag', key: 'b8_chameleon_freed', value: true },
+              { type: 'truce_faction', faction: 'humanoid' },
+              { type: 'log', text: 'Lemullar nods silently as Kanreon accepts 150 GP and grants your band the Rainbow Pass of Safe Passage!', tone: 'gold' },
+            ],
+            nextNodeId: 'freed',
+          },
+          {
+            label: 'Accept the Non-Lethal Honor Duel against the Chameleon Champion!',
+            tag: 'Honor Duel · +200 XP!',
+            tone: 'magic',
+            effects: [{ type: 'b8_chameleon_duel' }],
+            nextNodeId: 'duel_prep',
+          },
+          {
+            label: 'Claim our freedom—we bested the Chameleon Champion!',
+            tag: 'Victory! +100 GP Gift',
+            tone: 'gold',
+            condition: { flag: 'b8_champion_beaten' },
+            effects: [
+              { type: 'set_flag', key: 'b8_chameleon_freed', value: true },
+              { type: 'truce_faction', faction: 'humanoid' },
+              { type: 'give_gold', amount: 100 },
+              { type: 'log', text: 'Lemullar the Omnerubesk bows deeply, presenting 100 GP in rainbow-ore gems and safe passage to Krevilan River!', tone: 'gold' },
+            ],
+            nextNodeId: 'freed',
+          },
+          { label: 'We will consider our choice.' },
+        ],
+      },
+      duel_prep: {
+        id: 'duel_prep',
+        text: 'Kanreon hands you padded wooden dueling clubs and gestures toward the eastern doorway. “Toggle **Subdue Mode `[U]`** and face our Champion in the eastern Duel Ring! Return here afterward for Lemullar’s blessing.”',
+        choices: [{ label: 'Into the eastern Honor Duel Ring!' }],
+      },
+      freed: {
+        id: 'freed',
+        text: 'Kanreon bows gracefully. “Go in peace, honored guests of Shade and Hue! Beware the **Western Bridge** over Krevilan River—give the water its due before crossing!”',
+        choices: [{ label: 'Farewell, Lemullar and Kanreon.' }],
+      },
+    },
+  },
+
+  b8_western_bridge: {
+    id: 'b8_western_bridge',
+    name: 'The Western Bridge of Krevilan River (W6)',
+    title: 'Ancient Tuman Rune Archway',
+    sprite: 'prop_shrine',
+    attitude: 'Neutral',
+    entryRules: [{ condition: { flag: 'b8_west_bridge_crossed' }, nodeId: 'crossed' }],
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'An ancient gray stone arch spans the foaming Krevilan River. Chiseled deep into its keystone are archaic Tuman runes:\n\n*“Let no man cross the bridge without first giving to the water that which is its due.”*\n\nBelow the piers, the river eddies with an unnatural, watchful stillness.',
+        choices: [
+          {
+            label: 'Pour fresh water from your waterskins into the river as humble tribute!',
+            tag: 'Solve Riddle · Safe Crossing!',
+            tone: 'magic',
+            effects: [
+              { type: 'set_flag', key: 'b8_west_bridge_crossed', value: true },
+              { type: 'open_floor_gates' },
+              { type: 'mark_prop_used' },
+              { type: 'log', text: 'WESTERN BRIDGE RIDDLE SOLVED! You pour pure water into Krevilan River—the eddies calm and the stone gate swings open cleanly!', tone: 'gold' },
+            ],
+            nextNodeId: 'crossed',
+          },
+          {
+            label: 'Toss 10 GP into the river as coin tribute instead…',
+            tag: '10 GP · Wait—Is Coin Water’s Due?',
+            tone: 'danger',
+            condition: { minGold: 10 },
+            effects: [
+              { type: 'spend_gold', amount: 10 },
+              { type: 'set_flag', key: 'b8_west_bridge_crossed', value: true },
+              { type: 'open_floor_gates' },
+              { type: 'mark_prop_used' },
+              { type: 'spawn_monsters', kind: 'water_weird', count: 2, name: 'Krevilan Water Weird' },
+              { type: 'log', text: 'WRONG TRIBUTE! Coins sink uselessly—TWO WATER WEIRDS rear from the foaming river! (Blunt weapons deal full damage!)', tone: 'danger' },
+            ],
+          },
+          {
+            label: 'Ignore the superstitious runes and march straight across!',
+            tag: 'Ambush: 2 Water Weirds!',
+            tone: 'danger',
+            effects: [
+              { type: 'set_flag', key: 'b8_west_bridge_crossed', value: true },
+              { type: 'open_floor_gates' },
+              { type: 'mark_prop_used' },
+              { type: 'spawn_monsters', kind: 'water_weird', count: 2, name: 'Krevilan Water Weird' },
+              { type: 'log', text: 'WATER WEIRD AMBUSH!! Two serpentine Water Weirds erupt over the parapet as you stride onto the Western Bridge!', tone: 'danger' },
+            ],
+          },
+        ],
+      },
+      crossed: {
+        id: 'crossed',
+        text: 'The ancient stone bridge stands clear and tranquil, leading east into the **Barkel Foothills**.',
+        choices: [{ label: 'Cross into Barkel Foothills.' }],
+      },
+    },
+  },
+
+  b8_dunnak_ironhammer: {
+    id: 'b8_dunnak_ironhammer',
+    name: 'Dunnak Ironhammer',
+    title: 'Stealthy Dwarven Armorer (W7)',
+    sprite: 'dwarf',
+    attitude: 'Friendly',
+    entryRules: [{ condition: { flag: 'b8_dunnak_done' }, nodeId: 'after' }],
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'A broad-bearded Dwarf crouches behind a granite boulder chipping glittering 10-GP surface garnets out of the rock! Spotting your band, he grins and hefts a balanced throwing axe. “Ho! **Dunnak Ironhammer**, armorer and prospector! Care for a friendly **weapon-throwing contest**? Wager 20 GP against my pouch of 4 mountain gems—best arm takes the pot!”',
+        choices: [
+          {
+            label: 'Accept Dunnak’s Weapon-Throwing Contest! (20 GP wager vs. 80 GP gems!)',
+            tag: '20 GP · STR/DEX Test',
+            tone: 'gold',
+            condition: { minGold: 20 },
+            effects: [{ type: 'b8_dunnak_contest' }],
+            nextNodeId: 'after',
+          },
+          {
+            label: 'Ask Dunnak about The Rock just over the ridge.',
+            nextNodeId: 'lore',
+          },
+          { label: 'Happy mining, Dunnak!' },
+        ],
+      },
+      lore: {
+        id: 'lore',
+        text: '“That great slab ahead? Folks call it **The Rock**—fifty feet wide from north to south, yet barely fifteen feet thick on its narrow ends! Folks say a weeping maiden sits chained at its foot, though no sane dwarf trusts a damsel weeping all alone in monster country!”',
+        choices: [{ label: 'Sage dwarven advice!', nextNodeId: 'root' }],
+      },
+      after: {
+        id: 'after',
+        text: 'Dunnak wipes his brow and raises a flask. “Good steel and good sport! Follow the eastern cairn pass straight up to **The Rock**—and keep your wits sharp around any weeping maidens!”',
+        choices: [{ label: 'Safe mining, Dunnak!' }],
+      },
+    },
+  },
+
+  b8_stiv_jentir: {
+    id: 'b8_stiv_jentir',
+    name: 'Stiv Jentir',
+    title: 'The Mad Hermit of Western Bough',
+    sprite: 'fighter',
+    attitude: 'Neutral',
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'A wild-eyed veteran in patched chainmail leaps out waving a crooked stick. “Huzzah! **Stiv Jentir** knows ALL the secrets of **The Rock**, yes he does! Listen close before the vampire comes back!”',
+        choices: [
+          { label: '“Tell us what you know about The Rock, Stiv.”', nextNodeId: 'rumors' },
+          { label: 'Share 1 Ration with poor Stiv so he eats properly.', tag: '1 Ration · Kindness', condition: { minRations: 1 }, effects: [{ type: 'spend_rations', amount: 1 }, { type: 'log', text: 'Stiv gobbles the trail biscuit gratefully and whispers: "Watch for the secret garbage pit behind the Ogre trench north of here!"', tone: 'good' }], nextNodeId: 'tip' },
+          { label: 'Step carefully around the mad hermit.' },
+        ],
+      },
+      rumors: {
+        id: 'rumors',
+        text: 'Stiv cackles and counts on his fingers:\n1. *“The Rock is actually a giant sleeping dragon’s tooth!”*\n2. *“Only the widest, grandest door leads to treasure!”* *(Wait—doesn’t Arkayz’s Poem say the exact opposite?!)*\n3. *“Grab the biggest, sparkliest golden chest you see!”*\n4. *“Tuma’s metal towers are filled with tasty cheese!”*\n\nClearly, poor Stiv’s rumors are **wildly backwards**!',
+        choices: [{ label: 'Good to know what NOT to believe!', nextNodeId: 'root' }],
+      },
+      tip: {
+        id: 'tip',
+        text: 'For one lucid moment Stiv’s eyes clear: “North of here, four **Ogres** dug a trench camp—hidden behind a **secret wall** in their garbage pit lies a **Potion of Invisibility** and heaps of platinum!”',
+        choices: [{ label: 'Thank you, Stiv!' }],
+      },
+    },
+  },
+
+  b8_dwarven_patrol: {
+    id: 'b8_dwarven_patrol',
+    name: 'Krayzen Dwarven Patrol',
+    title: 'Mountain Road Wardens',
+    sprite: 'dwarf',
+    attitude: 'Friendly',
+    entryRules: [{ condition: { flag: 'b8_dwarf_bounty_paid' }, nodeId: 'after' }],
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'Six armored Dwarven scouts rest beside a campfire. “Well met, surface-folk! A band of **Goblin Raiders** has been ambushing prospectors just east of this ridge. Clear them out and we’ll gladly pay **120 GP bounty** plus fresh torches!”',
+        choices: [
+          {
+            label: 'Claim the 120 GP Goblin Raider bounty & 3 Torches!',
+            tag: '+120 GP · +3 Torches',
+            tone: 'gold',
+            effects: [
+              { type: 'set_flag', key: 'b8_dwarf_bounty_paid', value: true },
+              { type: 'give_gold', amount: 120 },
+              { type: 'give_torches', amount: 3 },
+              { type: 'log', text: 'KRAYZEN DWARVEN PATROL: Paid 120 GP road bounty and gifted 3 fresh pitch Torches!', tone: 'gold' },
+            ],
+            nextNodeId: 'after',
+          },
+          { label: 'We’ll keep our axes ready.' },
+        ],
+      },
+      after: {
+        id: 'after',
+        text: '“Watch yourselves east of here—a shimmering **metal city** materialized out of thin air on the Tuma Plain last fortnight, guarded by crystal-winged statues!”',
+        choices: [{ label: 'We’ll be careful!' }],
+      },
+    },
+  },
+
+  b8_winged_warriors: {
+    id: 'b8_winged_warriors',
+    name: 'Winged Warrior Sentinel (N4)',
+    title: 'Faceted Crystal Guardian of Tuma',
+    sprite: 'winged_warrior',
+    attitude: 'Wary',
+    entryRules: [{ condition: { flag: 'b8_winged_passed' }, nodeId: 'passed' }],
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'A radiant, faceted-crystal living statue with razor-sharp silver wings descends before the gateway to Tuma! Its crystalline voice rings like struck glass:\n\n**“HALT, MORTALS! SPEAK NOW THE SECRET OF THE ROCK, OR TURN BACK FROM TUMA’S GATES!”**',
+        choices: [
+          {
+            label: 'Recite Arkayz’s Wisdom: “All that glitters is not gold—we seek Tuma’s hidden secret for Councilor Arkayz!”',
+            tag: 'Wisdom · Safe Passage!',
+            tone: 'magic',
+            condition: { flag: 'b8_poem_heard' },
+            effects: [
+              { type: 'set_flag', key: 'b8_winged_passed', value: true },
+              { type: 'log', text: 'The Winged Warrior folds its razor silver wings in salute: "Councilor Arkayz’s words ring true! Pass into Tuma—and beware the fear-born Horde within!"', tone: 'magic' },
+            ],
+            nextNodeId: 'passed',
+          },
+          {
+            label: 'Draw steel and challenge the crystal Winged Warriors!',
+            tag: 'Combat (2 Winged Warriors)',
+            tone: 'danger',
+            effects: [
+              { type: 'set_flag', key: 'b8_winged_passed', value: true },
+              { type: 'remove_dungeon_npc' },
+              { type: 'spawn_monsters', kind: 'winged_warrior', count: 2, name: 'Winged Warrior of Tuma' },
+              { type: 'log', text: 'WINGED WARRIORS ATTACK!! Razor-sharp silver wings slice through the air!', tone: 'danger' },
+            ],
+          },
+          { label: 'Step back and reconsider.' },
+        ],
+      },
+      passed: {
+        id: 'passed',
+        text: '“Pass in peace into the silent metal avenues of Tuma. Remember: **fear alone feeds the Ghostly Horde**—blind your eyes to terror, and courage shall prevail!”',
+        choices: [{ label: 'South into the Metal City of Tuma!' }],
+      },
+    },
+  },
+
+  b8_ghostly_horde: {
+    id: 'b8_ghostly_horde',
+    name: 'The Ghostly Horde of Tuma (N5)',
+    title: 'Fear-Born Phantom Cavalry',
+    sprite: 'ghostly_horseman',
+    attitude: 'Hostile',
+    entryRules: [{ condition: { flag: 'b8_horde_resolved' }, nodeId: 'resolved' }],
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'Tall, doorless silver-metal towers loom over the deserted avenue as a thundering squad of **Ghostly Horsemen** wielding glowing green curved sabers charges straight at you! Yet their hooves make NO sound—they are born of Tuma’s lingering **terror**!',
+        choices: [
+          {
+            label: 'Bind BLINDFOLDS over your eyes and march forward unafraid! (Classic OSR Solution!)',
+            tag: 'Clever Solution! +250 XP!',
+            tone: 'gold',
+            effects: [
+              { type: 'set_flag', key: 'b8_horde_resolved', value: true },
+              { type: 'mark_prop_used' },
+              { type: 'heal_party', amount: 4 },
+              { type: 'log', text: 'BLINDFOLD TRIUMPH!! The Ghostly Horde pulls up and cheers: "No blood for Tuma’s Lost! Cleverness and courage can save Tuma’s Lost!" (+4 HP rallied vigor!)', tone: 'gold' },
+            ],
+            nextNodeId: 'resolved',
+          },
+          {
+            label: 'Invoke Clerical Courage / Remove Fear to banish the phantom dread!',
+            tag: 'Cleric · Banish Illusion!',
+            tone: 'magic',
+            condition: { hasClass: 'cleric' },
+            effects: [
+              { type: 'set_flag', key: 'b8_horde_resolved', value: true },
+              { type: 'mark_prop_used' },
+              { type: 'log', text: 'DIVINE COURAGE!! Your Cleric’s prayer shatters the fear-haze—the Ghostly Horsemen salute with green blades and fade into starlight!', tone: 'magic' },
+            ],
+            nextNodeId: 'resolved',
+          },
+          {
+            label: 'Draw steel and fight the Ghostly Horsemen head-on!',
+            tag: 'Combat (2 Ghostly Horsemen)',
+            tone: 'danger',
+            effects: [
+              { type: 'set_flag', key: 'b8_horde_resolved', value: true },
+              { type: 'mark_prop_used' },
+              { type: 'spawn_monsters', kind: 'ghostly_horseman', count: 2, name: 'Ghostly Horseman of Tuma' },
+              { type: 'log', text: 'THE GHOSTLY HORDE STRIKES!! Glowing green curved swords flash down the metal avenue!', tone: 'danger' },
+            ],
+          },
+        ],
+      },
+      resolved: {
+        id: 'resolved',
+        text: 'The silent metal avenue of Tuma stands tranquil in the sun. Echoing cheers linger on the wind: *“Cleverness and courage can save Tuma’s Lost!”* Continue south past the abandoned peasant hut to **The Rock**!',
+        choices: [{ label: 'Onward to The Rock!' }],
+      },
+    },
+  },
+
+  b8_rahg_el_mahr: {
+    id: 'b8_rahg_el_mahr',
+    name: 'Rahg El-Mahr',
+    title: '“The Enlightened One” (Barrens Prophet, S1)',
+    sprite: 'cleric',
+    attitude: 'Neutral',
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'A sun-baked desert hermit leaps atop a sandstone dune waving his staff wildly at the northern ridge! **“REPENT!! LEVIATHAN IS COME!! A GREAT WOODEN BEAST CRAWLING ACROSS THE DRY SANDS, AND TWOSCORE TINY MINIONS HAS HE!!”**',
+        choices: [
+          { label: '“Uh… a wooden beast crawling on sand with 40 little minions?”', nextNodeId: 'explain' },
+          { label: '“Have you seen any water or treasure nearby?”', nextNodeId: 'spring' },
+          { label: 'Leave the prophet to his visions.' },
+        ],
+      },
+      explain: {
+        id: 'explain',
+        text: '“YES!! Just north through the canyon! A monstrous belly of planks rolling over logs, singing sea shanties in the middle of the desert! Surely the end of days is nigh!” *(Sounds suspiciously like Gnomes…)*',
+        choices: [{ label: 'We’ll go inspect “Leviathan” to the north!' }],
+      },
+      spring: {
+        id: 'spring',
+        text: '“DO NOT drink from the white-rimmed spring just south of here—it is cursed alkali poison! Though the wind uncovered a sturdy **iron chest** right beside it!”',
+        choices: [{ label: 'Thanks for the tip, Enlightened One!' }],
+      },
+    },
+  },
+
+  b8_motherlode_rover: {
+    id: 'b8_motherlode_rover',
+    name: 'Capt. Robern “Stubborn Rob” Sternslate',
+    title: 'Master of The Motherlode Rover (S2)',
+    sprite: 'gnome',
+    attitude: 'Friendly',
+    entryRules: [{ condition: { flag: 'b8_rover_helped' }, nodeId: 'after' }],
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'Forty cheerful Gnomes in striped sailor caps are rolling a full-sized flat-bottomed wooden ship across the dry desert on greased pine logs! At the bow stands **Captain Robern “Stubborn Rob” Sternslate** peering through a brass spyglass. “Ahoy, landlubbers! Welcome aboard **The Motherlode Rover**! We’re bound for the great ocean—just as soon as we find it! Know which way the sea lies?”',
+        choices: [
+          {
+            label: 'Chart them true bearings southeast toward Specularum Bay & the Southern Sea!',
+            tag: '+150 GP · +4 Rations!',
+            tone: 'gold',
+            effects: [
+              { type: 'set_flag', key: 'b8_rover_helped', value: true },
+              { type: 'give_gold', amount: 150 },
+              { type: 'give_rations', amount: 4 },
+              { type: 'log', text: 'STUBBORN ROB: "Bless your compasses! Take 150 GP and 4 barrels of ship’s rations—and remember: any display of MAGIC scatters the Singing Skulls goblins east of here!"', tone: 'gold' },
+            ],
+            nextNodeId: 'after',
+          },
+          {
+            label: 'Ask about the desert dangers ahead.',
+            nextNodeId: 'tips',
+          },
+          { label: 'Fair winds and dry sands, Captain!' },
+        ],
+      },
+      tips: {
+        id: 'tips',
+        text: '“Three warnings from a seasoned desert sailor: **Sand Spiders** burrow south of here, the **Granite Rock Men** east of the river love shiny gems more than gold, and the **Singing Skulls Goblins** to the northeast flee screaming at the tiniest display of **magic**! Also—our scouts hid a **Cave of Sanctuary** behind a secret wall in the southeast canyon!”',
+        choices: [{ label: 'Invaluable intel, Captain!', nextNodeId: 'root' }],
+      },
+      after: {
+        id: 'after',
+        text: '“Heave ho, lads! Roll those logs southeast to Specularum Bay!!” Captain Sternslate tips his tricorn hat to your band.',
+        choices: [{ label: 'Godspeed, Motherlode Rover!' }],
+      },
+    },
+  },
+
+  b8_southern_bridge: {
+    id: 'b8_southern_bridge',
+    name: 'The Southern Bridge of Krevilan River (S4)',
+    title: 'Ancient Tuman Rune Archway',
+    sprite: 'prop_shrine',
+    attitude: 'Neutral',
+    entryRules: [{ condition: { flag: 'b8_south_bridge_crossed' }, nodeId: 'crossed' }],
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'An identical ancient gray-stone arch spans the southern bend of Krevilan River, bearing the exact same Tuman runes:\n\n*“Let no man cross the bridge without first giving to the water that which is its due.”*\n\nYou peer down nervously at the sun-warmed eddies below…',
+        choices: [
+          {
+            label: 'Pour water carefully into the river before crossing.',
+            tag: 'Cautious Crossing',
+            tone: 'magic',
+            effects: [
+              { type: 'set_flag', key: 'b8_south_bridge_crossed', value: true },
+              { type: 'mark_prop_used' },
+              { type: 'log', text: 'SOUTHERN BRIDGE: You pour water dutifully and cross safely—though curiously, the riverbed looks completely empty of guardians!', tone: 'good' },
+            ],
+            nextNodeId: 'crossed',
+          },
+          {
+            label: 'March straight across with weapons drawn!',
+            tag: 'Bold Crossing',
+            tone: 'normal',
+            effects: [
+              { type: 'set_flag', key: 'b8_south_bridge_crossed', value: true },
+              { type: 'mark_prop_used' },
+              { type: 'log', text: 'CLASSIC FAKEOUT! Nothing rises from the water—this bridge’s Water Weirds were destroyed centuries ago!', tone: 'gold' },
+            ],
+            nextNodeId: 'crossed',
+          },
+        ],
+      },
+      crossed: {
+        id: 'crossed',
+        text: 'The Southern Bridge is completely safe and quiet, leading east into **Rock Men Canyon**.',
+        choices: [{ label: 'Continue east.' }],
+      },
+    },
+  },
+
+  b8_rock_men_toll: {
+    id: 'b8_rock_men_toll',
+    name: 'Krag & The Granite Rock Men (S5)',
+    title: 'Seven-Foot Living Granite Spires',
+    sprite: 'rock_man',
+    attitude: 'Wary',
+    entryRules: [{ condition: { flag: 'b8_rock_men_resolved' }, nodeId: 'resolved' }],
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'Five seven-foot spires of living granite detach themselves from the canyon cliff! Their leader **Krag** speaks with a voice like grinding millstones: **“TOLL OF THE PASS! PAY 500 GOLD PIECES—OR GIVE KRAG SHINY JEWELS (HELGA’S TIARA OR 120 GP IN GEMS)—OR BE CRUSHED!”** *(Note: Rock Men are completely IMMUNE to fire & oil, and crumble into Heart-Shaped Rubies if slain!)*',
+        choices: [
+          {
+            label: 'Offer Helgarth’s Golden Harpy Tiara as jewel-tribute (Instant Safe Passage!)',
+            tag: 'Trade Tiara · Safe Passage!',
+            tone: 'gold',
+            condition: { hasItem: 'b8_helgarth_tiara' },
+            effects: [
+              { type: 'consume_item', itemId: 'b8_helgarth_tiara' },
+              { type: 'set_flag', key: 'b8_rock_men_resolved', value: true },
+              { type: 'truce_faction', faction: 'humanoid' },
+              { type: 'log', text: 'KRAG GRINS STONILY: "SHINY CROWN PLEASES ROCK MEN! PASS IN PEACE!"', tone: 'gold' },
+            ],
+            nextNodeId: 'resolved',
+          },
+          {
+            label: 'Offer three sparkling gems (120 GP gem-value) instead of the 500 GP toll!',
+            tag: '120 GP Gem Toll · Smart!',
+            tone: 'gold',
+            condition: { minGold: 120 },
+            effects: [
+              { type: 'spend_gold', amount: 120 },
+              { type: 'set_flag', key: 'b8_rock_men_resolved', value: true },
+              { type: 'truce_faction', faction: 'humanoid' },
+              { type: 'log', text: 'KRAG SNIFFS THE GEMS HAPPILY: "PRETTIER THAN DULL GOLD! ROCK MEN LET YOU PASS!"', tone: 'gold' },
+            ],
+            nextNodeId: 'resolved',
+          },
+          {
+            label: 'Pay the full 500 GP gold toll.',
+            tag: '500 GP',
+            tone: 'normal',
+            condition: { minGold: 500 },
+            effects: [
+              { type: 'spend_gold', amount: 500 },
+              { type: 'set_flag', key: 'b8_rock_men_resolved', value: true },
+              { type: 'truce_faction', faction: 'humanoid' },
+              { type: 'log', text: 'Krag pockets 500 GP and steps aside with his granite kin.', tone: 'good' },
+            ],
+            nextNodeId: 'resolved',
+          },
+          {
+            label: 'Refuse the toll and battle Krag’s Granite Rock Men! (Drop Heart-Shaped Rubies!)',
+            tag: 'Combat (2 Granite Rock Men)',
+            tone: 'danger',
+            effects: [
+              { type: 'set_flag', key: 'b8_rock_men_resolved', value: true },
+              { type: 'remove_dungeon_npc' },
+              { type: 'spawn_monsters', kind: 'rock_man', count: 2, name: 'Granite Rock Man' },
+              { type: 'log', text: 'KRAG ROARS!! Two seven-foot Granite Rock Men thunder forward (Fire Immune)!', tone: 'danger' },
+            ],
+          },
+        ],
+      },
+      resolved: {
+        id: 'resolved',
+        text: 'Krag waves a massive granite arm respectfully. “Pass safely to the great monolith, small soft friends!”',
+        choices: [{ label: 'Thank you, Krag.' }],
+      },
+    },
+  },
+
+  b8_singing_skulls: {
+    id: 'b8_singing_skulls',
+    name: 'The Singing Skulls Warband (S6)',
+    title: '24 Superstitious Bone-Whistling Goblins',
+    sprite: 'goblin',
+    attitude: 'Hostile',
+    entryRules: [{ condition: { flag: 'b8_skulls_scattered' }, nodeId: 'scattered' }],
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'Two dozen painted primitive goblins leap onto the canyon ledges whirling drilled-bone whistles that wail like ghosts! Their shaman shrieks: **“GIVE US DWARVES TO EAT—OR GIVE FIVE STUFFS (30 GP)—OR SINGING SKULLS SWARM YOU!”**',
+        choices: [
+          {
+            label: 'Unleash a dazzling flash of MAGIC (Arcane or Divine Light/Sparks)!',
+            tag: 'Instant Rout! +180 XP!',
+            tone: 'magic',
+            effects: [{ type: 'b8_magic_scare_goblins' }],
+            nextNodeId: 'scattered',
+          },
+          {
+            label: 'Toss them “five stuffs” (30 GP of trinkets) to buy peace.',
+            tag: '30 GP · Peace',
+            tone: 'gold',
+            condition: { minGold: 30 },
+            effects: [
+              { type: 'spend_gold', amount: 30 },
+              { type: 'set_flag', key: 'b8_skulls_scattered', value: true },
+              { type: 'mark_prop_used' },
+              { type: 'log', text: 'The Singing Skulls snatch the trinkets joyfully and scramble back up the cliffs!', tone: 'good' },
+            ],
+            nextNodeId: 'scattered',
+          },
+          {
+            label: 'Stand your ground and fight the Singing Skulls ambush!',
+            tag: 'Combat (4 Goblins)',
+            tone: 'danger',
+            effects: [
+              { type: 'set_flag', key: 'b8_skulls_scattered', value: true },
+              { type: 'mark_prop_used' },
+              { type: 'spawn_monsters', kind: 'goblin', count: 4, name: 'Singing Skulls Goblin' },
+              { type: 'log', text: 'Bone whistles scream as Singing Skulls Goblins drop from the rim!', tone: 'danger' },
+            ],
+          },
+        ],
+      },
+      scattered: {
+        id: 'scattered',
+        text: 'Only dropped bone whistles remain scattered across the sand. Their guarded chest to the east is yours for the taking!',
+        choices: [{ label: 'Claim the canyon chest!' }],
+      },
+    },
+  },
+
+  b8_crone_disguised: {
+    id: 'b8_crone_disguised',
+    name: 'Chained Maiden at The Rock (R1)',
+    title: 'Weeping Prisoner in Tattered Royal Silk',
+    sprite: 'cleric',
+    attitude: 'Wary',
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'At the foot of the colossal monolith sits a weeping young woman in a tattered purple-and-yellow gown and tarnished silver tiara, seemingly chained to the cliff! “**FLEE!!**” she sobs wildly. “Run before the monster of The Rock devours you as it captured me—wait, come closer and cut my bonds!” *(Yet her eyes glint with wicked malice, and the air smells faintly of ozone and sorcery…)*',
+        choices: [
+          {
+            label: 'Step closer to inspect her chains—or call out her wicked illusion!',
+            tag: 'BOSS: Crone of Chaos & Daggers of Sorcery!',
+            tone: 'danger',
+            effects: [{ type: 'b8_crone_reveal' }],
+          },
+          { label: 'Keep your distance and check the narrow crack north of here first.' },
+        ],
+      },
+    },
+  },
+
+  b8_rock_entrance: {
+    id: 'b8_rock_entrance',
+    name: 'The Monolith Faces of The Rock (R1)',
+    title: '50’ Wide North/South vs. 15’ Narrow East/West',
+    sprite: 'prop_shrine',
+    attitude: 'Neutral',
+    entryRules: [{ condition: { flag: 'b8_rock_entered' }, nodeId: 'entered' }],
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'You stand before **THE ROCK**—a sheer rectangular slab of seamless stone soaring into the sky! Its **North and South faces are 50 feet wide and imposing**, while its **East and West faces are only 15 feet narrow**. Remember the Sword of The Rock’s inscription:\n\n*“Broad and wide the path to nowhere; thin and narrow the way to true riches. Unravel the riddle the riches to win.”*',
+        choices: [
+          {
+            label: 'Reach boldly into the 15’ NARROW East/West Face of The Rock!',
+            tag: 'Solve Riddle · Enter The Hall!',
+            tone: 'gold',
+            effects: [
+              { type: 'set_flag', key: 'b8_rock_entered', value: true },
+              { type: 'set_flag', key: 'b8_ward_broken', value: true },
+              { type: 'open_floor_gates' },
+              { type: 'mark_prop_used' },
+              { type: 'log', text: 'ILLUSIONARY STONE!! Your hand passes straight through the 15’ NARROW face into the sunlit extradimensional HALL OF THE ROCK—shattering the ancient ward against Tuma!', tone: 'gold' },
+            ],
+            nextNodeId: 'entered',
+          },
+          {
+            label: 'Push and hammer against the 50’ BROAD North/South Face…',
+            tag: 'Solid Granite',
+            tone: 'normal',
+            effects: [
+              { type: 'log', text: 'CLANK! The broad 50-foot face is completely solid, immovable granite—"Broad and wide the path to nowhere!" Try the narrow face!', tone: 'warn' },
+            ],
+          },
+          { label: 'Read the Sword’s inscription again first.' },
+        ],
+      },
+      entered: {
+        id: 'entered',
+        text: 'The shimmering illusionary opening stands wide—beyond lies the dazzling sunlit marble expanse of **The Hall of The Rock (HUBRELIS TUMASSEN)**, guarded by the **Four Living King Statues** and **The Seven Chests of Tuma**!',
+        choices: [{ label: 'Step into The Hall of The Rock!' }],
+      },
+    },
+  },
+
+  b8_seven_chests: {
+    id: 'b8_seven_chests',
+    name: 'The Seven Chests of Tuma (Ending B)',
+    title: 'The Final Test of The Hall of The Rock',
+    sprite: 'prop_shrine',
+    attitude: 'Friendly',
+    entryRules: [
+      { condition: { flag: 'b8_secret_won' }, nodeId: 'won' },
+      { condition: { flag: 'b8_hall_sealed' }, nodeId: 'sealed' },
+    ],
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'Seven chests stand in a gleaming row upon the sunlit marble dais—arranged from plainest to most extravagant! A seductive whisper coils through your mind, urging you to seize the blindingly jeweled **Chest #7**!\n\nRemember **Lirdrium Arkayz’s Poem**:\n*“Simple treasures won’t grow old, and all that glitters is not gold.”*\n\nWhich chest do you open?',
+        choices: [
+          {
+            label: 'Chest #1 — The Plain, Unassuming Wooden Chest (Unlocked, weathered oak)',
+            tag: 'Choose Chest #1',
+            tone: 'normal',
+            effects: [{ type: 'b8_open_seven_chests', chestIndex: 1 }],
+            nextNodeId: 'won',
+          },
+          {
+            label: 'Chest #2 — Iron-Banded Oak Chest with Brass Studs',
+            tag: 'Choose Chest #2',
+            tone: 'normal',
+            effects: [{ type: 'b8_open_seven_chests', chestIndex: 2 }],
+            nextNodeId: 'sealed',
+          },
+          {
+            label: 'Chest #4 — Silver-Filigreed Ivory Coffer',
+            tag: 'Choose Chest #4',
+            tone: 'gold',
+            effects: [{ type: 'b8_open_seven_chests', chestIndex: 4 }],
+            nextNodeId: 'sealed',
+          },
+          {
+            label: 'Chest #7 — Dazzling Diamond-and-Gold Imperial Strongbox (Whispers: “Take me!”)',
+            tag: 'Temptation! Chest #7',
+            tone: 'gold',
+            effects: [{ type: 'b8_open_seven_chests', chestIndex: 7 }],
+            nextNodeId: 'sealed',
+          },
+          { label: 'Pause and re-read Arkayz’s Poem before choosing!' },
+        ],
+      },
+      won: {
+        id: 'won',
+        text: 'The plain wooden lid swings smoothly open, revealing a dazzling inner hoard—100 pp, 1,500 gp, gold wristbands, **Rope of Climbing**, **Tuma Dagger +1**, **Ring of Protection +1**, and **Lirdrium Arkayz’s T-Shaped Red-Stone Talisman**!\n\nThe Talisman rings aloud with **The Secret of The Rock**:\n*“Judge not by what is seen, but by what is truly there… Glitter does not make a golden prize; hidden in the heart the answer lies.”*\n\nReturn to **Jenlar Temlin** at Arkayz’s Manor (or Hakeem in Oakhaven) to claim your grand reward!',
+        choices: [
+          {
+            label: 'Ride back in triumph to Arkayz’s Manor (Floor 1)!',
+            tag: 'Teleport to Manor',
+            tone: 'gold',
+            effects: [{ type: 'teleport_party', targetDepth: 1, targetX: 5, targetY: 7 }],
+          },
+          { label: 'Admire the Hall of The Rock a moment longer.' },
+        ],
+      },
+      sealed: {
+        id: 'sealed',
+        text: 'A thunderous voice shook the marble pillars: *“FOOLISH, GREEDY CREATURES! BEGONE!”* — hurling your band outside The Rock and sealing the Hall! Yet your footsteps inside STILL broke the ward against Tuma; return to **Jenlar Temlin** at Arkayz’s Manor!',
+        choices: [{ label: 'Return to Jenlar Temlin.' }],
+      },
+    },
+  },
+
+  // =========================================================================
+  // MODULE B9: CASTLE CALDWELL AND BEYOND (1985) — ALL 20 NPCS & RIDDLES
+  // =========================================================================
+
+  b9_clifton_caldwell: {
+    id: 'b9_clifton_caldwell',
+    name: 'Clifton Caldwell',
+    title: 'Merchant Lord of Castle Caldwell (B9)',
+    sprite: 'fighter',
+    attitude: 'Friendly',
+    townId: 'ironford_keep',
+    buildingId: 'tavern',
+    questIds: ['quest_b9_clear_castle', 'quest_b9_dungeons_terror'],
+    entryRules: [
+      { condition: { questStatus: { questId: 'quest_b9_dungeons_terror', status: 'completed' } }, nodeId: 'claim_terror' },
+      { condition: { questStatus: { questId: 'quest_b9_clear_castle', status: 'completed' } }, nodeId: 'claim_clear' },
+    ],
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'A richly dressed, thoroughly exasperated merchant paces Ironford Keep’s courtyard waving a castle deed. “I am **Clifton Caldwell**! I paid a small fortune for a stone castle east of town—my lifelong dream!—only to walk in and find it crawling with goblins, wolves, and bandits! Clear **Castle Caldwell** (Floor 1) for **400 GP** plus all loot you find!”',
+        choices: [
+          {
+            label: 'Press Clifton hard—bargain him up to 250 GP per hero (+400 GP bonus on turn-in!)',
+            tag: 'CHA 12+ · +400 GP Bonus!',
+            tone: 'gold',
+            condition: { minLeaderCha: 12, notFlag: 'b9_clifton_haggled', questStatus: { questId: 'quest_b9_clear_castle', status: 'available' } },
+            effects: [
+              { type: 'set_flag', key: 'b9_clifton_haggled', value: true },
+              { type: 'accept_quest', questId: 'quest_b9_clear_castle' },
+              { type: 'log', text: 'Clifton Caldwell groans: "Robbery! Very well—250 GP apiece (+400 GP bonus) once my castle is spotless!"', tone: 'gold' },
+            ],
+            nextNodeId: 'accepted',
+          },
+          {
+            label: 'Accept Quest #1: The Clearing of Castle Caldwell (Floor 1)',
+            tag: '400 GP · 300 XP',
+            tone: 'gold',
+            condition: { questStatus: { questId: 'quest_b9_clear_castle', status: 'available' } },
+            effects: [{ type: 'accept_quest', questId: 'quest_b9_clear_castle' }],
+            nextNodeId: 'accepted',
+          },
+          {
+            label: 'Accept Quest #2: Dungeons of Terror — Room 21 Trapdoor (Floor 2)',
+            tag: '450 GP · 350 XP',
+            tone: 'gold',
+            condition: { questStatus: { questId: 'quest_b9_dungeons_terror', status: 'available' } },
+            effects: [{ type: 'accept_quest', questId: 'quest_b9_dungeons_terror' }],
+            nextNodeId: 'terror_brief',
+          },
+          { label: 'We’ll march east to Castle Caldwell soon.' },
+        ],
+      },
+      accepted: {
+        id: 'accepted',
+        text: '“Splendid! Head east to **Castle Caldwell & Beyond** on the World Map. Remember: the castle has tall arrow-slit windows, a speaking Shepherd Statue in Room 7, and a strange Wizard-Locked utility room (Room 21) I hired an Enchanter to unlock for you!”',
+        choices: [{ label: 'We’ll clear your castle, Clifton!', nextNodeId: 'root' }],
+      },
+      terror_brief: {
+        id: 'terror_brief',
+        text: '“My hired Enchanter finally broke the Wizard Lock on Room 21, revealing a pitch-dark floor trapdoor—and then she refused to set foot inside! Descend through Room 21 into the **Dungeons of Terror** (Floor 2) and clear whatever lurks beneath my keep!”',
+        choices: [{ label: 'Into the Dungeons of Terror!', nextNodeId: 'root' }],
+      },
+      claim_clear: {
+        id: 'claim_clear',
+        text: 'Clifton beams with relief! “The Bandits and monsters are routed from my ground floor! Here is your fee—and now please ask about that dreadful trapdoor beneath **Room 21**!”',
+        choices: [
+          {
+            label: 'Claim Quest #1 Reward (+400 GP Bargained Bonus!)',
+            tag: '800 GP · Potion',
+            tone: 'gold',
+            condition: { flag: 'b9_clifton_haggled' },
+            effects: [
+              { type: 'give_gold', amount: 400 },
+              { type: 'claim_quest', questId: 'quest_b9_clear_castle' },
+            ],
+            nextNodeId: 'root',
+          },
+          {
+            label: 'Claim Quest #1 Reward: The Clearing of Castle Caldwell!',
+            tag: '400 GP · Potion',
+            tone: 'gold',
+            condition: { notFlag: 'b9_clifton_haggled' },
+            effects: [{ type: 'claim_quest', questId: 'quest_b9_clear_castle' }],
+            nextNodeId: 'root',
+          },
+        ],
+      },
+      claim_terror: {
+        id: 'claim_terror',
+        text: '“‘Oh, what a goose I am’?! Ha!! Leave it to an eccentric wizard to seal my basement with a nursery pun! Take your gold—Castle Caldwell is finally safe to furnish!”',
+        choices: [
+          {
+            label: 'Claim Quest #2 Reward: Dungeons of Terror!',
+            tag: '450 GP · 350 XP',
+            tone: 'gold',
+            effects: [{ type: 'claim_quest', questId: 'quest_b9_dungeons_terror' }],
+            nextNodeId: 'root',
+          },
+        ],
+      },
+    },
+  },
+
+  b9_gerard_messenger: {
+    id: 'b9_gerard_messenger',
+    name: 'Gerard & Royal Herald',
+    title: 'Crown Dispatches (B9 Adventures 3–5)',
+    sprite: 'halfling',
+    attitude: 'Friendly',
+    townId: 'ironford_keep',
+    buildingId: 'watch',
+    fallbackBuildingId: 'tavern',
+    questIds: ['quest_b9_princess_sylvia', 'quest_b9_great_escape', 'quest_b9_elwyn_sanctuary'],
+    entryRules: [
+      { condition: { questStatus: { questId: 'quest_b9_elwyn_sanctuary', status: 'completed' } }, nodeId: 'claim_elwyn' },
+      { condition: { questStatus: { questId: 'quest_b9_great_escape', status: 'completed' } }, nodeId: 'claim_escape' },
+      { condition: { questStatus: { questId: 'quest_b9_princess_sylvia', status: 'completed' } }, nodeId: 'claim_sylvia' },
+    ],
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'A breathless fourteen-year-old forest hunter named **Gerard** stands beside a Royal Herald holding three wax-sealed Crown Warrants! “Adventurers! The Kingdom needs stout heroes on three urgent fronts—accessible straight from the **Castle Caldwell Road Signpost** (Floor 1):”',
+        choices: [
+          {
+            label: 'Accept Quest #3: The Abduction of Princess Sylvia (Floor 3)',
+            tag: '800+ GP · 450 XP',
+            tone: 'gold',
+            condition: { questStatus: { questId: 'quest_b9_princess_sylvia', status: 'available' } },
+            effects: [{ type: 'accept_quest', questId: 'quest_b9_princess_sylvia' }],
+            nextNodeId: 'sylvia_brief',
+          },
+          {
+            label: 'Accept Quest #4: The Great Escape — Enemy Outpost (Floor 4)',
+            tag: '700 GP · Shield +1',
+            tone: 'gold',
+            condition: { questStatus: { questId: 'quest_b9_great_escape', status: 'available' } },
+            effects: [{ type: 'accept_quest', questId: 'quest_b9_great_escape' }],
+            nextNodeId: 'escape_brief',
+          },
+          {
+            label: 'Accept Quest #5: The Sanctuary of Elwyn the Ardent (Floor 5)',
+            tag: '1,500 GP · Royal Star',
+            tone: 'gold',
+            condition: { questStatus: { questId: 'quest_b9_elwyn_sanctuary', status: 'available' } },
+            effects: [{ type: 'accept_quest', questId: 'quest_b9_elwyn_sanctuary' }],
+            nextNodeId: 'elwyn_brief',
+          },
+          { label: 'We’ll report back as soon as we’re provisioned.' },
+        ],
+      },
+      sylvia_brief: {
+        id: 'sylvia_brief',
+        text: 'Gerard points east: “I followed the goblins and scaly lizard-men straight to **Oliver of Hom’s** hill fortress! Rescue **Princess Sylvia** before Saturday’s royal wedding—and the King pays **+500 GP EXTRA** if you capture **Oliver of Hom ALIVE** (use Subdue Mode `[U]`)!”',
+        choices: [{ label: 'We’ll save Princess Sylvia!', nextNodeId: 'root' }],
+      },
+      escape_brief: {
+        id: 'escape_brief',
+        text: 'The Herald whispers grimly: “Our scouts behind enemy lines were captured and thrown in an **Enemy Outpost** guarded by a dim-witted Gnoll Jailer. Break out of the cell, raid their Armory & Wine-Rack Treasury, defeat their Commander, and escape across the East Porch!”',
+        choices: [{ label: 'Count on us!', nextNodeId: 'root' }],
+      },
+      elwyn_brief: {
+        id: 'elwyn_brief',
+        text: '“Five years ago, renegade cleric **Elwyn** vanished along with the clapperless **Sacred Platinum Bell of Namyats**—ending the Church’s annual healing miracles! A black iron fortress shaped like a dragon’s jaws has risen in the wilds. Recover the Sacred Bell and bring Elwyn to justice!”',
+        choices: [{ label: 'We will recover the Bell of Namyats!', nextNodeId: 'root' }],
+      },
+      claim_sylvia: {
+        id: 'claim_sylvia',
+        text: 'Trumpets sound across Ironford Keep! “Princess Sylvia is home safe in time to wed Prince Frederick! The King sends his royal purse!”',
+        choices: [
+          {
+            label: 'Claim Reward + +500 GP BONUS (Captured Oliver of Hom Alive!)',
+            tag: '1,300 GP · 450 XP!',
+            tone: 'gold',
+            condition: { flag: 'b9_oliver_captured' },
+            effects: [
+              { type: 'give_gold', amount: 500 },
+              { type: 'claim_quest', questId: 'quest_b9_princess_sylvia' },
+              { type: 'log', text: 'KING’S CAPTURE BONUS: +500 GP extra for delivering Oliver of Hom in chains!', tone: 'gold' },
+            ],
+            nextNodeId: 'root',
+          },
+          {
+            label: 'Claim Reward: The Abduction of Princess Sylvia!',
+            tag: '800 GP · 450 XP',
+            tone: 'gold',
+            condition: { notFlag: 'b9_oliver_captured' },
+            effects: [{ type: 'claim_quest', questId: 'quest_b9_princess_sylvia' }],
+            nextNodeId: 'root',
+          },
+        ],
+      },
+      claim_escape: {
+        id: 'claim_escape',
+        text: '“You outwitted the Gnoll Jailer, defeated the Enemy Commander, and escaped their fortress intact! Take the Crown’s bounty and this enchanted heater shield!”',
+        choices: [
+          {
+            label: 'Claim Reward: The Great Escape!',
+            tag: '700 GP · Shield +1',
+            tone: 'gold',
+            effects: [{ type: 'claim_quest', questId: 'quest_b9_great_escape' }],
+            nextNodeId: 'root',
+          },
+        ],
+      },
+      claim_elwyn: {
+        id: 'claim_elwyn',
+        text: 'The clapperless **Sacred Platinum Bell of Namyats** chimes with pure celestial light across the square! “Elwyn the Ardent is vanquished and the miracles of the Holy Sanctuary are restored! Accept the King’s grand reward and the **Royal Star of the Holy Sanctuary**!”',
+        choices: [
+          {
+            label: 'Claim Grand Reward: The Sanctuary of Elwyn the Ardent!',
+            tag: '1,500 GP · Royal Star +2!',
+            tone: 'gold',
+            effects: [{ type: 'claim_quest', questId: 'quest_b9_elwyn_sanctuary' }],
+            nextNodeId: 'root',
+          },
+        ],
+      },
+    },
+  },
+
+  b9_caldwell_acolyte: {
+    id: 'b9_caldwell_acolyte',
+    name: 'Kneeling Chaotic Acolyte (Rm 11)',
+    title: 'Armored Cleric at the Chapel Altar',
+    sprite: 'cleric',
+    attitude: 'Wary',
+    entryRules: [{ condition: { flag: 'b9_acolyte_spared' }, nodeId: 'spared' }],
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'A plate-armored woman carrying a steel mace kneels quietly before the chapel altar. Seeing your armed company, she lowers her mace hastily. “Peace, travelers! I mean you no harm—shall I lead you in quiet prayer, or let me depart Castle Caldwell cleanly with my life?”',
+        choices: [
+          {
+            label: 'Allow her to leave Castle Caldwell peacefully (Accept 1 Healing Potion from her cabinet!)',
+            tag: 'Peaceful · +Potion of Healing',
+            tone: 'magic',
+            effects: [
+              { type: 'set_flag', key: 'b9_acolyte_spared', value: true },
+              { type: 'give_item', itemId: 'potion_heal' },
+              { type: 'remove_dungeon_npc' },
+              { type: 'log', text: 'The Acolyte sighs with relief, hands over a Potion of Healing from beneath the altar, and hastens out of Castle Caldwell!', tone: 'good' },
+            ],
+            nextNodeId: 'spared',
+          },
+          {
+            label: 'Challenge the Chaotic Acolyte to combat!',
+            tag: 'Combat',
+            tone: 'danger',
+            effects: [
+              { type: 'remove_dungeon_npc' },
+              { type: 'spawn_monsters', kind: 'cultist_gray', count: 1, name: 'Chaotic Acolyte (Plate & Mace)' },
+            ],
+          },
+        ],
+      },
+      spared: {
+        id: 'spared',
+        text: 'The chapel is now peaceful and cleared for Clifton Caldwell.',
+        choices: [{ label: 'Continue clearing the castle.' }],
+      },
+    },
+  },
+
+  b9_caldwell_traders: {
+    id: 'b9_caldwell_traders',
+    name: 'Three Traveling Traders (Rooms 3–5)',
+    title: 'Temporary Squatters in the Inner Bedrooms',
+    sprite: 'fighter',
+    attitude: 'Neutral',
+    entryRules: [{ condition: { flag: 'b9_traders_departed' }, nodeId: 'departed' }],
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'Three armed human traders—one clutching a gleaming **Battle Axe +1**—spring up from their pallets, then quickly hold up open palms! “Easy there! We’re just merchants sheltering here off the road! Let us pack up and leave Castle Caldwell in peace, and we’ll tell you EVERY danger in this keep—plus leave our spare gems behind!”',
+        choices: [
+          {
+            label: 'Accept their parley! Let them leave safely in exchange for Castle Caldwell intel & 110 GP gems.',
+            tag: 'Peaceful · Full Intel + 110 GP',
+            tone: 'gold',
+            effects: [
+              { type: 'set_flag', key: 'b9_traders_departed', value: true },
+              { type: 'give_gold', amount: 110 },
+              { type: 'remove_dungeon_npc' },
+              { type: 'log', text: 'TRADERS’ INTEL: "Two hungry Wolves prowl the central Courtyard (Rm 31)! Three Bandits & a mule hoard jewels in Rm 15, Stirges nest in Rm 10, a Spitting Cobra hides in Rm 24, and Rm 25’s kitchen chest is POISON-GAS TRAPPED!" (+110 GP)', tone: 'gold' },
+            ],
+            nextNodeId: 'departed',
+          },
+          {
+            label: 'Refuse parley and attack the Traders!',
+            tag: 'Combat (3 Traders)',
+            tone: 'danger',
+            effects: [
+              { type: 'remove_dungeon_npc' },
+              { type: 'spawn_monsters', kind: 'bandit', count: 3, name: 'Castle Trader' },
+              { type: 'log', text: 'The Traders pound the walls to rally together and draw their blades!', tone: 'danger' },
+            ],
+          },
+        ],
+      },
+      departed: {
+        id: 'departed',
+        text: 'The three traders have packed their bedrolls and vacated the inner bedrooms cleanly.',
+        choices: [{ label: 'Good deal.' }],
+      },
+    },
+  },
+
+  b9_shepherd_statue: {
+    id: 'b9_shepherd_statue',
+    name: 'The Speaking Shepherd Statue (Room 7)',
+    title: 'Enchanted Stone Oracle of Castle Caldwell',
+    sprite: 'prop_shrine',
+    attitude: 'Friendly',
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'As your band enters Room 7, the stone Shepherd Statue turns its head smoothly and speaks in a warm chime: **“Greetings. May I help you? I may answer three truthful questions about Castle Caldwell.”**',
+        choices: [
+          { label: 'Question 1: “What lies behind the Wizard-Locked door of Room 21?”', nextNodeId: 'q_21' },
+          { label: 'Question 2: “Where are the deadliest traps and monsters hiding?”', nextNodeId: 'q_dangers' },
+          { label: 'Question 3: “Where is hidden treasure concealed in the castle?”', nextNodeId: 'q_loot' },
+          { label: 'Thank the Shepherd Statue and step back.' },
+        ],
+      },
+      q_21: {
+        id: 'q_21',
+        text: '“Much danger, strange magic, and great treasure lie beneath Room 21—including a **one-way trapdoor**, a shifting **Tomb of Ten Sarcophagi**, and an escape tunnel opened only by a clever pun!”',
+        choices: [{ label: 'Ask another question.', nextNodeId: 'root' }],
+      },
+      q_dangers: {
+        id: 'q_dangers',
+        text: '“Two starving **Wolves** prowl the central Courtyard (Room 31); a **Giant Shrew** stalks Room 22; a **Spitting Cobra** coils in Room 24; **Stirges** nest in Room 10; and the leather chest in Room 25’s kitchen releases deadly **poison gas**!”',
+        choices: [{ label: 'Ask another question.', nextNodeId: 'root' }],
+      },
+      q_loot: {
+        id: 'q_loot',
+        text: '“Search beneath the dining tables in Room 1 for a forgotten sack of gems; inspect the Stirges’ high ledge in Room 10; and disarm the Bandits in Room 15—though beware their leader’s **Cursed Shortsword -1**!”',
+        choices: [{ label: 'Thank you, wise Shepherd!' }],
+      },
+    },
+  },
+
+  b9_doppelganger_guide: {
+    id: 'b9_doppelganger_guide',
+    name: 'Friendly “Fellow Delver” (Room 1)',
+    title: 'Suspiciously Familiar Dungeon Stranger',
+    sprite: 'thief',
+    attitude: 'Wary',
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'Just as the ceiling trapdoor slams shut and VANISHES above you, a grinning adventurer dressed identically to your wizard steps out from the shadows! “Oh, don’t worry about that old trapdoor! There’s an exit at the end of this corridor—say, step aside with me alone a moment, I know a secret 500 GP stash in the west wall!”',
+        choices: [
+          {
+            label: '“You’re a DOPPELGANGER!! Reveal yourself and fight!”',
+            tag: 'BOSS: Doppelganger!',
+            tone: 'danger',
+            effects: [
+              { type: 'remove_dungeon_npc' },
+              { type: 'spawn_boss', bossId: 'b9_doppelganger_boss', message: 'The stranger’s face melts into pale gray clay—THE DOPPELGANGER strikes!' },
+            ],
+          },
+          {
+            label: 'Play along cautiously to learn where the 500 GP west wall stash is hidden!',
+            tag: 'Reveal Secret Wall!',
+            tone: 'magic',
+            effects: [
+              { type: 'reveal_secrets' },
+              { type: 'remove_dungeon_npc' },
+              { type: 'spawn_boss', bossId: 'b9_doppelganger_boss', message: 'You spot the concealed 500 GP cache in the west wall—realizing you saw through its ruse, THE DOPPELGANGER lunges!' },
+            ],
+          },
+        ],
+      },
+    },
+  },
+
+  b9_teleport_cabinet: {
+    id: 'b9_teleport_cabinet',
+    name: 'Glowing Green Illusory Cabinet (Room 5)',
+    title: 'Ancient Two-Way Teleporter Terminal',
+    sprite: 'prop_shrine',
+    attitude: 'Neutral',
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'An open corner cabinet heaped with dazzling gems and coin sacks bathes Room 5 in pale green light! Reaching within ten feet activates its arcane **Teleporter** straight into the sealed, doorless **Room 14: Tomb of Ten Sarcophagi**!',
+        choices: [
+          {
+            label: 'Step into the pale green glow → Teleport to Sealed Room 14 (Tomb of Ten Sarcophagi)!',
+            tag: 'Teleport → Room 14',
+            tone: 'magic',
+            effects: [
+              { type: 'log', text: 'WHOOSH! A flash of emerald light teleports your entire party straight into the doorless TOMB OF TEN SARCOPHAGI (Room 14)!', tone: 'magic' },
+              { type: 'teleport_party', targetDepth: 2, targetPortalId: 'b9_f2_tomb_circle' },
+            ],
+          },
+          { label: 'Stay in Room 5 for now.' },
+        ],
+      },
+    },
+  },
+
+  b9_ten_coffins: {
+    id: 'b9_ten_coffins',
+    name: 'The Ten Stone Sarcophagi (Room 14)',
+    title: 'Sealed Tomb & Switching Coffin Puzzle',
+    sprite: 'prop_shrine',
+    attitude: 'Neutral',
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'Ten massive carved stone sarcophagi ring the sealed tomb around the inscribed floor circle. You must slide open the **Switching Coffin (#1 or #10)** to flip the green Teleport Circle back to Room 5—and find the **Escape Riddle Scroll** hidden in one of the coffins!',
+        choices: [
+          {
+            label: 'Slide open Coffin #1 (The Switching Coffin!)',
+            tag: 'Flip Teleporter!',
+            tone: 'magic',
+            condition: { notFlag: 'b9_switching_coffin_open' },
+            effects: [{ type: 'b9_open_coffin', coffin: 1 }],
+          },
+          {
+            label: 'Slide open Coffin #7 (Inspect for Maps & Scrolls!)',
+            tag: 'Escape Riddle Scroll!',
+            tone: 'gold',
+            condition: { notFlag: 'b9_coffin_7_open' },
+            effects: [{ type: 'b9_open_coffin', coffin: 7 }],
+          },
+          {
+            label: 'Slide open Coffin #3 (Platinum & Unknown Guardian!)',
+            tag: 'Danger · 200 pp',
+            tone: 'danger',
+            condition: { notFlag: 'b9_coffin_3_open' },
+            effects: [{ type: 'b9_open_coffin', coffin: 3 }],
+          },
+          {
+            label: 'Slide open Coffin #5 (Trapped Metallic Spray + 300 GP!)',
+            tag: 'Rust Trap · 300 GP',
+            tone: 'danger',
+            condition: { notFlag: 'b9_coffin_5_open' },
+            effects: [{ type: 'b9_open_coffin', coffin: 5 }],
+          },
+          {
+            label: 'Slide open Coffin #8 (Bracelets, Gems & Unknown Guardian!)',
+            tag: 'Danger · 1,200 GP Jewels',
+            tone: 'danger',
+            condition: { notFlag: 'b9_coffin_8_open' },
+            effects: [{ type: 'b9_open_coffin', coffin: 8 }],
+          },
+          {
+            label: 'Sweep the Silver & Electrum from Coffins #2, #4, #6, #9 & #10 (+480 GP value)',
+            tag: 'Loot Coin Coffins',
+            tone: 'gold',
+            condition: { notFlag: 'b9_coffin_coins_open' },
+            effects: [{ type: 'b9_open_coffin', coffin: 2 }],
+          },
+          { label: 'Step back to the Teleport Circle.' },
+        ],
+      },
+    },
+  },
+
+  b9_owah_wall: {
+    id: 'b9_owah_wall',
+    name: 'Blank Eastern Corridor Wall (Room 15)',
+    title: 'Secret Escape Tunnel of Dungeons of Terror',
+    sprite: 'prop_obstacle',
+    attitude: 'Neutral',
+    entryRules: [{ condition: { flag: 'b9_owah_opened' }, nodeId: 'opened' }],
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'Solid, seamless stone blocks the eastern tunnel—ordinary secret-door searches find nothing! Remember the rhyme from Coffin #7:\n\n*“To exit from this awful place, the eastern corridor you must pace, and chant the magic words: **OWAH TAGOO SIAM**!”*',
+        choices: [
+          {
+            label: 'Chant aloud smoothly: “Oh, what a goose I am!” (OWAH TAGOO SIAM!!)',
+            tag: 'Solve Pun · Open Escape!',
+            tone: 'gold',
+            effects: [
+              { type: 'set_flag', key: 'b9_owah_opened', value: true },
+              { type: 'open_floor_gates' },
+              { type: 'mark_prop_used' },
+              { type: 'mark_quest_complete', questId: 'quest_b9_dungeons_terror' },
+              { type: 'log', text: '“OH, WHAT A GOOSE I AM!!” With a mischievous chime, the blank eastern stone wall dissolves cleanly, revealing the sunlit Escape Tunnel (Room 15)!', tone: 'gold' },
+            ],
+            nextNodeId: 'opened',
+          },
+          {
+            label: 'Mumble “Oh-wah… tah-goo… see-ahm?” haltingly…',
+            tag: 'Mispronounced',
+            tone: 'normal',
+            effects: [
+              { type: 'log', text: 'Nothing happens! Try saying the three words faster together as an English sentence!', tone: 'warn' },
+            ],
+          },
+          { label: 'Search Room 14’s coffins first.' },
+        ],
+      },
+      opened: {
+        id: 'opened',
+        text: 'The secret escape passage stands wide open! Step east to push through the forest brush back to Castle Caldwell!',
+        choices: [{ label: 'To freedom!' }],
+      },
+    },
+  },
+
+  b9_kp_goblin: {
+    id: 'b9_kp_goblin',
+    name: 'Grumbling KP & Cook Goblin (Rm 11/12)',
+    title: 'Disgruntled Kitchen Scullion of Oliver of Hom',
+    sprite: 'goblin',
+    attitude: 'Wary',
+    entryRules: [{ condition: { flag: 'b9_kp_helped' }, nodeId: 'helped' }],
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'A miserable gray-skinned goblin scrubs dirty stewpots, muttering bitterly in Goblin about ALWAYS getting stuck on kitchen duty for ungrateful lizard-men! Spotting your weapons, it drops its ladle and squeaks: “Don’t stab me! I hate Oliver anyway!”',
+        choices: [
+          {
+            label: 'Promise to spare the goblin if it reveals Oliver’s gang & secret doors!',
+            tag: 'Reveal Dish-Cabinet Secret Door!',
+            tone: 'gold',
+            effects: [
+              { type: 'set_flag', key: 'b9_kp_helped', value: true },
+              { type: 'reveal_secrets' },
+              { type: 'log', text: 'KP GOBLIN SPILLS ALL: "Oliver’s gang has the Goblin King, Lizard Men, a charmed Owlbear, and Oliver the wizard right behind that DISH CABINET secret door on the east wall! Watch for the yellow mold & green slime in Tunnel 2a!"', tone: 'gold' },
+            ],
+            nextNodeId: 'helped',
+          },
+          { label: 'Leave the poor cook to his dishes.' },
+        ],
+      },
+      helped: {
+        id: 'helped',
+        text: '“Pull the latch on the east dish cabinet to slip straight into Oliver’s Laboratory (Room 13)—and don’t forget to toggle **Subdue Mode `[U]`** if you want the King’s bonus for taking Oliver alive!”',
+        choices: [{ label: 'Thanks, little cook!' }],
+      },
+    },
+  },
+
+  b9_princess_sylvia: {
+    id: 'b9_princess_sylvia',
+    name: 'Princess Sylvia (Room 13)',
+    title: 'Royal Betrothed of Prince Frederick',
+    sprite: 'cleric',
+    attitude: 'Friendly',
+    entryRules: [{ condition: { flag: 'b9_sylvia_freed' }, nodeId: 'freed' }],
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'Bound to a wooden chair in the northeast corner of Oliver’s candlelit laboratory sits the **real Princess Sylvia**, unharmed and regal even in captivity! “Thank heavens—genuine rescuers at last! Untie me at once so I may return before Saturday’s royal wedding!”',
+        choices: [
+          {
+            label: 'Cut Princess Sylvia’s ropes respectfully and escort her to safety!',
+            tag: 'Complete Quest #3!',
+            tone: 'gold',
+            effects: [
+              { type: 'set_flag', key: 'b9_sylvia_freed', value: true },
+              { type: 'mark_quest_complete', questId: 'quest_b9_princess_sylvia' },
+              { type: 'log', text: 'PRINCESS SYLVIA RESCUED!! She thanks your band graciously—return to Gerard & the Royal Herald in Ironford Keep for the King’s reward!', tone: 'gold' },
+            ],
+            nextNodeId: 'freed',
+          },
+          {
+            label: 'Untie her with a sweeping romantic bow and ask for a kiss…',
+            tag: 'Cheeky Advance',
+            tone: 'normal',
+            effects: [
+              { type: 'set_flag', key: 'b9_sylvia_freed', value: true },
+              { type: 'mark_quest_complete', questId: 'quest_b9_princess_sylvia' },
+              { type: 'log', text: 'Princess Sylvia snubs your romantic flourish coldly: "I am pledged to Prince Frederick and do not care for commoners! Now escort me home!" (Quest #3 Completed!)', tone: 'gold' },
+            ],
+            nextNodeId: 'freed',
+          },
+        ],
+      },
+      freed: {
+        id: 'freed',
+        text: 'Princess Sylvia smooths her velvet skirts impatiently. “Do check Oliver’s alchemy bench and hidden Treasure Room (Room 10), then lead me out the hill tunnel back to Ironford Keep!”',
+        choices: [{ label: 'Right away, Your Highness!' }],
+      },
+    },
+  },
+
+  b9_illusory_sylvia: {
+    id: 'b9_illusory_sylvia',
+    name: '“Bound Princess” & “Owlbear” (Room 3)',
+    title: 'Suspicious Training Hall Scene',
+    sprite: 'owlbear',
+    attitude: 'Hostile',
+    entryRules: [{ condition: { flag: 'b9_illusion_broken' }, nodeId: 'broken' }],
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'Along the west wall of the Training Room sits a bound, gagged woman resembling Princess Sylvia while a huge **Owlbear** rears menacingly over her! Yet the Owlbear casts no shadow and makes no heavy footfalls…',
+        choices: [
+          {
+            label: 'Test the scene sharply—throw a pebble or disbelieve Oliver’s Phantasmal Force!',
+            tag: 'Shatter Illusion!',
+            tone: 'magic',
+            effects: [
+              { type: 'set_flag', key: 'b9_illusion_broken', value: true },
+              { type: 'mark_prop_used' },
+              { type: 'log', text: 'PHANTASMAL FORCE SHATTERED!! Both the fake Princess and fake Owlbear vanish in smoke as Oliver of Hom’s sinister laugh echoes from a peephole in Room 4 to the east—hurry north to Room 13!', tone: 'magic' },
+            ],
+            nextNodeId: 'broken',
+          },
+          { label: 'Step back carefully.' },
+        ],
+      },
+      broken: {
+        id: 'broken',
+        text: 'Only hay bales and wooden practice dummies remain. A tiny peephole pierces the east wall into Room 4.',
+        choices: [{ label: 'Hunt down the real Oliver in Room 13!' }],
+      },
+    },
+  },
+
+  b9_lizard_pool: {
+    id: 'b9_lizard_pool',
+    name: 'Deep Spring-Fed Pool (Rooms 8–9)',
+    title: '8-Foot-Deep Lizard Men Treasury Pool',
+    sprite: 'prop_shrine',
+    attitude: 'Neutral',
+    entryRules: [{ condition: { flag: 'b9_pool_looted' }, nodeId: 'looted' }],
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'A cold, spring-fed pool fills a low domed grotto linking the Lizard Men quarters. Dark reflections hide the muddy floor eight feet below—rumor says the Lizard Men hoard their gold at the very bottom!',
+        choices: [
+          {
+            label: 'Cast Light / Hold a Torch low & dive unarmored to salvage the sunken hoard!',
+            tag: '+1,500 GP + 500 GP Silver!',
+            tone: 'gold',
+            effects: [{ type: 'b9_lizard_pool_dive', method: 'light' }],
+            nextNodeId: 'looted',
+          },
+          {
+            label: 'Dive blindly into the icy pool feeling along the bottom!',
+            tag: 'CON Swim Check · Hoard!',
+            tone: 'magic',
+            effects: [{ type: 'b9_lizard_pool_dive', method: 'swim' }],
+            nextNodeId: 'looted',
+          },
+          { label: 'Leave the cold pool untouched.' },
+        ],
+      },
+      looted: {
+        id: 'looted',
+        text: 'The clear spring-fed pool has been thoroughly emptied of the Lizard Men’s sunken coin hoard.',
+        choices: [{ label: 'Move on.' }],
+      },
+    },
+  },
+
+  b9_oliver_handle: {
+    id: 'b9_oliver_handle',
+    name: 'Sliding Metal-Wall Handle (Room 10)',
+    title: 'Oliver of Hom’s Trapped Treasure Vault',
+    sprite: 'prop_obstacle',
+    attitude: 'Neutral',
+    entryRules: [{ condition: { flag: 'b9_oliver_vault_opened' }, nodeId: 'done' }],
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'Sacks bursting with gems, platinum, and a ruby-and-diamond jewelry box sit beside a gleaming metal partition! Near the doorway protrudes a brass wall-handle currently pointing straight **UP**.',
+        choices: [
+          {
+            label: 'Turn the brass handle HORIZONTAL pointing WEST before collecting the trove!',
+            tag: 'Disarm Trap · +1,800 GP Hoard!',
+            tone: 'gold',
+            effects: [
+              { type: 'set_flag', key: 'b9_oliver_vault_opened', value: true },
+              { type: 'mark_prop_used' },
+              { type: 'give_gold', amount: 1800 },
+              { type: 'log', text: 'TRAP DISARMED!! Turning the handle horizontally WEST locks the sliding metal wall safely—you claim 1,800 GP in gems, bracelets & platinum!', tone: 'gold' },
+            ],
+            nextNodeId: 'done',
+          },
+          {
+            label: 'Ignore the handle and rush straight for the jewel sacks!',
+            tag: 'Trap: 3 Zombies + Hoard!',
+            tone: 'danger',
+            effects: [
+              { type: 'set_flag', key: 'b9_oliver_vault_opened', value: true },
+              { type: 'mark_prop_used' },
+              { type: 'give_gold', amount: 1800 },
+              { type: 'spawn_monsters', kind: 'zombie', count: 3, name: 'Vault Guardian Zombie' },
+              { type: 'log', text: 'CLANK!! Stepping past the upright handle slides back the metal wall—THREE ZOMBIES lunge out as you grab the 1,800 GP trove!', tone: 'danger' },
+            ],
+          },
+          { label: 'Inspect the mechanism first.' },
+        ],
+      },
+      done: {
+        id: 'done',
+        text: 'Oliver’s secret treasure vault has been cleaned out!',
+        choices: [{ label: 'Splendid haul!' }],
+      },
+    },
+  },
+
+  b9_oliver_vials: {
+    id: 'b9_oliver_vials',
+    name: 'Eight Unlabeled Potion Vials (Room 13)',
+    title: 'Oliver of Hom’s Alchemy Cabinet',
+    sprite: 'prop_shrine',
+    attitude: 'Neutral',
+    entryRules: [{ condition: { flag: 'b9_vials_emptied' }, nodeId: 'empty' }],
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'Beneath Oliver’s workbench sit **8 colorful unlabeled glass vials** (2 Healing, 2 Invisibility, 1 Diminution, 1 Gaseous Form, 1 Growth… and **1 deadly Poison**!). Take a tiny cautious sip to identify and claim one?',
+        choices: [
+          {
+            label: 'Sip cautiously from a random unlabeled vial! (7-in-8 Magic Potion · 1-in-8 Poison!)',
+            tag: 'Sample Vial',
+            tone: 'magic',
+            effects: [{ type: 'b9_oliver_vial_sip' }],
+          },
+          { label: 'Leave the remaining unlabeled vials alone.' },
+        ],
+      },
+      empty: {
+        id: 'empty',
+        text: 'You have sampled and pocketed the best potions from Oliver’s alchemy rack!',
+        choices: [{ label: 'Step back.' }],
+      },
+    },
+  },
+
+  b9_gnoll_jailer: {
+    id: 'b9_gnoll_jailer',
+    name: 'Distracted Gnoll Jailer (Room 1)',
+    title: 'Keeper of the Leg-Iron & Cell Keys',
+    sprite: 'gnoll',
+    attitude: 'Hostile',
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'Heavy footsteps stomp outside your locked iron cell! Your hyena-faced **Gnoll Jailer** unlocks the slot grumbling about noon stew, clutching a jangling ring of six keys (one for your leg-irons, one for the cell door!). Remember: **the Gnoll isn’t bright—and in Adventure #4 your first trick or spell automatically succeeds!**',
+        choices: [
+          {
+            label: 'Feign a dramatic sudden illness to lure the dim-witted Gnoll close and snatch his keys!',
+            tag: 'Classic B9 Ruse · Instant Escape!',
+            tone: 'gold',
+            effects: [
+              { type: 'open_floor_gates' },
+              { type: 'remove_dungeon_npc' },
+              { type: 'log', text: 'THE GREAT ESCAPE!! The gullible Gnoll leans over your "ailing" companion—you trip him, snag his key ring, unlock your shackles, and swing open the iron cell doors!', tone: 'gold' },
+            ],
+          },
+          {
+            label: 'Cast a quick spell through the bars (B9 Rule: First Spell Auto-Succeeds!)',
+            tag: 'Auto-Success Magic!',
+            tone: 'magic',
+            effects: [
+              { type: 'open_floor_gates' },
+              { type: 'remove_dungeon_npc' },
+              { type: 'log', text: 'AUTO-SUCCESS SPELL!! Your enchantment drops the Gnoll Jailer cold—you fish his key ring off his belt and unlock the iron cell doors!', tone: 'magic' },
+            ],
+          },
+          {
+            label: 'Jump the Gnoll Jailer bare-handed in a brawl!',
+            tag: 'Combat (1 Gnoll)',
+            tone: 'danger',
+            effects: [
+              { type: 'open_floor_gates' },
+              { type: 'remove_dungeon_npc' },
+              { type: 'spawn_monsters', kind: 'gnoll', count: 1, name: 'Outpost Gnoll Jailer' },
+              { type: 'log', text: 'You yank the chains taut and brawl the Gnoll Jailer for his cell keys!', tone: 'danger' },
+            ],
+          },
+        ],
+      },
+    },
+  },
+
+  b9_bronze_horse: {
+    id: 'b9_bronze_horse',
+    name: 'Solid Bronze Horse Statue (Room 13)',
+    title: 'Static-Charged Sanctuary Idol',
+    sprite: 'prop_obstacle',
+    attitude: 'Neutral',
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'A small statue of a rearing horse cast in solid yellowish bronze stands in the corner of Elwyn’s inner spiral. Faint blue sparks dance across its mane!',
+        choices: [
+          {
+            label: 'Leave the electrified bronze horse untouched and walk carefully past.',
+            tag: 'Safe',
+            tone: 'normal',
+            effects: [{ type: 'log', text: 'Wise caution! You avoid touching the bronze horse with any metal weapon.', tone: 'good' }],
+          },
+          {
+            label: 'Tap the bronze horse with your sword to see if it’s hollow…',
+            tag: 'Danger: Lightning Shock!',
+            tone: 'danger',
+            effects: [
+              { type: 'damage_party', amount: 4, source: 'Bronze Horse Electrical Shock' },
+              { type: 'log', text: 'ZAP!! An arc of blue electricity jolts straight up your blade for 4 shock dmg!', tone: 'danger' },
+            ],
+          },
+        ],
+      },
+    },
+  },
+
+  b9_elwyn_cell: {
+    id: 'b9_elwyn_cell',
+    name: 'Elwyn’s Iron Grate Cell Trap (Room 15)',
+    title: 'Key Gleaming Mockingly Outside the Bars',
+    sprite: 'prop_obstacle',
+    attitude: 'Hostile',
+    entryRules: [{ condition: { flag: 'b9_cell_solved' }, nodeId: 'solved' }],
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'CLANG!! An iron portcullis slams behind you while Elwyn’s mocking laugh echoes from her spy-wall: *“Just turn the key and freedom is yours!”* Across the corridor, a wall panel opens revealing the **key stuck right in the keyhole**—just out of arm’s reach!',
+        choices: [
+          {
+            label: 'Cast Knock / Use Thief’s Tools or Rope Lasso to twist the key from afar!',
+            tag: 'Clever Escape! +100 Bonus XP!',
+            tone: 'gold',
+            effects: [
+              { type: 'set_flag', key: 'b9_cell_solved', value: true },
+              { type: 'mark_prop_used' },
+              { type: 'log', text: 'CLEVER ESCAPE!! You flick a knotted rope loop around the mocking key and twist it—CLICK! The iron grate rattles smoothly upward! (+100 Creative XP)', tone: 'gold' },
+            ],
+            nextNodeId: 'solved',
+          },
+          {
+            label: 'Heave together to BEND THE IRON BARS by brute strength (STR 36+ combined)!',
+            tag: 'Brute Force',
+            tone: 'normal',
+            effects: [
+              { type: 'set_flag', key: 'b9_cell_solved', value: true },
+              { type: 'mark_prop_used' },
+              { type: 'log', text: 'CREEEAK!! Shoulders straining, your heroes wrench the iron bars wide enough to squeeze through!', tone: 'good' },
+            ],
+            nextNodeId: 'solved',
+          },
+        ],
+      },
+      solved: {
+        id: 'solved',
+        text: 'Elwyn’s mocking iron grate stands raised—her Innermost Sanctuary awaits just ahead!',
+        choices: [{ label: 'Press onward to the Black Dragon & Sanctuary!' }],
+      },
+    },
+  },
+
+  b9_elwyn_murals: {
+    id: 'b9_elwyn_murals',
+    name: 'The Four Curtained Murals (Areas 17–20)',
+    title: 'Secret History of Elwyn the Ardent & Leptar',
+    sprite: 'prop_shrine',
+    attitude: 'Neutral',
+    entryRules: [{ condition: { flag: 'b9_murals_viewed' }, nodeId: 'viewed' }],
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'Four heavy black curtains line the Innermost Sanctuary walls while magical Clerical **Darkness** shrouds the northern altar of Area 21. Part all four curtains to uncover the truth!',
+        choices: [
+          {
+            label: 'Part all four black curtains and inspect every mural!',
+            tag: 'Dispel Darkness → Unlock Area 21!',
+            tone: 'magic',
+            effects: [
+              { type: 'set_flag', key: 'b9_murals_viewed', value: true },
+              { type: 'mark_prop_used' },
+              { type: 'log', text: 'THE FOUR MURALS REVEALED!! 1) A woman in yellow robes with drawn sword over victims; 2) The same woman in lavender leading 6 black-robed acolytes; 3) The woman in white firing an arrow at the god Namyats; 4) The woman in black led into a chasm by the furry chaos-fiend LEPTAR! ELWYN IS A WOMAN—AND THE DARKNESS OVER AREA 21 DISSOLVES!!', tone: 'gold' },
+            ],
+            nextNodeId: 'viewed',
+          },
+        ],
+      },
+      viewed: {
+        id: 'viewed',
+        text: 'The same woman appears in all four murals—**Elwyn the Ardent**, High Priestess of **Leptar**! With the fourth mural uncovered, the Clerical Darkness over **Area 21** to the north has completely vanished!',
+        choices: [{ label: 'Step north to the Sacred Bell of Namyats!' }],
+      },
+    },
+  },
+
+  b9_sacred_bell: {
+    id: 'b9_sacred_bell',
+    name: 'Altar of the Sacred Platinum Bell (Area 21)',
+    title: 'The Stolen Clapperless Miracle Bell of Namyats',
+    sprite: 'prop_shrine',
+    attitude: 'Friendly',
+    entryRules: [
+      { condition: { flag: 'b9_bell_taken' }, nodeId: 'taken' },
+      { condition: { notFlag: 'b9_murals_viewed' }, nodeId: 'dark' },
+    ],
+    nodes: {
+      dark: {
+        id: 'dark',
+        text: 'Impenetrable clerical **Darkness** shrouds the northern altar! First inspect **The Four Curtained Murals** just south of here to dissolve Elwyn’s spell!',
+        choices: [{ label: 'Inspect the Four Curtained Murals first.' }],
+      },
+      root: {
+        id: 'root',
+        text: 'With Elwyn’s darkness dispelled, the true **Sacred Platinum Bell of Namyats** gleams upon the marble altar—smooth, pure platinum, and completely **clapperless**! Remember: picking it up makes it chime miraculously across the fortress…',
+        choices: [
+          {
+            label: 'LIFT THE SACRED PLATINUM BELL OF NAMYATS!! (Summons Gargoyles & Shadows!)',
+            tag: 'Claim Relic · Ambush!',
+            tone: 'gold',
+            effects: [{ type: 'b9_ring_sacred_bell' }],
+            nextNodeId: 'taken',
+          },
+          { label: 'Ready magic weapons before touching the Sacred Bell!' },
+        ],
+      },
+      taken: {
+        id: 'taken',
+        text: 'The Sacred Platinum Bell of Namyats rests safely in your pack! Now confront **Elwyn the Ardent** waiting in her eastern observation corridor (Area 16a) and return to **Gerard & the Royal Herald** in Ironford Keep!',
+        choices: [{ label: 'Face Elwyn the Ardent!' }],
       },
     },
   },

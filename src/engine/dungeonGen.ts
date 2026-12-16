@@ -291,13 +291,20 @@ export function generateDungeonFloor(
           }
         }
 
+        const isLocked = isVault || rng.next() < 0.48;
+        const trapPool: Array<'poison_needle' | 'gas_blister' | 'spring_dart'> = [
+          'poison_needle',
+          'gas_blister',
+          'spring_dart',
+        ];
         chests.push({
           id: makeId('chest'),
           x: cx,
           y: cy,
           gold: baseGold,
           opened: false,
-          locked: isVault || rng.next() < 0.3,
+          locked: isLocked,
+          trapped: isLocked && rng.next() < 0.42 ? rng.pick(trapPool) : undefined,
           bonusItem,
           lootItem,
         });

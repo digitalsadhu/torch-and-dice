@@ -743,6 +743,414 @@ const MASON_INTERIOR: BuildingInteriorLayout = {
   npcSeats: [{ x: 6, y: 1, preferProprietor: true }],
 };
 
+// ============================================================================
+// 12. BLACKSMITH & ARMORER FORGE (13x10) — Roaring Forge, Anvil & Weapon Racks
+// ============================================================================
+const BLACKSMITH_INTERIOR: BuildingInteriorLayout = {
+  buildingId: 'blacksmith',
+  width: 13,
+  height: 10,
+  spawnX: 6,
+  spawnY: 7,
+  exitTiles: [
+    { x: 5, y: 8 },
+    { x: 6, y: 8 },
+    { x: 7, y: 8 },
+  ],
+  wallStyle: 'stone',
+  ambientRgb: '255, 132, 54',
+  tiles: parseInteriorGrid([
+    '#############',
+    '#,,,,,,,,,,,#',
+    '#,,====,,,,,#',
+    '#,,,,,,,,,,,#',
+    '#,,,,,,,,,,,#',
+    '#,,,,,,,,,,,#',
+    '#,,,,,,,,,,,#',
+    '#,,,,,,,,,,,#',
+    '#####EEE#####',
+    '#############',
+  ]),
+  props: [
+    { x: 1, y: 1, kind: 'hearth', solid: true, label: 'Blazing Coal Forge' },
+    { x: 2, y: 1, kind: 'hearth', solid: true, label: 'Blazing Coal Forge' },
+    { x: 9, y: 2, kind: 'anvil', solid: true, label: 'Master Anvil' },
+    { x: 11, y: 1, kind: 'weapon_rack', solid: true, label: 'Silvered Blades Rack' },
+    { x: 11, y: 4, kind: 'armor_stand', solid: true, label: 'Masterwork Plate Stand' },
+    { x: 1, y: 5, kind: 'barrel', solid: true, label: 'Quenching Trough' },
+    { x: 1, y: 7, kind: 'weapon_rack', solid: true },
+  ],
+  stations: [
+    {
+      id: 'forge_anvil',
+      label: 'Master Blacksmith’s Forge — Silver-Plating, Shield Repair & Masterwork',
+      shortLabel: 'Forge & Anvil',
+      x: 5,
+      y: 2,
+      standX: 5,
+      standY: 3,
+      keeperSprite: 'dwarf',
+      keeperName: 'Master Blacksmith',
+      keeperX: 5,
+      keeperY: 1,
+    },
+  ],
+  npcSeats: [
+    { x: 4, y: 1, preferProprietor: true },
+    { x: 8, y: 4 },
+  ],
+};
+
+// ============================================================================
+// 13. BAKERY & PROVISIONER (13x10) — Brick Bread Ovens, Flour Barrels & Pitch
+// ============================================================================
+const BAKERY_INTERIOR: BuildingInteriorLayout = {
+  buildingId: 'bakery',
+  width: 13,
+  height: 10,
+  spawnX: 6,
+  spawnY: 7,
+  exitTiles: [
+    { x: 5, y: 8 },
+    { x: 6, y: 8 },
+    { x: 7, y: 8 },
+  ],
+  wallStyle: 'timber',
+  ambientRgb: '255, 198, 108',
+  tiles: parseInteriorGrid([
+    '#############',
+    '#...........#',
+    '#..=====....#',
+    '#...........#',
+    '#..rrr.rrr..#',
+    '#..rrr.rrr..#',
+    '#...........#',
+    '#...........#',
+    '#####EEE#####',
+    '#############',
+  ]),
+  props: [
+    { x: 10, y: 1, kind: 'hearth', solid: true, label: 'Brick Bread Oven' },
+    { x: 11, y: 1, kind: 'hearth', solid: true, label: 'Brick Bread Oven' },
+    { x: 1, y: 1, kind: 'barrel', solid: true, label: 'Flour & Grain Barrels' },
+    { x: 2, y: 1, kind: 'barrel', solid: true },
+    { x: 3, y: 5, kind: 'table', solid: true, label: 'Fresh Loaves & Trail Rations' },
+    { x: 9, y: 5, kind: 'table', solid: true, label: 'Torch Pitch & Ale Casks' },
+    { x: 11, y: 7, kind: 'candle_stand', solid: true },
+  ],
+  stations: [
+    {
+      id: 'bakery_counter',
+      label: 'Baker’s Counter — Hearty Trail Rations, Torch Pitch & Campfire Ale',
+      shortLabel: 'Bakery Counter',
+      x: 5,
+      y: 2,
+      standX: 5,
+      standY: 3,
+      keeperSprite: 'halfling',
+      keeperName: 'Master Baker',
+      keeperX: 5,
+      keeperY: 1,
+    },
+  ],
+  npcSeats: [
+    { x: 4, y: 1, preferProprietor: true },
+    { x: 8, y: 4 },
+  ],
+};
+
+// ============================================================================
+// 14. RESIDENTIAL COTTAGE / TOWNHOUSE / STONE MANOR (11x9)
+// ============================================================================
+function makeCottageInterior(buildingId: 'cottage_1' | 'cottage_2' | 'cottage_3' | 'cottage_4'): BuildingInteriorLayout {
+  return {
+    buildingId,
+    width: 11,
+    height: 9,
+    spawnX: 5,
+    spawnY: 6,
+    exitTiles: [
+      { x: 4, y: 7 },
+      { x: 5, y: 7 },
+      { x: 6, y: 7 },
+    ],
+    wallStyle: 'timber',
+    ambientRgb: '255, 196, 118',
+    tiles: parseInteriorGrid([
+      '###########',
+      '#.........#',
+      '#..rrrrr..#',
+      '#..rrrrr..#',
+      '#..rrrrr..#',
+      '#.........#',
+      '#.........#',
+      '####EEE####',
+      '###########',
+    ]),
+    props: [
+      { x: 5, y: 1, kind: 'hearth', solid: true, label: 'Warm Cottage Hearth' },
+      { x: 1, y: 1, kind: 'bed', solid: true },
+      { x: 9, y: 1, kind: 'bookshelf', solid: true },
+      { x: 3, y: 3, kind: 'table', solid: true, label: 'Family Dining Table' },
+      { x: 1, y: 5, kind: 'barrel', solid: true },
+      { x: 9, y: 5, kind: 'candle_stand', solid: true },
+    ],
+    stations: [
+      {
+        id: 'cottage_hearth',
+        label: 'Settler’s Hearth — Residents, Weekly Rent & Housing Tier',
+        shortLabel: 'Settler’s Hearth',
+        x: 5,
+        y: 2,
+        standX: 5,
+        standY: 3,
+        keeperSprite: 'halfling',
+        keeperName: 'Town Settler',
+        keeperX: 6,
+        keeperY: 2,
+      },
+    ],
+    npcSeats: [
+      { x: 4, y: 2 },
+      { x: 7, y: 4 },
+    ],
+  };
+}
+
+// ============================================================================
+// 15. STABLES & COACH HOUSE (13x10) — Tack, Pack Mules & Express Stagecoach
+// ============================================================================
+const STABLES_INTERIOR: BuildingInteriorLayout = {
+  buildingId: 'stables',
+  width: 13,
+  height: 10,
+  spawnX: 6,
+  spawnY: 7,
+  exitTiles: [
+    { x: 5, y: 8 },
+    { x: 6, y: 8 },
+    { x: 7, y: 8 },
+  ],
+  wallStyle: 'timber',
+  ambientRgb: '255, 206, 128',
+  tiles: parseInteriorGrid([
+    '#############', // y=0
+    '#...........#', // y=1  Stablemaster & Tack Room
+    '#..ccccccc..#', // y=2  Coach Dispatch Desk
+    '#...........#', // y=3
+    '#.,,,,,,,,..#', // y=4  Cobblestone Carriage Bay
+    '#.,,,,,,,,..#', // y=5
+    '#...........#', // y=6
+    '#...........#', // y=7  Spawn (6,7)
+    '#####EEE#####', // y=8  Exit
+    '#############', // y=9
+  ]),
+  props: [
+    { x: 1, y: 1, kind: 'barrel', solid: true, label: 'Oats & Hay Barrels' },
+    { x: 11, y: 1, kind: 'barrel', solid: true },
+    { x: 1, y: 4, kind: 'stash_chest', solid: true, label: 'Saddlebags & Harness' },
+    { x: 11, y: 4, kind: 'stash_chest', solid: true, label: 'Coach Supplies' },
+    { x: 1, y: 6, kind: 'candle_stand', solid: true },
+    { x: 11, y: 6, kind: 'candle_stand', solid: true },
+  ],
+  stations: [
+    {
+      id: 'stables_yard',
+      label: 'Coachmaster’s Desk — Pack Mule, Escorts & Express Stagecoach',
+      shortLabel: 'Stables & Coach',
+      x: 6,
+      y: 2,
+      standX: 6,
+      standY: 3,
+      keeperSprite: 'porter',
+      keeperName: 'Stablemaster',
+      keeperX: 6,
+      keeperY: 1,
+    },
+  ],
+  npcSeats: [
+    { x: 4, y: 1, preferProprietor: true },
+    { x: 9, y: 4 },
+  ],
+};
+
+// ============================================================================
+// 16. MAGE'S TOWER (13x11) — Scriptorium, Spellbooks & Arcane Waygate
+// ============================================================================
+const MAGE_TOWER_INTERIOR: BuildingInteriorLayout = {
+  buildingId: 'mage_tower',
+  width: 13,
+  height: 11,
+  spawnX: 6,
+  spawnY: 8,
+  exitTiles: [
+    { x: 5, y: 9 },
+    { x: 6, y: 9 },
+    { x: 7, y: 9 },
+  ],
+  wallStyle: 'stone',
+  ambientRgb: '155, 185, 255',
+  tiles: parseInteriorGrid([
+    '#############', // y=0
+    '#,,,,,,,,,,,#', // y=1  Arcane Grimoire Library
+    '#,,rrrrrrr,,#', // y=2  Summoning & Waygate Rug
+    '#,,rrrrrrr,,#', // y=3
+    '#,,rrrrrrr,,#', // y=4
+    '#,,,,,,,,,,,#', // y=5
+    '#,,,rrrrr,,,#', // y=6
+    '#,,,,,,,,,,,#', // y=7
+    '#,,,,,,,,,,,#', // y=8  Spawn (6,8)
+    '#####EEE#####', // y=9  Exit
+    '#############', // y=10
+  ]),
+  props: [
+    { x: 1, y: 1, kind: 'bookshelf', solid: true, label: 'Tomes of the First Circle' },
+    { x: 2, y: 1, kind: 'bookshelf', solid: true },
+    { x: 10, y: 1, kind: 'bookshelf', solid: true, label: 'Tomes of the Third Circle' },
+    { x: 11, y: 1, kind: 'bookshelf', solid: true },
+    { x: 6, y: 2, kind: 'scroll_desk', solid: true, label: 'Archmage’s Scriptorium Desk' },
+    { x: 6, y: 6, kind: 'arcane_circle', solid: false, label: 'Arcane Waygate Sigil' },
+    { x: 3, y: 5, kind: 'candle_stand', solid: true },
+    { x: 9, y: 5, kind: 'candle_stand', solid: true },
+    { x: 1, y: 7, kind: 'bookshelf', solid: true },
+    { x: 11, y: 7, kind: 'bookshelf', solid: true },
+  ],
+  stations: [
+    {
+      id: 'mage_study',
+      label: 'Scriptorium & Waygate — Arcane Scrolls, Spellbook Scribing & Teleport',
+      shortLabel: 'Arcane Study',
+      x: 6,
+      y: 2,
+      standX: 6,
+      standY: 3,
+      keeperSprite: 'magic-user',
+      keeperName: 'Tower Magus',
+      keeperX: 6,
+      keeperY: 1,
+    },
+  ],
+  npcSeats: [
+    { x: 4, y: 1, preferProprietor: true },
+    { x: 8, y: 1 },
+  ],
+};
+
+// ============================================================================
+// 17. MARKET SQUARE & TRADE GUILDHALL (15x10) — Appraisals, Tariffs & Exotics
+// ============================================================================
+const MARKET_HALL_INTERIOR: BuildingInteriorLayout = {
+  buildingId: 'market_hall',
+  width: 15,
+  height: 10,
+  spawnX: 7,
+  spawnY: 7,
+  exitTiles: [
+    { x: 6, y: 8 },
+    { x: 7, y: 8 },
+    { x: 8, y: 8 },
+  ],
+  wallStyle: 'manor',
+  ambientRgb: '255, 214, 134',
+  tiles: parseInteriorGrid([
+    '###############', // y=0
+    '#.............#', // y=1  Guild Scales & Ledgers
+    '#..ccccccccc..#', // y=2  Merchant Exchange Counter
+    '#.............#', // y=3
+    '#...rrrrrrr...#', // y=4  Trade Floor
+    '#...rrrrrrr...#', // y=5
+    '#.............#', // y=6
+    '#.............#', // y=7  Spawn (7,7)
+    '######EEE######', // y=8  Exit
+    '###############', // y=9
+  ]),
+  props: [
+    { x: 1, y: 1, kind: 'stash_chest', solid: true, label: 'Silk & Spice Chests' },
+    { x: 13, y: 1, kind: 'gold_chest', solid: true, label: 'Guild Bullion Chests' },
+    { x: 2, y: 5, kind: 'barrel', solid: true },
+    { x: 12, y: 5, kind: 'barrel', solid: true },
+    { x: 1, y: 7, kind: 'candle_stand', solid: true },
+    { x: 13, y: 7, kind: 'candle_stand', solid: true },
+  ],
+  stations: [
+    {
+      id: 'market_counter',
+      label: 'Trade Guild Exchange — Sell Bonus, Weekly Tariffs & Exotic Stock',
+      shortLabel: 'Trade Exchange',
+      x: 7,
+      y: 2,
+      standX: 7,
+      standY: 3,
+      keeperSprite: 'dwarf',
+      keeperName: 'Guild Factor',
+      keeperX: 7,
+      keeperY: 1,
+    },
+  ],
+  npcSeats: [
+    { x: 5, y: 1, preferProprietor: true },
+    { x: 9, y: 1 },
+  ],
+};
+
+// ============================================================================
+// 18. TOWN WALLS & GATEHOUSE BARRACKS (13x10) — Fortifications & Threat Ward
+// ============================================================================
+const WALLS_INTERIOR: BuildingInteriorLayout = {
+  buildingId: 'walls',
+  width: 13,
+  height: 10,
+  spawnX: 6,
+  spawnY: 7,
+  exitTiles: [
+    { x: 5, y: 8 },
+    { x: 6, y: 8 },
+    { x: 7, y: 8 },
+  ],
+  wallStyle: 'stone',
+  ambientRgb: '255, 186, 110',
+  tiles: parseInteriorGrid([
+    '#############', // y=0
+    '#,,,,,,,,,,,#', // y=1  Rampart Portcullis Winch
+    '#,,,,,,,,,,,#', // y=2
+    '#,,,rrrrr,,,#', // y=3  Gate Captain's Map Table
+    '#,,,rrrrr,,,#', // y=4
+    '#,,,,,,,,,,,#', // y=5
+    '#,,,,,,,,,,,#', // y=6
+    '#,,,,,,,,,,,#', // y=7  Spawn (6,7)
+    '#####EEE#####', // y=8  Exit
+    '#############', // y=9
+  ]),
+  props: [
+    { x: 1, y: 1, kind: 'weapon_rack', solid: true, label: 'Gatehouse Halberds' },
+    { x: 2, y: 1, kind: 'armor_stand', solid: true },
+    { x: 10, y: 1, kind: 'armor_stand', solid: true },
+    { x: 11, y: 1, kind: 'weapon_rack', solid: true },
+    { x: 6, y: 3, kind: 'war_table', solid: true, label: 'Rampart Defense Plans' },
+    { x: 1, y: 6, kind: 'candle_stand', solid: true },
+    { x: 11, y: 6, kind: 'candle_stand', solid: true },
+  ],
+  stations: [
+    {
+      id: 'walls_battlement',
+      label: 'Gatehouse Defense Table — Fortifications, Threat Reduction & Garrison',
+      shortLabel: 'Rampart Command',
+      x: 6,
+      y: 3,
+      standX: 6,
+      standY: 4,
+      keeperSprite: 'fighter',
+      keeperName: 'Gate Captain',
+      keeperX: 6,
+      keeperY: 2,
+    },
+  ],
+  npcSeats: [
+    { x: 5, y: 2, preferProprietor: true },
+    { x: 8, y: 2 },
+  ],
+};
+
 export const BUILDING_INTERIORS: Record<BuildingId, BuildingInteriorLayout> = {
   tavern: TAVERN_INTERIOR,
   outfitter: OUTFITTER_INTERIOR,
@@ -755,6 +1163,16 @@ export const BUILDING_INTERIORS: Record<BuildingId, BuildingInteriorLayout> = {
   graveyard: GRAVEYARD_INTERIOR,
   carpenter: CARPENTER_INTERIOR,
   mason: MASON_INTERIOR,
+  blacksmith: BLACKSMITH_INTERIOR,
+  bakery: BAKERY_INTERIOR,
+  cottage_1: makeCottageInterior('cottage_1'),
+  cottage_2: makeCottageInterior('cottage_2'),
+  cottage_3: makeCottageInterior('cottage_3'),
+  cottage_4: makeCottageInterior('cottage_4'),
+  stables: STABLES_INTERIOR,
+  mage_tower: MAGE_TOWER_INTERIOR,
+  market_hall: MARKET_HALL_INTERIOR,
+  walls: WALLS_INTERIOR,
 };
 
 export function getBuildingInterior(buildingId: BuildingId): BuildingInteriorLayout {

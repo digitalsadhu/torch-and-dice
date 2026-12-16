@@ -18,6 +18,16 @@ export type SfxId =
   | 'heal'
   | 'trap'
   | 'death'
+  | 'boss_death'
+  | 'boss_subdue'
+  | 'shield_break'
+  | 'charge'
+  | 'taunt'
+  | 'alarm'
+  | 'fireball'
+  | 'lightning'
+  | 'haste'
+  | 'lockpick'
   | 'levelup'
   | 'quest';
 
@@ -179,6 +189,87 @@ class SoundEngine {
         this.tone(293, 277, 0.16, 'sawtooth', 0.09, 0);
         this.tone(246, 220, 0.18, 'sawtooth', 0.09, 0.16);
         this.tone(185, 110, 0.34, 'sawtooth', 0.1, 0.34);
+        break;
+      case 'boss_death':
+        // Stage 1: Heavy initial shatter + low crunch
+        this.noise(0.24, 0.17, 1100, 0);
+        this.tone(220, 52, 0.24, 'sawtooth', 0.11, 0);
+        // Stage 2: Staggered secondary explosions
+        this.noise(0.2, 0.15, 1450, 0.22);
+        this.tone(185, 48, 0.2, 'square', 0.09, 0.22);
+        this.noise(0.24, 0.16, 1700, 0.44);
+        this.tone(165, 42, 0.24, 'sawtooth', 0.1, 0.44);
+        // Stage 3: Climax cataclysm boom + triumphant 8-bit victory fanfare!
+        this.noise(0.36, 0.18, 920, 0.68);
+        this.tone(110, 34, 0.38, 'triangle', 0.13, 0.68);
+        this.tone(523, 523, 0.09, 'square', 0.08, 0.78);
+        this.tone(659, 659, 0.09, 'square', 0.08, 0.87);
+        this.tone(784, 784, 0.11, 'square', 0.085, 0.96);
+        this.tone(1046, 1046, 0.34, 'square', 0.095, 1.07);
+        this.tone(523, 523, 0.34, 'triangle', 0.08, 1.07);
+        break;
+      case 'boss_subdue':
+        // Crisp binding chime + heroic victory chord
+        this.tone(620, 440, 0.09, 'square', 0.08, 0);
+        this.tone(880, 660, 0.09, 'triangle', 0.08, 0.07);
+        this.tone(523, 523, 0.09, 'square', 0.075, 0.18);
+        this.tone(659, 659, 0.09, 'square', 0.075, 0.27);
+        this.tone(784, 1046, 0.28, 'square', 0.085, 0.36);
+        break;
+      case 'shield_break':
+        // Heavy timber/iron crack + ringing metallic shatter!
+        this.noise(0.16, 0.16, 2400, 0);
+        this.tone(360, 95, 0.14, 'sawtooth', 0.11, 0);
+        this.tone(920, 480, 0.14, 'square', 0.075, 0.04);
+        this.noise(0.14, 0.11, 1600, 0.09);
+        break;
+      case 'charge':
+        // Thunderous rush + war-horn burst
+        this.noise(0.14, 0.09, 700, 0);
+        this.tone(220, 440, 0.13, 'sawtooth', 0.08, 0);
+        this.tone(440, 660, 0.12, 'square', 0.075, 0.09);
+        break;
+      case 'taunt':
+        // Bold brassy 8-bit challenge horn
+        this.tone(293, 293, 0.09, 'sawtooth', 0.09, 0);
+        this.tone(440, 440, 0.11, 'square', 0.09, 0.08);
+        this.tone(587, 587, 0.18, 'square', 0.09, 0.18);
+        break;
+      case 'alarm':
+        // Urgent 2-blast enemy war-horn calling reinforcements!
+        this.tone(330, 392, 0.15, 'sawtooth', 0.1, 0);
+        this.tone(392, 330, 0.12, 'square', 0.08, 0.14);
+        this.tone(440, 523, 0.24, 'sawtooth', 0.11, 0.28);
+        break;
+      case 'fireball':
+        // Whooshing launch + roaring 3x3 detonation boom!
+        this.tone(480, 140, 0.14, 'sawtooth', 0.08, 0);
+        this.noise(0.42, 0.18, 980, 0.08);
+        this.tone(150, 38, 0.38, 'sawtooth', 0.13, 0.08);
+        this.noise(0.28, 0.12, 1600, 0.22);
+        break;
+      case 'lightning':
+        // Crackling high-voltage bolt + thunder snap!
+        this.noise(0.14, 0.16, 3600, 0);
+        this.tone(1480, 420, 0.11, 'square', 0.1, 0);
+        this.tone(1120, 260, 0.14, 'sawtooth', 0.09, 0.06);
+        this.noise(0.26, 0.15, 780, 0.12);
+        this.tone(110, 40, 0.26, 'triangle', 0.11, 0.12);
+        break;
+      case 'haste':
+        // Rapid rising 8-bit turbo arpeggio!
+        this.tone(440, 440, 0.06, 'square', 0.075, 0);
+        this.tone(554, 554, 0.06, 'square', 0.075, 0.055);
+        this.tone(659, 659, 0.06, 'square', 0.075, 0.11);
+        this.tone(880, 880, 0.07, 'square', 0.08, 0.165);
+        this.tone(1108, 1318, 0.16, 'triangle', 0.085, 0.23);
+        break;
+      case 'lockpick':
+        // Crisp metallic lock tumblers clicking + bolt release snap!
+        this.tone(1680, 1240, 0.035, 'square', 0.065, 0);
+        this.tone(1920, 1460, 0.035, 'square', 0.07, 0.065);
+        this.tone(2460, 2080, 0.05, 'triangle', 0.085, 0.13);
+        this.noise(0.045, 0.06, 3200, 0.13);
         break;
       case 'levelup':
         this.tone(523, 523, 0.09, 'square', 0.08, 0);
