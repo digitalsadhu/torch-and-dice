@@ -655,7 +655,8 @@ export function computePartyEncumbrance(state: CampaignState): EncumbranceSummar
     if (m.kind === 'hireling') {
       capacityCn += m.hirelingRole === 'porter' ? 800 : 350;
     } else {
-      capacityCn += 420 + Math.max(0, abilityMod(m.abilities.str) * 60);
+      const effStr = getEffectiveStr(m);
+      capacityCn += 420 + Math.max(0, abilityMod(effStr) * 60) + (m.trinketTrait === 'ogre_strength' ? 300 : 0);
     }
     const w = WEAPONS[m.weaponId];
     const bw = m.backupWeaponId ? WEAPONS[m.backupWeaponId] : undefined;
@@ -806,6 +807,12 @@ export function getMasteryBonuses(member: PartyMember, weaponId = member.weaponI
   };
 }
 
+export function getEffectiveStr(member: PartyMember): number {
+  return member.trinketTrait === 'ogre_strength'
+    ? Math.max(18, member.abilities.str)
+    : member.abilities.str;
+}
+
 export function getMemberAc(
   member: PartyMember,
   vsLarge = false,
@@ -822,6 +829,7 @@ export function getMemberAc(
   const guardBonus = member.guarding ? 2 : 0;
   const shieldSpell = (member.shieldBuffRounds ?? 0) > 0 ? 4 : 0;
   const protEvilBonus = (member.protEvilRounds ?? 0) > 0 ? 2 : 0;
+  const diminishedBonus = (member.diminishedRounds ?? 0) > 0 ? 4 : 0;
   const halflingLargeBonus = vsLarge && member.heroClass === 'halfling' ? 2 : 0;
   const parryBonus = member.kind === 'hero' ? getMasteryBonuses(member).acParryBonus : 0;
   return (
@@ -834,6 +842,7 @@ export function getMemberAc(
     guardBonus +
     shieldSpell +
     protEvilBonus +
+    diminishedBonus +
     halflingLargeBonus +
     parryBonus -
     acPenalty
@@ -851,12 +860,16 @@ export function getMemberAttackBonus(
 ): number {
   const weapon = getMemberWeapon(member);
   const isRanged = !forceMelee && weapon.range > 1;
-  const statMod = isRanged ? abilityMod(member.abilities.dex) : abilityMod(member.abilities.str);
+  const statMod = isRanged ? abilityMod(member.abilities.dex) : abilityMod(getEffectiveStr(member));
   const halflingMissile = isRanged && member.heroClass === 'halfling' ? 1 : 0;
   const masteryHit = member.kind === 'hero' ? getMasteryBonuses(member).hitBonus : 0;
   const blessingHit = (member.blessedDelve ? 1 : 0) + ((member.blessCombatRounds ?? 0) > 0 ? 1 : 0);
   const invisHit = member.invisible ? 4 : 0;
   const torchTwoHandPenalty = holdingOffhandTorch && weapon.twoHanded ? -2 : 0;
+  const blindPenalty = (member.blindedRounds ?? 0) > 0 ? -4 : 0;
+  const stenchPenalty = (member.stenchedRounds ?? 0) > 0 ? -2 : 0;
+  const snarePenalty = (member.snaredRounds ?? 0) > 0 ? -4 : 0;
+  const pitCursePenalty = member.pitCursed ? -1 : 0;
   return (
     member.baseAttackBonus +
     statMod +
@@ -865,7 +878,11 @@ export function getMemberAttackBonus(
     masteryHit +
     blessingHit +
     invisHit +
-    torchTwoHandPenalty
+    torchTwoHandPenalty +
+    blindPenalty +
+    stenchPenalty +
+    snarePenalty +
+    pitCursePenalty
   );
 }
 
@@ -1301,9 +1318,15 @@ export interface MonsterTemplate {
   xpValue: number;
   morale: number;
   undead: boolean;
+  unholy?: boolean;
+  resistMundane?: 'half' | 'immune';
+  weakFire?: boolean;
+  regenPerRound?: number;
+  spawnOnDeath?: MonsterKind;
+  recoilThreshold?: number;
   large?: boolean;
   boss?: boolean;
-  special?: 'paralyze' | 'poison';
+  special?: MonsterEntity['special'];
   hitDice: number;
 }
 
@@ -1430,35 +1453,1169 @@ export const MONSTER_TEMPLATES: Record<MonsterKind, MonsterTemplate> = {
     xpValue: 260,
     morale: 12,
     undead: true,
+    resistMundane: 'half',
     boss: true,
     special: 'paralyze',
     hitDice: 4,
   },
+  // DCC #68 — The People of the Pit Monster Roster!
+  cultist_gray: {
+    kind: 'cultist_gray',
+    name: 'Gray-Robed Cultist',
+    hpDiceCount: 1,
+    hpDiceSides: 6,
+    hpBonus: 1,
+    ac: 12,
+    attackBonus: 1,
+    damageSides: 6,
+    range: 1,
+    xpValue: 35,
+    morale: 9,
+    undead: false,
+    unholy: true,
+    spawnOnDeath: 'octo_mass',
+    special: 'summon_tentacle',
+    hitDice: 1,
+  },
+  cultist_crimson: {
+    kind: 'cultist_crimson',
+    name: 'Crimson-Robed Acolyte',
+    hpDiceCount: 2,
+    hpDiceSides: 6,
+    hpBonus: 2,
+    ac: 14,
+    attackBonus: 2,
+    damageSides: 6,
+    range: 3,
+    xpValue: 75,
+    morale: 10,
+    undead: false,
+    unholy: true,
+    spawnOnDeath: 'octo_mass',
+    special: 'blind_coals',
+    hitDice: 2,
+  },
+  cultist_yellow: {
+    kind: 'cultist_yellow',
+    name: 'Yellow-Robed Priest',
+    hpDiceCount: 3,
+    hpDiceSides: 6,
+    hpBonus: 3,
+    ac: 15,
+    attackBonus: 3,
+    damageSides: 8,
+    range: 4,
+    xpValue: 135,
+    morale: 11,
+    undead: false,
+    unholy: true,
+    spawnOnDeath: 'octo_mass',
+    special: 'hatch_toan',
+    hitDice: 3,
+  },
+  cultist_blue: {
+    kind: 'cultist_blue',
+    name: 'Blue-Robed Warlock',
+    hpDiceCount: 5,
+    hpDiceSides: 8,
+    hpBonus: 6,
+    ac: 16,
+    attackBonus: 4,
+    damageSides: 8,
+    range: 5,
+    xpValue: 550,
+    morale: 12,
+    undead: false,
+    unholy: true,
+    boss: true,
+    special: 'summon_tentacle',
+    hitDice: 5,
+  },
+  octo_mass: {
+    kind: 'octo_mass',
+    name: 'Writhing Octo-Mass',
+    hpDiceCount: 1,
+    hpDiceSides: 1,
+    hpBonus: 0,
+    ac: 11,
+    attackBonus: 1,
+    damageSides: 4,
+    range: 1,
+    xpValue: 15,
+    morale: 12,
+    undead: false,
+    unholy: true,
+    hitDice: 1,
+  },
+  toan: {
+    kind: 'toan',
+    name: 'Blubbery Toan',
+    hpDiceCount: 3,
+    hpDiceSides: 8,
+    hpBonus: 3,
+    ac: 14,
+    attackBonus: 3,
+    damageSides: 8,
+    range: 1,
+    xpValue: 140,
+    morale: 11,
+    undead: false,
+    unholy: true,
+    resistMundane: 'half',
+    large: true,
+    hitDice: 3,
+  },
+  giant_tentacle: {
+    kind: 'giant_tentacle',
+    name: 'Tentacle of Palimdybis',
+    hpDiceCount: 4,
+    hpDiceSides: 8,
+    hpBonus: 8,
+    ac: 13,
+    attackBonus: 4,
+    damageSides: 8,
+    range: 2,
+    xpValue: 120,
+    morale: 12,
+    undead: false,
+    unholy: true,
+    large: true,
+    recoilThreshold: 5,
+    hitDice: 4,
+  },
+  basilisk: {
+    kind: 'basilisk',
+    name: 'Mineral-Horned Basilisk',
+    hpDiceCount: 3,
+    hpDiceSides: 8,
+    hpBonus: 2,
+    ac: 15,
+    attackBonus: 3,
+    damageSides: 6,
+    range: 1,
+    xpValue: 185,
+    morale: 9,
+    undead: false,
+    large: true,
+    special: 'petrify_gaze',
+    hitDice: 4,
+  },
+  devil_toad: {
+    kind: 'devil_toad',
+    name: 'Devil Toad of Bobugbubilz',
+    hpDiceCount: 4,
+    hpDiceSides: 8,
+    hpBonus: 6,
+    ac: 15,
+    attackBonus: 4,
+    damageSides: 8,
+    range: 1,
+    xpValue: 320,
+    morale: 10,
+    undead: false,
+    unholy: true,
+    large: true,
+    boss: true,
+    special: 'psionic_maw',
+    hitDice: 4,
+  },
+  mindless_ghost: {
+    kind: 'mindless_ghost',
+    name: 'Mindless Pit Ghost',
+    hpDiceCount: 2,
+    hpDiceSides: 8,
+    hpBonus: 0,
+    ac: 14,
+    attackBonus: 2,
+    damageSides: 6,
+    range: 1,
+    xpValue: 130,
+    morale: 12,
+    undead: true,
+    resistMundane: 'immune',
+    special: 'drain_stamina',
+    hitDice: 2,
+  },
+  mineral_muncher: {
+    kind: 'mineral_muncher',
+    name: 'Mineral-Muncher',
+    hpDiceCount: 3,
+    hpDiceSides: 8,
+    hpBonus: 4,
+    ac: 16,
+    attackBonus: 3,
+    damageSides: 6,
+    range: 4,
+    xpValue: 175,
+    morale: 9,
+    undead: false,
+    large: true,
+    special: 'gravel_cone',
+    hitDice: 3,
+  },
+  pit_person: {
+    kind: 'pit_person',
+    name: 'Pit-Dweller',
+    hpDiceCount: 2,
+    hpDiceSides: 6,
+    hpBonus: 2,
+    ac: 13,
+    attackBonus: 2,
+    damageSides: 6,
+    range: 1,
+    xpValue: 65,
+    morale: 10,
+    undead: false,
+    unholy: true,
+    hitDice: 2,
+  },
+  pit_assassin: {
+    kind: 'pit_assassin',
+    name: 'Purple Pit Assassin',
+    hpDiceCount: 3,
+    hpDiceSides: 6,
+    hpBonus: 3,
+    ac: 15,
+    attackBonus: 3,
+    damageSides: 6,
+    range: 3,
+    xpValue: 145,
+    morale: 11,
+    undead: false,
+    unholy: true,
+    spawnOnDeath: 'octo_mass',
+    special: 'assassin_venom',
+    hitDice: 3,
+  },
+  // Classic Low-Level B/X Monster Pack (B1: In Search of the Unknown & future TSR modules!)
+  kobold: {
+    kind: 'kobold',
+    name: 'Kobold',
+    hpDiceCount: 1,
+    hpDiceSides: 4,
+    hpBonus: 0,
+    ac: 12,
+    attackBonus: 0,
+    damageSides: 4,
+    range: 1,
+    xpValue: 12,
+    morale: 6,
+    undead: false,
+    hitDice: 1,
+  },
+  hobgoblin: {
+    kind: 'hobgoblin',
+    name: 'Hobgoblin',
+    hpDiceCount: 1,
+    hpDiceSides: 8,
+    hpBonus: 2,
+    ac: 14,
+    attackBonus: 1,
+    damageSides: 8,
+    range: 1,
+    xpValue: 45,
+    morale: 9,
+    undead: false,
+    hitDice: 2,
+  },
+  gnoll: {
+    kind: 'gnoll',
+    name: 'Gnoll',
+    hpDiceCount: 2,
+    hpDiceSides: 8,
+    hpBonus: 0,
+    ac: 14,
+    attackBonus: 2,
+    damageSides: 8,
+    range: 1,
+    xpValue: 65,
+    morale: 8,
+    undead: false,
+    hitDice: 2,
+  },
+  troglodyte: {
+    kind: 'troglodyte',
+    name: 'Troglodyte',
+    hpDiceCount: 2,
+    hpDiceSides: 8,
+    hpBonus: 0,
+    ac: 14,
+    attackBonus: 2,
+    damageSides: 6,
+    range: 1,
+    xpValue: 75,
+    morale: 9,
+    undead: false,
+    special: 'stench',
+    hitDice: 2,
+  },
+  bandit: {
+    kind: 'bandit',
+    name: 'Bandit',
+    hpDiceCount: 1,
+    hpDiceSides: 6,
+    hpBonus: 1,
+    ac: 13,
+    attackBonus: 1,
+    damageSides: 6,
+    range: 1,
+    xpValue: 30,
+    morale: 8,
+    undead: false,
+    hitDice: 1,
+  },
+  berserker: {
+    kind: 'berserker',
+    name: 'Berserker',
+    hpDiceCount: 1,
+    hpDiceSides: 8,
+    hpBonus: 2,
+    ac: 13,
+    attackBonus: 2,
+    damageSides: 8,
+    range: 1,
+    xpValue: 55,
+    morale: 12,
+    undead: false,
+    hitDice: 2,
+  },
+  gnome: {
+    kind: 'gnome',
+    name: 'Gnome Scout',
+    hpDiceCount: 1,
+    hpDiceSides: 6,
+    hpBonus: 1,
+    ac: 14,
+    attackBonus: 1,
+    damageSides: 6,
+    range: 1,
+    xpValue: 35,
+    morale: 8,
+    undead: false,
+    hitDice: 1,
+  },
+  zombie: {
+    kind: 'zombie',
+    name: 'Zombie',
+    hpDiceCount: 2,
+    hpDiceSides: 8,
+    hpBonus: 0,
+    ac: 11,
+    attackBonus: 1,
+    damageSides: 8,
+    range: 1,
+    xpValue: 50,
+    morale: 12,
+    undead: true,
+    hitDice: 2,
+  },
+  giant_rat: {
+    kind: 'giant_rat',
+    name: 'Giant Rat',
+    hpDiceCount: 1,
+    hpDiceSides: 4,
+    hpBonus: 0,
+    ac: 12,
+    attackBonus: 0,
+    damageSides: 3,
+    range: 1,
+    xpValue: 15,
+    morale: 8,
+    undead: false,
+    special: 'disease',
+    hitDice: 1,
+  },
+  giant_centipede: {
+    kind: 'giant_centipede',
+    name: 'Giant Centipede',
+    hpDiceCount: 1,
+    hpDiceSides: 4,
+    hpBonus: 0,
+    ac: 11,
+    attackBonus: 0,
+    damageSides: 3,
+    range: 1,
+    xpValue: 18,
+    morale: 7,
+    undead: false,
+    special: 'weak_poison',
+    hitDice: 1,
+  },
+  stirge: {
+    kind: 'stirge',
+    name: 'Stirge',
+    hpDiceCount: 1,
+    hpDiceSides: 6,
+    hpBonus: 0,
+    ac: 13,
+    attackBonus: 2,
+    damageSides: 4,
+    range: 1,
+    xpValue: 40,
+    morale: 9,
+    undead: false,
+    special: 'blood_drain',
+    hitDice: 1,
+  },
+  carrion_crawler: {
+    kind: 'carrion_crawler',
+    name: 'Carrion Crawler',
+    hpDiceCount: 3,
+    hpDiceSides: 8,
+    hpBonus: 0,
+    ac: 13,
+    attackBonus: 2,
+    damageSides: 4,
+    range: 1,
+    xpValue: 125,
+    morale: 9,
+    undead: false,
+    large: true,
+    special: 'paralyze',
+    hitDice: 3,
+  },
+  shrieker: {
+    kind: 'shrieker',
+    name: 'Shrieker Fungus',
+    hpDiceCount: 2,
+    hpDiceSides: 8,
+    hpBonus: 0,
+    ac: 12,
+    attackBonus: 0,
+    damageSides: 1,
+    range: 1,
+    xpValue: 45,
+    morale: 12,
+    undead: false,
+    special: 'shriek_alarm',
+    hitDice: 2,
+  },
+  ochre_jelly: {
+    kind: 'ochre_jelly',
+    name: 'Ochre Jelly',
+    hpDiceCount: 3,
+    hpDiceSides: 8,
+    hpBonus: 2,
+    ac: 12,
+    attackBonus: 2,
+    damageSides: 6,
+    range: 1,
+    xpValue: 140,
+    morale: 12,
+    undead: false,
+    weakFire: true,
+    special: 'ooze_dissolve',
+    hitDice: 3,
+  },
+  green_slime: {
+    kind: 'green_slime',
+    name: 'Green Slime',
+    hpDiceCount: 2,
+    hpDiceSides: 8,
+    hpBonus: 4,
+    ac: 10,
+    attackBonus: 2,
+    damageSides: 6,
+    range: 1,
+    xpValue: 130,
+    morale: 12,
+    undead: false,
+    resistMundane: 'half',
+    weakFire: true,
+    special: 'ooze_dissolve',
+    hitDice: 2,
+  },
+  // Classic B2: The Keep on the Borderlands Iconic Monster Pack (9 D&D legends!)
+  bugbear: {
+    kind: 'bugbear',
+    name: 'Bugbear',
+    hpDiceCount: 3,
+    hpDiceSides: 8,
+    hpBonus: 1,
+    ac: 14,
+    attackBonus: 2,
+    damageSides: 8,
+    range: 1,
+    xpValue: 110,
+    morale: 9,
+    undead: false,
+    large: true,
+    hitDice: 3,
+  },
+  owlbear: {
+    kind: 'owlbear',
+    name: 'Owlbear',
+    hpDiceCount: 5,
+    hpDiceSides: 8,
+    hpBonus: 0,
+    ac: 15,
+    attackBonus: 3,
+    damageSides: 8,
+    range: 1,
+    xpValue: 260,
+    morale: 9,
+    undead: false,
+    large: true,
+    special: 'hug_claw',
+    hitDice: 5,
+  },
+  minotaur: {
+    kind: 'minotaur',
+    name: 'Minotaur',
+    hpDiceCount: 6,
+    hpDiceSides: 8,
+    hpBonus: 0,
+    ac: 14,
+    attackBonus: 4,
+    damageSides: 8,
+    range: 1,
+    xpValue: 350,
+    morale: 12,
+    undead: false,
+    large: true,
+    special: 'gore_charge',
+    hitDice: 6,
+  },
+  gelatinous_cube: {
+    kind: 'gelatinous_cube',
+    name: 'Gelatinous Cube',
+    hpDiceCount: 4,
+    hpDiceSides: 8,
+    hpBonus: 0,
+    ac: 12,
+    attackBonus: 2,
+    damageSides: 8,
+    range: 1,
+    xpValue: 185,
+    morale: 12,
+    undead: false,
+    large: true,
+    weakFire: true,
+    special: 'engulf_paralyze',
+    hitDice: 4,
+  },
+  gray_ooze: {
+    kind: 'gray_ooze',
+    name: 'Gray Ooze',
+    hpDiceCount: 3,
+    hpDiceSides: 8,
+    hpBonus: 0,
+    ac: 12,
+    attackBonus: 2,
+    damageSides: 8,
+    range: 1,
+    xpValue: 145,
+    morale: 12,
+    undead: false,
+    weakFire: true,
+    special: 'corrode_acid',
+    hitDice: 3,
+  },
+  medusa: {
+    kind: 'medusa',
+    name: 'Medusa',
+    hpDiceCount: 4,
+    hpDiceSides: 8,
+    hpBonus: 0,
+    ac: 12,
+    attackBonus: 2,
+    damageSides: 6,
+    range: 1,
+    xpValue: 280,
+    morale: 8,
+    undead: false,
+    special: 'medusa_gaze',
+    hitDice: 4,
+  },
+  lizard_man: {
+    kind: 'lizard_man',
+    name: 'Lizard Man',
+    hpDiceCount: 2,
+    hpDiceSides: 8,
+    hpBonus: 1,
+    ac: 15,
+    attackBonus: 2,
+    damageSides: 6,
+    range: 1,
+    xpValue: 70,
+    morale: 12,
+    undead: false,
+    hitDice: 2,
+  },
+  mountain_lion: {
+    kind: 'mountain_lion',
+    name: 'Mountain Lion',
+    hpDiceCount: 3,
+    hpDiceSides: 8,
+    hpBonus: 2,
+    ac: 14,
+    attackBonus: 2,
+    damageSides: 6,
+    range: 1,
+    xpValue: 110,
+    morale: 8,
+    undead: false,
+    special: 'pounce',
+    hitDice: 3,
+  },
+  fire_beetle: {
+    kind: 'fire_beetle',
+    name: 'Giant Fire Beetle',
+    hpDiceCount: 1,
+    hpDiceSides: 8,
+    hpBonus: 2,
+    ac: 16,
+    attackBonus: 1,
+    damageSides: 6,
+    range: 1,
+    xpValue: 35,
+    morale: 7,
+    undead: false,
+    special: 'fire_gland_drop',
+    hitDice: 1,
+  },
+  // Classic B3: Palace of the Silver Princess Iconic & Exclusive Monster Pack (10 legends!)
+  decapus: {
+    kind: 'decapus',
+    name: 'Decapus',
+    hpDiceCount: 4,
+    hpDiceSides: 8,
+    hpBonus: 0,
+    ac: 14,
+    attackBonus: 3,
+    damageSides: 8,
+    range: 2,
+    xpValue: 260,
+    morale: 9,
+    undead: false,
+    large: true,
+    special: 'tentacle_grab',
+    hitDice: 4,
+  },
+  archer_bush: {
+    kind: 'archer_bush',
+    name: 'Archer Bush',
+    hpDiceCount: 2,
+    hpDiceSides: 8,
+    hpBonus: 0,
+    ac: 12,
+    attackBonus: 2,
+    damageSides: 6,
+    range: 4,
+    xpValue: 80,
+    morale: 12,
+    undead: false,
+    weakFire: true,
+    special: 'thorn_spray',
+    hitDice: 2,
+  },
+  vampire_rose: {
+    kind: 'vampire_rose',
+    name: 'Vampire Rose Bush',
+    hpDiceCount: 4,
+    hpDiceSides: 8,
+    hpBonus: 0,
+    ac: 13,
+    attackBonus: 3,
+    damageSides: 8,
+    range: 2,
+    xpValue: 240,
+    morale: 12,
+    undead: false,
+    large: true,
+    weakFire: true,
+    special: 'hypnotic_drain',
+    hitDice: 4,
+  },
+  cave_locust: {
+    kind: 'cave_locust',
+    name: 'Giant Cave Locust',
+    hpDiceCount: 2,
+    hpDiceSides: 8,
+    hpBonus: 0,
+    ac: 15,
+    attackBonus: 2,
+    damageSides: 4,
+    range: 2,
+    xpValue: 65,
+    morale: 6,
+    undead: false,
+    special: 'locust_spit',
+    hitDice: 2,
+  },
+  werewolf: {
+    kind: 'werewolf',
+    name: 'Werewolf',
+    hpDiceCount: 4,
+    hpDiceSides: 8,
+    hpBonus: 0,
+    ac: 14,
+    attackBonus: 3,
+    damageSides: 8,
+    range: 1,
+    xpValue: 240,
+    morale: 8,
+    undead: false,
+    resistMundane: 'immune',
+    hitDice: 4,
+  },
+  doppelganger: {
+    kind: 'doppelganger',
+    name: 'Doppelganger',
+    hpDiceCount: 4,
+    hpDiceSides: 8,
+    hpBonus: 0,
+    ac: 14,
+    attackBonus: 3,
+    damageSides: 10,
+    range: 1,
+    xpValue: 260,
+    morale: 10,
+    undead: false,
+    special: 'surprise_strike',
+    hitDice: 4,
+  },
+  white_ape: {
+    kind: 'white_ape',
+    name: 'White Ape',
+    hpDiceCount: 4,
+    hpDiceSides: 8,
+    hpBonus: 0,
+    ac: 13,
+    attackBonus: 3,
+    damageSides: 8,
+    range: 1,
+    xpValue: 175,
+    morale: 7,
+    undead: false,
+    large: true,
+    hitDice: 4,
+  },
+  living_statue: {
+    kind: 'living_statue',
+    name: 'Living Iron Statue',
+    hpDiceCount: 4,
+    hpDiceSides: 8,
+    hpBonus: 0,
+    ac: 17,
+    attackBonus: 3,
+    damageSides: 8,
+    range: 1,
+    xpValue: 240,
+    morale: 12,
+    undead: false,
+    special: 'iron_absorb',
+    hitDice: 4,
+  },
+  spitting_cobra: {
+    kind: 'spitting_cobra',
+    name: 'Spitting Cobra',
+    hpDiceCount: 1,
+    hpDiceSides: 8,
+    hpBonus: 0,
+    ac: 13,
+    attackBonus: 1,
+    damageSides: 4,
+    range: 3,
+    xpValue: 45,
+    morale: 7,
+    undead: false,
+    special: 'blind_spit',
+    hitDice: 1,
+  },
+  yellow_mold: {
+    kind: 'yellow_mold',
+    name: 'Yellow Mold Patch',
+    hpDiceCount: 2,
+    hpDiceSides: 8,
+    hpBonus: 0,
+    ac: 10,
+    attackBonus: 2,
+    damageSides: 6,
+    range: 1,
+    xpValue: 135,
+    morale: 12,
+    undead: false,
+    resistMundane: 'immune',
+    weakFire: true,
+    special: 'yellow_spores',
+    hitDice: 2,
+  },
+  // Classic B4: The Lost City (Cynidicea) Iconic & Expert Monster Pack (10 legends!)
+  banshee: {
+    kind: 'banshee',
+    name: 'Banshee',
+    hpDiceCount: 5,
+    hpDiceSides: 8,
+    hpBonus: 0,
+    ac: 16,
+    attackBonus: 4,
+    damageSides: 6,
+    range: 3,
+    xpValue: 380,
+    morale: 12,
+    undead: false,
+    resistMundane: 'immune',
+    special: 'banshee_wail',
+    hitDice: 5,
+  },
+  werefox: {
+    kind: 'werefox',
+    name: 'Werefox',
+    hpDiceCount: 3,
+    hpDiceSides: 8,
+    hpBonus: 2,
+    ac: 14,
+    attackBonus: 3,
+    damageSides: 6,
+    range: 2,
+    xpValue: 210,
+    morale: 8,
+    undead: false,
+    resistMundane: 'immune',
+    special: 'fox_charm',
+    hitDice: 3,
+  },
+  polymar: {
+    kind: 'polymar',
+    name: 'Polymar',
+    hpDiceCount: 6,
+    hpDiceSides: 8,
+    hpBonus: 4,
+    ac: 12,
+    attackBonus: 4,
+    damageSides: 8,
+    range: 1,
+    xpValue: 420,
+    morale: 10,
+    undead: false,
+    large: true,
+    special: 'polymar_ambush',
+    hitDice: 6,
+  },
+  shadow: {
+    kind: 'shadow',
+    name: 'Shadow',
+    hpDiceCount: 2,
+    hpDiceSides: 8,
+    hpBonus: 2,
+    ac: 13,
+    attackBonus: 2,
+    damageSides: 4,
+    range: 1,
+    xpValue: 145,
+    morale: 12,
+    undead: true,
+    resistMundane: 'immune',
+    special: 'strength_drain',
+    hitDice: 2,
+  },
+  gargoyle: {
+    kind: 'gargoyle',
+    name: 'Gargoyle',
+    hpDiceCount: 4,
+    hpDiceSides: 8,
+    hpBonus: 0,
+    ac: 15,
+    attackBonus: 3,
+    damageSides: 6,
+    range: 1,
+    xpValue: 240,
+    morale: 11,
+    undead: false,
+    resistMundane: 'immune',
+    special: 'claw_rake',
+    hitDice: 4,
+  },
+  killer_bee: {
+    kind: 'killer_bee',
+    name: 'Giant Killer Bee',
+    hpDiceCount: 1,
+    hpDiceSides: 4,
+    hpBonus: 1,
+    ac: 13,
+    attackBonus: 1,
+    damageSides: 3,
+    range: 1,
+    xpValue: 35,
+    morale: 9,
+    undead: false,
+    special: 'bee_sting',
+    hitDice: 1,
+  },
+  thoul: {
+    kind: 'thoul',
+    name: 'Thoul',
+    hpDiceCount: 3,
+    hpDiceSides: 8,
+    hpBonus: 0,
+    ac: 14,
+    attackBonus: 3,
+    damageSides: 6,
+    range: 1,
+    xpValue: 190,
+    morale: 10,
+    undead: false,
+    weakFire: true,
+    regenPerRound: 1,
+    special: 'paralyze',
+    hitDice: 3,
+  },
+  mummy: {
+    kind: 'mummy',
+    name: 'Mummy',
+    hpDiceCount: 5,
+    hpDiceSides: 8,
+    hpBonus: 1,
+    ac: 16,
+    attackBonus: 4,
+    damageSides: 10,
+    range: 1,
+    xpValue: 380,
+    morale: 12,
+    undead: true,
+    resistMundane: 'half',
+    weakFire: true,
+    special: 'mummy_rot',
+    hitDice: 5,
+  },
+  troll: {
+    kind: 'troll',
+    name: 'Troll',
+    hpDiceCount: 6,
+    hpDiceSides: 8,
+    hpBonus: 3,
+    ac: 15,
+    attackBonus: 4,
+    damageSides: 10,
+    range: 1,
+    xpValue: 460,
+    morale: 10,
+    undead: false,
+    large: true,
+    weakFire: true,
+    regenPerRound: 3,
+    hitDice: 6,
+  },
+  zargon: {
+    kind: 'zargon',
+    name: 'Zargon',
+    hpDiceCount: 12,
+    hpDiceSides: 6,
+    hpBonus: 12,
+    ac: 17,
+    attackBonus: 5,
+    damageSides: 10,
+    range: 2,
+    xpValue: 1400,
+    morale: 12,
+    undead: false,
+    unholy: true,
+    large: true,
+    boss: true,
+    special: 'zargon_tentacles',
+    hitDice: 12,
+  },
+  // B5: Horror on the Hill Exclusive Monsters + Classic Red Dragon!
+  piranha_bird: {
+    kind: 'piranha_bird',
+    name: 'Piranha Bird',
+    hpDiceCount: 1,
+    hpDiceSides: 6,
+    hpBonus: 0,
+    ac: 14,
+    attackBonus: 1,
+    damageSides: 6,
+    range: 1,
+    xpValue: 30,
+    morale: 7,
+    undead: false,
+    special: 'flock_shriek',
+    hitDice: 1,
+  },
+  steam_weevil: {
+    kind: 'steam_weevil',
+    name: 'Steam Weevil Swarm',
+    hpDiceCount: 2,
+    hpDiceSides: 6,
+    hpBonus: 0,
+    ac: 14,
+    attackBonus: 2,
+    damageSides: 4,
+    range: 1,
+    xpValue: 75,
+    morale: 9,
+    undead: false,
+    special: 'steam_burn',
+    hitDice: 2,
+  },
+  lava_lizard: {
+    kind: 'lava_lizard',
+    name: 'Lava Lizard',
+    hpDiceCount: 3,
+    hpDiceSides: 8,
+    hpBonus: 0,
+    ac: 17,
+    attackBonus: 3,
+    damageSides: 8,
+    range: 1,
+    xpValue: 175,
+    morale: 9,
+    undead: false,
+    large: true,
+    special: 'lava_bite',
+    hitDice: 3,
+  },
+  robber_fly: {
+    kind: 'robber_fly',
+    name: 'Giant Robber Fly',
+    hpDiceCount: 2,
+    hpDiceSides: 8,
+    hpBonus: 0,
+    ac: 14,
+    attackBonus: 2,
+    damageSides: 8,
+    range: 1,
+    xpValue: 65,
+    morale: 8,
+    undead: false,
+    hitDice: 2,
+  },
+  red_dragon: {
+    kind: 'red_dragon',
+    name: 'Young Red Dragon',
+    hpDiceCount: 7,
+    hpDiceSides: 6,
+    hpBonus: 12,
+    ac: 19,
+    attackBonus: 5,
+    damageSides: 10,
+    range: 3,
+    xpValue: 1350,
+    morale: 10,
+    undead: false,
+    large: true,
+    boss: true,
+    special: 'dragon_fire_breath',
+    hitDice: 7,
+  },
+  sirenflower: {
+    kind: 'sirenflower',
+    name: 'Sirenflower',
+    hpDiceCount: 5,
+    hpDiceSides: 6,
+    hpBonus: 6,
+    ac: 11,
+    attackBonus: 4,
+    damageSides: 4,
+    range: 1,
+    xpValue: 300,
+    morale: 12,
+    undead: false,
+    large: true,
+    weakFire: true,
+    special: 'siren_snare',
+    hitDice: 5,
+  },
 };
 
 export function getDefaultFactionForKind(kind: MonsterKind): MonsterFaction {
-  if (kind === 'goblin' || kind === 'goblin_archer' || kind === 'orc') return 'goblinoid';
-  if (kind === 'ogre') return 'giant';
-  if (kind === 'giant_spider') return 'vermin';
+  if (
+    kind === 'goblin' ||
+    kind === 'goblin_archer' ||
+    kind === 'orc' ||
+    kind === 'kobold' ||
+    kind === 'hobgoblin' ||
+    kind === 'gnoll' ||
+    kind === 'troglodyte' ||
+    kind === 'bugbear' ||
+    kind === 'thoul'
+  ) {
+    return 'goblinoid';
+  }
+  if (kind === 'bandit' || kind === 'berserker' || kind === 'gnome' || kind === 'lizard_man' || kind === 'werewolf' || kind === 'werefox') return 'humanoid';
+  if (kind === 'ogre' || kind === 'minotaur' || kind === 'troll') return 'giant';
+  if (
+    kind === 'giant_spider' ||
+    kind === 'basilisk' ||
+    kind === 'mineral_muncher' ||
+    kind === 'giant_rat' ||
+    kind === 'giant_centipede' ||
+    kind === 'stirge' ||
+    kind === 'carrion_crawler' ||
+    kind === 'shrieker' ||
+    kind === 'owlbear' ||
+    kind === 'mountain_lion' ||
+    kind === 'fire_beetle' ||
+    kind === 'archer_bush' ||
+    kind === 'cave_locust' ||
+    kind === 'white_ape' ||
+    kind === 'spitting_cobra' ||
+    kind === 'killer_bee' ||
+    kind === 'piranha_bird' ||
+    kind === 'steam_weevil' ||
+    kind === 'lava_lizard' ||
+    kind === 'robber_fly'
+  ) {
+    return 'vermin';
+  }
+  if (kind === 'ochre_jelly' || kind === 'green_slime' || kind === 'gelatinous_cube' || kind === 'gray_ooze' || kind === 'yellow_mold') return 'ooze';
+  if (
+    kind === 'cultist_gray' ||
+    kind === 'cultist_crimson' ||
+    kind === 'cultist_yellow' ||
+    kind === 'cultist_blue' ||
+    kind === 'pit_person' ||
+    kind === 'pit_assassin'
+  ) {
+    return 'cult';
+  }
+  if (
+    kind === 'octo_mass' ||
+    kind === 'toan' ||
+    kind === 'giant_tentacle' ||
+    kind === 'devil_toad' ||
+    kind === 'medusa' ||
+    kind === 'decapus' ||
+    kind === 'vampire_rose' ||
+    kind === 'doppelganger' ||
+    kind === 'living_statue' ||
+    kind === 'banshee' ||
+    kind === 'polymar' ||
+    kind === 'gargoyle' ||
+    kind === 'zargon' ||
+    kind === 'red_dragon' ||
+    kind === 'sirenflower'
+  ) {
+    return 'aberration';
+  }
   return 'undead';
 }
 
 export function isIntelligentFaction(faction?: MonsterFaction): boolean {
-  return faction === 'goblinoid' || faction === 'giant';
+  return faction === 'goblinoid' || faction === 'giant' || faction === 'humanoid';
 }
 
 export function areFactionsRival(a?: MonsterFaction, b?: MonsterFaction): boolean {
   if (!a || !b || a === b) return false;
   if ((a === 'goblinoid' && b === 'undead') || (a === 'undead' && b === 'goblinoid')) return true;
+  if ((a === 'goblinoid' && b === 'humanoid') || (a === 'humanoid' && b === 'goblinoid')) return true;
   if ((a === 'giant' && b === 'undead') || (a === 'undead' && b === 'giant')) return true;
   if ((a === 'vermin' && b === 'goblinoid') || (a === 'goblinoid' && b === 'vermin')) return true;
+  if ((a === 'vermin' && b === 'humanoid') || (a === 'humanoid' && b === 'vermin')) return true;
+  if ((a === 'cult' && b === 'undead') || (a === 'undead' && b === 'cult')) return true;
+  if ((a === 'vermin' && b === 'cult') || (a === 'cult' && b === 'vermin')) return true;
   return false;
 }
 
 export function getFactionLabel(faction?: MonsterFaction): string {
   if (faction === 'goblinoid') return 'Goblinoid';
+  if (faction === 'humanoid') return 'Brigand/Folk';
   if (faction === 'giant') return 'Giant-kin';
-  if (faction === 'vermin') return 'Vermin';
+  if (faction === 'vermin') return 'Beast/Vermin';
+  if (faction === 'ooze') return 'Dungeon Ooze';
+  if (faction === 'cult') return 'Pit Cult';
+  if (faction === 'aberration') return 'Pit Aberration';
   return 'Undead';
 }
 
@@ -1468,6 +2625,21 @@ export function getItemTraitLabel(trait?: ItemTrait): string {
   if (trait === 'silent_step') return 'Silent Step (No armor noise, +1 R1 Init)';
   if (trait === 'revealing') return 'Revealing (Auto-spots Traps & Secrets, Never Dark)';
   if (trait === 'heavy_idol') return 'Heavy Treasure (Sell in Town for GP + Treasure XP!)';
+  if (trait === 'pit_bane') return 'Pit-Bane (+2 dmg vs Cultists & Aberrations, harms Ghosts)';
+  if (trait === 'divination_wand') return 'Red Glass Divination (Auto-spots Secrets/Traps, +1 Saves)';
+  if (trait === 'fake_magic') return 'Trick Item (Detects as magic, does nothing!)';
+  if (trait === 'devouring') return 'Cursed Trick Sack (Snaps at fingers & eats coins!)';
+  if (trait === 'snake_coil') return 'Snake Staff (+1, chance to coil & hold target)';
+  if (trait === 'paralyze_wand') return 'Wand of Paralyzation (Use in dungeon to freeze up to 2 foes!)';
+  if (trait === 'healing_staff') return 'Staff of Healing (Use to heal 1d6+2 HP & purge poison/paralysis)';
+  if (trait === 'enemy_detect') return 'Wand of Enemy Detection (Reveals all foes & traps within 12 tiles)';
+  if (trait === 'prot_good') return 'Amulet of Protection (+1 AC & Saves)';
+  if (trait === 'fire_gland') return 'Glowing Beetle Gland (Use for 45 turns of bright red light!)';
+  if (trait === 'glowing_light') return 'Radiant Blade (Casts permanent 30’ light without burning torches!)';
+  if (trait === 'silver_honor') return 'Royal Honor (+AC & +1 All Saving Throws)';
+  if (trait === 'fire_ward') return 'Fire Resistance (+1 AC, halves Fire/Oil/Dragon Breath damage!)';
+  if (trait === 'dragon_bane') return 'Dragonslayer (+3 ATK & +3 DMG vs Red Dragons!)';
+  if (trait === 'ogre_strength') return 'Ogre Power (STR 18: +3 Melee ATK & DMG, +300 cn Carry!)';
   return '';
 }
 
@@ -1483,15 +2655,17 @@ export function spawnMonster(
   for (let i = 0; i < t.hpDiceCount; i++) {
     hp += rng.int(1, t.hpDiceSides);
   }
-  hp = Math.max(2, hp);
+  hp = kind === 'octo_mass' ? 1 : Math.max(2, hp);
   const faction = getDefaultFactionForKind(kind);
+  const isFriendlyGnome = kind === 'gnome';
   return {
     id: makeId('mon'),
     kind,
     name: indexSuffix && !t.boss ? `${t.name} #${indexSuffix}` : t.name,
     faction,
-    disposition: isIntelligentFaction(faction) && !t.boss ? undefined : 'hostile',
-    reactionRolled: !isIntelligentFaction(faction) || Boolean(t.boss),
+    disposition: isFriendlyGnome ? 'wary' : isIntelligentFaction(faction) && !t.boss ? undefined : 'hostile',
+    reactionRolled: isFriendlyGnome ? true : !isIntelligentFaction(faction) || Boolean(t.boss),
+    friendlyReaction: isFriendlyGnome ? true : undefined,
     x,
     y,
     hp,
@@ -1503,6 +2677,12 @@ export function spawnMonster(
     xpValue: t.xpValue,
     morale: t.morale,
     undead: t.undead,
+    unholy: t.unholy,
+    resistMundane: t.resistMundane,
+    weakFire: t.weakFire,
+    regenPerRound: t.regenPerRound,
+    spawnOnDeath: t.spawnOnDeath,
+    recoilThreshold: t.recoilThreshold,
     large: t.large,
     boss: t.boss,
     special: t.special,

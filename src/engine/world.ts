@@ -227,9 +227,9 @@ export function loadCampaign(): CampaignState | null {
       } else {
         const existing = parsed.world.towns[tid];
         existing.style ??= town.style;
-        existing.mapX ??= town.mapX;
-        existing.mapY ??= town.mapY;
-        existing.connectedTownIds ??= town.connectedTownIds;
+        existing.mapX = town.mapX;
+        existing.mapY = town.mapY;
+        existing.connectedTownIds = town.connectedTownIds;
         existing.connectedDungeonIds = town.connectedDungeonIds;
         existing.emporiumStock ??= town.emporiumStock;
         if (!Array.isArray(existing.houseStash)) existing.houseStash = [];
@@ -259,8 +259,8 @@ export function loadCampaign(): CampaignState | null {
         const ed = parsed.world.dungeons[did];
         ed.subtitle ??= dDef.subtitle;
         ed.difficulty ??= dDef.difficulty;
-        ed.mapX ??= dDef.mapX;
-        ed.mapY ??= dDef.mapY;
+        ed.mapX = dDef.mapX;
+        ed.mapY = dDef.mapY;
         ed.floorSpecs ??= dDef.floorSpecs;
       }
     }
@@ -347,6 +347,14 @@ export function loadCampaign(): CampaignState | null {
     const isFloorConnected = (floor: DungeonFloor): boolean => {
       const seen = new Set<string>([`${floor.stairsUp.x},${floor.stairsUp.y}`]);
       const q: Array<{ x: number; y: number }> = [{ ...floor.stairsUp }];
+      // Seed BFS with every portal tile on this floor (e.g. Tentacle Elevator islands & Altar teleporters!)
+      for (const p of floor.portals ?? []) {
+        const pk = `${p.x},${p.y}`;
+        if (!seen.has(pk)) {
+          seen.add(pk);
+          q.push({ x: p.x, y: p.y });
+        }
+      }
       while (q.length > 0) {
         const cur = q.shift()!;
         for (const [dx, dy] of [
@@ -358,7 +366,7 @@ export function loadCampaign(): CampaignState | null {
           const nx = cur.x + dx;
           const ny = cur.y + dy;
           const t = floor.tiles[ny]?.[nx];
-          if (!t || t === 'void' || t === 'wall') continue;
+          if (!t || t === 'void' || t === 'wall' || t === 'chasm' || t === 'door_false') continue;
           const k = `${nx},${ny}`;
           if (seen.has(k)) continue;
           seen.add(k);
@@ -415,6 +423,7 @@ export function loadCampaign(): CampaignState | null {
         }
         if (typeof floor.turnClock !== 'number') floor.turnClock = 0;
         if (!Array.isArray(floor.props)) floor.props = [];
+        if (!Array.isArray(floor.triggers)) floor.triggers = [];
         if (!Array.isArray(floor.npcs)) floor.npcs = [];
         // Backfill Bren the Scout on existing Underkeep Floor 1 saves if not yet rescued
         if (

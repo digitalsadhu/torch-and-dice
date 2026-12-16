@@ -1,8 +1,8 @@
 import { GameController } from '../engine/gameController';
 import { getCurrentDungeon, getCurrentFloor, getCurrentTown } from '../engine/world';
-import { getFactionLabel, getMemberAc, getRoleShortLabel } from '../engine/bxRules';
+import { CLASS_META, getFactionLabel, getMemberAc, getRoleShortLabel } from '../engine/bxRules';
 import { isWalkableTile } from '../engine/fov';
-import { DungeonFloor, PartyMember } from '../engine/types';
+import { DungeonFloor, MonsterEntity, PartyMember } from '../engine/types';
 import { BIOMES } from '../data/biomes';
 import { getSpriteAtlas, SpriteKey } from './sprites';
 import { WebGLPostProcessor } from './webglPost';
@@ -92,8 +92,11 @@ export class CanvasRenderer {
       this.mousePos = { x: e.clientX - rect.left, y: e.clientY - rect.top };
       this.hoveredTile = this.clientToTile(e.clientX, e.clientY);
       if (this.controller.state.world.currentLocation.kind === 'town' && !this.showRegionMap) {
-        const hit = this.townRenderer.hitTest(this.mousePos.x, this.mousePos.y);
-        this.canvas.style.cursor = hit ? 'pointer' : 'default';
+        const tile = this.townRenderer.screenToTile(this.mousePos.x, this.mousePos.y, this.controller);
+        this.canvas.style.cursor =
+          tile && this.townRenderer.isInteractiveTile(tile.x, tile.y, this.controller)
+            ? 'pointer'
+            : 'crosshair';
       } else {
         this.canvas.style.cursor = 'crosshair';
       }
@@ -110,11 +113,13 @@ export class CanvasRenderer {
           this.handleRegionMapClick(e.clientX, e.clientY);
         } else {
           const rect = this.canvas.getBoundingClientRect();
-          const hit = this.townRenderer.hitTest(e.clientX - rect.left, e.clientY - rect.top);
-          if (hit) {
-            this.onTownHotspotClick?.(hit.action);
-          } else {
-            this.onTownHotspotClick?.({ kind: 'overview' });
+          const tile = this.townRenderer.screenToTile(
+            e.clientX - rect.left,
+            e.clientY - rect.top,
+            this.controller
+          );
+          if (tile) {
+            this.controller.handleTownTileClick(tile.x, tile.y);
           }
         }
         return;
@@ -145,6 +150,7 @@ export class CanvasRenderer {
       this.resizeIfNeeded();
       this.controller.pruneTransientFx(now);
       this.controller.vfx.update(now);
+      this.controller.tickTownAutoWalk(now);
       this.render(now);
       this.rafId = requestAnimationFrame(loop);
     };
@@ -307,7 +313,7 @@ export class CanvasRenderer {
 
   private isSolidWallLike(floor: DungeonFloor, x: number, y: number): boolean {
     const t = floor.tiles[y]?.[x];
-    return !t || t === 'void' || t === 'wall' || t === 'door_secret';
+    return !t || t === 'void' || t === 'wall' || t === 'door_secret' || t === 'door_secret_oneway';
   }
 
   private renderDungeon(floor: DungeonFloor, now: number, viewW: number, viewH: number): void {
@@ -359,24 +365,47 @@ export class CanvasRenderer {
         const sy = y * TILE_PX - camY;
 
         let spriteKey: SpriteKey = 'floor_0';
-        const isWallTile = tile === 'wall' || tile === 'door_secret';
+        const isWallTile = tile === 'wall' || tile === 'door_secret' || tile === 'door_secret_oneway' || tile === 'rubble_wall';
 
-        if (isWallTile) {
+        if (tile === 'rubble_wall') {
+          spriteKey = 'rubble_wall';
+        } else if (isWallTile) {
           // Auto-tile: brick front face if walkable space is directly south, else carved roof cap!
           const southTile = floor.tiles[y + 1]?.[x];
           const hasFloorSouth =
             southTile !== undefined &&
             (isWalkableTile(southTile) ||
               southTile === 'door_closed' ||
+              southTile === 'door_false' ||
               southTile === 'door_locked' ||
               southTile === 'door_spiked' ||
               southTile === 'gate_closed' ||
-              southTile === 'gate_open');
+              southTile === 'gate_open' ||
+              southTile === 'chasm' ||
+              southTile === 'bridge_closed');
           spriteKey = hasFloorSouth ? 'wall' : 'wall_top';
         } else if (tile === 'floor') {
           const variant = (x * 7 + y * 13) % 5;
           spriteKey = variant === 0 ? 'floor_1' : variant === 3 ? 'floor_2' : 'floor_0';
-        } else if (tile === 'door_closed') {
+        } else if (tile === 'chasm') {
+          spriteKey = 'chasm';
+        } else if (tile === 'bridge_closed') {
+          spriteKey = 'bridge_closed';
+        } else if (tile === 'bridge_open') {
+          spriteKey = 'bridge_open';
+        } else if (tile === 'acid') {
+          spriteKey = 'acid';
+        } else if (tile === 'quickcrete') {
+          spriteKey = 'quickcrete';
+        } else if (tile === 'water_shallow') {
+          spriteKey = 'water_shallow';
+        } else if (tile === 'crystal_floor') {
+          spriteKey = 'crystal_floor';
+        } else if (tile === 'maze_white') {
+          spriteKey = 'maze_white';
+        } else if (tile === 'maze_black') {
+          spriteKey = 'maze_black';
+        } else if (tile === 'door_closed' || tile === 'door_false') {
           spriteKey = 'door_closed';
         } else if (tile === 'door_locked') {
           spriteKey = 'door_locked';
@@ -410,6 +439,15 @@ export class CanvasRenderer {
           ctx.strokeStyle = `rgba(98, 229, 255, ${(glow + 0.45).toFixed(2)})`;
           ctx.lineWidth = 2;
           ctx.strokeRect(sx + 2, sy + 2, TILE_PX - 4, TILE_PX - 4);
+        }
+
+        // Highlight already-traced white tiles in The Looping Maze (Area 1-19)!
+        if (tile === 'maze_white' && floor.mazeVisited?.includes(`${x},${y}`)) {
+          ctx.fillStyle = floor.mazeSolved ? 'rgba(98, 229, 255, 0.34)' : 'rgba(255, 224, 125, 0.36)';
+          ctx.fillRect(sx + 3, sy + 3, TILE_PX - 6, TILE_PX - 6);
+          ctx.strokeStyle = floor.mazeSolved ? '#62e5ff' : '#ffd859';
+          ctx.lineWidth = 2;
+          ctx.strokeRect(sx + 3, sy + 3, TILE_PX - 6, TILE_PX - 6);
         }
 
         // Crisp bevel highlights on roof-cap walls bordering walkable tiles
@@ -500,10 +538,10 @@ export class CanvasRenderer {
       }
     }
 
-    // Interactive Dungeon POIs (Notes, Levers, Volatile Oil Casks, Shrines, Iron Key Caches)
+    // Interactive Dungeon POIs (Notes, Levers, Volatile Oil Casks, Shrines, Iron Key Caches, Toan Eggs, Obstacles)
     for (const prop of floor.props ?? []) {
       if (!floor.explored[prop.y]?.[prop.x]) continue;
-      if (prop.used && (prop.kind === 'oil_barrel' || prop.kind === 'key_cache')) continue;
+      if (prop.used && (prop.kind === 'oil_barrel' || prop.kind === 'key_cache' || prop.kind === 'toan_egg' || prop.kind === 'obstacle')) continue;
       const sx = prop.x * TILE_PX - camX;
       const sy = prop.y * TILE_PX - camY;
       let sp: SpriteKey = 'prop_note';
@@ -511,6 +549,8 @@ export class CanvasRenderer {
       else if (prop.kind === 'oil_barrel') sp = 'prop_oil_barrel';
       else if (prop.kind === 'shrine') sp = 'prop_shrine';
       else if (prop.kind === 'key_cache') sp = 'prop_key_cache';
+      else if (prop.kind === 'toan_egg') sp = 'prop_toan_egg';
+      else if (prop.kind === 'obstacle') sp = 'prop_obstacle';
 
       ctx.save();
       if (prop.used && (prop.kind === 'shrine' || prop.kind === 'note')) {
@@ -520,13 +560,29 @@ export class CanvasRenderer {
       ctx.restore();
 
       // Subtle animated glint on unread notes, active shrines, and keys!
-      if (!prop.used && visible.has(`${prop.x},${prop.y}`) && (prop.kind === 'shrine' || prop.kind === 'key_cache' || prop.kind === 'note')) {
+      if (!prop.used && visible.has(`${prop.x},${prop.y}`) && (prop.kind === 'shrine' || prop.kind === 'key_cache' || prop.kind === 'note' || prop.kind === 'obstacle')) {
         const spark = (now * 0.005 + prop.x * 2.1) % 6.28;
         const px = sx + 14 + Math.round((Math.sin(spark) * 0.5 + 0.5) * 18);
         const py = sy + 10 + Math.round((Math.cos(spark * 1.4) * 0.5 + 0.5) * 16);
         ctx.fillStyle = prop.kind === 'shrine' ? '#62e5ff' : '#ffe98a';
         ctx.fillRect(px, py, 3, 3);
       }
+    }
+
+    // Non-Linear Portals, Tentacle Elevators & Teleportation Eggs
+    for (const portal of floor.portals ?? []) {
+      if (!floor.explored[portal.y]?.[portal.x]) continue;
+      const sx = portal.x * TILE_PX - camX;
+      const sy = portal.y * TILE_PX - camY;
+      const sp: SpriteKey = portal.kind === 'elevator' ? 'portal_elevator' : 'portal_arcane';
+      ctx.drawImage(atlas.canvases[sp], 0, 0, 16, 16, sx, sy, TILE_PX, TILE_PX);
+      const pulse = 0.35 + 0.3 * Math.sin(now * 0.006 + portal.x);
+      ctx.strokeStyle =
+        portal.kind === 'elevator'
+          ? `rgba(255, 133, 208, ${pulse.toFixed(2)})`
+          : `rgba(98, 229, 255, ${pulse.toFixed(2)})`;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(sx + 2, sy + 2, TILE_PX - 4, TILE_PX - 4);
     }
 
     for (const br of floor.braziers) {
@@ -872,9 +928,44 @@ export class CanvasRenderer {
     ctx.textAlign = 'start';
   }
 
+  /** Authentic 1981 B/X Infravision thermal classification: warm-blooded & fiery creatures glow red/orange; undead, oozes, constructs & cold-blooded vermin stay cold blue-gray! */
+  private getMonsterThermalClass(m: MonsterEntity): 'hot' | 'warm' | 'cold' {
+    if (m.kind === 'red_dragon' || m.kind === 'lava_lizard') return 'hot';
+    if (m.undead || m.faction === 'ooze') return 'cold';
+    const coldKinds = new Set([
+      'living_statue',
+      'gargoyle',
+      'archer_bush',
+      'vampire_rose',
+      'sirenflower',
+      'giant_spider',
+      'giant_centipede',
+      'fire_beetle',
+      'cave_locust',
+      'killer_bee',
+      'robber_fly',
+      'carrion_crawler',
+      'spitting_cobra',
+      'lizard_man',
+      'basilisk',
+      'troglodyte',
+      'steam_weevil',
+      'mineral_muncher',
+      'octo_mass',
+      'toan',
+      'giant_tentacle',
+      'decapus',
+      'shrieker',
+      'zargon',
+    ]);
+    if (coldKinds.has(m.kind)) return 'cold';
+    return 'warm';
+  }
+
   /**
    * Smooth offscreen colored lightmap composited via 'multiply' + additive bloom.
-   * Respects line-of-sight visibility while creating rich warm-vs-cool shadows!
+   * Respects line-of-sight visibility while creating rich warm-vs-cool shadows —
+   * and switches to authentic 1981 B/X Thermal Infravision (cold blue-gray stone + crimson heat signatures) in Pitch Darkness!
    */
   private renderDynamicLightmap(
     floor: DungeonFloor,
@@ -890,11 +981,32 @@ export class CanvasRenderer {
     const { visible } = this.controller.visibility;
     const currDungeon = getCurrentDungeon(this.controller.state);
     const theme = currDungeon?.theme ?? 'crypt';
+    const inDark = this.controller.isPartyInDarkness();
+    const living = this.controller.getLivingParty();
+    const hasPartyInfra = living.some(
+      (m) => m.heroClass && CLASS_META[m.heroClass].hasInfravision
+    );
 
-    // Cool/eerie biome ambient darkness base
+    // 1981 B/X Pitch Darkness / Infravision: Desaturate the entire dungeon canvas to stark monochrome BEFORE lighting!
+    if (inDark) {
+      this.ctx.save();
+      this.ctx.globalCompositeOperation = 'saturation';
+      this.ctx.fillStyle = '#808080';
+      this.ctx.fillRect(0, 0, viewW, viewH);
+      this.ctx.restore();
+    }
+
+    // Cool/eerie biome ambient darkness base — drops to oppressive pitch black when out of light!
     lctx.globalCompositeOperation = 'source-over';
-    lctx.fillStyle =
-      theme === 'cavern' ? '#261a14' : theme === 'ruins' ? '#142620' : '#161e33';
+    lctx.fillStyle = inDark
+      ? '#030408'
+      : theme === 'cavern'
+        ? '#261a14'
+        : theme === 'ruins'
+          ? '#142620'
+          : theme === 'pit'
+            ? '#1c122b'
+            : '#161e33';
     lctx.fillRect(0, 0, viewW, viewH);
 
     // Paint smooth radial lights additively onto the lightmap
@@ -914,18 +1026,35 @@ export class CanvasRenderer {
       lctx.fillRect(sx - radiusPx, sy - radiusPx, radiusPx * 2, radiusPx * 2);
     };
 
+    const hasMagicLight =
+      !inDark &&
+      this.controller.state.supplies.torchTurnsLeft <= 0 &&
+      ((this.controller.state.supplies.lightSpellTurns ?? 0) > 0 ||
+        this.controller.hasPartyTrait('glowing_light') ||
+        this.controller.hasPartyTrait('revealing'));
+    const activeLightRgb = hasMagicLight ? '160, 224, 255' : torchRgb;
     const torchRadiusPx = this.controller.getTorchLightRadius() * TILE_PX * 1.05 * flicker;
-    const living = this.controller.getLivingParty();
+
     for (const m of living) {
       const cx = m.x * TILE_PX + TILE_PX / 2;
       const cy = m.y * TILE_PX + TILE_PX / 2;
-      const isBearer = m.kind === 'hireling' && m.hirelingRole === 'torchbearer';
-      const r = isBearer ? torchRadiusPx * 1.15 : torchRadiusPx * 0.85;
-      paintRadial(cx, cy, r, `rgba(${torchRgb}, 0.92)`);
+      if (inDark) {
+        // 1981 B/X Thermal Infravision: Dwarves & Elves sense cold blue-gray stonework outlines; Humans are blind beyond arm's reach!
+        const hasInfra = Boolean(m.heroClass && CLASS_META[m.heroClass].hasInfravision);
+        if (hasInfra) {
+          paintRadial(cx, cy, TILE_PX * 2.35, 'rgba(92, 126, 198, 0.78)');
+        } else {
+          paintRadial(cx, cy, TILE_PX * 0.9, 'rgba(52, 62, 88, 0.34)');
+        }
+      } else {
+        const isBearer = m.kind === 'hireling' && m.hirelingRole === 'torchbearer';
+        const r = isBearer ? torchRadiusPx * 1.15 : torchRadiusPx * 0.85;
+        paintRadial(cx, cy, r, `rgba(${activeLightRgb}, 0.92)`);
 
-      // Subtle cool arcane glow from +1 Magic Weapons or Shield spell!
-      if ((m.weaponMagicBonus ?? 0) > 0 || (m.shieldBuffRounds ?? 0) > 0) {
-        paintRadial(cx, cy, TILE_PX * 2.2, 'rgba(95, 205, 255, 0.55)');
+        // Subtle cool arcane shimmer on magic weapons/shield only when not in pitch darkness
+        if ((m.weaponMagicBonus ?? 0) > 0 || (m.shieldBuffRounds ?? 0) > 0) {
+          paintRadial(cx, cy, TILE_PX * 1.6, 'rgba(95, 205, 255, 0.35)');
+        }
       }
     }
 
@@ -973,7 +1102,7 @@ export class CanvasRenderer {
       for (let x = minTileX; x <= maxTileX; x++) {
         if (!floor.explored[y][x]) continue;
         if (!visible.has(`${x},${y}`)) {
-          lctx.fillStyle = '#2d3548';
+          lctx.fillStyle = inDark ? '#0b0f1c' : '#2d3548';
           lctx.fillRect(x * TILE_PX - camX, y * TILE_PX - camY, TILE_PX, TILE_PX);
         }
       }
@@ -983,6 +1112,47 @@ export class CanvasRenderer {
     this.ctx.save();
     this.ctx.globalCompositeOperation = 'multiply';
     this.ctx.drawImage(this.lightCanvas, 0, 0, viewW, viewH);
+
+    // 1981 B/X Thermal Infravision Heat Signatures: Warm-blooded living creatures glow crimson/amber against cold blue-gray stone; undead & oozes stay cold!
+    if (inDark && hasPartyInfra) {
+      this.ctx.globalCompositeOperation = 'lighter';
+      const heatPulse = 0.88 + Math.sin(now * 0.006) * 0.12;
+      const paintHeatBody = (tx: number, ty: number, intensity: 'warm' | 'hot') => {
+        const sx = tx * TILE_PX + TILE_PX / 2 - camX;
+        const sy = ty * TILE_PX + TILE_PX / 2 - camY;
+        const rOuter = (intensity === 'hot' ? TILE_PX * 1.35 : TILE_PX * 0.82) * heatPulse;
+        const g = this.ctx.createRadialGradient(sx, sy, 3, sx, sy, rOuter);
+        if (intensity === 'hot') {
+          g.addColorStop(0, 'rgba(255, 210, 90, 0.72)');
+          g.addColorStop(0.45, 'rgba(255, 78, 30, 0.52)');
+          g.addColorStop(1, 'rgba(180, 16, 20, 0)');
+        } else {
+          g.addColorStop(0, 'rgba(255, 118, 42, 0.56)');
+          g.addColorStop(0.52, 'rgba(220, 32, 36, 0.36)');
+          g.addColorStop(1, 'rgba(160, 12, 24, 0)');
+        }
+        this.ctx.fillStyle = g;
+        this.ctx.fillRect(sx - rOuter, sy - rOuter, rOuter * 2, rOuter * 2);
+      };
+
+      // Living warm-blooded party members glow softly red/orange to Dwarven & Elven thermal sight
+      for (const m of living) {
+        paintHeatBody(m.x, m.y, 'warm');
+      }
+      // Living Dungeon NPCs glow warm
+      for (const npc of floor.npcs ?? []) {
+        if (npc.removed || !visible.has(`${npc.x},${npc.y}`)) continue;
+        paintHeatBody(npc.x, npc.y, 'warm');
+      }
+      // Visible Monsters: Warm-blooded glow red/orange, Fire creatures blaze amber-white, Undead/Oozes/Constructs remain COLD!
+      for (const mon of floor.monsters) {
+        if (!mon.alive || !visible.has(`${mon.x},${mon.y}`)) continue;
+        const thermal = this.getMonsterThermalClass(mon);
+        if (thermal !== 'cold') {
+          paintHeatBody(mon.x, mon.y, thermal);
+        }
+      }
+    }
 
     // Subtle additive warm bloom around braziers & active spell flashes
     this.ctx.globalCompositeOperation = 'lighter';
@@ -1064,8 +1234,16 @@ export class CanvasRenderer {
         if (tile === 'void') continue;
 
         let color = '#334057';
-        if (tile === 'wall' || tile === 'door_secret') color = '#5b6a85';
-        else if (tile === 'door_closed' || tile === 'door_locked' || tile === 'door_spiked') color = '#c98b3c';
+        if (tile === 'wall' || tile === 'door_secret' || tile === 'door_secret_oneway' || tile === 'rubble_wall') color = '#5b6a85';
+        else if (tile === 'chasm' || tile === 'bridge_closed') color = '#1c0f2b';
+        else if (tile === 'bridge_open') color = '#966338';
+        else if (tile === 'acid') color = '#3ab54a';
+        else if (tile === 'quickcrete') color = '#bf936f';
+        else if (tile === 'water_shallow') color = '#2e68a8';
+        else if (tile === 'crystal_floor') color = '#7ae4ff';
+        else if (tile === 'maze_white') color = '#dbe4f0';
+        else if (tile === 'maze_black') color = '#161b26';
+        else if (tile === 'door_closed' || tile === 'door_false' || tile === 'door_locked' || tile === 'door_spiked') color = '#c98b3c';
         else if (tile === 'door_open' || tile === 'gate_open') color = '#735334';
         else if (tile === 'gate_closed') color = '#9ba8bd';
         else if (tile === 'door_secret_open') color = '#62e5ff';
@@ -1075,6 +1253,12 @@ export class CanvasRenderer {
         ctx.fillStyle = color;
         ctx.fillRect(ox + x * cell, oy + y * cell, cell, cell);
       }
+    }
+
+    for (const portal of floor.portals ?? []) {
+      if (!floor.explored[portal.y]?.[portal.x]) continue;
+      ctx.fillStyle = portal.kind === 'elevator' ? '#ff85d0' : '#62e5ff';
+      ctx.fillRect(ox + portal.x * cell, oy + portal.y * cell, cell, cell);
     }
 
     for (const c of floor.chests) {
@@ -1112,7 +1296,16 @@ export class CanvasRenderer {
       else if (mon.disposition === 'surrendered') traits.push('SURRENDERED (Pass through freely)');
       if (mon.range > 1) traits.push(`Ranged ${mon.range}`);
       if (mon.special === 'paralyze') traits.push('Paralyze');
-      if (mon.special === 'poison') traits.push('Venom');
+      if (mon.special === 'poison' || mon.special === 'assassin_venom') traits.push('Venom');
+      if (mon.special === 'petrify_gaze') traits.push('Petrify Gaze');
+      if (mon.special === 'gravel_cone') traits.push('Gravel Cone AoE');
+      if (mon.special === 'blind_coals') traits.push('Blinding Coals');
+      if (mon.special === 'psionic_maw') traits.push('Psionic Maw');
+      if (mon.special === 'summon_tentacle') traits.push('Summons Tentacles');
+      if (mon.resistMundane === 'immune') traits.push('IMMUNE TO MUNDANE STEEL');
+      else if (mon.resistMundane === 'half') traits.push('Half Mundane Dmg');
+      if (mon.recoilThreshold) traits.push(`Recoils at ${mon.recoilThreshold}+ dmg`);
+      if ((mon.channelingRounds ?? 0) > 0) traits.push('CHANTING (Hit to Interrupt!)');
       if (mon.asleep) traits.push('ASLEEP');
       if ((mon.heldRounds ?? 0) > 0) traits.push('HELD');
       if (mon.fleeing) traits.push('FLEEING');
@@ -1138,6 +1331,13 @@ export class CanvasRenderer {
     }
 
     if (!text) {
+      const portal = (floor.portals ?? []).find((p) => p.x === x && p.y === y);
+      if (portal) {
+        text = `${portal.name} — Click or Press [E] to travel${portal.requiredKeyName ? ` (Requires ${portal.requiredKeyName})` : ''}`;
+      }
+    }
+
+    if (!text) {
       const prop = (floor.props ?? []).find(
         (p) => p.x === x && p.y === y && (!p.used || p.kind === 'note' || p.kind === 'lever' || p.kind === 'shrine')
       );
@@ -1152,6 +1352,10 @@ export class CanvasRenderer {
           text = `${prop.name} — Click or Bump [F] to read clue`;
         } else if (prop.kind === 'key_cache' && !prop.used) {
           text = `${prop.name} — Click or Bump [F] to take ${prop.keyName ?? 'Iron Key'}`;
+        } else if (prop.kind === 'toan_egg' && !prop.used) {
+          text = `${prop.name} — Click or Bump [F] to smash before a Yellow Priest hatches it!`;
+        } else if (prop.kind === 'obstacle' && !prop.used) {
+          text = `${prop.name} — Click or Bump to inspect crossing options!`;
         } else if (prop.kind === 'shrine') {
           text = prop.used ? `${prop.name} (Spent)` : `${prop.name} — Click or Bump [F] to inspect`;
         }
@@ -1181,12 +1385,22 @@ export class CanvasRenderer {
       const tile = floor.tiles[y][x];
       if (tile === 'door_locked') text = 'Locked Iron-Bound Door (Iron Key, Thief Pick, or STR Force — [L] Listen)';
       else if (tile === 'door_spiked') text = 'Spiked Door (Blocks Monsters — Bump to Pry Open)';
-      else if (tile === 'door_closed') text = 'Closed Wooden Door (Bump to Open · [L] Listen)';
+      else if (tile === 'door_closed' || tile === 'door_false') text = 'Closed Wooden Door (Bump to Open · [L] Listen)';
+      else if (tile === 'water_shallow') text = 'Cold Underground Pool (Overloaded delvers risk undertow!)';
+      else if (tile === 'crystal_floor') text = 'Sparkling Crystalline Floor — Faint arcane hum vibrates beneath your boots';
       else if (tile === 'gate_closed') text = 'Barred Iron Portcullis (See-Through — Find Wall Lever to Open · [L] Listen)';
       else if (tile === 'gate_open') text = 'Raised Shortcut Portcullis (Open)';
       else if (tile === 'door_secret_open') text = 'Secret Passage (Hidden Door Revealed)';
-      else if (tile === 'stairs_up') text = floor.depth === 1 ? 'Stairs Up to Town' : `Stairs Up to Floor ${floor.depth - 1}`;
+      else if (tile === 'stairs_up') text = floor.depth === 1 || floor.scriptState?.collapseActive ? 'Exit / Sunlit Escape Shaft to Town ([E])' : `Stairs Up to Floor ${floor.depth - 1}`;
       else if (tile === 'stairs_down') text = `Stairs Down to Floor ${floor.depth + 1}`;
+      else if (tile === 'chasm') text = 'Misty Bottomless Chasm of Palimdybis (Impassable Void)';
+      else if (tile === 'bridge_closed') text = 'Chasm Gap / Retracted Drawbridge — Inspect nearby Obstacle or Lever to cross';
+      else if (tile === 'bridge_open') text = 'Spanned Chasm Bridge (Walkable)';
+      else if (tile === 'acid') text = 'Pool of Purity — Caustic Acid (1d3 dmg/step unless warded by Silvery Elixir!)';
+      else if (tile === 'quickcrete') text = 'Elemental Quickcrete — Quicksand (Slows movement; Save vs Breath or sink for 1d6 dmg!)';
+      else if (tile === 'maze_white') text = 'Looping Maze White Marble — Trace all white tiles without stepping on black or backtracking!';
+      else if (tile === 'maze_black') text = 'Looping Maze Black Marble — Deals 1d4 entropic shock & resets pattern!';
+      else if (tile === 'rubble_wall') text = 'Bricked-Up Masonry Wall — Bump to smash open (Iron Crowbar opens instantly!)';
     }
 
     if (!text) return;

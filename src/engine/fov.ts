@@ -9,9 +9,12 @@ export function isOpaqueTile(tile: TileKind): boolean {
   return (
     tile === 'void' ||
     tile === 'wall' ||
+    tile === 'rubble_wall' ||
     tile === 'door_closed' ||
     tile === 'door_locked' ||
+    tile === 'door_false' ||
     tile === 'door_secret' ||
+    tile === 'door_secret_oneway' ||
     tile === 'door_spiked'
   );
 }
@@ -23,7 +26,14 @@ export function isWalkableTile(tile: TileKind): boolean {
     tile === 'door_secret_open' ||
     tile === 'gate_open' ||
     tile === 'stairs_up' ||
-    tile === 'stairs_down'
+    tile === 'stairs_down' ||
+    tile === 'bridge_open' ||
+    tile === 'acid' ||
+    tile === 'quickcrete' ||
+    tile === 'water_shallow' ||
+    tile === 'crystal_floor' ||
+    tile === 'maze_white' ||
+    tile === 'maze_black'
   );
 }
 

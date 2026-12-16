@@ -77,6 +77,30 @@ function bootstrap(): void {
   );
   hudRef = hud;
 
+  controller.onTownPanelAction = (action) => {
+    if (action.kind === 'building') {
+      hudRef?.setTownView({
+        kind: 'building',
+        buildingId: action.buildingId,
+        stationId: action.stationId ?? null,
+      });
+    } else if (action.kind === 'station') {
+      hudRef?.setTownView({
+        kind: 'building',
+        buildingId: action.buildingId,
+        stationId: action.stationId,
+      });
+    } else if (action.kind === 'exit_building') {
+      hudRef?.setTownView({ kind: 'overview' });
+    } else if (action.kind === 'quests') {
+      hudRef?.setTownView({ kind: 'quests' });
+    } else if (action.kind === 'map') {
+      hudRef?.setTownView({ kind: 'map' });
+    } else if (action.kind === 'overview') {
+      hudRef?.setTownView({ kind: 'overview' });
+    }
+  };
+
   controller.subscribe(() => {
     hud.render();
   });
@@ -120,8 +144,50 @@ function bootstrap(): void {
 
     const loc = controller.state.world.currentLocation;
     if (loc.kind === 'town') {
-      if (key === 'escape' && hud.getTownView().kind !== 'overview') {
-        hud.setTownView({ kind: 'overview' });
+      if (key === 'escape') {
+        if (hud.getTownView().kind === 'map') {
+          const bid = controller.getCurrentBuildingId();
+          hud.setTownView(
+            bid
+              ? { kind: 'building', buildingId: bid, stationId: controller.activeInteriorStationId }
+              : { kind: 'overview' }
+          );
+          return;
+        }
+        if (controller.getCurrentBuildingId()) {
+          controller.exitTownBuilding();
+          return;
+        }
+        if (hud.getTownView().kind !== 'overview') {
+          hud.setTownView({ kind: 'overview' });
+          return;
+        }
+      }
+      if (hud.getTownView().kind === 'map') return;
+      if (key === 'arrowup' || key === 'w') {
+        e.preventDefault();
+        controller.moveTownInput(0, -1);
+        return;
+      }
+      if (key === 'arrowdown' || key === 's') {
+        e.preventDefault();
+        controller.moveTownInput(0, 1);
+        return;
+      }
+      if (key === 'arrowleft' || key === 'a') {
+        e.preventDefault();
+        controller.moveTownInput(-1, 0);
+        return;
+      }
+      if (key === 'arrowright' || key === 'd') {
+        e.preventDefault();
+        controller.moveTownInput(1, 0);
+        return;
+      }
+      if (key === 'e' || key === 'enter') {
+        e.preventDefault();
+        controller.interactAdjacentInTown();
+        return;
       }
       return;
     }

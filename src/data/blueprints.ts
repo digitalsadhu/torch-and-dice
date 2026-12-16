@@ -3,17 +3,69 @@ import {
   ChestEntity,
   DungeonFloor,
   DungeonNpcEntity,
+  HazardTile,
   MonsterEntity,
   MonsterKind,
+  PortalDestination,
+  PortalEntity,
   PropEntity,
   RoomRect,
   TileKind,
   TrapEntity,
+  TriggerEntity,
 } from '../engine/types';
 import { createLootItem, makeId, spawnMonster } from '../engine/bxRules';
 import { hashSeed, SeededRng } from '../engine/rng';
 import { instantiateNamedItem } from './items';
 import { spawnNamedBoss } from './bosses';
+
+export interface BlueprintPortalSpec {
+  id: string;
+  kind: PortalEntity['kind'];
+  name: string;
+  requiredKeyId?: string;
+  requiredKeyName?: string;
+  destinations: PortalDestination[];
+}
+
+export interface BlueprintNpcSpec {
+  id: string;
+  npcId: string;
+  name: string;
+  title: string;
+  sprite: string;
+}
+
+export interface BlueprintObstacleSpec {
+  name: string;
+  text: string;
+  dialogueNpcId: string;
+}
+
+export interface BlueprintTriggerSpec {
+  kind: TriggerEntity['kind'];
+  once?: boolean;
+  message?: string;
+  targetDepth?: number;
+  targetX?: number;
+  targetY?: number;
+  /** Optional pairing ID so two silent_teleport triggers automatically link to each other! */
+  pairId?: string;
+  /** Optional underlying tile override (e.g. 'crystal_floor' or 'water_shallow'). */
+  tileOverride?: TileKind;
+}
+
+export interface DynamicStockingSpec {
+  monsterPickCount: number;
+  monsterPool: MonsterKind[];
+  treasurePickCount: number;
+  treasurePool: Array<{
+    gold: number;
+    itemId?: string;
+    locked?: boolean;
+    bonusItem?: ChestEntity['bonusItem'];
+  }>;
+}
 
 /**
  * Handcrafted ASCII Floor Blueprint System!
@@ -26,16 +78,51 @@ import { spawnNamedBoss } from './bosses';
  *   'T' = pit trap       'P' = poison trap      'A' = gas vent trap
  *   'O' = oil barrel     'N' = clue note        'F' = shrine/fountain
  *   'V' = portcullis lever 'k' = iron key cache
+ *   '~' = misty chasm    '=' = chasm drawbridge '%' = caustic acid pool
+ *   'Q' = quickcrete     'w' = maze white tile  'b' = maze black tile
+ *   'R' = bricked rubble 'E' = Toan egg         '!' = OSR obstacle prompt
+ *   '?' = Dungeon NPC    '@' = Tentacle Elevator '&' = Arcane/Egg/Altar Portal
  *   'g' = goblin         'a' = goblin archer    's' = skeleton
  *   'o' = orc            'h' = ghoul            'p' = giant spider
  *   'U' = ogre           'X' = Floor Boss (uses blueprint/floorSpec bossId)
+ *   'c' = gray cultist   'r' = crimson acolyte  'y' = yellow priest
+ *   't' = toan           'm' = octo-mass        'W' = giant tentacle
+ *   'Z' = basilisk       'M' = mindless ghost   'D' = mineral-muncher
+ *   'i' = pit-dweller    'J' = pit assassin
  */
 export interface FloorBlueprint {
   id: string;
   name: string;
   defaultBossId?: string;
+  /** Optional ordered boss IDs when multiple 'X' markers appear on a single handcrafted floor (e.g., B2 Caves!). */
+  extraBossIds?: string[];
   defaultRelicId?: string;
+  /** Optional ordered relic IDs if multiple '*' or 'K' special chests exist on the floor. */
+  extraRelicIds?: string[];
+  /** Custom key ID/name for 'k' key caches on this floor. */
+  keyOverride?: { id: string; name: string };
   notes?: string[];
+  elevators?: BlueprintPortalSpec[];
+  portals?: BlueprintPortalSpec[];
+  npcs?: BlueprintNpcSpec[];
+  obstacles?: BlueprintObstacleSpec[];
+  triggers?: BlueprintTriggerSpec[];
+  /** Seeded dynamic "Stock-It-Yourself" keying for 'H' monster slots & '$' treasure slots (B1!). */
+  dynamicStocking?: DynamicStockingSpec;
+  /** Custom guard-spawn config for 'Y' animated-guardian hoard chests (B1 Area LIV!). */
+  waxHoard?: {
+    gold: number;
+    itemId?: string;
+    kind: MonsterKind;
+    count: number;
+    name?: string;
+  };
+  /** Optional ordered multi-lever gate group specs for 'V' levers on this floor (e.g., B3 Gatehouse A+B!). */
+  leverGroups?: Array<{ leverGroupId: string; leverLabel: string }>;
+  /** 0-based indices of 'C' chests on this floor that are royal personal furnishings (B3 Palace Honor check!). */
+  royalChestIndices?: number[];
+  /** Optional per-blueprint ASCII glyph overrides for specialized monsters (e.g., B4 Shadows, Gargoyles, Trolls, Mummies!). */
+  customMonsters?: Record<string, MonsterKind>;
   rows: string[];
 }
 
@@ -252,6 +339,2083 @@ export const FLOOR_BLUEPRINTS: Record<string, FloorBlueprint> = {
       '                                    ',
     ],
   },
+
+  // =========================================================================
+  // DCC #68 — THE PEOPLE OF THE PIT (5-FLOOR MEGADUNGEON + BONUS WING!)
+  // =========================================================================
+
+  /**
+   * Pit Level 1: Into the Pit (Areas 1-1 through 1-25)
+   * Spiral cliffside descent around a 100' mist-filled chasm!
+   * Includes Cultist Tentacle ambush (1-2), Broken Stair Gap (1-5 -> optional Floor 5 rappel!),
+   * Red Acolyte Cave (1-16 Red Glass Wand), Basilisk Lair (1-15), Tentacle Elevator (1-14),
+   * Anchorite Cubicle with Brother Aldous (1-17D), Tentacled Drawbridge (1-18),
+   * Interactive Looping Maze (1-19), Devil Toad of Bobugbubilz (1-21), Golden Talisman (1-22),
+   * Doom of Palimdybis & Pattern Portal (1-23 -> Floor 2), and isolated Old Burial Ground (1-25)!
+   */
+  pit_f1: {
+    id: 'pit_f1',
+    name: 'Pit L1: Into the Pit',
+    defaultBossId: 'devil_toad_bobugbubilz',
+    defaultRelicId: 'shadeslayer_2',
+    extraRelicIds: ['red_glass_wand'],
+    keyOverride: { id: 'pit_golden_talisman', name: 'Golden Cultist Talisman' },
+    notes: [
+      'Sacrificial Bluff (1-1): "Beware the faceless cultists! Every robed cultist bursts into a 1-HP Octo-Mass on death. Strike Giant Tentacles for 5+ dmg in one blow to make them recoil!"',
+      'Looping Maze (1-19): "Trace a continuous path across the WHITE marble tiles without touching BLACK marble or backtracking to unlock the Great Maw & bless Cleric Turning (+1)!"',
+    ],
+    elevators: [
+      {
+        id: 'pit_elev_1_25',
+        kind: 'elevator',
+        name: 'Tentacle Elevator (1-25 Burial Ground)',
+        destinations: [
+          { label: 'L1 Abyssal Landing (Area 1-14)', targetDepth: 1, targetPortalId: 'pit_elev_1_14' },
+          { label: 'L2 Cult Workshop Shaft (Area 2-13)', targetDepth: 2, targetPortalId: 'pit_elev_2_13' },
+          { label: 'L3 Holy Sanctuary Shaft (Area 3-9)', targetDepth: 3, targetPortalId: 'pit_elev_3_9' },
+          { label: 'L4 Bottom of the Pit (Area 4-1)', targetDepth: 4, targetPortalId: 'pit_elev_4_1' },
+        ],
+      },
+      {
+        id: 'pit_elev_1_14',
+        kind: 'elevator',
+        name: 'Tentacle Elevator (1-14 Abyssal Shaft)',
+        destinations: [
+          { label: 'L1 Old Burial Ground (Area 1-25 — Ghosts & Relic!)', targetDepth: 1, targetPortalId: 'pit_elev_1_25' },
+          { label: 'L2 Cult Workshop Shaft (Area 2-13)', targetDepth: 2, targetPortalId: 'pit_elev_2_13' },
+          { label: 'L3 Holy Sanctuary Shaft (Area 3-9)', targetDepth: 3, targetPortalId: 'pit_elev_3_9' },
+          { label: 'L4 Bottom of the Pit (Area 4-1)', targetDepth: 4, targetPortalId: 'pit_elev_4_1' },
+        ],
+      },
+    ],
+    portals: [
+      {
+        id: 'pit_pattern_1_23',
+        kind: 'pattern_portal',
+        name: 'Glowing Floor Pattern (1-23 → Floor 2)',
+        destinations: [
+          { label: 'Step onto the Glowing Pattern → Floor 2 Workshop (2-1)', targetDepth: 2, targetPortalId: 'pit_pattern_2_1' },
+        ],
+      },
+    ],
+    npcs: [
+      {
+        id: 'npc_aldous_pit_f1',
+        npcId: 'brother_aldous_pit',
+        name: 'Brother Aldous',
+        title: 'Imprisoned Cleric (1-17D)',
+        sprite: 'cleric',
+      },
+    ],
+    obstacles: [
+      {
+        name: 'Broken Cliff Stair (1-5)',
+        text: 'A 15-foot chasm gap! Inspect to cross—or peer down into the mist below.',
+        dialogueNpcId: 'pit_gap_obstacle',
+      },
+      {
+        name: 'Tentacled Drawbridge (1-18)',
+        text: 'Raised timber drawbridge over writhing tentacles! Inspect to cross or peer into the chasm.',
+        dialogueNpcId: 'pit_drawbridge_obstacle',
+      },
+      {
+        name: 'Projection of Vaelor (1-23)',
+        text: 'A shimmering yellow-robed apparition hovers above the teleport pattern!',
+        dialogueNpcId: 'pit_doom_projection',
+      },
+    ],
+    rows: [
+      '                                        ',
+      '  ###########     ##############        ',
+      '  #B.<..N...#######..c..W..!.=.#        ',
+      '  #.........+.....+..c..~~~~~~.#        ',
+      '  ###########~~~###~~~~~######.#        ',
+      '            #~~~#       #B.p.T.#        ',
+      '  #######   #~~~#  ######..C...#        ',
+      '  #*.M..#   #~~~#  #*A..S......#        ',
+      '  #.M.M.#   #~~~#  ######+######        ',
+      '  #..@..#   #~~~#       #.#             ',
+      '  #######   #~~~#   #####+#####         ',
+      '            #~~~#   #B.Z...Z.K#         ',
+      '            #~~~#   #....@....#         ',
+      '            #~~~#   #####+#####         ',
+      '   ######   #~~~#       #.#             ',
+      '   #C.m.#   #~~~#   #####+#####         ',
+      '   ##R###   #~~~#   #..N.bwb..#         ',
+      '   #..?.R...=...!...+..bwwwbb.#         ',
+      '   #....#~~~#####~~~#..bwbbbb.#         ',
+      '   ######~~~~~~~~~~~#..bwwwwb.#         ',
+      '                    ######G####         ',
+      '         ###########     #.#            ',
+      '         #&..!..r.t#######.######       ',
+      '         #..B.....+..k..S..X..B.#       ',
+      '         ###########    #########       ',
+      '                                        ',
+    ],
+  },
+
+  /**
+   * Pit Level 2: The Cult's Workshop (Areas 2-1 through 2-17)
+   * Pattern Portal arrival (2-1), Meditation Chamber (2-2), Furnaces (2-9),
+   * Alchemical Lab (2-10 Silvery & Control Tentacle Elixirs!), Acid Pool of Purity (2-11),
+   * Chained Slaves at the Wheel (2-14), Tentacle Elevator (2-13),
+   * Cultist Recreation Hall (2-15 vs Vaelor Yellow Overseer + Round 3 Wave!), and Egg Portal (2-12 -> Floor 3)!
+   */
+  pit_f2: {
+    id: 'pit_f2',
+    name: 'Pit L2: The Cult’s Workshop',
+    defaultBossId: 'yellow_overseer_pit',
+    defaultRelicId: 'silvery_elixir',
+    extraRelicIds: ['control_tentacle_elixir'],
+    notes: [
+      'Workshop Ledger (2-1): "Drink the Silvery Elixir from the Alchemical Lab (west) before wading across the Pool of Purity acid! Slaying Vaelor the Yellow Overseer south breaks the Doom of Palimdybis curse."',
+    ],
+    elevators: [
+      {
+        id: 'pit_elev_2_13',
+        kind: 'elevator',
+        name: 'Tentacle Elevator (2-13 Workshop Shaft)',
+        destinations: [
+          { label: 'L1 Abyssal Landing (Area 1-14)', targetDepth: 1, targetPortalId: 'pit_elev_1_14' },
+          { label: 'L1 Old Burial Ground (Area 1-25)', targetDepth: 1, targetPortalId: 'pit_elev_1_25' },
+          { label: 'L3 Holy Sanctuary Shaft (Area 3-9)', targetDepth: 3, targetPortalId: 'pit_elev_3_9' },
+          { label: 'L4 Bottom of the Pit (Area 4-1)', targetDepth: 4, targetPortalId: 'pit_elev_4_1' },
+        ],
+      },
+    ],
+    portals: [
+      {
+        id: 'pit_pattern_2_1',
+        kind: 'pattern_portal',
+        name: 'Pattern Portal (2-1 → Floor 1)',
+        destinations: [
+          { label: 'Return to Floor 1 Doom Chamber (1-23)', targetDepth: 1, targetPortalId: 'pit_pattern_1_23' },
+        ],
+      },
+      {
+        id: 'pit_egg_2_12',
+        kind: 'egg_portal',
+        name: 'Metal Teleportation Egg (2-12 → Floor 3)',
+        destinations: [
+          { label: 'Climb into the Metal Egg → Floor 3 Holy Sanctuary (3-1)', targetDepth: 3, targetPortalId: 'pit_egg_3_1' },
+        ],
+      },
+    ],
+    npcs: [
+      {
+        id: 'npc_wheel_slaves_pit_f2',
+        npcId: 'wheel_slaves_pit',
+        name: 'Chained Villagers',
+        title: 'Slaves of the Wheel (2-14)',
+        sprite: 'porter',
+      },
+    ],
+    rows: [
+      '                                      ',
+      '   #########      #############       ',
+      '   #B.&.<.N+......+..c..C..B..#       ',
+      '   #.......#      #..c........#       ',
+      '   ####+####      ####S####+###       ',
+      '      #.#            #.#  #.#         ',
+      '  #####+#####   ######.####+#####     ',
+      '  #B.r.O.r.B#   #*..*..#..?...B.#     ',
+      '  #..B...B..+...+......#....@...#     ',
+      '  #####+#####   ########~~~~###+#     ',
+      '      #.#              #~~~~# #.#     ',
+      '  #####+#####          #~~~~# #.#     ',
+      '  #K..%%%..F#          #~~~~# #.#     ',
+      '  #...%%%...#     ######~~~~###+#     ',
+      '  ###########     #B.c.r..X..r.B#     ',
+      '                  #..O...t...c..#     ',
+      '                  #......&......#     ',
+      '                  ###############     ',
+      '                                      ',
+    ],
+  },
+
+  /**
+   * Pit Level 3: The Holy Sanctuary (Areas 3-1 through 3-9)
+   * Return Egg (3-1), Toan Incubation Chambers (3-2..3-5) with smashable Eggs ('E'),
+   * Yellow Priest hatchers, Captive Seraphina (gives Golden Talisman!),
+   * Talisman-gated Altar Portal (3-5 -> 3-6), Living Altar (3-6), Den of Yellow (3-8),
+   * and Tentacle Elevator (3-9 -> Level 4!).
+   */
+  pit_f3: {
+    id: 'pit_f3',
+    name: 'Pit L3: The Holy Sanctuary',
+    notes: [
+      'Sanctuary Rubbing (3-1): "Smash pulsing Toan Eggs before Yellow Priests slice them open! Touch a Golden Cultist Talisman to the eastern Altar Portal to reach the Inner Sanctum & Level 4 Elevator."',
+    ],
+    elevators: [
+      {
+        id: 'pit_elev_3_9',
+        kind: 'elevator',
+        name: 'Tentacle Elevator (3-9 Sanctuary Shaft)',
+        destinations: [
+          { label: 'L4 Bottom of the Pit — Grand Finale! (Area 4-1)', targetDepth: 4, targetPortalId: 'pit_elev_4_1' },
+          { label: 'L2 Cult Workshop Shaft (Area 2-13)', targetDepth: 2, targetPortalId: 'pit_elev_2_13' },
+          { label: 'L1 Abyssal Landing (Area 1-14)', targetDepth: 1, targetPortalId: 'pit_elev_1_14' },
+        ],
+      },
+    ],
+    portals: [
+      {
+        id: 'pit_egg_3_1',
+        kind: 'egg_portal',
+        name: 'Return Metal Egg (3-1 → Floor 2)',
+        destinations: [
+          { label: 'Return to Floor 2 Egg Chamber (2-12)', targetDepth: 2, targetPortalId: 'pit_egg_2_12' },
+        ],
+      },
+      {
+        id: 'pit_altar_3_5',
+        kind: 'altar_portal',
+        name: 'Egg-Socket Altar Portal (3-5 → 3-6)',
+        requiredKeyId: 'pit_golden_talisman',
+        requiredKeyName: 'Golden Cultist Talisman',
+        destinations: [
+          { label: 'Warp to The Living Altar Inner Sanctum (Area 3-6)', targetDepth: 3, targetPortalId: 'pit_altar_3_6' },
+        ],
+      },
+      {
+        id: 'pit_altar_3_6',
+        kind: 'altar_portal',
+        name: 'Living Altar Return Portal (3-6 → 3-5)',
+        destinations: [
+          { label: 'Return to Incubation Hall (Area 3-5)', targetDepth: 3, targetPortalId: 'pit_altar_3_5' },
+        ],
+      },
+    ],
+    npcs: [
+      {
+        id: 'npc_seraphina_pit_f3',
+        npcId: 'captive_maiden_pit',
+        name: 'Seraphina of Ironford',
+        title: 'Captive Herbalist (3-5)',
+        sprite: 'elf',
+      },
+    ],
+    rows: [
+      '                                      ',
+      '   ############      ##############   ',
+      '   #B.&..F...K#      #B..y..t..*..#   ',
+      '   #.......A..S......+.....O.....@#   ',
+      '   ############      ##############   ',
+      '                                      ',
+      '   ###############  ###############   ',
+      '   #B..E..y..r..C####..E..y..?..B.#   ',
+      '   #..E.....O....+..+.....E....&..#   ',
+      '   #..r.......T..####..r.......K..#   ',
+      '   #######+#######  ###############   ',
+      '         #.#                          ',
+      '     #####+#####                      ',
+      '     #B.&.<.N.B#                      ',
+      '     ###########                      ',
+      '                                      ',
+    ],
+  },
+
+  /**
+   * Pit Level 4: The People of the Pit — Grand Finale! (Areas 4-1 through 4-9)
+   * Reached via Tentacle Elevator (4-1)! Mineral Garden (4-2), Quickcrete quicksand (4-4 -> Mace +1!),
+   * Cliffside Village (4-6..4-7 Bound Villagers), and Area 4-9 Consultation with Palimdybis
+   * (Blue-Robed High Warlock, 4-round Sacrifice Rescue countdown & Earthquake Collapse Escape!).
+   */
+  pit_f4: {
+    id: 'pit_f4',
+    name: 'Pit L4: The People of the Pit',
+    defaultBossId: 'blue_warlock_palimdybis',
+    defaultRelicId: 'pit_mace_1',
+    notes: [
+      'Pit Bottom Entry (4-1): "The Mineral Garden north hides a +1 Silvered Mace in shifting Quickcrete. East lies the cliffside village & the High Warlock’s promontory—once battle starts, you have 4 ROUNDS to save the maiden!"',
+    ],
+    elevators: [
+      {
+        id: 'pit_elev_4_1',
+        kind: 'elevator',
+        name: 'Tentacle Elevator (4-1 Bottom of the Pit)',
+        destinations: [
+          { label: 'L3 Holy Sanctuary Shaft (Area 3-9)', targetDepth: 3, targetPortalId: 'pit_elev_3_9' },
+          { label: 'L2 Cult Workshop Shaft (Area 2-13)', targetDepth: 2, targetPortalId: 'pit_elev_2_13' },
+          { label: 'L1 Abyssal Landing (Area 1-14)', targetDepth: 1, targetPortalId: 'pit_elev_1_14' },
+        ],
+      },
+    ],
+    npcs: [
+      {
+        id: 'npc_villagers_pit_f4',
+        npcId: 'cliff_villagers_pit',
+        name: 'Bound Villagers',
+        title: 'Cliffside Captives (4-7A)',
+        sprite: 'torchbearer',
+      },
+    ],
+    rows: [
+      '                                        ',
+      '         ###########   #########        ',
+      '         #B.D..C..D#####Q.Q.*.K#        ',
+      '         #....F....+...Q.Q.Q...#        ',
+      '         #####+#####   #########        ',
+      '             #.#                        ',
+      '   ###########+###########              ',
+      '   #B.@.<.N..+...i..?...B#  ~~~~~~~~~~  ',
+      '   #.........#...C..i..K.#  ~########~  ',
+      '   ###########.......O...+..+..i..y.B~  ',
+      '             #############..#..W..X..~  ',
+      '                            #..t..i.B~  ',
+      '                            ~########~  ',
+      '                            ~~~~~~~~~~  ',
+      '                                        ',
+    ],
+  },
+
+  /**
+   * Bonus Wing (Floor 5): Assassins of the Pit!
+   * Reached by rappelling 150' down Area 1-5 OR descending the 1-18 Chasm Drawbridge!
+   * Purple Pit Assassins, Maw of Palimdybis false-floor trap hall, Xoachim Grandfather of Assassins
+   * (talkable or duel!), and Forgotten Warrior-Priest Vault holding Venomblade of Xoachim +2!
+   */
+  pit_f5: {
+    id: 'pit_f5',
+    name: 'Assassins of the Pit',
+    defaultBossId: 'xoachim_assassin_master',
+    defaultRelicId: 'venomblade_2',
+    notes: [
+      'Cliff Ledge Carving: "You have descended into the hidden sanctum of the Purple-Robed Pit Assassins! Beware their venomous blades and the false-marble Maw ahead—Xoachim may parley if you carry heavy gold."',
+    ],
+    portals: [
+      {
+        id: 'pit_rope_5_1',
+        kind: 'chasm_drop',
+        name: 'Cliffside Climbing Rope (→ Floor 1)',
+        destinations: [
+          { label: 'Climb back up to Floor 1 Abyssal Landing (1-14)', targetDepth: 1, targetPortalId: 'pit_elev_1_14' },
+        ],
+      },
+    ],
+    rows: [
+      '                                      ',
+      '  #########    ###########   #######  ',
+      '  #B.&.<.N######.T.m.W.T.#####B.*.K#  ',
+      '  #.......+....+....J....+...G..C..#  ',
+      '  #########    #####+#####   #######  ',
+      '                   #.#                ',
+      '              ######+######           ',
+      '              #B..J.X.J..B#           ',
+      '              #..O.....O..#           ',
+      '              #.....V.....#           ',
+      '              #############           ',
+      '                                      ',
+    ],
+  },
+
+  /**
+   * B1: IN SEARCH OF THE UNKNOWN — Level 1: Upper Stronghold of Quasqueton (Rooms I–XXXVII)
+   * Classic Mike Carr (1978/79) exploration playground with Seeded Dynamic Keying ('H' & '$')!
+   * Features: Entrance Alcoves w/ One-Way Secret Doors & Magic Mouths, Zelligar's Wing (Illusionary Hoard,
+   * Black Cat & Laughing Gas Lab, Coded Journal), Dead-End Portcullis Trap (Area XIII), Twin Crystal Silent
+   * Teleporter Rooms (XV↔XVI), Area XIX Rope Shaft, Fungal Garden, Rogahn's Suite (600 cn Tapestry & Skarrak),
+   * Wind Corridor, False Doors + Cross-Floor Pit Chute (XXXVI→L), Room of Pools (XXXI) & Marevak's Chamber!
+   */
+  quasqueton_f1: {
+    id: 'quasqueton_f1',
+    name: 'Quasqueton L1: Stronghold of Rogahn & Zelligar',
+    defaultBossId: 'quasqueton_troglodyte_chief',
+    defaultRelicId: 'zelligar_diary',
+    extraRelicIds: ['rogahn_tapestry'],
+    notes: [
+      'Zelligar’s Margin Note: "Keep the northern Implement Room counterweight oiled—foolish intruders trip the corridor portcullis every time! And never touch the gold in my Annex unless you enjoy a good laugh."',
+      'Five-Corpse Battle Scene: Five desiccated bodies in rotted mail slump beside the entry—the word "QUASQUETON" is carved deep into the black slate behind an impaled mage.',
+    ],
+    portals: [
+      {
+        id: 'quasqueton_shaft_f1',
+        kind: 'chasm_drop',
+        name: 'Area XIX Rope Shaft (40 ft Drop → Lower Caverns)',
+        destinations: [
+          {
+            label: 'Climb down the 40-foot rope shaft to Lower Caverns (Floor 2)',
+            targetDepth: 2,
+            targetPortalId: 'quasqueton_shaft_f2',
+          },
+        ],
+      },
+    ],
+    obstacles: [
+      {
+        name: 'The Room of Pools (Area XXXI)',
+        text: 'Fourteen tiled mosaic basins shimmer with strange liquids—healing spring, green slime, wine, acid, and silent mist!',
+        dialogueNpcId: 'quasqueton_room_of_pools',
+      },
+      {
+        name: 'Advisor Marevak’s Trapped Desk (Area XXXII)',
+        text: 'A locked mahogany writing desk behind the hidden masonry panel—smells faintly of bitter almond gas.',
+        dialogueNpcId: 'quasqueton_marevak_desk',
+      },
+      {
+        name: 'Zelligar’s Alchemical Workroom & Lab (Areas VIII–IX)',
+        text: 'Forty dusty chemical jars line the shelves, alongside a stoppered glass jar holding a motionless black cat and a smoked-glass bottle.',
+        dialogueNpcId: 'quasqueton_zelligar_lab',
+      },
+    ],
+    triggers: [
+      {
+        kind: 'portcullis_trap',
+        once: true,
+        message:
+          'CLAAANG!! Stepping into Area XIII trips a hidden plate—a heavy iron portcullis slams shut across the corridor behind you! Search the alcove for the counterweight lever (V)!',
+      },
+      {
+        kind: 'spore_garden',
+        once: false,
+      },
+      {
+        kind: 'wind_corridor',
+        once: false,
+        message:
+          'AREA XXXIV WIND CORRIDOR! Closing doors trigger howling ceiling vents—an icy blast tears at your torchlight!',
+      },
+      {
+        kind: 'cross_floor_pit',
+        once: true,
+        targetDepth: 2,
+        message:
+          'AREA XXXVI PIT TRAP! Beneath the False Door, the black slate splits wide open—your party plunges 40 feet straight down into a dark underground Water Pit on Floor 2!',
+      },
+      {
+        kind: 'silent_teleport',
+        once: false,
+        pairId: 'quasqueton_crystal_twin',
+        tileOverride: 'crystal_floor',
+        message:
+          'The sparkling crystalline floor hums softly beneath your boots... a faint chill runs down your spine.',
+      },
+      {
+        kind: 'silent_teleport',
+        once: false,
+        pairId: 'quasqueton_crystal_twin',
+        tileOverride: 'crystal_floor',
+        message:
+          'The sparkling crystalline floor hums softly beneath your boots... a faint chill runs down your spine.',
+      },
+      {
+        kind: 'magic_mouth',
+        once: true,
+        message:
+          'TWIN MAGIC MOUTHS BOOM FROM THE SLATE WALLS: "TURN BACK, TRESPASSERS! YOU STAND WITHIN QUASQUETON, CITADEL OF ROGAHN THE FEARLESS AND ZELLIGAR THE UNKNOWN!"',
+      },
+    ],
+    dynamicStocking: {
+      monsterPickCount: 8,
+      monsterPool: [
+        'kobold',
+        'goblin',
+        'orc',
+        'hobgoblin',
+        'troglodyte',
+        'bandit',
+        'giant_rat',
+        'giant_centipede',
+        'zombie',
+        'gnome',
+        'stirge',
+      ],
+      treasurePickCount: 5,
+      treasurePool: [
+        { gold: 185, itemId: 'rogahn_mace_1', locked: true },
+        { gold: 140, itemId: 'quasqueton_shield_1', locked: true },
+        { gold: 110, itemId: 'potion_invisibility', locked: false },
+        { gold: 95, itemId: 'false_magic_wand', locked: false },
+        { gold: 160, itemId: 'bag_of_devouring', locked: true },
+        { gold: 245, bonusItem: 'oil', locked: false },
+        { gold: 190, bonusItem: 'torch', locked: false },
+      ],
+    },
+    rows: [
+      '                                       ',
+      '  ###########  #########  ###########  ',
+      '  #B.V.#.H..#  #B..H..$#  #u.!.u#.$K#  ',
+      '  #..^.#...$####..^....####u..u.S.!.#  ',
+      '  #..../...+...+...H...+..+.....#...#  ',
+      '  #################+###########+#####  ',
+      '                  #.#         #.#      ',
+      '  ####f#####   ####+####   ####+##f##  ',
+      '  #B.I..N..#   #B..&..$#   #B..^..^.#  ',
+      '  #....!...#####.......#####..H.....#  ',
+      '  #..P..*..+...+..H....+...+..>...H.#  ',
+      '  #####+###########+###########+#####  ',
+      '      #.#         #.#         #.#      ',
+      '  #####+####   ####+####   ####+#####  ',
+      '  #x..^..x.#   #H..$..H#   #x..^..x.#  ',
+      '  #........#####.......#####........#  ',
+      '  #..H..$..+...+...O...+...+..X..*..#  ',
+      '  #####+###########+###########S#####  ',
+      '      #.#         #.#         #.#      ',
+      '     ##.###########.###########.##     ',
+      '     #H..$1....+...^...+....1$..H#     ',
+      '     ###########B..<..N###########     ',
+      '               #########               ',
+    ],
+  },
+
+  /**
+   * B1: IN SEARCH OF THE UNKNOWN — Level 2: The Unfinished Caverns (Rooms XXXVIII–LVI)
+   * Features: Unfinished Museum Fresco (XXXIX), Area XIX Rope Shaft Landing, Burnable Webbed Cave (XLII),
+   * Cavern of the Mystical Stone (XLV permanent d20 gamble!), Phosphorescent Cave (XLIX w/ Shrieker & Ochre Jelly),
+   * Water Pit splashdown (L), Day/Night Grand Cavern of the Bats (LIII), Hidden Wax-Berserker Treasure Cave (LIV),
+   * and One-Way Secret Hillside Exit Cave (LV)!
+   */
+  quasqueton_f2: {
+    id: 'quasqueton_f2',
+    name: 'Quasqueton L2: The Unfinished Caverns',
+    defaultBossId: 'wax_berserker_captain',
+    defaultRelicId: 'rogahn_spear_2',
+    extraRelicIds: ['quasqueton_chain_1'],
+    notes: [
+      'Unfinished Museum Fresco (Area XXXIX): Half-painted murals depict Rogahn the Fearless and Zelligar the Unknown riding north to battle a barbarian horde—never to return. Beside the easel sits a scratched map hinting at a secret Exit Cave far to the south-east.',
+    ],
+    portals: [
+      {
+        id: 'quasqueton_shaft_f2',
+        kind: 'chasm_drop',
+        name: 'Area XIX Climbing Rope (→ Upper Stronghold)',
+        destinations: [
+          {
+            label: 'Climb 40 feet back up to Upper Stronghold (Area XIX)',
+            targetDepth: 1,
+            targetPortalId: 'quasqueton_shaft_f1',
+          },
+        ],
+      },
+    ],
+    obstacles: [
+      {
+        name: 'Cavern of the Mystical Stone (Area XLV)',
+        text: 'A towering, shimmering boulder of iridescent mica hums with ancient magic. Chipping and tasting a pebble grants each hero one permanent roll of fate!',
+        dialogueNpcId: 'quasqueton_mystical_stone',
+      },
+      {
+        name: 'Hidden Hillside Exit Fissure (Area LV)',
+        text: 'Fresh pine air and pale sky filter through a narrow, one-way rock cleft leading straight out onto the Oakhaven hills!',
+        dialogueNpcId: 'quasqueton_exit_cave',
+      },
+    ],
+    triggers: [
+      {
+        kind: 'bat_cavern',
+        once: false,
+      },
+    ],
+    waxHoard: {
+      gold: 480,
+      itemId: 'ring_prot_1',
+      kind: 'berserker',
+      count: 2,
+      name: 'Animated Wax Berserker',
+    },
+    dynamicStocking: {
+      monsterPickCount: 6,
+      monsterPool: [
+        'troglodyte',
+        'gnoll',
+        'berserker',
+        'stirge',
+        'carrion_crawler',
+        'shrieker',
+        'ochre_jelly',
+        'green_slime',
+        'giant_spider',
+        'ghoul',
+        'gnome',
+      ],
+      treasurePickCount: 4,
+      treasurePool: [
+        { gold: 260, itemId: 'quasqueton_dagger_1', locked: true },
+        { gold: 175, itemId: 'potion_invisibility', locked: false },
+        { gold: 220, itemId: 'false_magic_wand', locked: false },
+        { gold: 310, bonusItem: 'oil', locked: false },
+        { gold: 280, bonusItem: 'torch', locked: true },
+      ],
+    },
+    rows: [
+      '                                       ',
+      '  ###########  #########  ###########  ',
+      '  #B..&..H..#  #B..<..N#  #B..l..H..#  ',
+      '  #....2.2..####.......####..O....$.#  ',
+      '  #..p..2..$+..+.......+..+..j......#  ',
+      '  #####+###########+###########+#####  ',
+      '      #.#         #.#         #.#      ',
+      '  #####+###########+###########+#####  ',
+      '  #B..H..$..#  #u.u.u.u#  #B..H..$..#  ',
+      '  #.........####.u.u.u.####.........#  ',
+      '  #..n..H...+..+..u.u..+..+..8...H..#  ',
+      '  #####+###########+###########+#####  ',
+      '      #.#         #.#         #.#      ',
+      '  #####+###########+###########S#####  ',
+      '  #B..!...B.#  #H..^..H#  #B..X..Y..#  ',
+      '  #....H....####.......####..*..*...#  ',
+      '  #..$..O...+..+..v.$..S..+.........#  ',
+      '  #############################1#####  ',
+      '                              #.#      ',
+      '                          #####.#####  ',
+      '                          #B..!...B.#  ',
+      '                          ###########  ',
+      '                                       ',
+    ],
+  },
+
+  /**
+   * B2: THE KEEP ON THE BORDERLANDS — Outdoor Wilderness Map (All 4 Iconic Encounter Areas!)
+   * NW: Area 4 Mad Hermit & Mountain Lion   NE: Area 3 Chaotic Raider Camp
+   * SW: Area 2 Tamarack Spiders' Lair       SE: Area 1 Mound of the Lizard Men
+   */
+  borderlands_wilds_f1: {
+    id: 'borderlands_wilds_f1',
+    name: 'The Borderlands Wilds',
+    defaultRelicId: 'b2_merchant_dagger_1',
+    extraRelicIds: ['b2_elf_shield_1', 'potion_invisibility'],
+    notes: [
+      'Keep Ranger’s Trail Map: "Four hazards ring the Keep: Lizard Men in the muddy SE fens, Black Widow Spiders in the SW tamaracks, Chaotic Raiders camped to the NE, and a strange Mad Hermit hiding in a hollow oak to the NW!"',
+    ],
+    npcs: [
+      {
+        id: 'npc_b2_mad_hermit',
+        npcId: 'b2_mad_hermit_npc',
+        name: '“Holy” Forest Hermit',
+        title: 'Wild-Eyed Recluse of the Hollow Oak',
+        sprite: 'bandit',
+      },
+    ],
+    rows: [
+      '                                       ',
+      '  ###########  #########  ###########  ',
+      '  #B..?...*.#  #B..N..B#  #B..,..O..#  ',
+      '  #...(..C..####.......####..,..K..,#  ',
+      '  #.........S..+.......+..+.....,...#  ',
+      '  #####+###########+###########+#####  ',
+      '      #.#         #.#         #.#      ',
+      '  #####+###########+###########+#####  ',
+      '  #B..2..p..#  #.......#  #u.u.0.u.u#  ',
+      '  #..2..2...####...<...####u..0..0.u#  ',
+      '  #..p..*...+..+.......+..+..0..*..u#  ',
+      '  ###########  #########  ###########  ',
+      '                                       ',
+    ],
+  },
+
+  /**
+   * B2: THE CAVES OF CHAOS — Floor 1: Ravine Floor & Lower Caves (A: Kobolds, B: Orcs I, C: Orcs II)
+   * Non-linear Ravine Hub (@) lets players climb to Mid-Ravine (F2), High Rim (F3), or Shrine (F4) at any time!
+   */
+  caves_of_chaos_f1: {
+    id: 'caves_of_chaos_f1',
+    name: 'Caves of Chaos: Ravine & Lower Caves (A–C)',
+    defaultBossId: 'b2_kobold_chieftain',
+    extraBossIds: ['b2_orc_leader_c'],
+    defaultRelicId: 'b2_hand_axe_1',
+    notes: [
+      'Ravine Floor Signpost: "Dark cave mouths yawn along the 400-foot gorge! West leads to the Kobold Lair (A), North to Orc Tribe I (B), and East to Orc Tribe II (C). Follow the Ravine Trail (@) to reach higher caves!"',
+    ],
+    elevators: [
+      {
+        id: 'b2_ravine_f1',
+        kind: 'elevator',
+        name: 'Ravine of Chaos Trailheads (Choose Your Cave Rim!)',
+        destinations: [
+          { label: 'Mid-Ravine Caves (D: Goblins · E: Ogre · F: Hobgoblins)', targetDepth: 2, targetPortalId: 'b2_ravine_f2' },
+          { label: 'High Rim & Labyrinth (G: Owlbear · H: Bugbears · I: Minotaur · J: Gnolls)', targetDepth: 3, targetPortalId: 'b2_ravine_f3' },
+          { label: 'Upper Ravine Gorge (K: Shrine of Evil Chaos)', targetDepth: 4, targetPortalId: 'b2_ravine_f4' },
+        ],
+      },
+    ],
+    triggers: [
+      {
+        kind: 'tripwire_net',
+        once: true,
+        message:
+          'AREA C ORC TRIPWIRE NET! Invisible cords snap—a weighted tarred net drops onto the party while clanging tin alerts Orc Tribe II!',
+      },
+    ],
+    rows: [
+      '                                       ',
+      '  ###########  #########  ###########  ',
+      '  #B..X..C..#  #B..o..K#  #B..X..*..#  ',
+      '  #..d..d...####..o....####..o..o...#  ',
+      '  #..e..e...+..S..C....S..+..o..^...#  ',
+      '  #####+###########+###########+#####  ',
+      '      #.#         #.#         #.#      ',
+      '  #####+###########+###########+#####  ',
+      '  #..T..d...#  #..o..O.#  #..o..C...#  ',
+      '  #..d..e...####.......####....o....#  ',
+      '  #.........+..+..N.<..+..+.........#  ',
+      '  ###########  ####@####  ###########  ',
+      '               #########               ',
+      '                                       ',
+    ],
+  },
+
+  /**
+   * B2: THE CAVES OF CHAOS — Floor 2: Mid-Ravine Caverns (D: Goblins, E: Ogre, F: Hobgoblins)
+   * Features: Bree-yark Goblin Lair, Secret Door to Mercenary Ogre (outbid for >20 GP!),
+   * Secret Goblin-Hobgoblin Food Raid Passage, Area 24 Torture Chamber (6 interactive prisoners!),
+   * and Hobgoblin Warlord guarding the Wand of Paralyzation!
+   */
+  caves_of_chaos_f2: {
+    id: 'caves_of_chaos_f2',
+    name: 'Caves of Chaos: Goblinoid & Ogre Caves (D–F)',
+    defaultBossId: 'b2_mercenary_ogre',
+    extraBossIds: ['b2_hobgoblin_chief'],
+    defaultRelicId: 'b2_wand_paralyzation',
+    extraRelicIds: ['potion_invisibility'],
+    notes: [
+      'Scratched Goblin Warning: "BREE-YARK!! Toss 20 gold through the eastern secret wall to hire Gorg the Ogre—and watch the storage room, those sneaky Hobgoblins keep stealing our cheese!"',
+    ],
+    elevators: [
+      {
+        id: 'b2_ravine_f2',
+        kind: 'elevator',
+        name: 'Mid-Ravine Ledge Trail (Choose Your Cave Rim!)',
+        destinations: [
+          { label: 'Ravine Floor & Lower Caves (A: Kobolds · B–C: Orcs)', targetDepth: 1, targetPortalId: 'b2_ravine_f1' },
+          { label: 'High Rim & Labyrinth (G: Owlbear · H: Bugbears · I: Minotaur · J: Gnolls)', targetDepth: 3, targetPortalId: 'b2_ravine_f3' },
+          { label: 'Upper Ravine Gorge (K: Shrine of Evil Chaos)', targetDepth: 4, targetPortalId: 'b2_ravine_f4' },
+        ],
+      },
+    ],
+    obstacles: [
+      {
+        name: 'Hobgoblin Torture Chamber & Prisoners (Area 24)',
+        text: 'Six captives are chained along the firelit stone walls—a plump Keep Merchant, his Wife, two Men-at-Arms, a glaring Orc, and a wild-eyed Gnoll!',
+        dialogueNpcId: 'b2_hobgoblin_prisoners',
+      },
+    ],
+    rows: [
+      '                                       ',
+      '  ###########  #########  ###########  ',
+      '  #B..g..K..#  #B..X..*#  #B..X..*..#  ',
+      '  #..a..g...####..C....####..;..;...#  ',
+      '  #..g..O...S..+.......+..+..;..!..C#  ',
+      '  #####+###########+###########+#####  ',
+      '      #.#         #.#         #.#      ',
+      '  #####+###########+###########+#####  ',
+      '  #..g..C...#  #.......#  #..;..;...#  ',
+      '  #..a..g...####...<...####..;..K...#  ',
+      '  #.........S..+..N.@..+..L.........#  ',
+      '  ###########  #########  ###########  ',
+      '                                       ',
+    ],
+  },
+
+  /**
+   * B2: THE CAVES OF CHAOS — Floor 3: High Rim & Labyrinth (G: Shunned Cavern, H: Bugbears, I: Minotaur, J: Gnolls)
+   * Features: Gray Ooze Shallow Pool + Owlbear Den, Bugbear Trap Sign + Slave Pens (40–41),
+   * Fire Beetles + Stirges + Direction-Confusion Minotaur Labyrinth (Spear +1, Staff of Healing, Plate +1),
+   * and Gnoll Lair (Ale Temptation, Cursed Sword -1, Boots of Elvenkind & Secret Backdoor to Shrine K-63!).
+   */
+  caves_of_chaos_f3: {
+    id: 'caves_of_chaos_f3',
+    name: 'Caves of Chaos: High Rim & Labyrinth (G–J)',
+    defaultBossId: 'b2_shunned_owlbear',
+    extraBossIds: ['b2_minotaur_lord'],
+    defaultRelicId: 'b2_spear_1',
+    extraRelicIds: ['b2_staff_healing', 'b2_plate_mail_1', 'b2_cursed_sword_m1', 'boots_of_silence'],
+    notes: [
+      'Painted Cave Sign (Area H): "SAFETY, SECURITY AND REPOSE FOR ALL HUMANOIDS — WELCOME! Report to the first Bugbear guard for a hot meal!" (Suspiciously stained with blood...)',
+    ],
+    elevators: [
+      {
+        id: 'b2_ravine_f3',
+        kind: 'elevator',
+        name: 'High Rim Ravine Trail (Choose Your Cave Rim!)',
+        destinations: [
+          { label: 'Ravine Floor & Lower Caves (A: Kobolds · B–C: Orcs)', targetDepth: 1, targetPortalId: 'b2_ravine_f1' },
+          { label: 'Mid-Ravine Caves (D: Goblins · E: Ogre · F: Hobgoblins)', targetDepth: 2, targetPortalId: 'b2_ravine_f2' },
+          { label: 'Upper Ravine Gorge (K: Shrine of Evil Chaos)', targetDepth: 4, targetPortalId: 'b2_ravine_f4' },
+        ],
+      },
+    ],
+    portals: [
+      {
+        id: 'b2_gnoll_shrine_secret',
+        kind: 'pattern_portal',
+        name: 'Hidden Gnoll-to-Shrine Tunnel (Area 50 → Area 63)',
+        destinations: [
+          { label: 'Slip through the secret back tunnel into Shrine Storage (Floor 4, Area 63)', targetDepth: 4, targetPortalId: 'b2_shrine_storage_secret' },
+        ],
+      },
+    ],
+    obstacles: [
+      {
+        name: 'Bugbear Slave Pens (Areas 40–41)',
+        text: 'Iron-barred cages hold desperate prisoners—a stout Dwarf Warrior, an Elven Scout, a beaten Rebel Bugbear, and a wild-eyed 4th-level Berserker Hero!',
+        dialogueNpcId: 'b2_bugbear_slaves',
+      },
+      {
+        name: 'Leaking Cask of Fine Gnoll Ale (Area 48)',
+        text: 'A wonderfully aromatic oak barrel of stolen dwarven ale drips golden foam beside a gleaming longsword.',
+        dialogueNpcId: 'b2_gnoll_ale_barrel',
+      },
+    ],
+    triggers: [
+      {
+        kind: 'labyrinth_haze',
+        once: false,
+      },
+    ],
+    rows: [
+      '                                       ',
+      '  ###########  #########  ###########  ',
+      '  #u.7..C.u.#  #B..3..*#  #B..X..*..#  ',
+      '  #u..7..u..####..3..!.####...*..*..#  ',
+      '  #..X..C...+..+..N.3..S..+..^..)...#  ',
+      '  #####+###########+###########+#####  ',
+      '      #.#         #.#         #.#      ',
+      '  #####+###########+###########+#####  ',
+      '  #..v..)...#  #.......#  #..:..:..&#  ',
+      '  #.........####...<...####..:..!...#  ',
+      '  #..O..C...+..+...@...+..+..*..*...#  ',
+      '  ###########  #########  ###########  ',
+      '                                       ',
+    ],
+  },
+
+  /**
+   * B2: THE CAVES OF CHAOS — Floor 4: Area K — The Shrine of Evil Chaos (Areas 51–64)
+   * Features: Hall of Skeletons (52), Chaos Robes Disguise (54), Cursed Chapel (55),
+   * Great Iron Bell Temple (58), High Priest of Evil Chaos w/ Snake Staff & Wardrobe Gold-Spill (59),
+   * Barrow Wight Crypt (62, Sword +2), Gelatinous Cube Storage (63, Wand of Enemy Detection & Secret Gnoll Tunnel),
+   * and Locked Cell 64 holding the "Fair Maiden" Medusa + Potion of Stone to Flesh!
+   */
+  caves_of_chaos_f4: {
+    id: 'caves_of_chaos_f4',
+    name: 'Caves of Chaos: Shrine of Evil Chaos (K)',
+    defaultBossId: 'b2_evil_high_priest',
+    defaultRelicId: 'b2_snake_staff',
+    extraRelicIds: ['b2_sword_2', 'b2_wand_enemy_detection', 'b2_stone_to_flesh'],
+    notes: [
+      'Blood-Stained Parchment: "Only those wearing crimson Chaos Robes & Amulets (Area 54) may walk unchallenged past the Undead Guards of the Shrine—and never strike the Great Iron Bell in the Temple!"',
+    ],
+    elevators: [
+      {
+        id: 'b2_ravine_f4',
+        kind: 'elevator',
+        name: 'Shrine Gorge Path (Return down the Ravine)',
+        destinations: [
+          { label: 'Ravine Floor & Lower Caves (A: Kobolds · B–C: Orcs)', targetDepth: 1, targetPortalId: 'b2_ravine_f1' },
+          { label: 'Mid-Ravine Caves (D: Goblins · E: Ogre · F: Hobgoblins)', targetDepth: 2, targetPortalId: 'b2_ravine_f2' },
+          { label: 'High Rim & Labyrinth (G: Owlbear · H: Bugbears · I: Minotaur · J: Gnolls)', targetDepth: 3, targetPortalId: 'b2_ravine_f3' },
+        ],
+      },
+    ],
+    portals: [
+      {
+        id: 'b2_shrine_storage_secret',
+        kind: 'pattern_portal',
+        name: 'Hidden Tunnel back to Gnoll Lair (Area 63 → Area 50)',
+        destinations: [
+          { label: 'Slip back through the secret tunnel to Gnoll Lair (Floor 3, Area 50)', targetDepth: 3, targetPortalId: 'b2_gnoll_shrine_secret' },
+        ],
+      },
+    ],
+    obstacles: [
+      {
+        name: 'Blood-Stained Altar & Vessels (Area 55)',
+        text: 'Four ancient bronze vessels worth thousands of gold gleam atop a red-veined stone altar—radiating an eerie, covetous chill.',
+        dialogueNpcId: 'b2_evil_chapel',
+      },
+      {
+        name: 'Locked Iron Prison Cell — “Fair Maiden” (Area 64)',
+        text: 'Through a barred iron peephole, a slender captive woman in torn silk weeps softly from a shadowed corner, begging to be unlocked!',
+        dialogueNpcId: 'b2_cell_medusa_prompt',
+      },
+      {
+        name: 'Rack of Chaos Cult Robes & Amulets (Area 54)',
+        text: 'Dusty rusty-red robes and skull amulets hang beside the acolytes’ pallets—donning them might fool the Shrine’s Undead Guards!',
+        dialogueNpcId: 'b2_chaos_robes',
+      },
+    ],
+    triggers: [
+      {
+        kind: 'cube_ambush',
+        once: true,
+        message:
+          'SHLURP!! A translucent 10-foot GELATINOUS CUBE glides noiselessly into Area 63 Storage, gleaming with half-digested bones and a magic wand!',
+      },
+      {
+        kind: 'bell_alarm',
+        once: true,
+        message:
+          'BONG!! BONG!! The Great Iron Bell of Chaos booms across Area 58 — Skeletons & Zombies surge out of Hall 57 to defend the Temple!',
+      },
+      {
+        kind: 'throne_skeletons',
+        once: true,
+        message:
+          'CLATTER!! Stepping toward the ruby-studded throne in Area 52 animates the silent mailed Skeletons propped along the walls!',
+      },
+    ],
+    rows: [
+      '                                       ',
+      '  ###########  #########  ###########  ',
+      '  #B..h..*..#  #B..X..*#  #B.&.*.#.*#  ',
+      '  #..s..z...####..r..r.####..^...#..#  ',
+      '  #..!...c..+..+..^..z.+..+..C...L!.#  ',
+      '  #####+###########+###########+#####  ',
+      '      #.#         #.#         #.#      ',
+      '  #####+###########+###########+#####  ',
+      '  #..^..C...#  #..z..z.#  #..r..c...#  ',
+      '  #..!...c..####...<...####..s..s...#  ',
+      '  #.........+..+..N.@..+..+.........#  ',
+      '  ###########  #########  ###########  ',
+      '                                       ',
+    ],
+  },
+
+  /**
+   * B3: Palace of the Silver Princess (1981 Green Cover) — Level 1: Gatehouse & Lower Palace
+   * Programmed Gatehouse ("A+B" twin portcullis levers!), Chained White Ape, Spitting Cobra & Gold Key,
+   * Silverheart's Pink Pedestal, Mosaic Room + Illusionary Black Knight (Ellis's Glowing Sword +1),
+   * Giant Tiger Beetle & Argenta's Diary, Rowena's Ice Harp, Zombie Statuette #1, Crazed Guard Travis,
+   * Yellow Mold, Cave of Locusts Statuette #2, Purple Ink Pool, Guillotine & Watch Room Iron Ladder up!
+   */
+  silver_palace_f1: {
+    id: 'silver_palace_f1',
+    name: 'Palace Gatehouse & Lower Halls (B3 L1)',
+    defaultBossId: 'b3_tiger_beetle',
+    extraBossIds: ['b3_travis_guard'],
+    defaultRelicId: 'b3_silver_statuette',
+    extraRelicIds: [
+      'b3_silver_statuette',
+      'b3_argenta_diary',
+      'b3_travis_dagger_2',
+      'b3_statue_sword_1',
+    ],
+    keyOverride: { id: 'b3_gold_key', name: 'Large Gold Key of Haven' },
+    leverGroups: [
+      { leverGroupId: 'b3_gatehouse_ab', leverLabel: 'Lever A' },
+      { leverGroupId: 'b3_gatehouse_ab', leverLabel: 'Lever B' },
+    ],
+    notes: [
+      'Clue Poem clutched by a petrified Cleric (Watch Room 48): "Three crystal notes; Two Silver drakes; One ruby sword; All will smash the Demon’s Eye, And lift the curse from Haven." An iron ladder trap door climbs to Level 2!',
+      'Chalk warning in the Spy Room (34): "BEWARE OF TRAVIS! The crazed palace guard lurks in the east cells with a throwing dagger and 2,600 GP of stolen loot—he is no friend of Princess Argenta!"',
+      'Bronze Gatehouse Placard (Room 1–3): "TWIN PORTCULLIS MECHANISM — THROW BOTH LEVER A (WEST GUARDROOM) AND LEVER B (EAST GUARDROOM) TO RAISE THE INNER IRON GRILLE (A+B ↑)!"',
+    ],
+    npcs: [
+      {
+        id: 'npc_b3_rowena_harp',
+        npcId: 'b3_rowena_harp',
+        name: 'Crystal Ice Harp',
+        title: 'Rowena’s Faerie Chamber (Room 32)',
+        sprite: 'elf',
+      },
+    ],
+    obstacles: [
+      {
+        name: 'Bronze Statue in Purple Ink Pool (Room 45)',
+        text: 'A kneeling bronze statue stands waist-deep in swirling purple ink—its head appears loosely threaded!',
+        dialogueNpcId: 'b3_purple_ink_pool',
+      },
+      {
+        name: 'Silverheart’s Pink Pedestal (Room 14)',
+        text: 'A glowing emerald protector-face shimmers above a silver heart pendant, whispering "Beware!"',
+        dialogueNpcId: 'b3_pink_pedestal',
+      },
+      {
+        name: 'Mosaic Floor Keyhole (Room 15)',
+        text: 'A radiant floor keyhole glows beneath a mosaic of a Knight and White Dragon—guarded by a towering Black Knight!',
+        dialogueNpcId: 'b3_mosaic_room',
+      },
+      {
+        name: 'Chained White Ape (Room 11)',
+        text: 'A massive snowy-furred White Ape strains against an iron collar, eyeing your packs hungrily!',
+        dialogueNpcId: 'b3_white_ape',
+      },
+    ],
+    triggers: [
+      {
+        kind: 'oil_pit_trap',
+        once: true,
+        message: 'WHOOSH!! A balanced floor stone tips into an oil-slicked pit trap as lantern sparks ignite the fumes!',
+      },
+      {
+        kind: 'guillotine_blade',
+        once: true,
+        message: 'SWOOSH!! A hidden bronze guillotine blade drops from the corridor ceiling!',
+      },
+      {
+        kind: 'ruby_glow_warning',
+        once: true,
+        message: 'Crimson light pulses behind the outer arch. Faerie Protectors whisper: "We hold open the Ruby Glow breach—shatter the Eye of Arik, and leave Princess Argenta’s royal chambers untouched!"',
+      },
+    ],
+    rows: [
+      '                                           ',
+      '  ###########   ###########   ###########  ',
+      '  #xx?xxx.xx#   #B...z...*#   #.`.{.{..*#  ',
+      '  #xx..x..xx#####...z.....#####....!....#  ',
+      '  #xx..x..xx+...+.........+...+.........#  ',
+      '  #xxxxxxxxx#####....B....#####.........#  ',
+      '  #####+#####   #####+#####   #####+#####  ',
+      '      #.#           #.#           #.#      ',
+      '  #####+#####   #####+#####   #####+#####  ',
+      '  #*.X#....B#####..^...p..#####..^..q.q.#  ',
+      '  #...S....-+...+....C....+...+B..N..>..#  ',
+      '  #.B.#..k..#####.........#####.........#  ',
+      '  #####+#####   #####+#####   #####+#####  ',
+      '      #.#           #.#           #.#      ',
+      '  #####+#####   #####+#####   #####+#####  ',
+      '  #..!..!..B#####..N...O..#####K...X...*#  ',
+      '  #..!......+...+.o....o..+...+....B....#  ',
+      '  #.........#####.........#####..*......#  ',
+      '  ###########   #####G#####   ###########  ',
+      '  ###############...P.....###############  ',
+      '  #V..e..N..+...+...^.....+...+s.s.P#..B#  ',
+      '  #.........#####....<....#####.V...S..C#  ',
+      '  ###########   ###########   ###########  ',
+      '                                           ',
+    ],
+  },
+
+  /**
+   * B3: Palace of the Silver Princess (1981 Green Cover) — Level 2: Upper Palace, Garden & Throne Room
+   * Hall of Fighting Swords, Living Iron Statue, Candella & Duchess (Cutpurse Traitors), Mirabilis
+   * Doppelganger (Shapeshifter Traitor), Bugbear Chapel & Plate +1, Haunted Ballroom, Blood-Red Palace
+   * Garden (Archer Bushes, Vampire Rose & Statuette #3), The Decapus Great Hall, Catharandamus & Alha
+   * the Werewolf (Ruby Sword of Arik), Talking Teacup, Argenta's Royal Chambers (Honor Check!),
+   * Wight Vault, Illusionary Red Guards & The Eye of Arik 3-Path Grand Finale!
+   */
+  silver_palace_f2: {
+    id: 'silver_palace_f2',
+    name: 'Upper Palace, Garden & Throne of Arik (B3 L2)',
+    defaultBossId: 'b3_great_decapus',
+    extraBossIds: ['b3_palace_wight', 'b3_catharandamus', 'b3_alha_werewolf'],
+    defaultRelicId: 'b3_chapel_plate_1',
+    extraRelicIds: [
+      'b3_silver_statuette',
+      'b2_stone_to_flesh',
+      'b3_ruby_sword_arik',
+      'b3_catharandamus_mace_2',
+    ],
+    royalChestIndices: [0, 1],
+    notes: [
+      'The Book of Arik’s Banishment (Great Hall 65): "Arik of the Hundred Eyes was cast beyond the stars by three ancient seals: the White Dragon Ariksbane, the Crystal Song of the Protectors, and Arik’s own Ruby Blade—for touching Arik’s Sword to Arik’s Eye unmakes both!"',
+    ],
+    npcs: [
+      {
+        id: 'npc_b3_eye_of_arik',
+        npcId: 'b3_eye_of_arik_throne',
+        name: 'The Eye of Arik (Ruby Altar)',
+        title: 'Throne Room of the Silver Princess (Room 76)',
+        sprite: 'prop_shrine',
+      },
+      {
+        id: 'npc_b3_candella',
+        npcId: 'b3_candella_duchess',
+        name: 'Candella & Duchess',
+        title: '“Novice Fighters” (Room 54)',
+        sprite: 'thief',
+      },
+      {
+        id: 'npc_b3_teacup',
+        npcId: 'b3_talking_teacup',
+        name: 'The Talking Teacup',
+        title: 'Enchanted Porcelain Riddle (Room 71)',
+        sprite: 'prop_shrine',
+      },
+      {
+        id: 'npc_b3_mirabilis',
+        npcId: 'b3_mirabilis_doppelganger',
+        name: '“Mirabilis” the Survivor',
+        title: 'Mirabilis’s Bedroom (Room 56)',
+        sprite: 'magic-user',
+      },
+    ],
+    obstacles: [
+      {
+        name: 'Illusionary Red Guards (Throne Room 76)',
+        text: 'Four tall armored knights in crimson tabards bar the silver throne—yet they cast no shadow upon the marble!',
+        dialogueNpcId: 'b3_red_guards_illusion',
+      },
+      {
+        name: 'Floating Fighting Swords (Room 50)',
+        text: 'A pair of gleaming blades clash fiercely in mid-air across the doorway, humming with arcane force!',
+        dialogueNpcId: 'b3_fighting_swords',
+      },
+    ],
+    triggers: [
+      {
+        kind: 'haunted_ballroom',
+        once: true,
+        message: 'Spectral courtiers swirl out of the marble walls in a chilling waltz across the Haunted Ballroom!',
+      },
+    ],
+    rows: [
+      '                                           ',
+      '  ###########   ###########   ###########  ',
+      '  #*S.3..3..#   #..[...[.O#   #B...?.B..#  ',
+      '  ###.....B.#####....]....#####....!....#  ',
+      '  #.........+..^+....*....+...+.........#  ',
+      '  #.........#####.........#####.........#  ',
+      '  #####+#####   #####+#####   #####+#####  ',
+      '      #.#           #.#           #.#      ',
+      '  #####+#####   #####+#####   #####+#####  ',
+      '  #..?..B...#####B...N...B#####..?..C..C#  ',
+      '  #..?......+...+....X....+...+...X..K..#  ',
+      '  #......C..#####.........#####.........#  ',
+      '  #####+#####   #####+#####   #####+#####  ',
+      '      #.#           #.#           #.#      ',
+      '  #####+#####   #####+#####   #####+#####  ',
+      '  #..*..._.O#####B..o..o.B#####X...X...*#  ',
+      '  #..!..<...+...+....P....+...+...B....*#  ',
+      '  #.........#####.........#####.........#  ',
+      '  ###########   ###########   ###########  ',
+      '                                           ',
+    ],
+  },
+
+  /**
+   * B4: The Lost City — Floor 1 (Step-Pyramid Tiers 1–2)
+   * Secret entrance behind dead Hobgoblin, Three Hollow Bronze God Statues, Friendly Fireworks Sprites,
+   * Stirge Nest, Fire Beetle Storeroom, Green Slime & Geckos, Killer Bee Treasure Cage (Mask of Gorm
+   * calms them!), and Grand Master Kanadius & The Brotherhood of Gorm HQ!
+   */
+  lost_city_f1: {
+    id: 'lost_city_f1',
+    name: 'Step-Pyramid Tiers 1–2: Three Statues & Gorm (B4 L1)',
+    defaultRelicId: 'b4_helm_telepathy',
+    customMonsters: {
+      j: 'green_slime',
+      ';': 'killer_bee',
+    },
+    notes: [
+      'Entry Corridor (Room 1a): A long-dead hobgoblin wedges open the secret pyramid slab with a giant crossbow bolt through its chest. Beyond stand the three hollow bronze statue bases of Gorm, Usamigaras, and Madarua!',
+      'Old Priest’s Journal (Room 4): "The giant killer bees guarding the Brotherhood’s treasure cage (Room 7) attack intruders on sight—yet anyone wearing or bearing a Golden Mask of Gorm passes safely past their healing honey!"',
+    ],
+    npcs: [
+      {
+        id: 'npc_b4_sprites',
+        npcId: 'b4_fireworks_sprites',
+        name: 'Friendly Fireworks Sprites',
+        title: 'Fireworks Storeroom (Room 5)',
+        sprite: 'elf',
+      },
+      {
+        id: 'npc_b4_kanadius',
+        npcId: 'b4_kanadius_gorm_npc',
+        name: 'Grand Master Kanadius',
+        title: 'Brotherhood of Gorm (Rooms 11–12)',
+        sprite: 'fighter',
+      },
+    ],
+    obstacles: [
+      {
+        name: 'Three Hollow Bronze Statues (Room 1)',
+        text: 'Giant hollow bronze bases of Gorm, Usamigaras, and Madarua with trapped doors, speaking tubes & ladders down!',
+        dialogueNpcId: 'b4_three_statues',
+      },
+      {
+        name: 'Giant Killer-Bee Hive (Room 7)',
+        text: 'Golden medicinal honey drips from a massive hive suspended inside the Brotherhood’s treasure cage.',
+        dialogueNpcId: 'b4_bee_hive_honey',
+      },
+    ],
+    rows: [
+      '                                           ',
+      '  ###########   ###########   ###########  ',
+      '  #B.?..v..v#####B...!...B#####..j...0..#  ',
+      '  #.........+...+....<....+...+.........#  ',
+      '  #..C......#####....N....#####....C....#  ',
+      '  #####+#####   #####+#####   #####+#####  ',
+      '      #.#           #.#           #.#      ',
+      '  #####+#####   #####+#####   #####+#####  ',
+      '  #...N.....#####..)...O..#####.;..!...;#  ',
+      '  #..C......+...+....)....+...+.;...K...#  ',
+      '  #.........#####.........#####.........#  ',
+      '  #####+#####   #####+#####   #####+#####  ',
+      '      #.#           #.#           #.#      ',
+      '  #####+#####   #####+#####   #####+#####  ',
+      '  #B...>....#####B...?.B..#####.....S.*.#  ',
+      '  #.........+...+.........+...+.....#.B.#  ',
+      '  #.........#####.........#####.....#...#  ',
+      '  ###########   ###########   ###########  ',
+      '                                           ',
+    ],
+  },
+
+  /**
+   * B4: The Lost City — Floor 2 (Step-Pyramid Tier 3: Revolving Hub & Three Factions)
+   * 8-Way Revolving Turntable Passage, Magi of Usamigaras (Auriga Sirkinos), Warrior Maidens
+   * of Madarua (Pandora), Ceremonial Chamber of Gorm (Lightning Door!), Yellow Mold + Water Trap
+   * + Pit Vipers, Shifting Statue of Usamigaras + Oil Beetles, and Hinged Ramp to Tier 4!
+   */
+  lost_city_f2: {
+    id: 'lost_city_f2',
+    name: 'Step-Pyramid Tier 3: Revolving Faction Hub (B4 L2)',
+    defaultRelicId: 'b4_wand_magic_detect',
+    notes: [
+      'Smashed Chapel Wall (Room 20 / 20a): The word "ZARGON" is scrawled across the ruined altar! A hinged 20-foot floor slab tilts downward into Tier 4, the Royal Tombs of King Alexander and Queen Zenobia!',
+    ],
+    npcs: [
+      {
+        id: 'npc_b4_auriga',
+        npcId: 'b4_auriga_magi_npc',
+        name: 'Auriga Sirkinos',
+        title: 'Chief Mage of Usamigaras (Room 14a)',
+        sprite: 'magic-user',
+      },
+      {
+        id: 'npc_b4_revolving',
+        npcId: 'b4_revolving_passage',
+        name: '8-Rune Revolving Turntable',
+        title: 'Central Rotating Passage (Tier 3)',
+        sprite: 'prop_obstacle',
+      },
+      {
+        id: 'npc_b4_pandora',
+        npcId: 'b4_pandora_madarua_npc',
+        name: 'Pandora, Madarua’s Champion',
+        title: 'Warrior Maidens of Madarua (Room 23)',
+        sprite: 'fighter',
+      },
+    ],
+    obstacles: [
+      {
+        name: 'Bronze Statue of Usamigaras (Room 19)',
+        text: 'An 8-foot hollow bronze statue holding a movable wand—pulling left shifts a secret wall, pulling right vents gas!',
+        dialogueNpcId: 'b4_shifting_statue',
+      },
+      {
+        name: 'Lightning-Bolt Iron Door (Room 24)',
+        text: 'Crackling blue sparks arc across three engraved lightning bolts guarding the Ceremonial Chamber of Gorm!',
+        dialogueNpcId: 'b4_gorm_lightning_door',
+      },
+    ],
+    triggers: [
+      {
+        kind: 'water_trap',
+        once: true,
+        message: 'SLAAAM!! Stone doors seal shut as torrents of cistern water roar into Room 17a!',
+      },
+    ],
+    rows: [
+      '                                           ',
+      '  ###########   ###########   ###########  ',
+      '  #.`.^..-.C#####B...<...B#####..N...>..#  ',
+      '  #......-..+...+.........+...+.........#  ',
+      '  #.........#####.........#####.........#  ',
+      '  #####+#####   #####+#####   #####+#####  ',
+      '      #.#           #.#           #.#      ',
+      '  #####+#####   #####+#####   #####+#####  ',
+      '  #..?..P..*#####B...?.B..#####..?..B...#  ',
+      '  #....C....+...+.........+...+.....K...#  ',
+      '  #.........#####.........#####.........#  ',
+      '  #####+#####   #####+#####   #####+#####  ',
+      '      #.#           #.#           #.#      ',
+      '  #####+#####   #####+#####   #####+#####  ',
+      '  #..!...C..#####..)...)..#####..!..B...#  ',
+      '  #.........+...+....C....+...+.....C...#  ',
+      '  #.........#####.........#####.........#  ',
+      '  ###########   ###########   ###########  ',
+      '                                           ',
+    ],
+  },
+
+  /**
+   * B4: The Lost City — Floor 3 (Step-Pyramid Tier 4: Royal Tombs of Alexander & Zenobia)
+   * White Apes, Ghostly Haunts, Pendulum Blades, Ghouls, Embalming Room Shadows (magic-only!),
+   * THE FALSE COUNTERFEIT TOMB (secret doors north to Queen Zenobia the Wight & south to King
+   * Alexander's Banshee!), Dwarven Jester's Jack-in-the-Box, Rolling Boulder & Carrion Crawler!
+   */
+  lost_city_f3: {
+    id: 'lost_city_f3',
+    name: 'Step-Pyramid Tier 4: Royal Tombs (B4 L3)',
+    defaultBossId: 'b4_queen_zenobia',
+    extraBossIds: ['b4_king_alexander_banshee'],
+    defaultRelicId: 'b2_wand_paralyzation',
+    extraRelicIds: ['b4_alexander_plate_1', 'b4_alexander_sword_2'],
+    customMonsters: {
+      ';': 'shadow',
+    },
+    notes: [
+      'Bronze Scroll Tube (Noble Lady’s Tomb 39a): A parchment map marks a large black "X" in the west embalming wing—the concealed Bronze-Ring Trap Door (27a) leading down to Tier 5!',
+    ],
+    obstacles: [
+      {
+        name: 'False Tomb of Alexander & Zenobia (Room 33)',
+        text: 'Two gilded sarcophagi surrounded by mounds of "gold"—yet something rings hollow behind the north and south walls!',
+        dialogueNpcId: 'b4_false_tomb',
+      },
+      {
+        name: 'Dwarven Jester’s Coffin & Brass Jars (Room 38)',
+        text: 'A brightly painted small coffin flanked by four mysterious brass jars.',
+        dialogueNpcId: 'b4_jester_coffin',
+      },
+    ],
+    triggers: [
+      {
+        kind: 'ghostly_haunts',
+        once: true,
+        message: 'Shimmering crowned phantoms of King Alexander & Queen Zenobia bar the hall: "Turn back; only death awaits you!"',
+      },
+      {
+        kind: 'pendulum_blades',
+        once: true,
+        message: 'SWOOSH!! Three slime-coated pendulum scythes drop from ceiling slots!',
+      },
+      {
+        kind: 'rolling_boulder',
+        once: true,
+        message: 'RUMBLE-CRAAASH!! A 10-foot stone boulder bursts from a hidden niche and thunders down the hall!',
+      },
+    ],
+    rows: [
+      '                                           ',
+      '  ###########   ###########   ###########  ',
+      '  #<..|..^..#####.^..h..h.#####..X...K.*#  ',
+      '  #...|..C..+...+....K....+...S.........#  ',
+      '  #.........#####.........#####.........#  ',
+      '  #####+#####   #####+#####   #####S#####  ',
+      '      #.#           #.#           #.#      ',
+      '  #####+#####   #####+#####   #####+#####  ',
+      '  #.;..;..>.#####B...!...B#####.........#  ',
+      '  #.;...K...+...+....C....+...+....B....#  ',
+      '  #.........#####.........#####.........#  ',
+      '  #####+#####   #####+#####   #####S#####  ',
+      '      #.#           #.#           #.#      ',
+      '  #####+#####   #####+#####   #####+#####  ',
+      '  #..z...z..#####.^...N...#####..X.....*#  ',
+      '  #..!...C..+...+..8...C..+...S....B...*#  ',
+      '  #.........#####.........#####.........#  ',
+      '  ###########   ###########   ###########  ',
+      '                                           ',
+    ],
+  },
+
+  /**
+   * B4: The Lost City — Floor 4 (Step-Pyramid Tier 5: Base of the Pyramid & Cult of Zargon)
+   * Candle-Eating Ogres (Ring of Fire Resistance), Polymar Tapestry, Demetrius's Haunted White Robe,
+   * History Mosaics & Secret Entrance to Lower Pyramid, Chapel Werefoxes (Sun-Blade +1), Sinking Acid
+   * Vault, Gelatinous Cube, Drunk Owlbear, Gargoyles, Crashing Walls, Cynidicean Dreamers,
+   * Room 57 Gambling Wheel of Fortune & Evil High Priest Darius!
+   */
+  lost_city_f4: {
+    id: 'lost_city_f4',
+    name: 'Step-Pyramid Tier 5: Dreamers & Darius (B4 L4)',
+    defaultBossId: 'b4_darius_zargon',
+    defaultRelicId: 'b4_ring_fire_resist',
+    extraRelicIds: ['b4_werefox_sword_1'],
+    customMonsters: {
+      '"': 'gargoyle',
+    },
+    notes: [
+      'The 15 History Mosaics of Cynidicea (Main Entry Chamber 50): "Slaves digging under the great pyramid uncovered a prehistoric temple of a twelve-tentacled, horned lizard monster—ZARGON. The old gods Gorm, Usamigaras, and Madarua were forsaken; masked lotus-dreamers danced as barbarians sacked the city above, driving the survivors underground!"',
+    ],
+    npcs: [
+      {
+        id: 'npc_b4_werefox',
+        npcId: 'b4_werefox_chapel',
+        name: 'Fox-Masked Siblings',
+        title: 'Main Chapel of Cynidicea (Room 51)',
+        sprite: 'werefox',
+      },
+      {
+        id: 'npc_b4_demetrius',
+        npcId: 'b4_demetrius_robe',
+        name: 'Demetrius’s White Robe',
+        title: 'Elder’s Bedroom (Room 45)',
+        sprite: 'cleric',
+      },
+      {
+        id: 'npc_b4_dreamers',
+        npcId: 'b4_cynidicean_dreamers',
+        name: 'Policrates the Herald & Dreamers',
+        title: 'Masked Carnival Hall (Room 55)',
+        sprite: 'halfling',
+      },
+      {
+        id: 'npc_b4_gambling',
+        npcId: 'b4_gambling_wheel',
+        name: 'Cynidicean Wheel of Fortune',
+        title: 'Masked Gambling Hall (Room 57)',
+        sprite: 'prop_shrine',
+      },
+    ],
+    obstacles: [
+      {
+        name: 'Drunk Owlbear in Wine Cellar (Room 54)',
+        text: 'A huge, staggering owlbear looms among smashed wine casks, ravenously hungry!',
+        dialogueNpcId: 'b4_drunk_owlbear',
+      },
+      {
+        name: 'Huge Desert-Scene Tapestry (Room 43)',
+        text: 'A suspiciously heavy tapestry hangs behind a padlocked treasure chest—it doesn’t stir in the breeze!',
+        dialogueNpcId: 'b4_polymar_tapestry_obs',
+      },
+    ],
+    triggers: [
+      {
+        kind: 'crashing_walls',
+        once: true,
+        message: 'BOOM!! Heavy stone walls slam together and spring apart—warning Evil Cleric Darius in Room 58!',
+      },
+    ],
+    rows: [
+      '                                           ',
+      '  ###########   ###########   ###########  ',
+      '  #<..U..U.*#####B...N...>#####..!..6...#  ',
+      '  #.........+...+...._....+...+...%K%...#  ',
+      '  #.........#####.........#####.........#  ',
+      '  #####+#####   #####+#####   #####+#####  ',
+      '      #.#           #.#           #.#      ',
+      '  #####+#####   #####+#####   #####+#####  ',
+      '  #..!..K...#####B...?..*.#####.........#  ',
+      '  #..?......+...+.........+...+....?....#  ',
+      '  #.........#####.........#####.........#  ',
+      '  #####+#####   #####+#####   #####+#####  ',
+      '      #.#           #.#           #.#      ',
+      '  #####+#####   #####+#####   #####+#####  ',
+      '  #.."..."..#####.^...?...#####..;..X..;#  ',
+      '  #....K....+...+.........+...S....B....#  ',
+      '  #.........#####.........#####.........#  ',
+      '  ###########   ###########   ###########  ',
+      '                                           ',
+    ],
+  },
+
+  /**
+   * B4: The Lost City — Floor 5 (Expert Expansion: Lower Pyramid Tiers 6–10, Lair of Zargon & Volcanic Crater!)
+   * Mummies, Regenerating Trolls & Thouls (halt with Oil/Fire!), Copper-Toll Hellhounds (Room 79),
+   * Bribeable Lesser Djinni (Room 87), Slide Trap into Room 100: LAIR OF ZARGON (drops Zargon's Black Horn!),
+   * and Underground City Area Q: THE VOLCANIC EYE OF ZARGON to unmake Zargon forever!
+   */
+  lost_city_f5: {
+    id: 'lost_city_f5',
+    name: 'Lower Pyramid Tiers 6–10: Zargon’s Lair & Eye of Zargon (B4 L5)',
+    defaultBossId: 'b4_zargon_lord',
+    defaultRelicId: 'b4_zargon_spear_2',
+    extraRelicIds: ['b4_zargon_shield_2'],
+    customMonsters: {
+      ':': 'mummy',
+      '"': 'troll',
+      ',': 'thoul',
+    },
+    notes: [
+      'Tablet of the Horn (Tier 9 Mural): "Zargon is no god, yet so long as its Black Horn survives it will slowly regrow from slime! Only the roaring lava pit of Underground Cynidicea—THE EYE OF ZARGON—can consume the Black Horn forever!"',
+    ],
+    npcs: [
+      {
+        id: 'npc_b4_hellhounds',
+        npcId: 'b4_copper_hellhounds',
+        name: 'Grinning Hellhounds & Copper Pile',
+        title: 'Tier 7 Ladder Toll (Room 79)',
+        sprite: 'mountain_lion',
+      },
+      {
+        id: 'npc_b4_djinni',
+        npcId: 'b4_djinni_stair',
+        name: 'Lesser Djinni of the Abyss',
+        title: 'Tier 8 Spiral Stair (Room 87)',
+        sprite: 'gargoyle',
+      },
+      {
+        id: 'npc_b4_eye_crater',
+        npcId: 'b4_eye_of_zargon_crater',
+        name: 'The Volcanic Eye of Zargon',
+        title: 'Underground City Crater (Area Q)',
+        sprite: 'prop_shrine',
+      },
+    ],
+    triggers: [
+      {
+        kind: 'zargon_slide',
+        once: true,
+        message: 'WHOOOSH!! Room 93’s hallway tilts into a greased chute — tumbling you straight toward Room 100, the slime-covered LAIR OF ZARGON!',
+      },
+    ],
+    rows: [
+      '                                           ',
+      '  ###########   ###########   ###########  ',
+      '  #<..:..:.O#####."..".?.O#####B...?.B..#  ',
+      '  #.........+...+....K....+...+.........#  ',
+      '  #.........#####.........#####.........#  ',
+      '  #####+#####   #####+#####   #####+#####  ',
+      '      #.#           #.#           #.#      ',
+      '  #####+#####   #####+#####   #####+#####  ',
+      '  #..,..,..O#####....N....#####.........#  ',
+      '  #....5....+...+....^....+...+....B....#  ',
+      '  #....K....#####.........#####.........#  ',
+      '  #####+#####   #####+#####   #####+#####  ',
+      '      #.#           #.#           #.#      ',
+      '  #####+#####   #####+#####   #####+#####  ',
+      '  #..B...O..#####B...X...B#####B...?.B..#  ',
+      '  #.........+...+.*..K..*.+...+.........#  ',
+      '  #.........#####.........#####.........#  ',
+      '  ###########   ###########   ###########  ',
+      '                                           ',
+    ],
+  },
+  // =========================================================================
+  // MODULE B5: HORROR ON THE HILL (Douglas Niles, 1983) — ALL 5 HANDCRAFTED FLOORS!
+  // =========================================================================
+  hill_f1: {
+    id: 'hill_f1',
+    name: 'Surface of The Hill — Slopes, Cottage & Graveyard',
+    defaultBossId: 'b5_hill_ogre',
+    defaultRelicId: 'sunblade_1',
+    customMonsters: {
+      '[': 'killer_bee',
+      ']': 'steam_weevil',
+      '{': 'piranha_bird',
+    },
+    notes: [
+      'RIVER SHRILL LANDING (#1): Geothermal steam plumes rise from the volcanic Hill ahead. Watch for Killer Bees in the berry glade, Hobgoblin camps on the western slope, a mysterious cottage in the central clearing, and the Haunted Graveyard leading into the Ruined Monastery.',
+      'STEAMING RIDGE TRAIL (#8): Razor-beaked Piranha Birds nest above the scree. Just east lies the Haunted Graveyard (#18) and the broken stone steps descending into the Ruined Monastery!',
+    ],
+    triggers: [
+      {
+        kind: 'steam_geyser',
+        once: true,
+        message: 'HSSSSSH!! A volcanic Steam Vent (#10) erupts across the cavern floor, drawing glowing Steam Weevils out of the cracks!',
+      },
+    ],
+    npcs: [
+      {
+        id: 'npc_b5_sisters_cottage',
+        npcId: 'b5_sisters_cottage',
+        name: 'Rosabella & Rosalinda',
+        title: 'Plump Gray-Haired Sisters of the Cottage',
+        sprite: 'cleric',
+      },
+      {
+        id: 'npc_b5_neanderthals',
+        npcId: 'b5_neanderthals',
+        name: 'Neanderthal Chieftain',
+        title: 'Peaceful Cave-Dwellers of The Hill',
+        sprite: 'dwarf',
+      },
+    ],
+    obstacles: [
+      {
+        name: 'Glade of Magical Berries (#6)',
+        text: 'Three wild bushes heavy with shimmering crimson berries grow beside the buzzing beehive.',
+        dialogueNpcId: 'b5_berry_glade',
+      },
+    ],
+    rows: [
+      '                                           ',
+      '  ###########   ###########   ###########  ',
+      '  #..B...?..#   #..[...C..#   #..]...C..#  ',
+      '  #.........#####.........#####.........#  ',
+      '  #...<.....+...+....!....+...+....^....#  ',
+      '  #.........#####.........#####.........#  ',
+      '  #.........#   #....[....#   #....]....#  ',
+      '  #####+#####   #####+#####   #####+#####  ',
+      '      #.#           #.#           #.#      ',
+      '  #####+#####   #####+#####   #####+#####  ',
+      '  #..;...O..#   #..B...B..#   #.........#  ',
+      '  #.........#####.........#####.........#  ',
+      '  #...;..*..+...+....N....+...+....N....#  ',
+      '  #.........#####.........#####.........#  ',
+      '  #....;....#   #.........#   #.........#  ',
+      '  #####+#####   #####+#####   #####+#####  ',
+      '      #.#           #.#           #.#      ',
+      '  #####+#####   #####+#####   #####+#####  ',
+      '  #..g...K..#   #..{...?..#   #..h...h..#  ',
+      '  #.........#####.........#####.........#  ',
+      '  #...X..C..+...+....T....+...+....>....#  ',
+      '  #.........#####.........#####.........#  ',
+      '  #....g....#   #....{....#   #....h....#  ',
+      '  ###########   ###########   ###########  ',
+      '                                           ',
+    ],
+  },
+  hill_f2: {
+    id: 'hill_f2',
+    name: 'The Ruined Monastery — Magic Fountain & Ogre Guardroom',
+    defaultRelicId: 'b5_dagger_2',
+    extraRelicIds: ['b5_bag_of_holding'],
+    customMonsters: {
+      '_': 'giant_centipede',
+    },
+    notes: [
+      'MONASTIC LIBRARY (#29): Rotting chronicles of the Hill Monks describe the Magic Fountain in the central garden — some drinkers gained wondrous vigor, while unlucky novices withered!',
+    ],
+    npcs: [
+      {
+        id: 'npc_b5_monastery_prisoners',
+        npcId: 'b5_monastery_prisoners',
+        name: 'Captive Neanderthals',
+        title: 'Four Imprisoned Cave-Dwellers (#34)',
+        sprite: 'dwarf',
+      },
+    ],
+    obstacles: [
+      {
+        name: 'Garden of the Magic Fountain (#30)',
+        text: 'Crystal-clear water bubbles from a mossy stone fountain in the quiet courtyard.',
+        dialogueNpcId: 'b5_magic_fountain',
+      },
+      {
+        name: 'Hobgoblin Supply Room (#35)',
+        text: 'Stacks of spears, dry rations, and black powder kegs meant for raiding Guido’s Fort.',
+        dialogueNpcId: 'b5_supply_room_35',
+      },
+    ],
+    rows: [
+      '                                           ',
+      '  ###########   ###########   ###########  ',
+      '  #..u..._..#   #..g...K..#   #..s...s..#  ',
+      '  #.........#####.........#####.........#  ',
+      '  #...<..u..+...+....g....S...+...s...*.#  ',
+      '  #.........#####.........#####.........#  ',
+      '  #...._....#   #....g....#   #.........#  ',
+      '  #####+#####   #####+#####   #####+#####  ',
+      '      #.#           #.#           #.#      ',
+      '  #####+#####   #####+#####   #####+#####  ',
+      '  #..e...C..#   #..B...B..#   #..?......#  ',
+      '  #.........#####.........#####.........#  ',
+      '  #....e....+...+....!....+...+....K....#  ',
+      '  #.........#####.........#####.........#  ',
+      '  #....e....#   #.........#   #.........#  ',
+      '  #####+#####   #####+#####   #####+#####  ',
+      '      #.#           #.#           #.#      ',
+      '  #####+#####   #####+#####   #####+#####  ',
+      '  #..U...O..#   #..N......#   #..;...;..#  ',
+      '  #.........#####.........#####.........#  ',
+      '  #....*....+...+....!....+...+....>....#  ',
+      '  #.........#####.........#####.........#  ',
+      '  #....U....#   #.........#   #....;....#  ',
+      '  ###########   ###########   ###########  ',
+      '                                           ',
+    ],
+  },
+  hill_f3: {
+    id: 'hill_f3',
+    name: 'Dungeon Level I — Stronghold of the Hobgoblin King',
+    defaultBossId: 'b5_moray_vaco',
+    extraBossIds: ['b5_hobgoblin_king'],
+    defaultRelicId: 'b5_bugbear_axe_1',
+    extraRelicIds: [
+      'b5_moray_mace_1',
+      'b5_elven_cloak',
+      'b5_longbow_1',
+      'b4_ring_fire_resist',
+      'b5_hobgoblin_spear_1',
+    ],
+    customMonsters: {
+      '|': 'robber_fly',
+      '{': 'piranha_bird',
+      '-': 'thoul',
+    },
+    notes: [
+      'IRON TRAPDOOR CHUTE (#62): A greasy iron floor-plate in the corner drops 300 feet straight down into the Twisting Labyrinth (Level II)! Step around it unless you want a one-way express ride.',
+    ],
+    triggers: [
+      {
+        kind: 'trapdoor_chute',
+        once: true,
+        targetDepth: 4,
+        message: 'WHOOOSH!! The Trapdoor Chute (#62) drops open beneath your boots — plunging you 300 feet down into the Twisting Labyrinth (Level II)!',
+      },
+    ],
+    npcs: [
+      {
+        id: 'npc_b5_cullen_defilch',
+        npcId: 'b5_cullen_defilch',
+        name: 'Cullen DeFilch',
+        title: 'Imprisoned Thief (Lv 2, #43)',
+        sprite: 'thief',
+      },
+      {
+        id: 'npc_b5_gareth_ironhand',
+        npcId: 'b5_gareth_ironhand',
+        name: 'Gareth Ironhand',
+        title: 'Chained Dwarf Smith (Lv 2, #49)',
+        sprite: 'dwarf',
+      },
+    ],
+    obstacles: [
+      {
+        name: 'Goblin Arena War Dogs (#51)',
+        text: 'Two fierce war dogs snarl protectively over the bodies of four fallen adventurers and their magic gear.',
+        dialogueNpcId: 'b5_arena_wardogs',
+      },
+      {
+        name: 'Main Hobgoblin War-Stores (#52)',
+        text: 'Piled siege crates, lamp oil, and weapon racks supplying the Hobgoblin King’s army.',
+        dialogueNpcId: 'b5_supply_room_52',
+      },
+    ],
+    rows: [
+      '                                           ',
+      '  ###########   ###########   ###########  ',
+      '  #..3...*..#   #..*..X..*#   #..;...N..#  ',
+      '  #.........#####.........#####.........#  ',
+      '  #..<...N..+...+.........+...+....;....#  ',
+      '  #.........#####.........#####.........#  ',
+      '  #....3....#   #.........#   #.........#  ',
+      '  #####+#####   #####+#####   #####+#####  ',
+      '      #.#           #.#           #.#      ',
+      '  #####+#####   #####+#####   #####+#####  ',
+      '  #..T......#   #..?.....^#   #..|...K..#  ',
+      '  #.........#####.........#####.........#  ',
+      '  #....!....+...+....!....+...+....{....#  ',
+      '  #.........#####.........#####.........#  ',
+      '  #.........#   #.........#   #..|...{..#  ',
+      '  #####+#####   #####+#####   #####+#####  ',
+      '      #.#           #.#           #.#      ',
+      '  #####+#####   #####+#####   #####+#####  ',
+      '  #..-......#   #..;...O..#   #..B...*..#  ',
+      '  #.........#####.........#####.........#  ',
+      '  #....*....+...+....;....+...+...X..>..#  ',
+      '  #.........#####.........#####.........#  ',
+      '  #....-....#   #....;....#   #..*...B..#  ',
+      '  ###########   ###########   ###########  ',
+      '                                           ',
+    ],
+  },
+  hill_f4: {
+    id: 'hill_f4',
+    name: 'Dungeon Level II — Twin Octagons & Emperor Derywinki III',
+    defaultBossId: 'b5_derywinki_emperor',
+    defaultRelicId: 'b5_ghoul_shortsword_2',
+    extraRelicIds: ['b4_ring_fire_resist', 'b5_derywinki_shield_2'],
+    customMonsters: {
+      ']': 'steam_weevil',
+      '}': 'lava_lizard',
+    },
+    notes: [
+      'NORTH OCTAGON ROOM (#70): Eight doorways branch out into the Twisting Labyrinth. Scratched into the stone: "Bow to Emperor Derywinki III in the central hall, or he’ll chop you to ribbons!"',
+    ],
+    triggers: [
+      {
+        kind: 'steam_geyser',
+        once: true,
+        message: 'HSSSSSH!! Superheated volcanic steam blasts from Vent #83 as Steam Weevils and a Lava Lizard swarm out!',
+      },
+    ],
+    obstacles: [
+      {
+        name: 'Phosphorescent Stream Camp (#84)',
+        text: 'Glowing pale-blue lichen illuminates a cool underground stream descending toward the Lava Caverns.',
+        dialogueNpcId: 'b5_stream_camp',
+      },
+    ],
+    rows: [
+      '                                           ',
+      '  ###########   ###########   ###########  ',
+      '  #..9...?..#   #..h...h..#   #..v...*..#  ',
+      '  #.........#####.........#####.........#  ',
+      '  #....<....+...+....*....S...+....v....#  ',
+      '  #.........#####.........#####.........#  ',
+      '  #....9....#   #....h....#   #.........#  ',
+      '  #####+#####   #####+#####   #####+#####  ',
+      '      #.#           #.#           #.#      ',
+      '  #####+#####   #####+#####   #####+#####  ',
+      '  #..4...K..#   #..B...*..#   #..6...C..#  ',
+      '  #.........#####.........#####.........#  ',
+      '  #.........+...+....X....+...+....T....#  ',
+      '  #.........#####.........#####.........#  ',
+      '  #....4....#   #.........#   #.........#  ',
+      '  #####+#####   #####+#####   #####+#####  ',
+      '      #.#           #.#           #.#      ',
+      '  #####+#####   #####+#####   #####+#####  ',
+      '  #..9...C..#   #..]...}..#   #..u...u..#  ',
+      '  #.........#####.........#####.........#  ',
+      '  #.........+...+....^....+...+..!...>..#  ',
+      '  #.........#####.........#####.........#  ',
+      '  #....9....#   #....]....#   #..u...u..#  ',
+      '  ###########   ###########   ###########  ',
+      '                                           ',
+    ],
+  },
+  hill_f5: {
+    id: 'hill_f5',
+    name: 'Dungeon Level III — Lava Bridges & Lair of the Red Dragon',
+    defaultBossId: 'b5_kobold_chief',
+    extraBossIds: ['b5_red_dragon'],
+    defaultRelicId: 'b5_kobold_shortsword_2',
+    extraRelicIds: [
+      'b5_dragonslayer_1',
+      'b5_hill_plate_1',
+      'b5_rod_cancellation',
+      'b5_bag_of_devouring',
+    ],
+    customMonsters: {
+      '}': 'lava_lizard',
+      '-': 'spitting_cobra',
+    },
+    notes: [
+      'PHOSPHORESCENT LANDING (#85): Heat shimmers across the Bridges of Death ahead. Rumor holds that a fallen veteran’s cavern to the southwest hides a Dragonslayer blade and a secret back door into the Red Dragon’s lair!',
+      'OLD WARRIOR’S JOURNAL (#99): "I broke my shield against the Red wyrm’s breath, yet my Dragonslayer sword bit deep! Take my blade and plate, slip through this secret eastern door, and strike before the beast inhales!"',
+    ],
+    triggers: [
+      {
+        kind: 'chamber_darkness',
+        once: true,
+        message: 'CHAMBER OF DARKNESS (#91): Unnatural darkness snuffs ordinary torchlight! Only a Light spell or radiant weapon pierces the gloom.',
+      },
+    ],
+    obstacles: [
+      {
+        name: 'Basking Lava Lizards (#98)',
+        text: 'Two massive rock-shelled Lava Lizards doze beside a glowing magma vent and a cluster of uncut rubies.',
+        dialogueNpcId: 'b5_lava_lizard_sneak',
+      },
+      {
+        name: 'Mile-Long Escape Tunnel (#19)',
+        text: 'A cool upward draft carries the smell of pine and River Shrill — the secret dragon-tunnel leading straight back to Guido’s Fort!',
+        dialogueNpcId: 'b5_escape_tunnel',
+      },
+    ],
+    rows: [
+      '                                           ',
+      '  ###########   ###########   ###########  ',
+      '  #..u...?..#   #~~d...O~~#   #..d...*..#  ',
+      '  #.........#####.........#####.........#  ',
+      '  #....<....+...+....d....+...+....X....#  ',
+      '  #.........#####.........#####.........#  ',
+      '  #....u....#   #~~..d..~~#   #....d....#  ',
+      '  #####+#####   #####+#####   #####+#####  ',
+      '      #.#           #.#           #.#      ',
+      '  #####+#####   #####+#####   #####+#####  ',
+      '  #.........#   #..-...C..#   #..}...K..#  ',
+      '  #.........#####.........#####.........#  ',
+      '  #..^...K..+...+....T....+...+....!....#  ',
+      '  #.........#####.........#####.........#  ',
+      '  #.........#   #....-....#   #....}....#  ',
+      '  #####+#####   #####+#####   #####+#####  ',
+      '      #.#           #.#           #.#      ',
+      '  #####+#####   #####+#####   #####+#####  ',
+      '  #..?...*..#   #..B...B..#   #.........#  ',
+      '  #.........#####.........#####.........#  ',
+      '  #....*....S...+.*..X..*.+...+....!....#  ',
+      '  #.........#####.........#####.........#  ',
+      '  #.........#   #..B...B..#   #....C....#  ',
+      '  ###########   ###########   ###########  ',
+      '                                           ',
+    ],
+  },
+  // ============================================================================
+  // MODULE B6: THE VEILED SOCIETY (David "Zeb" Cook, 1984)
+  // ============================================================================
+  b6_cellars_f1: {
+    id: 'b6_cellars_f1',
+    name: 'Act I — Beneath the Floors (Specularum Cellars)',
+    notes: [
+      'GOODWIFE THANATO’S CELLAR (#5): Fresh earth spills from a pried-back masonry slab behind the turnip barrels. Muffled shovels and hushed voices echo from the tunnels ahead!',
+      'THE UNBURIED DEAD (#6): A harmless, softly chuckling glow drifts over three collapsed rubble mounds — old buried treasure glints beneath the restless corpses!',
+    ],
+    triggers: [
+      {
+        kind: 'b6_collapsing_beam',
+        once: true,
+        message: 'KOBOLD BEAM TRAP (#3): Sneering kobolds yank the timber prop out from under a cracked cellar beam!',
+      },
+      {
+        kind: 'b6_refuse_pit',
+        once: true,
+        message: 'INN REFUSE CISTERN (#4): A rotting wooden grate overhead bursts open in a cascade of tavern slops!',
+      },
+    ],
+    npcs: [
+      {
+        id: 'npc_b6_enslaved_diggers',
+        npcId: 'b6_enslaved_diggers',
+        name: 'Captured Tunnel-Diggers',
+        title: 'Enslaved Specularum Citizens (#1)',
+        sprite: 'porter',
+      },
+    ],
+    obstacles: [
+      {
+        name: 'Fortunato’s Cellar Crime Scene (#2)',
+        text: 'A freshly dug trench holds a sailcloth-wrapped bundle — the strangled body of young Lucia Vorloi, surrounded by forensic clues!',
+        dialogueNpcId: 'b6_lucia_crime_scene',
+      },
+      {
+        name: 'Turano’s Guest House Table (#7)',
+        text: 'Digging tools, a black Society hood, an empty bottle of Trouscan Estates sweet brown wine, and a marked city map of Specularum!',
+        dialogueNpcId: 'b6_turano_clues',
+      },
+    ],
+    rows: [
+      '                                           ',
+      '  ###########   ###########   ###########  ',
+      '  #..N......#   #..;...?..#   #..d...C..#  ',
+      '  #.........#####.........#####.........#  ',
+      '  #....<....+...+....;....+...+....^....#  ',
+      '  #.........#####.........#####.........#  ',
+      '  #....e....#   #....;....#   #....d....#  ',
+      '  #####+#####   #####+#####   #####+#####  ',
+      '      #.#           #.#           #.#      ',
+      '  #####+#####   #####+#####   #####+#####  ',
+      '  #.........#   #..B...,..#   #..N...z..#  ',
+      '  #.........#####.........#####.........#  ',
+      '  #....^....+...+....!....+...+....z....#  ',
+      '  #.........#####.........#####.........#  ',
+      '  #....e....#   #....,....#   #..C...z..#  ',
+      '  ###########   #####+#####   ###########  ',
+      '                    #.#                    ',
+      '                #####+#####                ',
+      '                #..c...B..#                ',
+      '                #.........#                ',
+      '                #..!...>..#                ',
+      '                #.........#                ',
+      '                #....c....#                ',
+      '                ###########                ',
+      '                                           ',
+    ],
+  },
+  b6_streets_f2: {
+    id: 'b6_streets_f2',
+    name: 'Act II — Streets of Specularum (Riot, Ambush & Chase)',
+    defaultBossId: 'b6_flaviare',
+    extraBossIds: ['b6_giant_guard'],
+    notes: [
+      'MARKETPLACE RIOT SQUARE: Radu agitators scream that House Torenescu murdered Lucia Vorloi! Thirty Ducal horsemen seal the avenues — chase the Veiled Orator down the side tunnel or slip into Coelina’s safe house!',
+    ],
+    triggers: [
+      {
+        kind: 'b6_riot_crowd',
+        once: true,
+        message: 'RIOTING CROWD: Panicked commoners flood the cobblestones as paving stones fly!',
+      },
+      {
+        kind: 'b6_veiled_ambush_lamps',
+        once: true,
+        message: 'LANTERN ALLEY AMBUSH: Hooded figures snap every streetlamp dark at once!',
+      },
+      {
+        kind: 'b6_collapsing_booth',
+        once: true,
+        message: 'COLLAPSING VENDOR BOOTH: Fleeing Society bowmen topple a fruit stall into your path!',
+      },
+      {
+        kind: 'b6_runaway_cart',
+        once: true,
+        message: 'RUNAWAY FISHMONGER’S CART: A heavy cart breaks loose and barrels down the cobbled slope!',
+      },
+    ],
+    npcs: [
+      {
+        id: 'npc_b6_coelina',
+        npcId: 'b6_coelina_safehouse',
+        name: 'Coelina',
+        title: 'Specularum Citizen (Safe House)',
+        sprite: 'halfling',
+      },
+      {
+        id: 'npc_b6_orator',
+        npcId: 'b6_veiled_orator',
+        name: 'The Veiled Orator',
+        title: 'Cornered Riot Instigator (Escape Tunnel)',
+        sprite: 'thief',
+      },
+      {
+        id: 'npc_b6_simion',
+        npcId: 'b6_simion_wharf',
+        name: 'Simion Torenescu',
+        title: 'Statesman of House Torenescu (Jade Sea Wharf)',
+        sprite: 'fighter',
+      },
+    ],
+    rows: [
+      '                                           ',
+      '  ###########   ###########   ###########  ',
+      '  #..N...?..#   #..B...9..#   #..B...?..#  ',
+      '  #.........#####.........#####.........#  ',
+      '  #....<....+...+....^....+...+....C....#  ',
+      '  #.........#####.........#####.........#  ',
+      '  #....,....#   #....,....#   #.........#  ',
+      '  #####+#####   #####+#####   ###########  ',
+      '      #.#           #.#                    ',
+      '  #####+#####   #####+#####   ###########  ',
+      '  #..B...?..#   #..^...,..#   #..a...a..#  ',
+      '  #.........#####.........#####.........#  ',
+      '  #.........+...+....X....+...+....^....#  ',
+      '  #.........#####.........#####.........#  ',
+      '  #.........#   #....,....#   #.........#  ',
+      '  ###########   ###########   #####+#####  ',
+      '                                  #.#      ',
+      '                ###########   #####+#####  ',
+      '                #..B...X..#   #.........#  ',
+      '                #.........#####.........#  ',
+      '                #....>....+...+....^....#  ',
+      '                #.........#####.........#  ',
+      '                #....C....#   #....a....#  ',
+      '                ###########   ###########  ',
+      '                                           ',
+    ],
+  },
+  b6_chambers_f3: {
+    id: 'b6_chambers_f3',
+    name: 'Act III — Blue Water Mead Hall & Chambers of the Veiled Ones',
+    defaultBossId: 'b6_antonito_radu',
+    extraBossIds: ['b6_cartha_radu', 'b6_zweis_radu'],
+    customMonsters: {
+      '}': 'sirenflower',
+    },
+    notes: [
+      'SIRENFLOWER PASSAGE (#4): A dizzying, honey-sweet perfume drifts from a softly glowing violet bloom down this side chamber — its thorny roots clutch gleaming coins! Burn the root with Oil!',
+      'THE SECRET CHAMBER (#8): Anton Radu — patriarch of House Radu — lies freshly stabbed across the crimson rug! Usurper Cartha Radu stands over young Zweis Radu with a bloodied sword!',
+    ],
+    npcs: [
+      {
+        id: 'npc_b6_akarios',
+        npcId: 'b6_akarios_mead_hall',
+        name: 'Akarios the Shipwright',
+        title: 'Red-Haired Suspect (Blue Water Mead Hall #1)',
+        sprite: 'bandit',
+      },
+      {
+        id: 'npc_b6_estaish',
+        npcId: 'b6_estaish_cell',
+        name: 'Estaish of the Elvenguard',
+        title: 'Captive Ducal Witness (#7)',
+        sprite: 'elf',
+      },
+    ],
+    obstacles: [
+      {
+        name: 'Robing Chamber Wardrobe (#3)',
+        text: 'Rows of crimson robes and black Veiled Society hoods hang neatly beside an airlock door.',
+        dialogueNpcId: 'b6_robing_chamber',
+      },
+      {
+        name: 'Hidden Cellar Exit to Specularum (#8)',
+        text: 'A concealed street-level trapdoor leading straight back out to the Plaza of Lucor in Specularum!',
+        dialogueNpcId: 'b6_escape_specularum',
+      },
+    ],
+    rows: [
+      '                                           ',
+      '  ###########   ###########   ###########  ',
+      '  #..B...?..#   #..r...C..#   #..B...!..#  ',
+      '  #.........#####.........#####.........#  ',
+      '  #....<....+...+....,....+...+.........#  ',
+      '  #.........#####.........#####.........#  ',
+      '  #.........#   #.........#   #.........#  ',
+      '  ###########   #####+#####   #####+#####  ',
+      '                    #.#           #.#      ',
+      '  ###########   #####+#####   #####+#####  ',
+      '  #..C...,..#   #..B...c..#   #..N...O..#  ',
+      '  #.........#####.........#####.........#  ',
+      '  #.........+...+....X....+...+....}....#  ',
+      '  #.........#####.........#####.........#  ',
+      '  #.........#   #..c...B..#   #....C....#  ',
+      '  #####+#####   #####S#####   ###########  ',
+      '      #.#           #.#                    ',
+      '  #####+#####   #####+#####                ',
+      '  #..B...?..#   #..N...X..#                ',
+      '  #.........#####.........#                ',
+      '  #.........S...+....X....#                ',
+      '  #.........#####.........#                ',
+      '  #.........#   #..C...!..#                ',
+      '  ###########   ###########                ',
+      '                                           ',
+    ],
+  },
 };
 
 export function compileBlueprintFloor(
@@ -282,11 +2446,27 @@ export function compileBlueprintFloor(
   const traps: TrapEntity[] = [];
   const chests: ChestEntity[] = [];
   const braziers: BrazierEntity[] = [];
+  const hazards: HazardTile[] = [];
   const props: PropEntity[] = [];
+  const portals: PortalEntity[] = [];
+  const triggers: TriggerEntity[] = [];
   const npcs: DungeonNpcEntity[] = [];
   const monsters: MonsterEntity[] = [];
   const gateCoords: Array<{ x: number; y: number }> = [];
+  const trapGateCoords: Array<{ x: number; y: number }> = [];
+  const dynamicMonsterSlots: Array<{ x: number; y: number }> = [];
+  const dynamicTreasureSlots: Array<{ x: number; y: number }> = [];
+  const triggerPairs: Record<string, TriggerEntity[]> = {};
   let noteIdx = 0;
+  let elevIdx = 0;
+  let portalIdx = 0;
+  let npcIdx = 0;
+  let obsIdx = 0;
+  let trigIdx = 0;
+  let starChestIdx = 0;
+  let bossIdx = 0;
+  let leverIdx = 0;
+  let normalChestIdx = 0;
 
   const monsterMap: Record<string, MonsterKind> = {
     g: 'goblin',
@@ -296,6 +2476,50 @@ export function compileBlueprintFloor(
     h: 'ghoul',
     p: 'giant_spider',
     U: 'ogre',
+    c: 'cultist_gray',
+    r: 'cultist_crimson',
+    y: 'cultist_yellow',
+    t: 'toan',
+    m: 'octo_mass',
+    W: 'giant_tentacle',
+    Z: 'basilisk',
+    M: 'mindless_ghost',
+    D: 'mineral_muncher',
+    i: 'pit_person',
+    J: 'pit_assassin',
+    // Classic B/X Monster Pack glyphs (B1)
+    n: 'gnome',
+    q: 'troglodyte',
+    z: 'zombie',
+    v: 'stirge',
+    e: 'giant_rat',
+    d: 'kobold',
+    j: 'ochre_jelly',
+    l: 'shrieker',
+    '8': 'carrion_crawler',
+    '9': 'berserker',
+    // Classic B2 Monster Pack glyphs
+    '3': 'bugbear',
+    '4': 'owlbear',
+    '5': 'minotaur',
+    '6': 'gelatinous_cube',
+    '7': 'gray_ooze',
+    '0': 'lizard_man',
+    '(': 'mountain_lion',
+    ')': 'fire_beetle',
+    ';': 'hobgoblin',
+    ':': 'gnoll',
+    ',': 'bandit',
+    // Classic B3: Palace of the Silver Princess Monster Pack glyphs
+    '"': 'decapus',
+    '[': 'archer_bush',
+    ']': 'vampire_rose',
+    '{': 'cave_locust',
+    '}': 'werewolf',
+    '|': 'white_ape',
+    '_': 'living_statue',
+    '-': 'spitting_cobra',
+    '`': 'yellow_mold',
   };
   const kindCounts: Partial<Record<MonsterKind, number>> = {};
 
@@ -311,6 +2535,34 @@ export function compileBlueprintFloor(
         tiles[y][x] = 'wall';
         continue;
       }
+      if (ch === '~') {
+        tiles[y][x] = 'chasm';
+        continue;
+      }
+      if (ch === '=') {
+        tiles[y][x] = 'bridge_closed';
+        continue;
+      }
+      if (ch === '%') {
+        tiles[y][x] = 'acid';
+        continue;
+      }
+      if (ch === 'Q') {
+        tiles[y][x] = 'quickcrete';
+        continue;
+      }
+      if (ch === 'w') {
+        tiles[y][x] = 'maze_white';
+        continue;
+      }
+      if (ch === 'b') {
+        tiles[y][x] = 'maze_black';
+        continue;
+      }
+      if (ch === 'R') {
+        tiles[y][x] = 'rubble_wall';
+        continue;
+      }
       if (ch === '+') {
         tiles[y][x] = 'door_closed';
         continue;
@@ -319,8 +2571,24 @@ export function compileBlueprintFloor(
         tiles[y][x] = 'door_locked';
         continue;
       }
+      if (ch === 'f') {
+        tiles[y][x] = 'door_false';
+        continue;
+      }
       if (ch === 'S') {
         tiles[y][x] = 'door_secret';
+        continue;
+      }
+      if (ch === '1') {
+        tiles[y][x] = 'door_secret_oneway';
+        continue;
+      }
+      if (ch === 'u') {
+        tiles[y][x] = 'water_shallow';
+        continue;
+      }
+      if (ch === 'x') {
+        tiles[y][x] = 'crystal_floor';
         continue;
       }
       if (ch === 'G') {
@@ -329,7 +2597,8 @@ export function compileBlueprintFloor(
         continue;
       }
       if (ch === '<') {
-        tiles[y][x] = 'stairs_up';
+        // On Pit Floor 4, '<' marks the future Sunlit Escape Shaft (starts as normal floor until Blue Warlock falls!)
+        tiles[y][x] = blueprintId === 'pit_f4' ? 'floor' : 'stairs_up';
         stairsUp = { x, y };
         continue;
       }
@@ -344,6 +2613,132 @@ export function compileBlueprintFloor(
 
       if (ch === 'B') {
         braziers.push({ x, y });
+      } else if (ch === '/') {
+        trapGateCoords.push({ x, y });
+      } else if (ch === '2') {
+        hazards.push({ x, y, kind: 'web', roundsLeft: 999 });
+      } else if (ch === 'H') {
+        dynamicMonsterSlots.push({ x, y });
+      } else if (ch === '$') {
+        dynamicTreasureSlots.push({ x, y });
+      } else if (ch === 'I') {
+        chests.push({
+          id: makeId('chest'),
+          x,
+          y,
+          gold: 1000,
+          opened: false,
+          locked: false,
+          illusionary: true,
+        });
+      } else if (ch === 'Y') {
+        const wh = bp.waxHoard;
+        chests.push({
+          id: makeId('chest'),
+          x,
+          y,
+          gold: wh?.gold ?? 400,
+          opened: false,
+          locked: false,
+          lootItem: wh?.itemId ? instantiateNamedItem(wh.itemId) : undefined,
+          guardSpawn: wh
+            ? { kind: wh.kind, count: wh.count, name: wh.name }
+            : { kind: 'berserker', count: 2, name: 'Animated Wax Berserker' },
+        });
+      } else if (ch === '^') {
+        const spec = bp.triggers?.[trigIdx];
+        trigIdx += 1;
+        if (spec) {
+          if (spec.tileOverride) {
+            tiles[y][x] = spec.tileOverride;
+          }
+          const ent: TriggerEntity = {
+            id: makeId('trig'),
+            x,
+            y,
+            kind: spec.kind,
+            once: spec.once,
+            triggered: false,
+            message: spec.message,
+            targetDepth: spec.targetDepth,
+            targetX: spec.targetX,
+            targetY: spec.targetY,
+          };
+          triggers.push(ent);
+          if (spec.pairId) {
+            if (!triggerPairs[spec.pairId]) triggerPairs[spec.pairId] = [];
+            triggerPairs[spec.pairId].push(ent);
+          }
+        }
+      } else if (ch === '@') {
+        const spec = bp.elevators?.[elevIdx];
+        elevIdx += 1;
+        if (spec) {
+          portals.push({
+            id: spec.id,
+            x,
+            y,
+            kind: spec.kind,
+            name: spec.name,
+            requiredKeyId: spec.requiredKeyId,
+            requiredKeyName: spec.requiredKeyName,
+            destinations: spec.destinations.map((d) => ({ ...d })),
+          });
+        }
+      } else if (ch === '&') {
+        const spec = bp.portals?.[portalIdx];
+        portalIdx += 1;
+        if (spec) {
+          portals.push({
+            id: spec.id,
+            x,
+            y,
+            kind: spec.kind,
+            name: spec.name,
+            requiredKeyId: spec.requiredKeyId,
+            requiredKeyName: spec.requiredKeyName,
+            destinations: spec.destinations.map((d) => ({ ...d })),
+          });
+        }
+      } else if (ch === '?') {
+        const spec = bp.npcs?.[npcIdx];
+        npcIdx += 1;
+        if (spec) {
+          npcs.push({
+            id: spec.id,
+            npcId: spec.npcId,
+            name: spec.name,
+            title: spec.title,
+            sprite: spec.sprite,
+            x,
+            y,
+          });
+        }
+      } else if (ch === '!') {
+        const spec = bp.obstacles?.[obsIdx];
+        obsIdx += 1;
+        if (spec) {
+          props.push({
+            id: makeId('obs'),
+            x,
+            y,
+            kind: 'obstacle',
+            name: spec.name,
+            text: spec.text,
+            dialogueNpcId: spec.dialogueNpcId,
+            used: false,
+          });
+        }
+      } else if (ch === 'E') {
+        props.push({
+          id: makeId('egg'),
+          x,
+          y,
+          kind: 'toan_egg',
+          name: 'Pulsing Toan Incubation Egg',
+          text: 'A translucent copper-tubed egg throbbing with a half-formed Toan inside!',
+          used: false,
+        });
       } else if (ch === 'T') {
         traps.push({
           id: makeId('trap'),
@@ -410,29 +2805,52 @@ export function compileBlueprintFloor(
           shrineEffect: rng.pick(['heal', 'bless', 'torch']),
         });
       } else if (ch === 'k') {
+        const kId = bp.keyOverride?.id ?? `bp_key_${blueprintId}`;
+        const kName = bp.keyOverride?.name ?? `${bp.name} Iron Key`;
         props.push({
           id: makeId('prop'),
           x,
           y,
           kind: 'key_cache',
-          name: 'Fallen Delver’s Keyring',
-          keyId: `bp_key_${blueprintId}`,
-          keyName: `${bp.name} Iron Key`,
-          text: `You recover the ${bp.name} Iron Key.`,
+          name: bp.keyOverride ? kName : 'Fallen Delver’s Keyring',
+          keyId: kId,
+          keyName: kName,
+          text: `You recover the ${kName}.`,
           used: false,
         });
       } else if (ch === 'V') {
+        const lg = bp.leverGroups?.[leverIdx];
+        leverIdx += 1;
         props.push({
           id: makeId('prop'),
           x,
           y,
           kind: 'lever',
-          name: 'Iron Portcullis Lever',
-          text: 'Heavy iron winch chain linked to a barred shortcut gate.',
+          name: lg ? `Portcullis ${lg.leverLabel}` : 'Iron Portcullis Lever',
+          text: lg
+            ? `Heavy counterweight lever marked "${lg.leverLabel}" — paired with another lever to raise the twin portcullis!`
+            : 'Heavy iron winch chain linked to a barred shortcut gate.',
+          leverGroupId: lg?.leverGroupId,
+          leverLabel: lg?.leverLabel,
           used: false,
         });
       } else if (ch === 'C' || ch === 'K' || ch === '*') {
-        const relicId = ch === '*' ? (overrideRelicId ?? bp.defaultRelicId) : undefined;
+        let relicId: string | undefined;
+        let isRoyalFurnishing = false;
+        if (ch === 'C') {
+          if (bp.royalChestIndices?.includes(normalChestIdx)) {
+            isRoyalFurnishing = true;
+          }
+          normalChestIdx += 1;
+        }
+        if (ch === '*') {
+          if (starChestIdx === 0) {
+            relicId = overrideRelicId ?? bp.defaultRelicId;
+          } else {
+            relicId = bp.extraRelicIds?.[starChestIdx - 1];
+          }
+          starChestIdx += 1;
+        }
         const lootItem = relicId
           ? instantiateNamedItem(relicId)
           : ch === '*'
@@ -444,21 +2862,60 @@ export function compileBlueprintFloor(
           id: makeId('chest'),
           x,
           y,
-          gold: ch === '*' ? 380 + depth * 80 : ch === 'K' ? 220 + depth * 40 : 140,
+          gold: isRoyalFurnishing
+            ? 450
+            : ch === '*'
+              ? 380 + depth * 80
+              : ch === 'K'
+                ? 220 + depth * 40
+                : 140,
           opened: false,
           locked: ch === 'K' || ch === '*',
           lootItem,
+          royalFurnishing: isRoyalFurnishing || undefined,
         });
       } else if (ch === 'X') {
-        const bossId = overrideBossId ?? bp.defaultBossId;
+        const bossId =
+          bossIdx === 0
+            ? (overrideBossId ?? bp.defaultBossId)
+            : bp.extraBossIds?.[bossIdx - 1];
+        bossIdx += 1;
         const boss = bossId ? spawnNamedBoss(bossId, x, y) : null;
         if (boss) {
           if (bossId === 'vex_goblin_chief') boss.dialogueNpcId = 'vex_chieftain';
           if (bossId === 'malakor_underkeep_lord') boss.dialogueNpcId = 'malakor_lich';
+          if (bossId === 'devil_toad_bobugbubilz') {
+            boss.dialogueNpcId = 'devil_toad_parley';
+            boss.disposition = 'wary';
+          }
+          if (bossId === 'xoachim_assassin_master') {
+            boss.dialogueNpcId = 'xoachim_parley';
+            boss.disposition = 'wary';
+          }
+          if (bossId === 'b2_mercenary_ogre') {
+            boss.dialogueNpcId = 'b2_ogre_parley';
+            boss.disposition = 'wary';
+          }
+          if (bossId === 'b5_derywinki_emperor') {
+            boss.dialogueNpcId = 'b5_derywinki_parley';
+            boss.disposition = 'wary';
+          }
+          if (bossId === 'b5_red_dragon') {
+            boss.dialogueNpcId = 'b5_red_dragon_parley';
+            boss.disposition = 'wary';
+          }
+          if (bossId === 'b6_flaviare') {
+            boss.dialogueNpcId = 'b6_flaviare_parley';
+            boss.disposition = 'wary';
+          }
+          if (bossId === 'b6_zweis_radu') {
+            boss.dialogueNpcId = 'b6_zweis_finale';
+            boss.disposition = 'wary';
+          }
           monsters.push(boss);
         }
-      } else if (monsterMap[ch]) {
-        const kind = monsterMap[ch];
+      } else if (bp.customMonsters?.[ch] || monsterMap[ch]) {
+        const kind = bp.customMonsters?.[ch] ?? monsterMap[ch];
         kindCounts[kind] = (kindCounts[kind] ?? 0) + 1;
         const spawned = spawnMonster(kind, x, y, rng, kindCounts[kind]);
         // Tag the West Barracks orc leader in Underkeep Floor 2 as Boss Skrag for named Parley!
@@ -476,9 +2933,21 @@ export function compileBlueprintFloor(
   // so combat alerts only monsters inside the same chamber!
   const visited = new Set<string>();
   const rooms: RoomRect[] = [];
+  const isRoomFloor = (t?: TileKind): boolean =>
+    t === 'floor' ||
+    t === 'stairs_up' ||
+    t === 'stairs_down' ||
+    t === 'acid' ||
+    t === 'quickcrete' ||
+    t === 'water_shallow' ||
+    t === 'crystal_floor' ||
+    t === 'maze_white' ||
+    t === 'maze_black' ||
+    t === 'bridge_open';
+
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
-      if (tiles[y][x] !== 'floor' && tiles[y][x] !== 'stairs_up' && tiles[y][x] !== 'stairs_down') {
+      if (!isRoomFloor(tiles[y][x])) {
         continue;
       }
       const key = `${x},${y}`;
@@ -506,7 +2975,7 @@ export function compileBlueprintFloor(
           const nk = `${nx},${ny}`;
           if (visited.has(nk)) continue;
           const nt = tiles[ny]?.[nx];
-          if (nt === 'floor' || nt === 'stairs_up' || nt === 'stairs_down') {
+          if (isRoomFloor(nt)) {
             visited.add(nk);
             q.push({ x: nx, y: ny });
           }
@@ -523,7 +2992,82 @@ export function compileBlueprintFloor(
     }
   }
 
-  // Link any blueprint levers ('V') to the nearest iron portcullis gate ('G')
+  // Cross-link paired silent_teleport triggers (e.g. B1 Twin Crystal Rooms XV ↔ XVI!)
+  for (const pair of Object.values(triggerPairs)) {
+    if (pair.length >= 2) {
+      for (let idx = 0; idx < pair.length; idx++) {
+        const next = pair[(idx + 1) % pair.length];
+        pair[idx].targetX = next.x;
+        pair[idx].targetY = next.y;
+      }
+    }
+  }
+
+  // Bind portcullis_trap triggers & nearest counterweight levers ('V') to '/' trap-gate coordinates!
+  for (const trig of triggers) {
+    if (trig.kind === 'portcullis_trap' && trig.gateX === undefined && trapGateCoords.length > 0) {
+      let best = trapGateCoords[0];
+      let bestDist = Math.hypot(best.x - trig.x, best.y - trig.y);
+      for (const tg of trapGateCoords) {
+        const d = Math.hypot(tg.x - trig.x, tg.y - trig.y);
+        if (d < bestDist) {
+          best = tg;
+          bestDist = d;
+        }
+      }
+      trig.gateX = best.x;
+      trig.gateY = best.y;
+      gateCoords.push({ ...best });
+    }
+  }
+
+  // Seeded Dynamic Blueprint Keying ("Stock-It-Yourself" Mode — authentic B1!)
+  if (bp.dynamicStocking) {
+    const ds = bp.dynamicStocking;
+    if (dynamicMonsterSlots.length > 0 && ds.monsterPool.length > 0) {
+      const shuffledSlots = [...dynamicMonsterSlots];
+      for (let i = shuffledSlots.length - 1; i > 0; i--) {
+        const j = rng.int(0, i);
+        [shuffledSlots[i], shuffledSlots[j]] = [shuffledSlots[j], shuffledSlots[i]];
+      }
+      const pickN = Math.min(ds.monsterPickCount, shuffledSlots.length);
+      for (let i = 0; i < pickN; i++) {
+        const slot = shuffledSlots[i];
+        const kind = rng.pick(ds.monsterPool);
+        kindCounts[kind] = (kindCounts[kind] ?? 0) + 1;
+        monsters.push(spawnMonster(kind, slot.x, slot.y, rng, kindCounts[kind]));
+      }
+    }
+    if (dynamicTreasureSlots.length > 0 && ds.treasurePool.length > 0) {
+      const shuffledSlots = [...dynamicTreasureSlots];
+      for (let i = shuffledSlots.length - 1; i > 0; i--) {
+        const j = rng.int(0, i);
+        [shuffledSlots[i], shuffledSlots[j]] = [shuffledSlots[j], shuffledSlots[i]];
+      }
+      const shuffledLoot = [...ds.treasurePool];
+      for (let i = shuffledLoot.length - 1; i > 0; i--) {
+        const j = rng.int(0, i);
+        [shuffledLoot[i], shuffledLoot[j]] = [shuffledLoot[j], shuffledLoot[i]];
+      }
+      const pickN = Math.min(ds.treasurePickCount, shuffledSlots.length, shuffledLoot.length);
+      for (let i = 0; i < pickN; i++) {
+        const slot = shuffledSlots[i];
+        const entry = shuffledLoot[i];
+        chests.push({
+          id: makeId('chest'),
+          x: slot.x,
+          y: slot.y,
+          gold: entry.gold,
+          opened: false,
+          locked: Boolean(entry.locked),
+          bonusItem: entry.bonusItem,
+          lootItem: entry.itemId ? instantiateNamedItem(entry.itemId) : undefined,
+        });
+      }
+    }
+  }
+
+  // Link any blueprint levers ('V') to the nearest iron portcullis gate ('G' or trap-gate '/')
   for (const p of props) {
     if (p.kind === 'lever' && !p.targetGate && gateCoords.length > 0) {
       let best = gateCoords[0];
@@ -569,9 +3113,13 @@ export function compileBlueprintFloor(
     traps,
     chests,
     braziers,
+    hazards,
     props,
+    portals,
+    triggers,
     npcs,
     monsters,
+    blueprintId,
     turnClock: 0,
     handcrafted: true,
   };

@@ -1,6 +1,7 @@
 import {
   ActiveDialogueState,
   ActiveWorldEvent,
+  ArtisanId,
   BuildingId,
   BuildingState,
   CampaignState,
@@ -12,11 +13,13 @@ import {
   DungeonNpcEntity,
   FloatingText,
   HirelingRole,
+  InteriorStationId,
   LogTone,
   MonsterEntity,
   MonsterKind,
   NpcDefinition,
   PartyMember,
+  PortalEntity,
   PropEntity,
   SaveCategory,
   SpellId,
@@ -26,8 +29,27 @@ import {
   WorldEventEffect,
 } from './types';
 import { BIOMES } from '../data/biomes';
+import { spawnNamedBoss } from '../data/bosses';
 import { instantiateNamedItem, NAMED_ITEMS } from '../data/items';
 import { ALL_NPCS, NPCS } from '../data/npcs';
+import {
+  findBuildingDoorAt,
+  findBuildingPlotAt,
+  findTownPath,
+  getActiveTownStreetNpcs,
+  getTownMapLayout,
+  isTownGateTile,
+  isTownTileWalkable,
+} from '../data/townMaps';
+import {
+  findInteriorPath,
+  findInteriorStationAt,
+  getBuildingInterior,
+  isInteriorExitTile,
+  isInteriorTileWalkable,
+  PlacedInteriorNpc,
+  placeInteriorNpcs,
+} from '../data/buildingInteriors';
 import { VfxSystem } from '../render/vfx';
 import { sfx } from '../audio/sfx';
 import {
@@ -39,10 +61,12 @@ import {
   canLevelUp,
   CLASS_META,
   computePartyEncumbrance,
+  createHero,
   createHireling,
   createLootItem,
   getDefaultFactionForKind,
   getDelveMomentum,
+  getEffectiveStr,
   getFactionLabel,
   getMasteryBonuses,
   getMasteryWeaponKey,
@@ -90,6 +114,16 @@ export interface EndedTurnSnapshot {
   prevGuarding: boolean;
 }
 
+export type TownPanelAction =
+  | { kind: 'building'; buildingId: BuildingId; stationId?: InteriorStationId | null }
+  | { kind: 'station'; buildingId: BuildingId; stationId: InteriorStationId | null }
+  | { kind: 'exit_building' }
+  | { kind: 'quests' }
+  | { kind: 'map' }
+  | { kind: 'overview' }
+  | { kind: 'npc'; npcId: string }
+  | { kind: 'dungeon'; dungeonId: string; depth?: number };
+
 export class GameController {
   public state: CampaignState;
   public visibility: VisibilityResult = { visible: new Set(), light: new Map() };
@@ -98,7 +132,12 @@ export class GameController {
   public vfx = new VfxSystem();
   public awaitingRoundEndConfirm = false;
   public activeDialogue: ActiveDialogueState | null = null;
+  public townAutoPath: Array<{ x: number; y: number }> = [];
+  public townPendingAction: TownPanelAction | null = null;
+  public activeInteriorStationId: InteriorStationId | null = null;
+  public onTownPanelAction?: (action: TownPanelAction) => void;
 
+  private lastTownStepAt = 0;
   private endedTurnUndoStack: EndedTurnSnapshot[] = [];
   private nextFxId = 1;
   private listeners: Array<() => void> = [];
@@ -106,6 +145,7 @@ export class GameController {
 
   constructor() {
     this.state = loadCampaign() ?? createNewCampaign();
+    this.ensureTownPartyPositions(false);
     this.recomputeVisibility();
     if (this.state.combat.active) {
       const floor = getCurrentFloor(this.state);
@@ -214,6 +254,7 @@ export class GameController {
     this.state = createNewCampaign();
     this.floatingTexts = [];
     this.effects = [];
+    this.ensureTownPartyPositions(true);
     this.recomputeVisibility();
     this.emit();
   }
@@ -254,7 +295,10 @@ export class GameController {
       (member.blessedDelve ? 1 : 0) +
       ((member.protEvilRounds ?? 0) > 0 ? 1 : 0) +
       ((member.blessCombatRounds ?? 0) > 0 ? 1 : 0) +
-      ((member.fearWardRounds ?? 0) > 0 ? 2 : 0);
+      ((member.fearWardRounds ?? 0) > 0 ? 2 : 0) +
+      (member.trinketTrait === 'divination_wand' ? 1 : 0) +
+      (member.ringTrait === 'prot_good' || member.ringTrait === 'silver_honor' ? 1 : 0) -
+      (member.pitCursed ? 1 : 0);
     const roll = rollDie(20) + buffBonus;
     return { passed: roll >= target, roll, target };
   }
@@ -280,7 +324,7 @@ export class GameController {
 
   public isPartyInDarkness(): boolean {
     if (this.state.world.currentLocation.kind !== 'dungeon') return false;
-    if (this.hasPartyTrait('revealing')) return false;
+    if (this.hasPartyTrait('revealing') || this.hasPartyTrait('glowing_light')) return false;
     return (
       this.state.supplies.torchTurnsLeft <= 0 &&
       (this.state.supplies.lightSpellTurns ?? 0) <= 0
@@ -301,7 +345,7 @@ export class GameController {
   public getHeroTorchCarrier(): PartyMember | null {
     if (this.hasActiveTorchbearer()) return null;
     if ((this.state.supplies.lightSpellTurns ?? 0) > 0) return null;
-    if (this.hasPartyTrait('revealing')) return null;
+    if (this.hasPartyTrait('revealing') || this.hasPartyTrait('glowing_light')) return null;
     if (this.state.supplies.torchTurnsLeft <= 0) return null;
 
     const heroes = this.getLivingHeroes();
@@ -335,11 +379,7 @@ export class GameController {
     if (!this.isPartyInDarkness()) {
       return this.hasActiveTorchbearer() ? 6.2 : 4.8;
     }
-    // Authentic B/X Infravision for Dwarves & Elves, pitch dark for humans!
-    const hasInfravision = this.getLivingHeroes().some(
-      (m) => m.heroClass && CLASS_META[m.heroClass].hasInfravision
-    );
-    return hasInfravision ? 2.6 : 1.4;
+    return 1.15;
   }
 
   public recomputeVisibility(): void {
@@ -352,17 +392,27 @@ export class GameController {
     const radius = this.getTorchLightRadius();
     const inDark = this.isPartyInDarkness();
     const heroCarrierId = this.getHeroTorchCarrier()?.id;
-    const sources = living.map((m) => ({
-      x: m.x,
-      y: m.y,
-      radius: inDark
-        ? radius
-        : m.kind === 'hireling' && m.hirelingRole === 'torchbearer'
-          ? radius + 0.6
-          : m.id === heroCarrierId
-            ? radius + 0.3
-            : Math.max(2.5, radius - 0.5),
-    }));
+    const sources = living.map((m) => {
+      if (inDark) {
+        // Authentic B/X Pitch Darkness: ONLY Dwarves & Elves get dim 2.2-tile Infravision; humans & hirelings are blind beyond arm's reach!
+        const hasInfra = Boolean(m.heroClass && CLASS_META[m.heroClass].hasInfravision);
+        return {
+          x: m.x,
+          y: m.y,
+          radius: hasInfra ? 2.2 : 1.15,
+        };
+      }
+      return {
+        x: m.x,
+        y: m.y,
+        radius:
+          m.kind === 'hireling' && m.hirelingRole === 'torchbearer'
+            ? radius + 0.6
+            : m.id === heroCarrierId
+              ? radius + 0.3
+              : Math.max(2.5, radius - 0.5),
+      };
+    });
     this.visibility = computeVisibility(floor, sources);
   }
 
@@ -423,6 +473,7 @@ export class GameController {
     } else {
       this.state.party.splice(firstHirelingIdx, 0, candidate.member);
     }
+    this.ensureTownPartyPositions(false);
 
     this.addLog(
       `${candidate.member.name} (${getRoleLabel(candidate.member)} Lv1) joins the expedition!`,
@@ -451,6 +502,7 @@ export class GameController {
     );
     const hireling = createHireling(role, rng);
     this.state.party.push(hireling);
+    this.ensureTownPartyPositions(false);
     this.addLog(`Hired ${hireling.name} the ${getRoleLabel(hireling)} for ${cost} GP.`, 'good');
     this.emit();
   }
@@ -545,6 +597,56 @@ export class GameController {
       if (b && b.unlocked && b.level > 0) return false;
     }
 
+    if (cond.hasKey) {
+      if (!(state.keys ?? []).some((k) => k.id === cond.hasKey)) return false;
+    }
+
+    const countMatchingItem = (itemId: string): number => {
+      const tplName = NAMED_ITEMS[itemId]?.name;
+      let count = 0;
+      for (const i of state.pack) {
+        if (i.namedId === itemId || i.templateId === itemId || i.id === itemId || (tplName && i.name === tplName)) {
+          count += 1;
+        }
+      }
+      for (const h of living) {
+        if (
+          h.trinketTemplateId === itemId ||
+          h.weaponId === itemId ||
+          (tplName &&
+            (h.weaponDisplayName === tplName ||
+              h.backupWeaponDisplayName === tplName ||
+              h.ringDisplayName === tplName ||
+              h.armorDisplayName === tplName ||
+              h.trinketDisplayName === tplName))
+        ) {
+          count += 1;
+        }
+      }
+      return count;
+    };
+
+    if (cond.hasItem) {
+      if (countMatchingItem(cond.hasItem) < 1) return false;
+    }
+
+    if (cond.minItemCount) {
+      if (countMatchingItem(cond.minItemCount.itemId) < cond.minItemCount.count) return false;
+    }
+
+    if (cond.hasSupply) {
+      const s = state.supplies;
+      if (cond.hasSupply === 'torches' && s.torches <= 0) return false;
+      if (cond.hasSupply === 'oilFlasks' && s.oilFlasks <= 0) return false;
+      if (cond.hasSupply === 'ironSpikes' && s.ironSpikes <= 0) return false;
+      if (cond.hasSupply === 'hasTenFootPole' && !s.hasTenFootPole) return false;
+      if (cond.hasSupply === 'hasCrowbar' && !s.hasCrowbar) return false;
+      if (cond.hasSupply === 'hasThievesTools' && !s.hasThievesTools) return false;
+    }
+
+    if (cond.hasOpenHeroSlot && this.getLivingHeroes().length >= 4) return false;
+    if (cond.hasOpenHirelingSlot && this.getLivingHirelings().length >= 2) return false;
+
     return true;
   }
 
@@ -595,7 +697,7 @@ export class GameController {
 
   public startNpcDialogue(
     npcId: string,
-    opts?: { monsterId?: string; dungeonNpcId?: string }
+    opts?: { monsterId?: string; dungeonNpcId?: string; propId?: string }
   ): void {
     const def = NPCS[npcId];
     if (!def) return;
@@ -616,6 +718,27 @@ export class GameController {
       attitude: def.attitude,
       monsterId: opts?.monsterId,
       dungeonNpcId: opts?.dungeonNpcId,
+      propId: opts?.propId,
+    };
+    this.emit();
+  }
+
+  public openPortalPrompt(portal: PortalEntity): void {
+    this.activeDialogue = {
+      npcId: '__portal__',
+      nodeId: 'root',
+      speakerName: portal.name,
+      speakerTitle:
+        portal.kind === 'elevator'
+          ? 'Abyssal Vertical Shaft'
+          : portal.kind === 'egg_portal'
+            ? 'Cult Teleportation Egg'
+            : portal.kind === 'altar_portal'
+              ? 'Altar Teleport Socket'
+              : 'Arcane Portal',
+      sprite: portal.kind === 'elevator' ? 'giant_tentacle' : 'prop_shrine',
+      attitude: 'Neutral',
+      portalId: portal.id,
     };
     this.emit();
   }
@@ -626,6 +749,36 @@ export class GameController {
     choices: Array<{ index: number; choice: DialogueChoice }>;
   } | null {
     if (!this.activeDialogue) return null;
+
+    // Multi-destination Portal / Tentacle Elevator picker rendered cleanly in the retro modal!
+    if (this.activeDialogue.portalId) {
+      const floor = getCurrentFloor(this.state);
+      const portal = floor?.portals?.find((p) => p.id === this.activeDialogue?.portalId);
+      if (!portal) return null;
+      const choices: Array<{ index: number; choice: DialogueChoice }> = [];
+      portal.destinations.forEach((dest, idx) => {
+        if (dest.requiredFlag && !this.getWorldFlag(dest.requiredFlag)) return;
+        const hasReqKey = !dest.requiredKeyId || (this.state.keys ?? []).some((k) => k.id === dest.requiredKeyId);
+        choices.push({
+          index: idx,
+          choice: {
+            label: dest.label,
+            tag: hasReqKey ? `Floor ${dest.targetDepth}` : 'LOCKED',
+            tone: hasReqKey ? 'magic' : 'danger',
+          },
+        });
+      });
+      choices.push({
+        index: portal.destinations.length,
+        choice: { label: 'Step back for now.' },
+      });
+      const promptText =
+        portal.kind === 'elevator'
+          ? 'A colossal, muscular tentacle coils inside the misty chasm shaft, shuddering at your approach. Choose which landing to ride to:'
+          : 'Weird abyssal energy hums across the portal surface. Choose your destination:';
+      return { state: this.activeDialogue, text: promptText, choices };
+    }
+
     const def = NPCS[this.activeDialogue.npcId];
     const node = def?.nodes[this.activeDialogue.nodeId];
     if (!def || !node) return null;
@@ -640,6 +793,23 @@ export class GameController {
 
   public chooseDialogueOption(choiceIdx: number): void {
     if (!this.activeDialogue) return;
+
+    if (this.activeDialogue.portalId) {
+      const floor = getCurrentFloor(this.state);
+      const portal = floor?.portals?.find((p) => p.id === this.activeDialogue?.portalId);
+      this.activeDialogue = null;
+      if (portal && choiceIdx >= 0 && choiceIdx < portal.destinations.length) {
+        const dest = portal.destinations[choiceIdx];
+        if (dest.requiredKeyId && !(this.state.keys ?? []).some((k) => k.id === dest.requiredKeyId)) {
+          this.addLog(`That destination requires a cult talisman or key first!`, 'warn');
+        } else {
+          this.teleportPartyToFloor(dest.targetDepth, dest.targetX, dest.targetY, dest.targetPortalId, portal.name);
+        }
+      }
+      this.emit();
+      return;
+    }
+
     const def = NPCS[this.activeDialogue.npcId];
     const node = def?.nodes[this.activeDialogue.nodeId];
     if (!def || !node) {
@@ -708,11 +878,428 @@ export class GameController {
           sfx.play('chest');
         }
         break;
+      case 'give_item': {
+        const created = instantiateNamedItem(eff.itemId);
+        if (created) {
+          this.state.pack.push(created);
+          sfx.play('chest');
+          this.addLog(`Acquired ${created.name} (added to Expedition Pack)!`, 'gold');
+        }
+        break;
+      }
+      case 'open_bridges':
+        if (floor) {
+          let opened = 0;
+          for (let y = 0; y < floor.height; y++) {
+            for (let x = 0; x < floor.width; x++) {
+              if (floor.tiles[y][x] === 'bridge_closed') {
+                floor.tiles[y][x] = 'bridge_open';
+                floor.explored[y][x] = true;
+                this.spawnFloat(x, y, 'BRIDGE!', '#ffe98a');
+                opened += 1;
+              }
+            }
+          }
+          if (opened > 0) {
+            sfx.play('door');
+            this.recomputeVisibility();
+          }
+        }
+        break;
+      case 'mark_prop_used':
+        if (floor && dlg.propId && floor.props) {
+          const pr = floor.props.find((p) => p.id === dlg.propId);
+          if (pr) pr.used = true;
+        }
+        break;
+      case 'recruit_hero': {
+        const rng = new SeededRng(hashSeed(this.state.world.seed, `recruit:${eff.name}:${this.state.world.day}`));
+        const hero = createHero(eff.heroClass, rng, eff.name, true);
+        const targetLv = Math.max(1, eff.level ?? 1);
+        while (hero.level < targetLv) {
+          hero.xp = hero.nextLevelXp;
+          applyLevelUp(hero);
+        }
+        const leader = this.getLeader();
+        if (leader) {
+          hero.x = leader.x;
+          hero.y = leader.y;
+        }
+        if (this.getLivingHeroes().length < 4) {
+          this.state.party.push(hero);
+          sfx.play('levelup');
+          this.addLog(`${hero.name} (${CLASS_META[eff.heroClass].label} Lv${hero.level}) joins your expedition on the spot!`, 'gold');
+        } else {
+          const hostTownId = getCurrentDungeon(this.state)?.connectedTownId ?? 'oakhaven';
+          const town = this.state.world.towns[hostTownId];
+          if (town) {
+            if (!Array.isArray(town.houseRoster)) town.houseRoster = [];
+            town.tavernRecruits.unshift({ id: makeId('rec'), member: hero });
+          }
+          this.addLog(`Your party is full (4/4) — ${hero.name} heads to town to wait for you at the Tavern!`, 'gold');
+        }
+        break;
+      }
+      case 'recruit_traitor': {
+        const rng = new SeededRng(hashSeed(this.state.world.seed, `traitor:${eff.traitorId}`));
+        const hero = createHero(eff.heroClass, rng, eff.name, true);
+        const targetLv = Math.max(1, eff.level ?? 3);
+        while (hero.level < targetLv) {
+          hero.xp = hero.nextLevelXp;
+          applyLevelUp(hero);
+        }
+        hero.traitorId = eff.traitorId;
+        if (eff.traitorId === 'keep_evil_priest_7b') {
+          hero.armorId = 'plate';
+          hero.armorMagicBonus = 1;
+          hero.armorDisplayName = 'Plate Mail +1';
+          hero.hasShield = true;
+          hero.shieldMagicBonus = 1;
+          hero.shieldDisplayName = 'Shield +1';
+          hero.weaponId = 'mace';
+          hero.weaponMagicBonus = 1;
+          hero.weaponDisplayName = 'Mace +1';
+        }
+        hero.hp = hero.maxHp;
+        const leader = this.getLeader();
+        if (leader) {
+          hero.x = leader.x;
+          hero.y = leader.y;
+        }
+        if (this.getLivingHeroes().length < 4) {
+          this.state.party.push(hero);
+          sfx.play('quest');
+          this.addLog(
+            `${hero.name} (${CLASS_META[eff.heroClass].label} Lv${hero.level}) eagerly joins your expedition!`,
+            'gold'
+          );
+        } else {
+          const hostTownId = this.state.world.currentLocation.kind === 'town'
+            ? this.state.world.currentLocation.townId
+            : (getCurrentDungeon(this.state)?.connectedTownId ?? 'borderlands_keep');
+          const town = this.state.world.towns[hostTownId];
+          if (town) {
+            town.tavernRecruits.unshift({ id: makeId('rec'), member: hero });
+          }
+          this.addLog(`Your party is full (4/4) — ${hero.name} waits eagerly at the Tavern for an open slot!`, 'warn');
+        }
+        break;
+      }
+      case 'set_disguise':
+        this.state.partyDisguise = eff.disguise;
+        sfx.play('magic');
+        if (eff.message) this.addLog(eff.message, 'magic');
+        break;
+      case 'spawn_boss':
+        if (floor) {
+          const leader = this.getLeader();
+          if (leader) {
+            const offsets: Array<[number, number]> = [[1,0],[-1,0],[0,1],[0,-1],[1,1],[-1,1]];
+            let bx = leader.x;
+            let by = leader.y;
+            for (const [ox, oy] of offsets) {
+              const tx = leader.x + ox;
+              const ty = leader.y + oy;
+              const t = floor.tiles[ty]?.[tx];
+              if (t && isWalkableTile(t) && !floor.monsters.some((m) => m.alive && m.x === tx && m.y === ty)) {
+                bx = tx;
+                by = ty;
+                break;
+              }
+            }
+            const boss = spawnNamedBoss(eff.bossId, bx, by);
+            if (boss) {
+              boss.alerted = true;
+              boss.disposition = 'hostile';
+              boss.reactionRolled = true;
+              floor.monsters.push(boss);
+              this.activeDialogue = null;
+              sfx.play('trap');
+              this.vfx.triggerShake(6, 240);
+              this.spawnFloat(bx, by, 'AMBUSH!!', '#ff5c5c');
+              if (eff.message) this.addLog(eff.message, 'danger');
+              this.engageMonster(boss);
+            }
+          }
+        }
+        break;
+      case 'recruit_hireling': {
+        const rng = new SeededRng(hashSeed(this.state.world.seed, `hire:${eff.name}:${this.state.world.day}`));
+        const hire = createHireling(eff.role, rng, eff.name);
+        hire.wageGp = 0; // Freed captives serve loyally for free!
+        const leader = this.getLeader();
+        if (leader) {
+          hire.x = leader.x;
+          hire.y = leader.y;
+        }
+        if (this.getLivingHirelings().length < 2) {
+          this.state.party.push(hire);
+          sfx.play('quest');
+          this.addLog(`${hire.name} joins your band as a loyal ${eff.role} (0 GP wage)!`, 'good');
+        } else {
+          this.state.carriedGp += 50;
+          this.addLog(`${hire.name} thanks you deeply and hands over 50 GP in salvaged coins before fleeing to safety.`, 'gold');
+        }
+        break;
+      }
+      case 'teleport_party':
+        this.activeDialogue = null;
+        this.teleportPartyToFloor(eff.targetDepth, eff.targetX, eff.targetY, eff.targetPortalId);
+        break;
+      case 'curse_party':
+        for (const h of this.getLivingHeroes()) {
+          h.pitCursed = true;
+          this.spawnFloat(h.x, h.y, 'CURSED -1!', '#b784ff');
+        }
+        sfx.play('trap');
+        this.addLog('DOOM OF PALIMDYBIS! Every hero suffers -1 Attack & -1 Saves until purged at a Chapel or by slaying the Yellow Overseer on Floor 2!', 'danger');
+        break;
+      case 'damage_party':
+        for (const m of this.getLivingParty()) {
+          this.damagePartyMember(m, eff.amount, eff.source);
+        }
+        break;
       case 'heal_party':
         for (const p of this.getLivingParty()) {
           p.hp = Math.min(p.maxHp, p.hp + eff.amount);
         }
         sfx.play('heal');
+        break;
+      case 'status_party': {
+        const rounds = eff.rounds ?? 4;
+        for (const h of this.getLivingParty()) {
+          if (eff.status === 'silenced') {
+            h.silencedRounds = Math.max(h.silencedRounds ?? 0, rounds);
+            this.spawnFloat(h.x, h.y, 'SILENCED!', '#62e5ff');
+          } else if (eff.status === 'stenched') {
+            h.stenchedRounds = Math.max(h.stenchedRounds ?? 0, rounds);
+            this.spawnFloat(h.x, h.y, 'SICK -2 ATK', '#8fff6b');
+          } else if (eff.status === 'laughing') {
+            h.laughingRounds = Math.max(h.laughingRounds ?? 0, rounds);
+            this.spawnFloat(h.x, h.y, 'HAHAHA!', '#ffe07d');
+          } else if (eff.status === 'blinded') {
+            h.blindedRounds = Math.max(h.blindedRounds ?? 0, rounds);
+            this.spawnFloat(h.x, h.y, 'BLINDED!', '#ff7b29');
+          } else if (eff.status === 'poisoned') {
+            if (!this.isMemberPoisonImmune(h)) {
+              h.poisoned = true;
+              this.spawnFloat(h.x, h.y, 'POISONED!', '#6be04c');
+            }
+          }
+        }
+        sfx.play('trap');
+        if (eff.message) this.addLog(eff.message, 'warn');
+        break;
+      }
+      case 'spawn_monsters':
+        if (floor) {
+          const leader = this.getLeader();
+          if (leader) {
+            const spawned = this.spawnMonstersAround(floor, eff.kind, eff.count, leader.x, leader.y, eff.name);
+            if (spawned.length > 0) {
+              this.activeDialogue = null;
+              this.engageMonster(spawned[0]);
+            }
+          }
+        }
+        break;
+      case 'summon_wandering':
+        if (floor) {
+          if (eff.message) this.addLog(eff.message, 'warn');
+          this.spawnWanderingPatrol(floor);
+        }
+        break;
+      case 'snuff_torches':
+        this.snuffPartyTorches(eff.message ?? 'A sudden blast of stale air snuffs out your torch!');
+        break;
+      case 'mystical_stone_roll':
+        this.resolveMysticalStoneGamble(floor);
+        break;
+      case 'roll_marevak_desk':
+        this.resolveMarevakDeskLoot();
+        break;
+      case 'disbelieve_illusion': {
+        sfx.play('magic');
+        const leader = this.getLeader();
+        if (leader) {
+          this.vfx.spawnBurst(leader.x, leader.y, 18, ['#62e5ff', '#ffe07d', '#ffffff'], 90, 380);
+          this.spawnFloat(leader.x, leader.y, 'ILLUSION SHATTERED!', '#62e5ff');
+        }
+        if (eff.restoreHp && eff.restoreHp > 0) {
+          for (const m of this.getLivingParty()) {
+            m.hp = Math.min(m.maxHp, m.hp + eff.restoreHp);
+          }
+        }
+        this.addLog(
+          eff.message ?? 'CRACK!! The moment your hand passes through the phantom, the entire illusion shimmers into harmless silver mist — any "wounds" it dealt vanish!',
+          'magic'
+        );
+        break;
+      }
+      case 'check_pendant_curse': {
+        const leader = this.getLeader();
+        if (leader) {
+          const save = this.rollSavingThrow(leader, 'spells');
+          if (!save.passed) {
+            const recoil = rollDie(6);
+            sfx.play('trap');
+            this.vfx.triggerShake(5, 220);
+            this.spawnFloat(leader.x, leader.y, `MADNESS -${recoil}!`, '#ff5c5c');
+            this.addLog(
+              `CURSED SILVER PENDANT!! ${leader.name} fails Save vs Spells (${save.roll} vs ${save.target}) — a wave of suicidal despair strikes (-${recoil} HP) before companions wrench the pendant loose!`,
+              'danger'
+            );
+            this.damagePartyMember(leader, recoil, 'Silverheart’s Cursed Pendant');
+          } else {
+            sfx.play('magic');
+            this.addLog(
+              `${leader.name} resists Silverheart’s dark whisper (${save.roll} vs ${save.target}) and slips the cursed pendant safely into a cloth wrap.`,
+              'good'
+            );
+          }
+        }
+        break;
+      }
+      case 'complete_b3_eye_of_arik':
+        this.resolveB3EyeOfArikFinale(eff.method);
+        break;
+      case 'dungeon_safe_rest': {
+        for (const m of this.getLivingParty()) {
+          m.hp = m.maxHp;
+          m.poisoned = false;
+          m.diseased = false;
+          m.paralyzedRounds = 0;
+          m.blindedRounds = 0;
+          m.silencedRounds = 0;
+          m.stenchedRounds = 0;
+          m.laughingRounds = 0;
+          if (m.kind === 'hero') {
+            m.spellsRemaining = [...m.spellsMemorized];
+          }
+        }
+        this.state.supplies.rations = Math.min(12, this.state.supplies.rations + 2);
+        this.state.supplies.torches = Math.min(12, this.state.supplies.torches + 2);
+        this.state.supplies.torchTurnsLeft = Math.max(this.state.supplies.torchTurnsLeft, 60);
+        sfx.play('heal');
+        this.addLog(
+          `SAFE HAVEN REST (${eff.factionName}): You rest behind guarded marble walls — full HP & spells restored, plus +2 Rations & +2 Torches!`,
+          'good'
+        );
+        break;
+      }
+      case 'gamble_wheel': {
+        const wager = eff.wagerGp;
+        if (this.state.carriedGp + this.state.treasuryGp < wager) {
+          this.addLog(`Need at least ${wager} GP to spin the Cynidicean Wheel of Fortune!`, 'warn');
+          break;
+        }
+        const playerRoll = rollDie(20);
+        const houseRoll = rollDie(20);
+        if (playerRoll > houseRoll) {
+          this.state.carriedGp += wager;
+          const prevWon = Number(this.getWorldFlag('b4_gamble_winnings') ?? 0);
+          const totalWon = prevWon + wager;
+          this.setWorldFlag('b4_gamble_winnings', totalWon);
+          sfx.play('chest');
+          this.addLog(
+            `WHEEL OF FORTUNE WIN! (${playerRoll} vs ${houseRoll}) — The masked dreamers cheer and shower you with +${wager} GP! (Total won: ${totalWon} GP)`,
+            'gold'
+          );
+          if (totalWon >= 250 && !this.getWorldFlag('b4_darius_tax_alert') && floor) {
+            this.setWorldFlag('b4_darius_tax_alert', true);
+            this.addLog(
+              'SUDDEN RUCKUS!! Winning too big draws the fury of Evil Cleric DARIUS behind the southern secret door — he bellows about "Zargon’s taxes!"',
+              'danger'
+            );
+            for (let y = 0; y < floor.height; y++) {
+              for (let x = 0; x < floor.width; x++) {
+                if (floor.tiles[y][x] === 'door_secret') {
+                  floor.tiles[y][x] = 'door_secret_open';
+                  floor.explored[y][x] = true;
+                }
+              }
+            }
+            this.recomputeVisibility();
+          }
+        } else {
+          this.spendDungeonGold(wager);
+          sfx.play('miss');
+          this.addLog(
+            `WHEEL OF FORTUNE LOSS! (${playerRoll} vs ${houseRoll}, ties lose) — The masked croupier rakes in your ${wager} GP with a dreamy giggle!`,
+            'warn'
+          );
+        }
+        break;
+      }
+      case 'demetrius_boon': {
+        this.setWorldFlag('b4_demetrius_boon', true);
+        for (const h of this.getLivingHeroes()) {
+          h.blessedDelve = true;
+        }
+        sfx.play('magic');
+        if (floor) {
+          for (let y = 0; y < floor.height; y++) {
+            for (let x = 0; x < floor.width; x++) {
+              if (floor.tiles[y][x] === 'door_secret') {
+                floor.tiles[y][x] = 'door_secret_open';
+                floor.explored[y][x] = true;
+                this.spawnFloat(x, y, 'SECRET!', '#62e5ff');
+              }
+            }
+          }
+          this.recomputeVisibility();
+        }
+        this.addLog(
+          'SPIRIT OF DEMETRIUS! The slain elder’s radiant spirit guides your band (+1 ATK & Saves for this delve, reveals ALL Floor 4 secret doors including Darius’s chamber, and will restore FULL HP once Darius falls!)',
+          'magic'
+        );
+        break;
+      }
+      case 'destroy_zargon_horn':
+        this.resolveB4DestroyZargonHorn();
+        break;
+      case 'roll_b5_magic_fountain':
+        this.resolveB5MagicFountain();
+        break;
+      case 'sabotage_supplies': {
+        this.state.delveMonsterXp += eff.xpBonus;
+        sfx.play('quest');
+        const leader = this.getLeader();
+        if (leader) {
+          this.vfx.spawnBurst(leader.x, leader.y, 16, ['#ff7b29', '#ffe07d', '#ff3333'], 100, 420);
+          this.spawnFloat(leader.x, leader.y, `+${eff.xpBonus} XP!`, '#ffd859');
+        }
+        this.addLog(
+          `SABOTAGE!! ${eff.label} — your party earns +${eff.xpBonus} Bonus XP for crippling the Hobgoblin invasion stores!`,
+          'gold'
+        );
+        break;
+      }
+      case 'consume_item': {
+        const idx = this.state.pack.findIndex(
+          (i) => i.namedId === eff.itemId || i.templateId === eff.itemId
+        );
+        if (idx >= 0) {
+          this.state.pack.splice(idx, 1);
+        }
+        break;
+      }
+      case 'subdue_b5_dragon':
+        this.resolveB5SubdueDragon(floor);
+        break;
+      case 'mark_quest_complete': {
+        const q = this.state.world.quests[eff.questId];
+        if (q && (q.status === 'available' || q.status === 'active')) {
+          q.progress = q.targetCount;
+          q.status = 'completed';
+          sfx.play('levelup');
+          this.addLog(`Quest objective completed: ${q.title}!`, 'gold');
+        }
+        break;
+      }
+      case 'exit_to_town':
+        if (eff.message) this.addLog(eff.message, 'gold');
+        this.returnToTown(false);
         break;
       case 'reveal_secrets':
         if (floor) {
@@ -947,6 +1534,7 @@ export class GameController {
     this.state.world.timeOfDay = 'dusk';
     this.state.world.currentLocation = { kind: 'town', townId: destTown.id };
     this.state.lastReturnSummary = null;
+    this.ensureTownPartyPositions(true);
 
     // Road Ambush Pressure when Regional Threat is active OR when departing at Night (mitigated by Town Watch!)
     const maxWatch = Math.max(
@@ -994,6 +1582,780 @@ export class GameController {
       'gold'
     );
     this.emit();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Walkable Town & Building Interior Movement, Pathfinding & Interactions
+  // ---------------------------------------------------------------------------
+
+  public getCurrentBuildingId(): BuildingId | null {
+    const loc = this.state.world.currentLocation;
+    if (loc.kind !== 'town') return null;
+    return loc.buildingId ?? null;
+  }
+
+  public getPlacedInteriorNpcs(buildingId?: BuildingId): PlacedInteriorNpc[] {
+    const town = getCurrentTown(this.state);
+    const bid = buildingId ?? this.getCurrentBuildingId();
+    if (!town || !bid) return [];
+    const layout = getBuildingInterior(bid);
+    const npcs = this.getNpcsForBuilding(town.id, bid);
+    return placeInteriorNpcs(layout, npcs);
+  }
+
+  public enterTownBuilding(buildingId: BuildingId, initialStationId: InteriorStationId | null = null): void {
+    const town = getCurrentTown(this.state);
+    if (!town) return;
+    const bState = town.buildings[buildingId];
+    if (!bState) return;
+
+    this.townAutoPath = [];
+    this.townPendingAction = null;
+
+    // Unbuilt plots stay outside in town so the player can commission construction!
+    if (bState.level === 0) {
+      if (this.getCurrentBuildingId()) {
+        this.state.world.currentLocation = { kind: 'town', townId: town.id };
+        this.activeInteriorStationId = null;
+        this.state.townInteriorPos = undefined;
+      }
+      this.emit();
+      this.onTownPanelAction?.({ kind: 'building', buildingId, stationId: null });
+      return;
+    }
+
+    // Remember exterior doorstep so exiting drops you right outside this building's door!
+    const townLayout = getTownMapLayout(town.id);
+    const plot = townLayout.buildings.find((p) => p.buildingId === buildingId);
+    if (plot) {
+      this.state.townPos = { townId: town.id, x: plot.doorX, y: plot.doorY };
+    }
+
+    this.state.world.currentLocation = { kind: 'town', townId: town.id, buildingId };
+    this.activeInteriorStationId = initialStationId;
+    this.ensureTownPartyPositions(true);
+    sfx.play('door');
+    this.emit();
+    this.onTownPanelAction?.({ kind: 'building', buildingId, stationId: initialStationId });
+  }
+
+  public exitTownBuilding(): void {
+    const town = getCurrentTown(this.state);
+    const prevBid = this.getCurrentBuildingId();
+    if (!town || !prevBid) return;
+
+    this.townAutoPath = [];
+    this.townPendingAction = null;
+    this.activeInteriorStationId = null;
+    this.state.townInteriorPos = undefined;
+    this.state.world.currentLocation = { kind: 'town', townId: town.id };
+
+    // Place party cleanly outside the building's front door!
+    const townLayout = getTownMapLayout(town.id);
+    const plot = townLayout.buildings.find((p) => p.buildingId === prevBid);
+    if (plot) {
+      this.state.townPos = { townId: town.id, x: plot.doorX, y: plot.doorY };
+    }
+    this.ensureTownPartyPositions(false);
+    sfx.play('door');
+    this.emit();
+    this.onTownPanelAction?.({ kind: 'overview' });
+  }
+
+  public selectInteriorStation(stationId: InteriorStationId | null): void {
+    const bid = this.getCurrentBuildingId();
+    if (!bid) return;
+    this.activeInteriorStationId = stationId;
+    if (stationId) {
+      const leader = this.getLeader();
+      const layout = getBuildingInterior(bid);
+      const st = layout.stations.find((s) => s.id === stationId);
+      if (leader && st && (leader.x !== st.standX || leader.y !== st.standY)) {
+        const placed = this.getPlacedInteriorNpcs(bid);
+        const path = findInteriorPath(layout, placed, leader.x, leader.y, st.standX, st.standY, false);
+        if (path && path.length > 0) {
+          this.townAutoPath = path;
+          this.townPendingAction = null;
+        }
+      }
+    }
+    this.emit();
+    this.onTownPanelAction?.({ kind: 'building', buildingId: bid, stationId });
+  }
+
+  public ensureTownPartyPositions(forceSpawn = false): void {
+    const town = getCurrentTown(this.state);
+    if (!town) return;
+    const living = this.getLivingParty();
+    if (living.length === 0) return;
+
+    this.townAutoPath = [];
+    this.townPendingAction = null;
+
+    const bid = this.getCurrentBuildingId();
+    if (bid) {
+      const bState = town.buildings[bid];
+      if (!bState || bState.level === 0) {
+        this.state.world.currentLocation = { kind: 'town', townId: town.id };
+        this.activeInteriorStationId = null;
+      } else {
+        const layout = getBuildingInterior(bid);
+        const placedNpcs = this.getPlacedInteriorNpcs(bid);
+        const saved = this.state.townInteriorPos;
+        const canKeepSaved =
+          !forceSpawn &&
+          saved &&
+          saved.townId === town.id &&
+          saved.buildingId === bid &&
+          isInteriorTileWalkable(layout, placedNpcs, saved.x, saved.y);
+
+        const anchorX = canKeepSaved ? saved.x : layout.spawnX;
+        const anchorY = canKeepSaved ? saved.y : layout.spawnY;
+
+        const taken = new Set<string>([`${anchorX},${anchorY}`]);
+        living[0].x = anchorX;
+        living[0].y = anchorY;
+        this.state.townInteriorPos = { townId: town.id, buildingId: bid, x: anchorX, y: anchorY };
+
+        const offsets = [
+          [-1, 0],
+          [1, 0],
+          [0, -1],
+          [-1, -1],
+          [1, -1],
+          [-2, 0],
+          [2, 0],
+        ];
+        for (let i = 1; i < living.length; i++) {
+          let placed = false;
+          for (const [ox, oy] of offsets) {
+            const nx = anchorX + ox;
+            const ny = anchorY + oy;
+            const k = `${nx},${ny}`;
+            if (taken.has(k)) continue;
+            if (isInteriorTileWalkable(layout, placedNpcs, nx, ny) && !isInteriorExitTile(layout, nx, ny)) {
+              living[i].x = nx;
+              living[i].y = ny;
+              taken.add(k);
+              placed = true;
+              break;
+            }
+          }
+          if (!placed) {
+            living[i].x = anchorX;
+            living[i].y = anchorY;
+          }
+        }
+        return;
+      }
+    }
+
+    const layout = getTownMapLayout(town.id);
+    const saved = this.state.townPos;
+    const canKeepSaved =
+      !forceSpawn &&
+      saved &&
+      saved.townId === town.id &&
+      isTownTileWalkable(layout, town, this.state.world.flags, saved.x, saved.y);
+
+    const anchorX = canKeepSaved ? saved.x : layout.spawnX;
+    const anchorY = canKeepSaved ? saved.y : layout.spawnY;
+
+    const taken = new Set<string>([`${anchorX},${anchorY}`]);
+    living[0].x = anchorX;
+    living[0].y = anchorY;
+    this.state.townPos = { townId: town.id, x: anchorX, y: anchorY };
+
+    const offsets = [
+      [0, 1],
+      [-1, 1],
+      [1, 1],
+      [0, -1],
+      [-1, 0],
+      [1, 0],
+      [-1, -1],
+      [1, -1],
+      [0, 2],
+      [-1, 2],
+      [1, 2],
+    ];
+    for (let i = 1; i < living.length; i++) {
+      let placed = false;
+      for (const [ox, oy] of offsets) {
+        const nx = anchorX + ox;
+        const ny = anchorY + oy;
+        const k = `${nx},${ny}`;
+        if (taken.has(k)) continue;
+        if (isTownTileWalkable(layout, town, this.state.world.flags, nx, ny)) {
+          living[i].x = nx;
+          living[i].y = ny;
+          taken.add(k);
+          placed = true;
+          break;
+        }
+      }
+      if (!placed) {
+        living[i].x = anchorX;
+        living[i].y = anchorY;
+      }
+    }
+  }
+
+  private stepTownLeaderTo(nx: number, ny: number): void {
+    const town = getCurrentTown(this.state);
+    const living = this.getLivingParty();
+    if (!town || living.length === 0) return;
+
+    let prevX = living[0].x;
+    let prevY = living[0].y;
+    living[0].x = nx;
+    living[0].y = ny;
+
+    const bid = this.getCurrentBuildingId();
+    if (bid) {
+      this.state.townInteriorPos = { townId: town.id, buildingId: bid, x: nx, y: ny };
+    } else {
+      this.state.townPos = { townId: town.id, x: nx, y: ny };
+    }
+
+    for (let i = 1; i < living.length; i++) {
+      const mx = living[i].x;
+      const my = living[i].y;
+      if (mx === prevX && my === prevY) continue;
+      living[i].x = prevX;
+      living[i].y = prevY;
+      prevX = mx;
+      prevY = my;
+    }
+    sfx.play('step');
+  }
+
+  private executeTownAction(action: TownPanelAction): void {
+    if (action.kind === 'npc') {
+      this.startNpcDialogue(action.npcId);
+      return;
+    }
+    if (action.kind === 'exit_building') {
+      this.exitTownBuilding();
+      return;
+    }
+    if (action.kind === 'station') {
+      this.selectInteriorStation(action.stationId);
+      return;
+    }
+    if (action.kind === 'building') {
+      this.enterTownBuilding(action.buildingId, action.stationId ?? null);
+      return;
+    }
+    if (action.kind === 'dungeon') {
+      this.activeInteriorStationId = null;
+      this.onTownPanelAction?.({ kind: 'overview' });
+      this.descendToDungeon(action.dungeonId, action.depth ?? 1);
+      return;
+    }
+    this.onTownPanelAction?.(action);
+  }
+
+  public moveTownInput(dx: number, dy: number): void {
+    const town = getCurrentTown(this.state);
+    if (!town || this.activeDialogue) return;
+    const leader = this.getLeader();
+    if (!leader) return;
+
+    this.townAutoPath = [];
+    this.townPendingAction = null;
+
+    const bid = this.getCurrentBuildingId();
+    if (bid) {
+      this.moveInteriorInput(bid, dx, dy);
+      return;
+    }
+
+    const layout = getTownMapLayout(town.id);
+    const nx = leader.x + dx;
+    const ny = leader.y + dy;
+    if (nx < 0 || ny < 0 || nx >= layout.width || ny >= layout.height) return;
+
+    // 1. Bumping into an active Street NPC starts dialogue!
+    const streetNpc = getActiveTownStreetNpcs(layout, town, this.state.world.flags).find(
+      (n) => n.x === nx && n.y === ny
+    );
+    if (streetNpc) {
+      this.startNpcDialogue(streetNpc.npcId);
+      return;
+    }
+
+    // 2. Bumping into an interactive prop (e.g., Quest Notice Board or Signpost)
+    const prop = layout.props.find((p) => p.x === nx && p.y === ny && p.action);
+    if (prop?.action === 'quests') {
+      this.executeTownAction({ kind: 'quests' });
+      return;
+    }
+    if (prop?.action === 'map') {
+      this.executeTownAction({ kind: 'map' });
+      return;
+    }
+
+    // 3. Bumping into a building's front wall enters that building (or inspects unbuilt plot)!
+    const bumpedPlot = findBuildingPlotAt(layout, nx, ny);
+    if (bumpedPlot && !isTownTileWalkable(layout, town, this.state.world.flags, nx, ny)) {
+      this.enterTownBuilding(bumpedPlot.buildingId);
+      return;
+    }
+
+    // 4. Walk onto tile if passable
+    if (!isTownTileWalkable(layout, town, this.state.world.flags, nx, ny)) return;
+    this.stepTownLeaderTo(nx, ny);
+
+    // 5. Stepping onto a Town Gate opens the World Map
+    if (isTownGateTile(layout, nx, ny)) {
+      this.emit();
+      this.executeTownAction({ kind: 'map' });
+      return;
+    }
+
+    // 6. Stepping onto an unlocked Urban Dungeon Portal enters that adventure zone!
+    const portal = (layout.portals ?? []).find(
+      (p) => p.x === nx && p.y === ny && (!p.requireFlag || Boolean(this.state.world.flags?.[p.requireFlag]))
+    );
+    if (portal) {
+      this.executeTownAction({
+        kind: 'dungeon',
+        dungeonId: portal.dungeonId,
+        depth: portal.depth ?? 1,
+      });
+      return;
+    }
+
+    // 7. Stepping onto a Building Doorstep enters that building (or opens unbuilt plot)!
+    const doorPlot = findBuildingDoorAt(layout, nx, ny);
+    if (doorPlot) {
+      this.enterTownBuilding(doorPlot.buildingId);
+      return;
+    }
+
+    this.emit();
+  }
+
+  private moveInteriorInput(bid: BuildingId, dx: number, dy: number): void {
+    const leader = this.getLeader();
+    if (!leader) return;
+    const layout = getBuildingInterior(bid);
+    const placedNpcs = this.getPlacedInteriorNpcs(bid);
+
+    const nx = leader.x + dx;
+    const ny = leader.y + dy;
+    if (nx < 0 || ny < 0 || nx >= layout.width || ny >= layout.height) return;
+
+    // 1. Bumping directly into a seated/standing interior NPC talks to them!
+    const bumpedNpc = placedNpcs.find((pn) => pn.x === nx && pn.y === ny);
+    if (bumpedNpc) {
+      this.startNpcDialogue(bumpedNpc.npc.id);
+      return;
+    }
+
+    // 2. Bumping into an interior station (Bar, Recruits Table, Counter, Altar, Stash, Beds...)
+    const bumpedStation = findInteriorStationAt(layout, nx, ny);
+    if (bumpedStation) {
+      this.selectInteriorStation(bumpedStation.id);
+      return;
+    }
+
+    // 3. Walk onto tile if passable
+    if (!isInteriorTileWalkable(layout, placedNpcs, nx, ny)) return;
+    this.stepTownLeaderTo(nx, ny);
+
+    // 4. Stepping onto the Exit Mat steps back out to the Town Streets!
+    if (isInteriorExitTile(layout, nx, ny)) {
+      this.exitTownBuilding();
+      return;
+    }
+
+    // 5. Stepping onto a station's standing spot focuses that activity cleanly in the right-hand pane!
+    const stoodStation = layout.stations.find((s) => s.standX === nx && s.standY === ny);
+    if (stoodStation) {
+      this.selectInteriorStation(stoodStation.id);
+      return;
+    }
+
+    this.emit();
+  }
+
+  public handleTownTileClick(tx: number, ty: number): void {
+    const town = getCurrentTown(this.state);
+    if (!town || this.activeDialogue) return;
+    const leader = this.getLeader();
+    if (!leader) return;
+
+    this.townAutoPath = [];
+    this.townPendingAction = null;
+
+    const bid = this.getCurrentBuildingId();
+    if (bid) {
+      this.handleInteriorTileClick(bid, tx, ty);
+      return;
+    }
+
+    const layout = getTownMapLayout(town.id);
+    if (tx < 0 || ty < 0 || tx >= layout.width || ty >= layout.height) return;
+
+    // 1. Clicked a Street NPC -> walk adjacent & talk!
+    const npc = getActiveTownStreetNpcs(layout, town, this.state.world.flags).find(
+      (n) => n.x === tx && n.y === ty
+    );
+    if (npc) {
+      if (Math.abs(leader.x - tx) + Math.abs(leader.y - ty) <= 1) {
+        this.startNpcDialogue(npc.npcId);
+        return;
+      }
+      const path = findTownPath(layout, town, this.state.world.flags, leader.x, leader.y, tx, ty, true);
+      if (path) {
+        this.townAutoPath = path;
+        this.townPendingAction = { kind: 'npc', npcId: npc.npcId };
+      } else {
+        this.startNpcDialogue(npc.npcId);
+      }
+      return;
+    }
+
+    // 2. Clicked a Building footprint or doorstep -> walk to doorstep & enter building!
+    const plot = findBuildingPlotAt(layout, tx, ty) ?? findBuildingDoorAt(layout, tx, ty);
+    if (plot) {
+      if (Math.abs(leader.x - plot.doorX) + Math.abs(leader.y - plot.doorY) <= 1) {
+        this.enterTownBuilding(plot.buildingId);
+        return;
+      }
+      const path = findTownPath(
+        layout,
+        town,
+        this.state.world.flags,
+        leader.x,
+        leader.y,
+        plot.doorX,
+        plot.doorY,
+        false
+      );
+      if (path && path.length > 0) {
+        this.townAutoPath = path;
+        this.townPendingAction = { kind: 'building', buildingId: plot.buildingId };
+      } else {
+        this.enterTownBuilding(plot.buildingId);
+      }
+      return;
+    }
+
+    // 3. Clicked an interactive prop (Notice Board / Signpost)
+    const prop = layout.props.find((p) => p.x === tx && p.y === ty && p.action);
+    if (prop?.action) {
+      const action: TownPanelAction = prop.action === 'quests' ? { kind: 'quests' } : { kind: 'map' };
+      if (Math.abs(leader.x - tx) + Math.abs(leader.y - ty) <= 1) {
+        this.executeTownAction(action);
+        return;
+      }
+      const path = findTownPath(layout, town, this.state.world.flags, leader.x, leader.y, tx, ty, true);
+      if (path) {
+        this.townAutoPath = path;
+        this.townPendingAction = action;
+      } else {
+        this.executeTownAction(action);
+      }
+      return;
+    }
+
+    // 4. Clicked Town Gate -> walk to gate & open World Map!
+    if (isTownGateTile(layout, tx, ty)) {
+      if (Math.abs(leader.x - tx) + Math.abs(leader.y - ty) <= 1) {
+        this.executeTownAction({ kind: 'map' });
+        return;
+      }
+      const path = findTownPath(layout, town, this.state.world.flags, leader.x, leader.y, tx, ty, false);
+      if (path && path.length > 0) {
+        this.townAutoPath = path;
+        this.townPendingAction = { kind: 'map' };
+      } else {
+        this.executeTownAction({ kind: 'map' });
+      }
+      return;
+    }
+
+    // 5. Clicked an unlocked Urban Dungeon Portal -> walk onto it & descend!
+    const portal = (layout.portals ?? []).find(
+      (p) => p.x === tx && p.y === ty && (!p.requireFlag || Boolean(this.state.world.flags?.[p.requireFlag]))
+    );
+    if (portal) {
+      const action: TownPanelAction = {
+        kind: 'dungeon',
+        dungeonId: portal.dungeonId,
+        depth: portal.depth ?? 1,
+      };
+      if (leader.x === tx && leader.y === ty) {
+        this.executeTownAction(action);
+        return;
+      }
+      const path = findTownPath(layout, town, this.state.world.flags, leader.x, leader.y, tx, ty, false);
+      if (path && path.length > 0) {
+        this.townAutoPath = path;
+        this.townPendingAction = action;
+      } else {
+        this.executeTownAction(action);
+      }
+      return;
+    }
+
+    // 6. Clicked any open walkable tile -> smoothly walk there!
+    if (isTownTileWalkable(layout, town, this.state.world.flags, tx, ty)) {
+      const path = findTownPath(layout, town, this.state.world.flags, leader.x, leader.y, tx, ty, false);
+      if (path && path.length > 0) {
+        this.townAutoPath = path;
+        this.townPendingAction = null;
+      }
+    }
+  }
+
+  private handleInteriorTileClick(bid: BuildingId, tx: number, ty: number): void {
+    const leader = this.getLeader();
+    if (!leader) return;
+    const layout = getBuildingInterior(bid);
+    const placedNpcs = this.getPlacedInteriorNpcs(bid);
+    if (tx < 0 || ty < 0 || tx >= layout.width || ty >= layout.height) return;
+
+    // 1. Clicked a seated/behind-counter NPC -> walk to them (or front of counter) & talk!
+    const clickedNpc = placedNpcs.find((pn) => pn.x === tx && pn.y === ty);
+    if (clickedNpc) {
+      const targetX = clickedNpc.x;
+      const targetY = clickedNpc.acrossCounterY ?? clickedNpc.y;
+      const stopAdj = clickedNpc.acrossCounterY === undefined;
+      if (
+        (stopAdj && Math.abs(leader.x - targetX) + Math.abs(leader.y - targetY) <= 1) ||
+        (!stopAdj && leader.x === targetX && leader.y === targetY)
+      ) {
+        this.startNpcDialogue(clickedNpc.npc.id);
+        return;
+      }
+      const path = findInteriorPath(layout, placedNpcs, leader.x, leader.y, targetX, targetY, stopAdj);
+      if (path && path.length > 0) {
+        this.townAutoPath = path;
+        this.townPendingAction = { kind: 'npc', npcId: clickedNpc.npc.id };
+      } else {
+        this.startNpcDialogue(clickedNpc.npc.id);
+      }
+      return;
+    }
+
+    // 2. Clicked Exit Mat -> walk out the door!
+    if (isInteriorExitTile(layout, tx, ty)) {
+      if (Math.abs(leader.x - tx) + Math.abs(leader.y - ty) <= 1) {
+        this.exitTownBuilding();
+        return;
+      }
+      const path = findInteriorPath(layout, placedNpcs, leader.x, leader.y, tx, ty, false);
+      if (path && path.length > 0) {
+        this.townAutoPath = path;
+        this.townPendingAction = { kind: 'exit_building' };
+      } else {
+        this.exitTownBuilding();
+      }
+      return;
+    }
+
+    // 3. Clicked an interior Activity Station (Bar, Recruits Table, Altar, Stash Chest, etc.)
+    const station = findInteriorStationAt(layout, tx, ty);
+    if (station) {
+      if (leader.x === station.standX && leader.y === station.standY) {
+        this.selectInteriorStation(station.id);
+        return;
+      }
+      const path = findInteriorPath(layout, placedNpcs, leader.x, leader.y, station.standX, station.standY, false);
+      if (path && path.length > 0) {
+        this.townAutoPath = path;
+        this.townPendingAction = { kind: 'station', buildingId: bid, stationId: station.id };
+      } else {
+        this.selectInteriorStation(station.id);
+      }
+      return;
+    }
+
+    // 4. Clicked any walkable interior floor tile -> walk there!
+    if (isInteriorTileWalkable(layout, placedNpcs, tx, ty)) {
+      const path = findInteriorPath(layout, placedNpcs, leader.x, leader.y, tx, ty, false);
+      if (path && path.length > 0) {
+        this.townAutoPath = path;
+        this.townPendingAction = null;
+      }
+    }
+  }
+
+  public tickTownAutoWalk(now: number): void {
+    if (this.state.world.currentLocation.kind !== 'town' || this.activeDialogue) {
+      this.townAutoPath = [];
+      this.townPendingAction = null;
+      return;
+    }
+    if (this.townAutoPath.length === 0) return;
+    if (now - this.lastTownStepAt < 85) return;
+    this.lastTownStepAt = now;
+
+    const next = this.townAutoPath.shift()!;
+    this.stepTownLeaderTo(next.x, next.y);
+
+    if (this.townAutoPath.length === 0) {
+      const pending = this.townPendingAction;
+      this.townPendingAction = null;
+      this.emit();
+      if (pending) {
+        this.executeTownAction(pending);
+      }
+      return;
+    }
+
+    this.emit();
+  }
+
+  /** Instant Fast-Walk QoL: enters the building interior (or hops to unbuilt plot doorstep)! */
+  public fastWalkToBuilding(buildingId: BuildingId): void {
+    const town = getCurrentTown(this.state);
+    if (!town) return;
+    const bState = town.buildings[buildingId];
+    if (bState && bState.level > 0) {
+      this.enterTownBuilding(buildingId, null);
+      return;
+    }
+
+    // Unbuilt plot: exit any current interior and stand right at the staked plot outside!
+    if (this.getCurrentBuildingId()) {
+      this.state.world.currentLocation = { kind: 'town', townId: town.id };
+      this.activeInteriorStationId = null;
+      this.state.townInteriorPos = undefined;
+    }
+    const layout = getTownMapLayout(town.id);
+    const plot = layout.buildings.find((b) => b.buildingId === buildingId);
+    this.townAutoPath = [];
+    this.townPendingAction = null;
+
+    if (plot) {
+      this.state.townPos = { townId: town.id, x: plot.doorX, y: plot.doorY };
+      this.ensureTownPartyPositions(false);
+      sfx.play('step');
+    }
+    this.emit();
+    this.onTownPanelAction?.({ kind: 'building', buildingId, stationId: null });
+  }
+
+  public getNearbyTownInteraction(): {
+    label: string;
+    action: TownPanelAction;
+  } | null {
+    const town = getCurrentTown(this.state);
+    const leader = this.getLeader();
+    if (!town || !leader) return null;
+
+    const bid = this.getCurrentBuildingId();
+    if (bid) {
+      const layout = getBuildingInterior(bid);
+      const placedNpcs = this.getPlacedInteriorNpcs(bid);
+
+      // Adjacent interior NPC (or directly across a 1-tile counter!)
+      for (const pn of placedNpcs) {
+        const directAdj = Math.abs(pn.x - leader.x) + Math.abs(pn.y - leader.y) <= 1;
+        const counterAdj = pn.acrossCounterY !== undefined && pn.x === leader.x && pn.acrossCounterY === leader.y;
+        if (directAdj || counterAdj) {
+          return {
+            label: `Talk to ${pn.npc.name}`,
+            action: { kind: 'npc', npcId: pn.npc.id },
+          };
+        }
+      }
+
+      // Standing at or adjacent to an Interior Activity Station
+      for (const st of layout.stations) {
+        if (
+          (leader.x === st.standX && leader.y === st.standY) ||
+          Math.abs(st.x - leader.x) + Math.abs(st.y - leader.y) <= 1
+        ) {
+          return {
+            label: st.label,
+            action: { kind: 'station', buildingId: bid, stationId: st.id },
+          };
+        }
+      }
+
+      // Adjacent to Exit Mat
+      for (const ex of layout.exitTiles) {
+        if (Math.abs(ex.x - leader.x) + Math.abs(ex.y - leader.y) <= 1) {
+          return {
+            label: `Exit to ${town.name} Streets`,
+            action: { kind: 'exit_building' },
+          };
+        }
+      }
+      return null;
+    }
+
+    const layout = getTownMapLayout(town.id);
+
+    // Adjacent Street NPC
+    const npcs = getActiveTownStreetNpcs(layout, town, this.state.world.flags);
+    for (const n of npcs) {
+      if (Math.abs(n.x - leader.x) + Math.abs(n.y - leader.y) <= 1) {
+        const def = NPCS[n.npcId];
+        return {
+          label: `Talk to ${def?.name ?? n.npcId}`,
+          action: { kind: 'npc', npcId: n.npcId },
+        };
+      }
+    }
+
+    // Standing on / adjacent to an unlocked Urban Dungeon Portal
+    for (const p of layout.portals ?? []) {
+      if (p.requireFlag && !this.state.world.flags?.[p.requireFlag]) continue;
+      if (Math.abs(p.x - leader.x) + Math.abs(p.y - leader.y) <= 1) {
+        return {
+          label: `Enter ${p.label}`,
+          action: { kind: 'dungeon', dungeonId: p.dungeonId, depth: p.depth ?? 1 },
+        };
+      }
+    }
+
+    // Standing on or adjacent to a Building Doorstep
+    for (const b of layout.buildings) {
+      if (Math.abs(b.doorX - leader.x) + Math.abs(b.doorY - leader.y) <= 1) {
+        const bs = town.buildings[b.buildingId];
+        const verb = bs && bs.level === 0 ? 'Inspect Plot' : 'Enter';
+        return {
+          label: `${verb}: ${bs?.name ?? b.shortLabel}`,
+          action: { kind: 'building', buildingId: b.buildingId },
+        };
+      }
+    }
+
+    // Adjacent to Notice Board / Signpost
+    for (const p of layout.props) {
+      if (!p.action) continue;
+      if (Math.abs(p.x - leader.x) + Math.abs(p.y - leader.y) <= 1) {
+        return {
+          label: p.action === 'quests' ? 'Read Quest Board' : 'Open World Map',
+          action: p.action === 'quests' ? { kind: 'quests' } : { kind: 'map' },
+        };
+      }
+    }
+
+    // Adjacent to Town Gate
+    for (const g of layout.gateTiles) {
+      if (Math.abs(g.x - leader.x) + Math.abs(g.y - leader.y) <= 1) {
+        return {
+          label: 'Leave Town (World Map)',
+          action: { kind: 'map' },
+        };
+      }
+    }
+
+    return null;
+  }
+
+  public interactAdjacentInTown(): void {
+    const near = this.getNearbyTownInteraction();
+    if (!near) return;
+    this.executeTownAction(near.action);
   }
 
   public getBuildingProjectDays(b: BuildingState): number {
@@ -1084,11 +2446,93 @@ export class GameController {
     this.emit();
   }
 
-  public upgradeBuilding(buildingId: BuildingId): void {
+  /** Wood vs. Stone craft rule: Lv 0->1 builds & Lv 1->2 timber upgrades use Carpenter; Lv 2->3 stone conversions & stone fortifications (Watch/Bank/Estate Lv 2) use Stone Mason! */
+  public getRequiredArtisanForUpgrade(buildingId: BuildingId, currentLevel: number): ArtisanId | null {
+    if (buildingId === 'graveyard') return null;
+    if (buildingId === 'mason') return currentLevel === 0 ? 'carpenter' : null;
+    if (buildingId === 'carpenter') return currentLevel === 0 ? 'mason' : null;
+    if (currentLevel === 0) return 'carpenter';
+    if (currentLevel === 1) {
+      if (buildingId === 'watch' || buildingId === 'bank' || buildingId === 'house') {
+        return 'mason';
+      }
+      return 'carpenter';
+    }
+    if (currentLevel === 2) return 'mason';
+    return null;
+  }
+
+  /** Whether a building has been converted to dressed stone (Lv 3, or fortified Stone Watch/Bank/Estate Lv 2). */
+  public isBuildingStoneConverted(buildingId: BuildingId, level: number): boolean {
+    if (buildingId === 'mason' || buildingId === 'graveyard') return level >= 1;
+    if (level >= 3) return true;
+    if (level >= 2 && (buildingId === 'watch' || buildingId === 'bank' || buildingId === 'house')) {
+      return true;
+    }
+    return false;
+  }
+
+  public getActiveArtisanProject(artisan: ArtisanId, townId?: string): BuildingState | null {
+    const town = townId ? this.state.world.towns[townId] : getCurrentTown(this.state);
+    if (!town) return null;
+    for (const b of Object.values(town.buildings)) {
+      if (!b.construction) continue;
+      const jobArtisan =
+        b.construction.artisan ?? this.getRequiredArtisanForUpgrade(b.id, b.level);
+      if (jobArtisan === artisan) return b;
+    }
+    return null;
+  }
+
+  public getArtisanCommissionList(artisan: ArtisanId): BuildingState[] {
     const town = getCurrentTown(this.state);
-    if (!town) return;
+    if (!town) return [];
+    const list: BuildingState[] = [];
+    for (const b of Object.values(town.buildings)) {
+      if (b.level >= b.maxLevel) continue;
+      const req = this.getRequiredArtisanForUpgrade(b.id, b.level);
+      if (req === artisan) list.push(b);
+    }
+    return list;
+  }
+
+  public commissionBuildingUpgrade(artisan: ArtisanId, buildingId: BuildingId): boolean {
+    const town = getCurrentTown(this.state);
+    if (!town) return false;
+    const workshop = town.buildings[artisan];
+    const artisanLabel = artisan === 'carpenter' ? 'Master Carpenter' : 'Master Stone Mason';
+    if (!workshop || workshop.level < 1) {
+      this.addLog(
+        `${town.name} has no ${artisan === 'carpenter' ? 'Carpenter’s Workshop' : 'Stone Mason’s Yard'} yet!`,
+        'warn'
+      );
+      this.emit();
+      return false;
+    }
+
     const b = town.buildings[buildingId];
-    if (!b || b.level >= b.maxLevel) return;
+    if (!b || b.level >= b.maxLevel) return false;
+
+    const req = this.getRequiredArtisanForUpgrade(buildingId, b.level);
+    if (req !== artisan) {
+      this.addLog(
+        `The ${artisanLabel} does not handle that tier — visit the ${req === 'carpenter' ? 'Carpenter’s Workshop' : 'Stone Mason’s Yard'} instead!`,
+        'warn'
+      );
+      this.emit();
+      return false;
+    }
+
+    const busyJob = this.getActiveArtisanProject(artisan, town.id);
+    if (busyJob && busyJob.construction) {
+      const left = Math.max(1, busyJob.construction.completeDay - this.state.world.day);
+      this.addLog(
+        `The ${artisanLabel} is already busy working on ${busyJob.name} (${left} day${left === 1 ? '' : 's'} remaining — only 1 project at a time!).`,
+        'warn'
+      );
+      this.emit();
+      return false;
+    }
 
     if (b.construction) {
       const left = Math.max(1, b.construction.completeDay - this.state.world.day);
@@ -1097,19 +2541,19 @@ export class GameController {
         'warn'
       );
       this.emit();
-      return;
+      return false;
     }
 
     const isConstruction = b.level === 0;
     const cost = isConstruction ? b.buildCost : b.upgradeCosts?.[b.level - 1];
-    if (cost === undefined) return;
+    if (cost === undefined) return false;
     if (!this.spendTownGold(cost)) {
       this.addLog(
-        `Need ${cost} GP to ${isConstruction ? 'construct' : `upgrade`} ${b.name}.`,
+        `Need ${cost} GP to commission ${b.name} (${isConstruction ? 'construction' : `Lv ${b.level + 1}`}).`,
         'warn'
       );
       this.emit();
-      return;
+      return false;
     }
 
     const days = this.getBuildingProjectDays(b);
@@ -1119,15 +2563,28 @@ export class GameController {
       startedDay: startDay,
       completeDay: startDay + days,
       totalDays: days,
+      artisan,
     };
     sfx.play('quest');
+    const stoneTag = artisan === 'mason' && !isConstruction ? ' (Stone Conversion!)' : '';
     this.addLog(
       isConstruction
-        ? `Construction begun on ${b.name} in ${town.name} (${cost} GP) — ready in ${days} days (Day ${b.construction.completeDay}).`
-        : `Upgrade begun on ${b.name} to Level ${b.level + 1} (${cost} GP) — ready in ${days} days (Day ${b.construction.completeDay}).`,
+        ? `Commissioned the ${artisanLabel} to construct ${b.name} in ${town.name} (${cost} GP) — ready in ${days} days (Day ${b.construction.completeDay}).`
+        : `Commissioned the ${artisanLabel} to upgrade ${b.name} to Level ${b.level + 1}${stoneTag} (${cost} GP) — ready in ${days} days (Day ${b.construction.completeDay}).`,
       'gold'
     );
     this.emit();
+    return true;
+  }
+
+  public upgradeBuilding(buildingId: BuildingId): void {
+    const town = getCurrentTown(this.state);
+    if (!town) return;
+    const b = town.buildings[buildingId];
+    if (!b || b.level >= b.maxLevel) return;
+    const req = this.getRequiredArtisanForUpgrade(buildingId, b.level);
+    if (!req) return;
+    this.commissionBuildingUpgrade(req, buildingId);
   }
 
   public getPotionBasePrice(kind: 'potion_heal' | 'antidote'): number {
@@ -1287,7 +2744,12 @@ export class GameController {
         m.fleeing = false;
         m.guarding = false;
         m.poisoned = false;
+        m.diseased = false;
         m.paralyzedRounds = 0;
+        m.blindedRounds = 0;
+        m.silencedRounds = 0;
+        m.stenchedRounds = 0;
+        m.laughingRounds = 0;
         m.shieldBuffRounds = 0;
         m.protEvilRounds = 0;
         m.mirrorImages = 0;
@@ -1363,6 +2825,7 @@ export class GameController {
     } else {
       this.state.party.splice(firstHirelingIdx, 0, hero);
     }
+    this.ensureTownPartyPositions(false);
     this.addLog(`${hero.name} rejoins the active expedition from your ${town.name} Guildhouse!`, 'gold');
     this.emit();
   }
@@ -1524,7 +2987,14 @@ export class GameController {
       m.fleeing = false;
       m.guarding = false;
       m.poisoned = false;
+      m.diseased = false;
       m.paralyzedRounds = 0;
+      m.blindedRounds = 0;
+      m.silencedRounds = 0;
+      m.stenchedRounds = 0;
+      m.laughingRounds = 0;
+      m.snaredRounds = 0;
+      m.diminishedRounds = 0;
       m.shieldBuffRounds = 0;
       m.protEvilRounds = 0;
       m.mirrorImages = 0;
@@ -1748,7 +3218,7 @@ export class GameController {
   public removeCurseInTown(memberId: string): void {
     if (this.state.world.currentLocation.kind !== 'town') return;
     const member = this.state.party.find((m) => m.id === memberId && m.alive);
-    if (!member || (!member.weaponCursed && !member.backupWeaponCursed)) return;
+    if (!member || (!member.weaponCursed && !member.backupWeaponCursed && !member.pitCursed)) return;
     const cost = this.getRemoveCurseCost();
     if (!this.spendTownGold(cost)) {
       this.addLog(`Need ${cost} GP for the Chapel's Remove Curse rite!`, 'warn');
@@ -1767,9 +3237,12 @@ export class GameController {
         member.backupWeaponDisplayName = member.backupWeaponDisplayName.replace('[CURSED]', '[Purified]');
       }
     }
+    if (member.pitCursed) {
+      member.pitCursed = false;
+    }
     sfx.play('heal');
     this.addLog(
-      `The Chapel performs REMOVE CURSE (${cost} GP) — ${member.name}'s blade is purified and may now be safely unequipped!`,
+      `The Chapel performs REMOVE CURSE (${cost} GP) — all dark hexes & curses on ${member.name} are lifted!`,
       'magic'
     );
     this.emit();
@@ -1834,6 +3307,98 @@ export class GameController {
 
       if (!d.bossDefeated) {
         pool.push(`"Heavy golden idols worth over 1,000 GP rest in the deep vaults of ${d.name} — hire a Porter if you hope to haul one out alive!"`);
+      }
+
+      // Authentic B1: In Search of the Unknown — 20-Entry Quasqueton Legend Table!
+      if (d.id === 'caverns_of_quasqueton') {
+        pool.push(
+          '"Quasqueton was built by the legendary warrior Rogahn the Fearless and the wizard Zelligar the Unknown—both vanished fighting northern barbarians years ago."',
+          '"Legends speak of a glittering Room of Pools inside Quasqueton: one heals the wounded, another turns gold to smoke, and one steals your very voice!"',
+          '"Watch for false doors and sudden drafting winds in Rogahn’s stronghold—closing doors in the Armory corridor can snuff every torch you carry."',
+          '"They say Zelligar kept a hoard of gold in his Wizard’s Annex—yet fools who grabbed it watched the whole pile vanish into thin air!"',
+          '"In the lower caverns of Quasqueton sits a glowing Mystical Stone—chipping and tasting a shard grants wild permanent boons... or bizarre curses!"',
+          '"A vast Bat Cavern opens to the night sky below Quasqueton. Go at dusk or night when the bats are out hunting—by day, torchlight drives them into a frenzy!"',
+          '"Beware the dead-end corridor outside Rogahn’s Implement Room—an iron portcullis slams shut behind careless delvers!"',
+          '"Rumors tell of two identical crystal rooms in Quasqueton that quietly swap delvers between corridors to baffle mapmakers."',
+          '"A hidden back exit cave leads straight out of Quasqueton’s lower caverns onto the hillside—if you can find its secret rock latch."',
+          '"Old tavern tale: a giant purple worm slumbers beneath Quasqueton’s throne!" (Sounds suspiciously like tall tavern gossip...)',
+          '"Advisor Marevak kept a trapped mahogany desk behind a secret door off the Room of Pools—stuffed with curios and scrolls."',
+          '"Beware lifelike wax statues guarding a deep cavern hoard—touch a single coin and the painted berserkers swing real steel!"'
+        );
+      }
+
+      // Authentic B2: The Keep on the Borderlands — 20-Entry Rumor Table!
+      if (d.id === 'caverns_of_chaos' || d.id === 'borderlands_wilds') {
+        pool.push(
+          '"A wealthy merchant was captured by monsters in the Caves of Chaos and will handsomely reward his rescuers!"',
+          '"Tribes of different creatures live in different caves along the ravine—and they hate each other almost as much as humans!"',
+          '"An Ogre in the middle caves hires out as a mercenary to the Goblins—word is anyone who outbids their 20 GP sack can buy him off!"',
+          '"A magic wand was lost deep in the Caves of Chaos—some say swallowed whole in a storage corridor!"',
+          '"If you get lost in the high labyrinth, beware the eater of men—a fierce Minotaur guards royal treasure there."',
+          '"Beware the blood-stained altars in the darkest upper shrine—their vessels carry a terrible curse."',
+          '"A fair maiden is imprisoned in the deepest cells of the Caves!" (Wait—is she truly a maiden...?)',
+          '"Bree-yark is goblin-language for ‘we surrender’!" (Actually, old scouts snicker—it’s the goblin battle alarm!)',
+          '"Beware of treachery from within your own party! Even a smiling priest at the Keep may not be what he seems..."',
+          '"The big dog-men (Gnolls) live high up the ravine, while hordes of tiny dog-men (Kobolds) infest the lowest northern cave."',
+          '"Lizard-men lurk in a muddy mound out in the southern fens, and an elf vanished near the tamarack spiders’ woods."',
+          '"Beware the Mad Hermit of the northern woods—he greets travelers like a holy man while his pet mountain lion stalks from above!"',
+          '"There is more than one tribe of Orcs in the Caves of Chaos—and rumor says a hidden chamber links their lairs!"'
+        );
+      }
+
+      // Authentic B3: Palace of the Silver Princess Rumors & Legends of Haven!
+      if (d.id === 'palace_of_silver_princess') {
+        pool.push(
+          '"Three things can smash the Ruby Eye of Arik: three crystal notes on the Ice Harp, two silver dragon statuettes, or the dark Ruby Sword itself!"',
+          '"The Palace gatehouse bars intruders with a twin portcullis marked ‘A+B’—both guardroom levers must be thrown together to lift the iron grille!"',
+          '"Beware the Palace Garden on the upper level! Under the blood-red sky, the roses drink blood and the bushes shoot deadly thorns—carry fire!"',
+          '"Do NOT pilfer Princess Argenta’s personal chambers or jewel bath—the Protectors watch closely, and honest rescuers win Haven’s Silver Honor Medal!"',
+          '"A crazed palace guard named Travis hoards stolen gems in the lower east cells—his loot was stolen from monsters and traitors, fair game to recover!"',
+          '"Silver weapons or enchanted blades are vital in the upper Summoning Room—Catharandamus’s loyal bodyguard Alha is a fierce werewolf!"',
+          '"Not every guardian in the marble halls is solid flesh—if your blades pass harmlessly through a black knight or red guards, dare to reach out and disbelieve!"',
+          '"Beware friendly ‘survivors’ on the upper level—both nimble cutpurses and a deadly shapechanging Doppelganger prowl Mirabilis’s quarters!"'
+        );
+      }
+
+      // Authentic B4: The Lost City (Cynidicea) Rumors & Desert Caravan Legends!
+      if (d.id === 'lost_city_cynidicea') {
+        pool.push(
+          '"Half-buried beneath the southern dunes rises the five-tiered Step-Pyramid of Cynidicea—topped by three giant bronze statues of Gorm, Usamigaras, and Madarua."',
+          '"Three rival masked brotherhoods—Golden Masks of Gorm, Silver Masks of Usamigaras, and Bronze Masks of Madarua—wage a silent war inside the pyramid against the degenerate Cult of Zargon!"',
+          '"Wear the Golden Mask of Gorm near the upper Treasure Cage and the giant killer bees will let you walk right past their healing honey!"',
+          '"Speak ‘By the great god Gorm’ before the crackling blue lightning door on Tier 3 to pass unharmed."',
+          '"Beware King Alexander & Queen Zenobia’s ‘grand tomb’ on Tier 4—veteran thieves swear the glittering piles in the main room are counterfeit decoys hiding two secret real tombs!"',
+          '"The ancient Cleric Demetrius left his spirit in a white robe on Tier 5—he guides honorable delvers straight to his evil twin brother Darius’s secret chamber!"',
+          '"Down in the lowest catacombs lurks Zargon, a twelve-tentacled lizard horror with a single black horn—slaying its body isn’t enough unless you cast its Black Horn into the volcanic Eye of Zargon!"',
+          '"On the lower tiers, grinning Hellhounds sit beside a pile of copper coins—toss a few coins on the pile and they’ll let you climb down the ladder in peace!"'
+        );
+      }
+
+      // Authentic B5: Horror on the Hill (1983) Table 1 Rumors from The Lion's Den in Guido's Fort!
+      if (d.id === 'horror_on_the_hill') {
+        pool.push(
+          '"Old Timer swears there’s a ruined monastery atop The Hill—built by ancient monks who dug a maze of cellars deep into the volcanic rock!"',
+          '"Fire-breathing monster lurks in the deepest caves beneath The Hill—bring a Ring of Fire Resistance if you value your skin!"',
+          '"Man-eating ghouls prowl the Haunted Graveyard beside the ruined monastery and the twisting lower labyrinth!"',
+          '"A strange cottage sits on the slopes of The Hill—folks whisper an evil witch lives there and makes bargains that come due back in Guido’s Fort!"',
+          '"Some drunks at the Lion’s Den claim an army of ten thousand orcs marches from The Hill, though scouts only ever spotted hobgoblins and goblins!"',
+          '"Watch out for bright glowing steam vents on The Hill—scalding Steam Weevils and rock-shelled Lava Lizards nest right inside the geothermal cracks!"',
+          '"Down in the Labyrinth beneath the Hobgoblin King’s hall, a mad berserker calls himself ‘Emperor Derywinki III’—kneel respectfully if you don’t want a fight!"',
+          '"A veteran warrior supposedly fell in a side cavern right behind the Red Dragon’s lair—clutching a magical Dragonslayer blade and a secret back door!"'
+        );
+      }
+
+      // Authentic B6: The Veiled Society (1984) Specularum Rumors from The Golden Griffin!
+      if (d.id === 'veiled_society') {
+        pool.push(
+          '"Keep your steel peace-bound inside Specularum’s gates—Duke Stefan’s guard hangs anyone caught shedding blood with an unbound blade!"',
+          '"House Radu controls the harbor moneylenders, House Torenescu clings to The Hill, and upstart Baron Vorloi is stealing Radu shipping routes!"',
+          '"None of the three noble houses—Radu, Torenescu, or Vorloi—have red hair. If a red-haired killer strikes during the Festival of Lucor, look to the docks!"',
+          '"Sweet brown wine from Trouscan Estates only arrives on Radu ships—and Aristo on Vinter’s Lane keeps the ledger of every buyer!"',
+          '"Goodwife Thanato swears voices and scraping shovels echo right beneath her root cellar in Old Town!"',
+          '"Black-hooded men of the Veiled Society meet behind a hidden curtain at a dockside tavern called the Blue Water Mead Hall!"',
+          '"Beware a sweet, hypnotic perfume glowing down a side tunnel beneath the Mead Hall—a carnivorous Sirenflower lures the unwary into its barbed vines; burn its root with Oil!"'
+        );
       }
     }
 
@@ -1972,13 +3537,68 @@ export class GameController {
         this.addLog(msg, 'good');
       } else if (item.potionEffect === 'antidote') {
         member.poisoned = false;
+        member.diseased = false;
         const heal = rollDie(4);
         member.hp = Math.min(member.maxHp, member.hp + heal);
         sfx.play('heal');
         this.vfx.spawnHealCrosses(member.x, member.y);
         this.spawnFloat(member.x, member.y, 'CURED!', '#58c96b');
-        msg = `${member.name} drinks ${item.name} — poison purged (+${heal} HP)!`;
+        msg = `${member.name} drinks ${item.name} — poison & disease purged (+${heal} HP)!`;
         this.addLog(msg, 'good');
+      } else if (item.potionEffect === 'invisibility') {
+        member.invisible = true;
+        sfx.play('magic');
+        this.vfx.spawnHolyWave(member.x, member.y);
+        this.spawnFloat(member.x, member.y, 'INVISIBLE!', '#67dcff');
+        msg = `${member.name} quaffs the Potion of Invisibility and vanishes from sight (+4 ATK on first strike)!`;
+        this.addLog(msg, 'magic');
+      } else if (item.potionEffect === 'stone_to_flesh') {
+        member.petrified = false;
+        member.paralyzedRounds = 0;
+        member.hp = member.maxHp;
+        sfx.play('heal');
+        this.vfx.spawnHolyWave(member.x, member.y);
+        this.spawnFloat(member.x, member.y, 'RESTORED!', '#ffe98a');
+        msg = `${member.name} is bathed in Stone-to-Flesh Elixir — petrification shatters and full vitality returns!`;
+        this.addLog(msg, 'gold');
+      } else if (item.potionEffect === 'diminution') {
+        member.diminishedRounds = Math.max(member.diminishedRounds ?? 0, 8);
+        member.snaredRounds = 0;
+        sfx.play('magic');
+        this.vfx.spawnHolyWave(member.x, member.y);
+        this.spawnFloat(member.x, member.y, 'TINY (+4 AC)!', '#b784ff');
+        msg = `${member.name} quaffs the Potion of Diminution and shrinks to 6 inches tall (+4 AC for 8 rounds & slips free of snares)!`;
+        this.addLog(msg, 'magic');
+      } else if (item.potionEffect === 'silvery_elixir') {
+        this.setWorldFlag('pit_silvery_ward', true);
+        member.hp = Math.min(member.maxHp, member.hp + 4);
+        sfx.play('magic');
+        this.vfx.spawnHolyWave(member.x, member.y);
+        this.spawnFloat(member.x, member.y, 'ACID WARD!', '#b8f0ff');
+        msg = `${member.name} shares the Silvery Elixir — a shimmering film coats the party, granting immunity to the Pool of Purity's acid!`;
+        this.addLog(msg, 'magic');
+      } else if (item.potionEffect === 'control_tentacle') {
+        this.setWorldFlag('pit_control_tentacle', true);
+        const floorNow = getCurrentFloor(this.state);
+        let banished = 0;
+        if (floorNow) {
+          for (const mon of floorNow.monsters) {
+            if (mon.alive && mon.kind === 'giant_tentacle' && this.visibility.visible.has(`${mon.x},${mon.y}`)) {
+              mon.alive = false;
+              mon.hp = 0;
+              banished += 1;
+              this.spawnFloat(mon.x, mon.y, 'BANISHED!', '#ff85d0');
+            }
+          }
+        }
+        sfx.play('magic');
+        this.vfx.spawnHolyWave(member.x, member.y);
+        this.spawnFloat(member.x, member.y, 'CONTROL TENTACLE!', '#ff85d0');
+        msg =
+          banished > 0
+            ? `${member.name} quaffs the Crimson Elixir — ${banished} Giant Tentacle(s) obey and withdraw into the mist!`
+            : `${member.name} quaffs the Crimson Elixir — Palimdybis's tentacles bow to your command (safe chasm & elevator control)!`;
+        this.addLog(msg, 'magic');
       }
       if (this.state.combat.active && this.state.combat.activeMemberId === member.id) {
         this.markMemberActed(member);
@@ -1986,6 +3606,135 @@ export class GameController {
       }
       this.emit();
       return { ok: true, message: msg, tone: 'good' };
+    }
+
+    // Charged Classic B2 Wands, Staves & Glowing Fire Beetle Glands!
+    if (item.trait === 'paralyze_wand') {
+      item.identified = true;
+      const floor = getCurrentFloor(this.state);
+      if (!floor) return { ok: false, message: 'Use the Wand of Paralyzation inside a dungeon!', tone: 'warn' };
+      const targets = floor.monsters
+        .filter((m) => m.alive && !m.undead && m.disposition !== 'truce' && this.visibility.visible.has(`${m.x},${m.y}`) && Math.hypot(m.x - member.x, m.y - member.y) <= 7)
+        .slice(0, 2);
+      if (targets.length === 0) {
+        return { ok: false, message: 'No visible living foes within 7 tiles for the Wand of Paralyzation!', tone: 'warn' };
+      }
+      item.charges = Math.max(0, (item.charges ?? 7) - 1);
+      sfx.play('magic');
+      let held = 0;
+      for (const t of targets) {
+        this.spawnEffect('spell_arc', member.x, member.y, t.x, t.y, '#62e5ff', 320);
+        if (rollDie(20) + t.hitDice < 14) {
+          t.heldRounds = 3;
+          held += 1;
+          this.spawnFloat(t.x, t.y, 'PARALYZED!', '#62e5ff');
+        } else {
+          this.spawnFloat(t.x, t.y, 'SAVED', '#9aa7b8');
+        }
+      }
+      const msg = `${member.name} zaps the Wand of Paralyzation (${item.charges} charges left) — ${held}/${targets.length} foe(s) frozen solid!`;
+      if (item.charges <= 0) this.state.pack.splice(idx, 1);
+      this.addLog(msg, 'magic');
+      if (this.state.combat.active && this.state.combat.activeMemberId === member.id) {
+        this.markMemberActed(member);
+        this.checkCombatEndOrAdvance();
+      }
+      this.emit();
+      return { ok: true, message: msg, tone: 'magic' };
+    }
+    if (item.trait === 'healing_staff') {
+      item.identified = true;
+      item.charges = Math.max(0, (item.charges ?? 10) - 1);
+      const heal = rollDie(6) + 2;
+      const before = member.hp;
+      member.hp = Math.min(member.maxHp, member.hp + heal);
+      member.paralyzedRounds = 0;
+      member.poisoned = false;
+      sfx.play('heal');
+      this.vfx.spawnHealCrosses(member.x, member.y);
+      this.spawnFloat(member.x, member.y, `+${member.hp - before} HP`, '#58c96b');
+      const msg = `${member.name} taps the Staff of Healing (+${member.hp - before} HP, ${item.charges} charges left)!`;
+      if (item.charges <= 0) this.state.pack.splice(idx, 1);
+      this.addLog(msg, 'good');
+      if (this.state.combat.active && this.state.combat.activeMemberId === member.id) {
+        this.markMemberActed(member);
+        this.checkCombatEndOrAdvance();
+      }
+      this.emit();
+      return { ok: true, message: msg, tone: 'good' };
+    }
+    if (item.trait === 'enemy_detect') {
+      item.identified = true;
+      const floor = getCurrentFloor(this.state);
+      if (!floor) return { ok: false, message: 'Use the Wand of Enemy Detection inside a dungeon!', tone: 'warn' };
+      item.charges = Math.max(0, (item.charges ?? 9) - 1);
+      let pinged = 0;
+      for (const m of floor.monsters) {
+        if (m.alive && Math.hypot(m.x - member.x, m.y - member.y) <= 12) {
+          floor.explored[m.y][m.x] = true;
+          this.spawnFloat(m.x, m.y, 'FOE!', '#ff6e59');
+          pinged += 1;
+        }
+      }
+      for (const t of floor.traps) {
+        if (!t.triggered && !t.disarmed && Math.hypot(t.x - member.x, t.y - member.y) <= 10) {
+          t.detected = true;
+          this.spawnFloat(t.x, t.y, 'TRAP!', '#ffd859');
+        }
+      }
+      sfx.play('magic');
+      const msg = `Wand of Enemy Detection pulses (${item.charges} charges left) — senses ${pinged} living/undead foe(s) within 12 tiles!`;
+      if (item.charges <= 0) this.state.pack.splice(idx, 1);
+      this.addLog(msg, 'magic');
+      this.emit();
+      return { ok: true, message: msg, tone: 'magic' };
+    }
+    if (item.trait === 'fire_gland') {
+      item.identified = true;
+      this.state.pack.splice(idx, 1);
+      this.state.supplies.lightSpellTurns = (this.state.supplies.lightSpellTurns ?? 0) + 45;
+      sfx.play('magic');
+      this.spawnFloat(member.x, member.y, '+45 LIGHT!', '#ff9447');
+      const msg = `${member.name} cracks a glowing Fire Beetle Gland — bright red light illuminates the party for 45 turns (no offhand needed)!`;
+      this.addLog(msg, 'gold');
+      this.recomputeVisibility();
+      this.emit();
+      return { ok: true, message: msg, tone: 'good' };
+    }
+
+    // Classic B1 Trick / Cursed Loot handlers!
+    if (item.templateId === 'cursed_scroll_cha') {
+      item.identified = true;
+      this.state.pack.splice(idx, 1);
+      member.abilities.cha = Math.max(3, member.abilities.cha - 1);
+      sfx.play('trap');
+      this.spawnFloat(member.x, member.y, 'CURSED -1 CHA!', '#b784ff');
+      const msg = `CURSED SCROLL! Wicked runes sear ${member.name}'s brow — Charisma permanently reduced to ${member.abilities.cha}!`;
+      this.addLog(msg, 'danger');
+      this.emit();
+      return { ok: true, message: msg, tone: 'warn' };
+    }
+    if (item.trait === 'fake_magic') {
+      item.identified = true;
+      sfx.play('miss');
+      this.spawnFloat(member.x, member.y, 'FIZZLE...', '#9aa7b8');
+      const msg = `${member.name} waves the ${item.name} — a pathetic puff of violet sparks sputters out. It's a worthless fake!`;
+      this.addLog(msg, 'warn');
+      this.emit();
+      return { ok: true, message: msg, tone: 'warn' };
+    }
+    if (item.trait === 'devouring') {
+      item.identified = true;
+      const bite = rollDie(4);
+      const eaten = Math.min(25, this.state.carriedGp + this.state.treasuryGp);
+      if (eaten > 0) this.spendDungeonGold(eaten);
+      sfx.play('trap');
+      this.spawnFloat(member.x, member.y, `CHOMP -${bite}!`, '#ff5c5c');
+      this.damagePartyMember(member, bite, 'Bag of Devouring');
+      const msg = `BAG OF DEVOURING! The sack snaps at ${member.name}'s hand (-${bite} HP)${eaten > 0 ? ` and gulps down ${eaten} GP` : ''}!`;
+      this.addLog(msg, 'danger');
+      this.emit();
+      return { ok: true, message: msg, tone: 'warn' };
     }
 
     if (item.category === 'scroll' && item.spellId) {
@@ -2622,7 +4371,7 @@ export class GameController {
   // Dungeon Entry, Stairs & Return to Town
   // ---------------------------------------------------------------------------
 
-  public descendToDungeon(dungeonId = 'crypt_of_oakhaven'): void {
+  public descendToDungeon(dungeonId = 'crypt_of_oakhaven', targetDepth = 1): void {
     const heroes = this.getLivingHeroes();
     if (heroes.length === 0) {
       this.addLog('Recruit at least one adventurer in the Tavern before descending!', 'warn');
@@ -2630,14 +4379,17 @@ export class GameController {
       return;
     }
 
+    this.townAutoPath = [];
+    this.townPendingAction = null;
     this.state.party = this.state.party.filter((m) => m.alive);
     const dungeon = this.state.world.dungeons[dungeonId];
     if (!dungeon) return;
 
+    const clampedDepth = Math.max(1, Math.min(dungeon.maxDepth, targetDepth));
     this.state.lastReturnSummary = null;
     this.state.delveStreak = 0;
-    this.state.world.currentLocation = { kind: 'dungeon', dungeonId, depth: 1 };
-    const floor = getOrGenerateFloor(dungeon, 1);
+    this.state.world.currentLocation = { kind: 'dungeon', dungeonId, depth: clampedDepth };
+    const floor = getOrGenerateFloor(dungeon, clampedDepth);
 
     if (this.state.supplies.torchTurnsLeft <= 0 && this.state.supplies.torches > 0) {
       this.state.supplies.torches -= 1;
@@ -2648,7 +4400,7 @@ export class GameController {
     this.resetCombatState();
     this.recomputeVisibility();
 
-    this.addLog(`Descended into ${dungeon.name} — Floor 1. Watch for traps & locked vaults.`, 'gold');
+    this.addLog(`Descended into ${dungeon.name} — Floor ${clampedDepth}. Watch for traps & locked vaults.`, 'gold');
     this.emit();
   }
 
@@ -2712,7 +4464,7 @@ export class GameController {
       for (const m of floor.monsters) m.alerted = false;
       this.resetCombatState();
 
-      if (floor.depth === 1) {
+      if (floor.depth === 1 || floor.scriptState?.collapseActive) {
         this.returnToTown();
       } else {
         const prevDepth = floor.depth - 1;
@@ -2732,8 +4484,17 @@ export class GameController {
     }
 
     const tile = floor.tiles[leader.y][leader.x];
+    // Standing on or adjacent to an interactive Portal / Tentacle Elevator triggers it on [E]!
+    const portalHere = (floor.portals ?? []).find(
+      (p) => Math.abs(p.x - leader.x) + Math.abs(p.y - leader.y) <= 1
+    );
+    if (portalHere && tile !== 'stairs_up' && tile !== 'stairs_down') {
+      this.activatePortal(portalHere);
+      return;
+    }
+
     if (tile === 'stairs_up') {
-      if (floor.depth === 1) {
+      if (floor.depth === 1 || floor.scriptState?.collapseActive) {
         this.returnToTown();
       } else {
         const prevDepth = floor.depth - 1;
@@ -2772,8 +4533,87 @@ export class GameController {
       return;
     }
 
-    this.addLog('Move your party leader onto stairs to ascend or descend.', 'normal');
+    this.addLog('Move your party leader onto stairs or a portal to travel.', 'normal');
     this.emit();
+  }
+
+  public activatePortal(portal: PortalEntity): void {
+    if (this.state.combat.active) {
+      this.addLog('Cannot activate portals while locked in combat!', 'warn');
+      this.emit();
+      return;
+    }
+    if (portal.requiredKeyId && !(this.state.keys ?? []).some((k) => k.id === portal.requiredKeyId)) {
+      this.addLog(
+        `${portal.name} stays inert — requires ${portal.requiredKeyName ?? 'a cult talisman or key'}!`,
+        'warn'
+      );
+      this.emit();
+      return;
+    }
+    const available = portal.destinations.filter(
+      (d) => !d.requiredFlag || Boolean(this.getWorldFlag(d.requiredFlag))
+    );
+    if (available.length === 0) {
+      this.addLog(`${portal.name} has no reachable destination yet.`, 'warn');
+      this.emit();
+      return;
+    }
+    if (available.length === 1) {
+      const d = available[0];
+      if (d.requiredKeyId && !(this.state.keys ?? []).some((k) => k.id === d.requiredKeyId)) {
+        this.addLog(`${portal.name} requires a cult talisman to reach ${d.label}!`, 'warn');
+        this.emit();
+        return;
+      }
+      this.teleportPartyToFloor(d.targetDepth, d.targetX, d.targetY, d.targetPortalId, portal.name);
+      this.emit();
+      return;
+    }
+    this.openPortalPrompt(portal);
+  }
+
+  public teleportPartyToFloor(
+    targetDepth: number,
+    targetX?: number,
+    targetY?: number,
+    targetPortalId?: string,
+    viaName?: string
+  ): void {
+    const dungeon = getCurrentDungeon(this.state);
+    if (!dungeon) return;
+
+    const prevDepth = this.state.world.currentLocation.kind === 'dungeon' ? this.state.world.currentLocation.depth : 1;
+    this.state.world.currentLocation = {
+      kind: 'dungeon',
+      dungeonId: dungeon.id,
+      depth: targetDepth,
+    };
+    const destFloor = getOrGenerateFloor(dungeon, targetDepth);
+    let ax = targetX ?? destFloor.stairsUp.x;
+    let ay = targetY ?? destFloor.stairsUp.y;
+    if (targetPortalId && destFloor.portals) {
+      const targetPortal = destFloor.portals.find((p) => p.id === targetPortalId);
+      if (targetPortal) {
+        ax = targetPortal.x;
+        ay = targetPortal.y;
+      }
+    }
+    this.deployPartyNear(destFloor, ax, ay);
+    if (targetDepth > prevDepth) {
+      this.state.delveStreak = (this.state.delveStreak ?? 0) + 1;
+    }
+    sfx.play('magic');
+    this.vfx.spawnHolyWave(ax, ay);
+    this.spawnFloat(ax, ay, 'WARPED!', '#62e5ff');
+    this.recomputeVisibility();
+    this.addLog(
+      `${viaName ? `${viaName}: ` : ''}Transported to ${dungeon.name} — Floor ${targetDepth}!`,
+      'magic'
+    );
+    if (!this.isPartyWiped()) {
+      this.checkForCombatTrigger();
+    }
   }
 
   public returnToTown(afterWipe = false): void {
@@ -2786,12 +4626,21 @@ export class GameController {
     this.state.world.currentLocation = { kind: 'town', townId };
     this.activeDialogue = null;
     this.resetCombatState();
+    this.ensureTownPartyPositions(true);
 
     this.state.party = this.state.party.filter((m) => m.alive);
+    this.state.partyDisguise = null;
     for (const m of this.state.party) {
       m.fleeing = false;
       m.guarding = false;
       m.paralyzedRounds = 0;
+      m.petrified = false;
+      m.blindedRounds = 0;
+      m.silencedRounds = 0;
+      m.stenchedRounds = 0;
+      m.laughingRounds = 0;
+      m.snaredRounds = 0;
+      m.diminishedRounds = 0;
       m.shieldBuffRounds = 0;
       m.protEvilRounds = 0;
       m.mirrorImages = 0;
@@ -2941,6 +4790,47 @@ export class GameController {
     const tile = floor.tiles[ny]?.[nx];
     if (!tile) return;
 
+    // Bump false door (B1 classic trick!) -> reveals solid masonry behind painted woodwork!
+    if (tile === 'door_false') {
+      floor.tiles[ny][nx] = 'wall';
+      sfx.play('miss');
+      this.spawnFloat(nx, ny, 'FALSE DOOR!', '#d9a441');
+      this.addLog(
+        `${leader.name} shoves the wooden door — it doesn't budge an inch! Just timber bolted straight onto solid black slate!`,
+        'warn'
+      );
+      this.advanceExplorationTurn(floor);
+      this.recomputeVisibility();
+      this.emit();
+      return;
+    }
+
+    // Bump one-way secret door -> opens from the interior/alcove push side (2+ solid neighbors around leader)
+    if (tile === 'door_secret_oneway') {
+      const solidNeighbors = [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ].filter(([ox, oy]) => {
+        const nt = floor.tiles[leader.y + oy]?.[leader.x + ox];
+        return !nt || nt === 'wall' || nt === 'void' || nt === 'door_secret_oneway' || nt === 'door_secret';
+      }).length;
+      if (solidNeighbors >= 2) {
+        floor.tiles[ny][nx] = 'door_secret_open';
+        floor.explored[ny][nx] = true;
+        sfx.play('door');
+        this.spawnFloat(nx, ny, 'ONE-WAY OPEN!', '#62e5ff');
+        this.addLog(`${leader.name} depresses a recessed latch on this side — a hidden one-way stone panel swings silently open!`, 'gold');
+        this.advanceExplorationTurn(floor);
+        this.recomputeVisibility();
+        this.checkForCombatTrigger();
+        this.emit();
+        return;
+      }
+      return;
+    }
+
     // Bump closed door -> open
     if (tile === 'door_closed') {
       floor.tiles[ny][nx] = 'door_open';
@@ -2966,6 +4856,49 @@ export class GameController {
         'A heavy iron portcullis bars the way — you can peer through the bars, but you must pull a wall lever to raise it!',
         'warn'
       );
+      this.emit();
+      return;
+    }
+
+    // Bump destructible bricked-up masonry wall (e.g. Area 1-17 Anchorite Cubicles!)
+    if (tile === 'rubble_wall') {
+      const hasCrowbar = Boolean(this.state.supplies.hasCrowbar);
+      const bestStr = Math.max(...this.getLivingHeroes().map((h) => abilityMod(h.abilities.str)), 0);
+      const roll = rollDie(6) + bestStr + (hasCrowbar ? 4 : 0);
+      if (hasCrowbar || roll >= 4) {
+        floor.tiles[ny][nx] = 'floor';
+        sfx.play('door');
+        this.vfx.triggerShake(4, 180);
+        this.spawnFloat(nx, ny, 'SMASHED!', '#ffd859');
+        this.addLog(
+          hasCrowbar
+            ? `${leader.name} pries down the crumbling mortared brick wall with the Iron Crowbar!`
+            : `${leader.name} bashes through the mortared brick wall (${roll} vs 4)!`,
+          'gold'
+        );
+        this.emitDungeonNoise(floor, nx, ny, 5, false);
+        this.advanceExplorationTurn(floor);
+        this.recomputeVisibility();
+        this.checkForCombatTrigger();
+      } else {
+        sfx.play('miss');
+        this.addLog(`The mortared brick wall holds firm (${roll} vs 4) — try again or use an Iron Crowbar!`, 'warn');
+        this.advanceExplorationTurn(floor);
+      }
+      this.emit();
+      return;
+    }
+
+    // Bump retracted drawbridge / chasm gap -> open adjacent OSR obstacle choice if present!
+    if (tile === 'bridge_closed') {
+      const obs = (floor.props ?? []).find(
+        (p) => p.kind === 'obstacle' && !p.used && Math.abs(p.x - nx) + Math.abs(p.y - ny) <= 1
+      );
+      if (obs?.dialogueNpcId) {
+        this.startNpcDialogue(obs.dialogueNpcId, { propId: obs.id });
+        return;
+      }
+      this.addLog('A yawning mist-filled chasm gap bars the way — find a way to bridge or lower the drawbridge!', 'warn');
       this.emit();
       return;
     }
@@ -3000,7 +4933,7 @@ export class GameController {
         this.emit();
         return;
       }
-      if (propAtTarget.kind === 'lever' || propAtTarget.kind === 'shrine') {
+      if (propAtTarget.kind === 'lever' || propAtTarget.kind === 'shrine' || propAtTarget.kind === 'toan_egg' || propAtTarget.kind === 'obstacle') {
         this.interactWithAdjacentProp(nx, ny);
         return;
       }
@@ -3065,12 +4998,110 @@ export class GameController {
     if (tile === 'stairs_up') {
       this.addLog(
         floor.depth === 1
-          ? 'At the stairs back to Oakhaven. Press [E] to return & tally all XP!'
-          : `At stairs up to Floor ${floor.depth - 1}. Press [E] to ascend.`,
+          ? 'At the stairs back to town. Press [E] to return & tally all XP!'
+          : floor.scriptState?.collapseActive
+            ? 'SUNLIT ESCAPE SHAFT! Press [E] to scramble out of the collapsing Pit to Town!'
+            : `At stairs up to Floor ${floor.depth - 1}. Press [E] to ascend.`,
         'gold'
       );
     } else if (tile === 'stairs_down') {
       this.addLog(`Stone stairs descend to Floor ${floor.depth + 1}. Press [E] to descend.`, 'warn');
+    }
+
+    // Hazardous terrain effects (Acid Pool of Purity, Elemental Quickcrete, Looping Maze!)
+    if (tile === 'acid') {
+      if (this.getWorldFlag('pit_silvery_ward')) {
+        this.addLog('Your Silvery Elixir film repels the caustic muck of the Pool of Purity!', 'magic');
+      } else {
+        const burn = rollDie(3);
+        sfx.play('trap');
+        this.spawnFloat(nx, ny, `ACID -${burn}`, '#7dff8e');
+        this.addLog(`Caustic acid burns ${leader.name} for ${burn} dmg! (Drink the Silvery Elixir from Area 2-10 to cross safely!)`, 'danger');
+        this.damagePartyMember(leader, burn, 'Pool of Purity Acid');
+      }
+    } else if (tile === 'quickcrete') {
+      const save = this.rollSavingThrow(leader, 'breath');
+      if (!save.passed) {
+        const crush = rollDie(6);
+        sfx.play('trap');
+        this.spawnFloat(nx, ny, `SINK -${crush}!`, '#d9a441');
+        this.addLog(`Quickcrete drags ${leader.name} under (${save.roll} vs ${save.target}) for ${crush} crushing dmg!`, 'danger');
+        this.damagePartyMember(leader, crush, 'Elemental Quickcrete');
+      } else {
+        this.addLog(`${leader.name} keeps footing across the shifting Quickcrete (${save.roll} vs ${save.target}).`, 'warn');
+      }
+    } else if (tile === 'maze_black' && !floor.mazeSolved) {
+      const shock = rollDie(4);
+      floor.mazeVisited = [];
+      sfx.play('trap');
+      this.spawnFloat(nx, ny, `SHOCK -${shock}!`, '#b784ff');
+      this.addLog(`LOOPING MAZE: Stepping on black marble triggers an entropic shock (-${shock} HP to ${leader.name}) and resets the pattern! Stay on WHITE tiles without backtracking!`, 'danger');
+      this.damagePartyMember(leader, shock, 'Looping Maze Shock');
+    } else if (tile === 'maze_white' && !floor.mazeSolved) {
+      if (!Array.isArray(floor.mazeVisited)) floor.mazeVisited = [];
+      const mKey = `${nx},${ny}`;
+      if (floor.mazeVisited.includes(mKey)) {
+        const shock = rollDie(4);
+        floor.mazeVisited = [mKey];
+        sfx.play('trap');
+        this.spawnFloat(nx, ny, `BACKTRACK -${shock}!`, '#b784ff');
+        this.addLog(`LOOPING MAZE: Backtracking across visited marble shocks ${leader.name} (-${shock} HP) and resets the pattern!`, 'warn');
+        this.damagePartyMember(leader, shock, 'Looping Maze Backtrack');
+      } else {
+        floor.mazeVisited.push(mKey);
+        const totalWhite = floor.tiles.reduce(
+          (acc, row) => acc + row.filter((t) => t === 'maze_white').length,
+          0
+        );
+        if (floor.mazeVisited.length >= Math.max(6, totalWhite - 1)) {
+          floor.mazeSolved = true;
+          this.setWorldFlag('pit_maze_blessing', true);
+          for (let my = 0; my < floor.height; my++) {
+            for (let mx = 0; mx < floor.width; mx++) {
+              if (floor.tiles[my][mx] === 'gate_closed' && Math.hypot(mx - nx, my - ny) <= 8) {
+                floor.tiles[my][mx] = 'gate_open';
+                floor.explored[my][mx] = true;
+                this.spawnFloat(mx, my, 'MAZE SOLVED!', '#62e5ff');
+              }
+            }
+          }
+          sfx.play('levelup');
+          this.vfx.spawnHolyWave(nx, ny);
+          this.addLog(
+            'LOOPING MAZE MASTERED! The hidden double doors grind open, and sacred insight grants Clerics +1 Turn vs Pit Cultists & Toans!',
+            'gold'
+          );
+        } else {
+          this.addLog(`Looping Maze pattern glows beneath your boots (${floor.mazeVisited.length}/${Math.max(6, totalWhite - 1)} white tiles traced — do not step on black or backtrack!).`, 'magic');
+        }
+      }
+    }
+
+    // Hint if standing on a Portal / Tentacle Elevator
+    const portalHere = (floor.portals ?? []).find((p) => p.x === nx && p.y === ny);
+    if (portalHere) {
+      this.addLog(`${portalHere.name}: Press [E] or click it to activate!`, 'magic');
+    }
+
+    // Shallow/deep underground water check (B1 Area L Water Pit)
+    if (tile === 'water_shallow') {
+      const encWater = computePartyEncumbrance(this.state);
+      if (encWater.tier === 'overloaded') {
+        const save = this.rollSavingThrow(leader, 'breath');
+        if (!save.passed) {
+          const dmg = rollDie(3);
+          this.spawnFloat(nx, ny, `UNDERTOW -${dmg}`, '#5ea6ff');
+          this.addLog(`Overloaded gear drags ${leader.name} down in the icy underground pool (-${dmg} HP)! Drop weight or wade carefully.`, 'danger');
+          this.damagePartyMember(leader, dmg, 'Deep Underground Pool');
+        }
+      }
+    }
+
+    // Fire any reusable corridor/room triggers (Magic Mouths, Wind Corridor, Portcullis Trap, Silent Teleporters, Cross-Floor Pit, Bat Cavern!)
+    const triggerHandledMove = this.checkFloorTriggers(floor, nx, ny);
+    if (triggerHandledMove) {
+      this.emit();
+      return;
     }
 
     this.advanceExplorationTurn(floor);
@@ -3193,26 +5224,27 @@ export class GameController {
   private runPassiveClassSenses(floor: DungeonFloor, x: number, y: number): void {
     const leader = this.getLeader();
 
-    // Lantern of Revealing / True Sight Relic: automatically exposes hidden traps & secret doors within 3 tiles!
-    if (this.hasPartyTrait('revealing')) {
+    // Lantern of Revealing / Red Glass Wand: automatically exposes hidden traps & secret doors within 3 tiles!
+    if (this.hasPartyTrait('revealing') || this.hasPartyTrait('divination_wand')) {
+      const relicLabel = this.hasPartyTrait('divination_wand') ? 'Red Glass Wand' : 'Lantern of Revealing';
       for (const trap of floor.traps) {
         if (trap.detected || trap.triggered || trap.disarmed) continue;
         if (Math.hypot(trap.x - x, trap.y - y) <= 3.2) {
           trap.detected = true;
           this.spawnFloat(trap.x, trap.y, 'REVEALED!', '#62e5ff');
-          this.addLog('The Lantern of Revealing exposes a hidden trap in the stonework!', 'magic');
+          this.addLog(`The ${relicLabel} exposes a hidden trap in the stonework!`, 'magic');
         }
       }
       for (let dy = -3; dy <= 3; dy++) {
         for (let dx = -3; dx <= 3; dx++) {
           const sx = x + dx;
           const sy = y + dy;
-          if (floor.tiles[sy]?.[sx] === 'door_secret') {
+          if (floor.tiles[sy]?.[sx] === 'door_secret' || floor.tiles[sy]?.[sx] === 'door_secret_oneway') {
             floor.tiles[sy][sx] = 'door_secret_open';
             floor.explored[sy][sx] = true;
             this.vfx.spawnArcaneImpact(sx, sy, '98, 229, 255');
             this.spawnFloat(sx, sy, 'REVEALED!', '#62e5ff');
-            this.addLog('The Lantern of Revealing illuminates a hidden SECRET DOOR!', 'magic');
+            this.addLog(`The ${relicLabel} illuminates a hidden SECRET DOOR!`, 'magic');
           }
         }
       }
@@ -3238,7 +5270,7 @@ export class GameController {
         for (let dx = -2; dx <= 2; dx++) {
           const sx = x + dx;
           const sy = y + dy;
-          if (floor.tiles[sy]?.[sx] === 'door_secret' && Math.random() < secretSpotChance) {
+          if ((floor.tiles[sy]?.[sx] === 'door_secret' || floor.tiles[sy]?.[sx] === 'door_secret_oneway') && Math.random() < secretSpotChance) {
             floor.tiles[sy][sx] = 'door_secret_open';
             floor.explored[sy][sx] = true;
             this.vfx.spawnArcaneImpact(sx, sy, '98, 229, 255');
@@ -3255,7 +5287,7 @@ export class GameController {
         for (let dx = -2; dx <= 2; dx++) {
           const sx = x + dx;
           const sy = y + dy;
-          if (floor.tiles[sy]?.[sx] === 'door_secret' && Math.random() < 0.5) {
+          if ((floor.tiles[sy]?.[sx] === 'door_secret' || floor.tiles[sy]?.[sx] === 'door_secret_oneway') && Math.random() < 0.5) {
             floor.tiles[sy][sx] = 'door_secret_open';
             floor.explored[sy][sx] = true;
             this.vfx.spawnArcaneImpact(sx, sy, '98, 229, 255');
@@ -3393,7 +5425,46 @@ export class GameController {
       }
     }
 
+    // B1 Area VII: Illusionary Treasure Hoard vanishes the instant it's touched!
+    if (chest.illusionary) {
+      chest.opened = true;
+      sfx.play('magic');
+      this.vfx.spawnBurst(chest.x, chest.y, 16, ['#ffd859', '#62e5ff', '#ffffff'], 85, 360);
+      this.spawnFloat(chest.x, chest.y, 'ILLUSION!', '#62e5ff');
+      this.addLog(
+        'POOF!! The glittering mounds of gold and jewels dissolve into harmless smoke the moment your fingers touch them — Zelligar’s illusionary hoax!',
+        'magic'
+      );
+      return;
+    }
+
+    // B1 Area LIV: Animated guardians awaken the moment the treasure hoard is disturbed!
+    if (chest.guardSpawn) {
+      const gs = chest.guardSpawn;
+      chest.guardSpawn = undefined;
+      const spawned = this.spawnMonstersAround(floor, gs.kind, gs.count, chest.x, chest.y, gs.name);
+      if (spawned.length > 0) {
+        sfx.play('trap');
+        this.vfx.triggerShake(5, 220);
+        this.addLog(
+          `AMBUSH! The moment you touch the hoard, ${spawned.length} lifelike ${gs.name ?? 'statue guardian'}(s) jerk to life and lunge with raised axes!`,
+          'danger'
+        );
+        if (!this.state.combat.active) {
+          this.engageMonster(spawned[0]);
+        }
+      }
+    }
+
     chest.opened = true;
+    // B3 Palace Honor / Anti-Looting Tracker: looting Princess Argenta's personal furnishings forfeits Honor Medal!
+    if (chest.royalFurnishing) {
+      this.setWorldFlag('b3_palace_looted', true);
+      this.addLog(
+        'PALACE HONOR STAINED: You pocket Princess Argenta’s personal royal heirlooms... a sad silver sigh drifts from the Protectors overhead.',
+        'warn'
+      );
+    }
     this.state.delveStreak = (this.state.delveStreak ?? 0) + 1;
     const mom = getDelveMomentum(this.state.delveStreak);
     const boostedGold = Math.round(chest.gold * mom.goldMult);
@@ -3583,7 +5654,7 @@ export class GameController {
       for (let dx = -3; dx <= 3; dx++) {
         const sx = leader.x + dx;
         const sy = leader.y + dy;
-        if (floor.tiles[sy]?.[sx] === 'door_secret' && Math.random() < secretChance) {
+        if ((floor.tiles[sy]?.[sx] === 'door_secret' || floor.tiles[sy]?.[sx] === 'door_secret_oneway') && Math.random() < secretChance) {
           floor.tiles[sy][sx] = 'door_secret_open';
           floor.explored[sy][sx] = true;
           foundSecrets += 1;
@@ -3854,12 +5925,53 @@ export class GameController {
       prop.used = true;
       sfx.play('door');
       this.vfx.triggerShake(5, 220);
+      this.spawnFloat(prop.x, prop.y, prop.leverLabel ? `${prop.leverLabel} PULLED!` : 'PULLED!', '#ffd859');
+
+      // Reusable Multi-Lever Gate Puzzle (e.g., B3 Gatehouse "A+B ↑" twin portcullis!)
+      if (prop.leverGroupId) {
+        const groupLevers = (floor.props ?? []).filter(
+          (p) => p.kind === 'lever' && p.leverGroupId === prop.leverGroupId
+        );
+        const remaining = groupLevers.filter((p) => !p.used);
+        if (remaining.length > 0) {
+          const remNames = remaining.map((p) => p.leverLabel ?? p.name).join(' & ');
+          this.addLog(
+            `CLUNK! ${prop.leverLabel ?? prop.name} locks upward — the twin portcullis rattles, but ${remNames} must ALSO be thrown to raise the iron bars!`,
+            'gold'
+          );
+          this.advanceExplorationTurn(floor);
+          this.recomputeVisibility();
+          this.emit();
+          return;
+        }
+        // All levers in the group are now pulled — open all gates bound to the group!
+        const openedKeys = new Set<string>();
+        for (const gl of groupLevers) {
+          if (gl.targetGate) {
+            const gk = `${gl.targetGate.x},${gl.targetGate.y}`;
+            if (!openedKeys.has(gk)) {
+              openedKeys.add(gk);
+              floor.tiles[gl.targetGate.y][gl.targetGate.x] = 'gate_open';
+              floor.explored[gl.targetGate.y][gl.targetGate.x] = true;
+              this.spawnFloat(gl.targetGate.x, gl.targetGate.y, 'GATE OPEN!', '#62e5ff');
+            }
+          }
+        }
+        this.addLog(
+          'GRIND!! Both counterweights engage together — the heavy twin portcullis rises into the ceiling, opening the inner Palace!',
+          'gold'
+        );
+        this.advanceExplorationTurn(floor);
+        this.recomputeVisibility();
+        this.emit();
+        return;
+      }
+
       if (prop.targetGate) {
         floor.tiles[prop.targetGate.y][prop.targetGate.x] = 'gate_open';
         floor.explored[prop.targetGate.y][prop.targetGate.x] = true;
         this.spawnFloat(prop.targetGate.x, prop.targetGate.y, 'GATE OPEN!', '#62e5ff');
       }
-      this.spawnFloat(prop.x, prop.y, 'PULLED!', '#ffd859');
       this.addLog(
         'GRIND! Heavy chains rumble in the stonework — the barred iron portcullis rises, permanently unlocking a shortcut!',
         'gold'
@@ -3919,6 +6031,27 @@ export class GameController {
       return;
     }
 
+    if (prop.kind === 'toan_egg') {
+      prop.used = true;
+      sfx.play('hit');
+      this.vfx.spawnBurst(prop.x, prop.y, 12, ['#7dff8e', '#ffe98a'], 60, 280);
+      this.spawnFloat(prop.x, prop.y, 'CRUSHED!', '#7dff8e');
+      this.addLog(`${leader.name} smashes the pulsing Toan Incubation Egg before it can hatch!`, 'good');
+      this.advanceExplorationTurn(floor);
+      this.emit();
+      return;
+    }
+
+    if (prop.kind === 'obstacle') {
+      if (prop.dialogueNpcId) {
+        this.startNpcDialogue(prop.dialogueNpcId, { propId: prop.id });
+      } else {
+        this.addLog(prop.text ?? 'An obstacle bars the path.', 'warn');
+        this.emit();
+      }
+      return;
+    }
+
     if (prop.kind === 'oil_barrel') {
       this.detonateOilBarrel(floor, prop, leader.name);
       this.advanceExplorationTurn(floor);
@@ -3956,15 +6089,17 @@ export class GameController {
       }
     }
 
-    // Damage all living monsters in 3x3 blast (2d6 fire!)
+    // Damage all living monsters in 3x3 blast (2d6 fire, x2 vs fire-weak oozes!)
     for (const m of floor.monsters) {
       if (!m.alive) continue;
       if (Math.abs(m.x - barrel.x) <= 1 && Math.abs(m.y - barrel.y) <= 1) {
-        const dmg = rollDice(2, 6);
+        const raw = rollDice(2, 6);
+        const dmg = m.weakFire ? raw * 2 : raw;
+        if ((m.regenPerRound ?? 0) > 0) m.fireSuppressedRounds = 2;
         m.asleep = false;
         m.alerted = true;
         this.spawnFloat(m.x, m.y, `BLAST -${dmg}!`, '#ff7b29');
-        this.addLog(`${m.name} is engulfed in the oil blast for ${dmg} fire dmg!`, 'gold');
+        this.addLog(`${m.name} is engulfed in the oil blast for ${dmg} fire dmg${m.weakFire ? ' (x2 Fire Weakness!)' : ''}!`, 'gold');
         this.damageMonster(m, dmg);
       }
     }
@@ -4624,15 +6759,31 @@ export class GameController {
       }
     }
 
-    // 2. Poison tick every 6 turns
+    // 2. Poison & Disease ticks + exploration status decay
     const prevClock = floor.turnClock ?? 0;
     floor.turnClock = prevClock + turnStep;
+    for (const m of this.getLivingParty()) {
+      if ((m.silencedRounds ?? 0) > 0) m.silencedRounds = Math.max(0, (m.silencedRounds ?? 0) - 1);
+      if ((m.stenchedRounds ?? 0) > 0) m.stenchedRounds = Math.max(0, (m.stenchedRounds ?? 0) - 1);
+      if ((m.laughingRounds ?? 0) > 0) m.laughingRounds = Math.max(0, (m.laughingRounds ?? 0) - 1);
+      if ((m.snaredRounds ?? 0) > 0) m.snaredRounds = Math.max(0, (m.snaredRounds ?? 0) - 1);
+      if ((m.diminishedRounds ?? 0) > 0) m.diminishedRounds = Math.max(0, (m.diminishedRounds ?? 0) - 1);
+      if ((m.blindedRounds ?? 0) > 0) m.blindedRounds = Math.max(0, (m.blindedRounds ?? 0) - 1);
+    }
     if (Math.floor(floor.turnClock / 6) > Math.floor(prevClock / 6)) {
       for (const m of this.getLivingParty()) {
         if (!m.poisoned) continue;
         this.spawnFloat(m.x, m.y, 'POISON -1', '#6be04c');
         this.addLog(`${m.name} suffers 1 poison damage!`, 'danger');
         this.damagePartyMember(m, 1, 'Venomous Poison');
+      }
+    }
+    if (Math.floor(floor.turnClock / 14) > Math.floor(prevClock / 14)) {
+      for (const m of this.getLivingParty()) {
+        if (!m.diseased) continue;
+        this.spawnFloat(m.x, m.y, 'FEVER -1', '#8fff6b');
+        this.addLog(`${m.name} shivers with rat-bite fever (-1 HP; cure with Antidote or at the Chapel)!`, 'warn');
+        this.damagePartyMember(m, 1, 'Sewer Fever');
       }
     }
 
@@ -4662,6 +6813,26 @@ export class GameController {
 
     // 5. Living Dungeon Ecology: incited raids & rival faction infighting!
     this.tickDungeonEcology(floor);
+
+    // 6. Collapsing Cavern Escape Hazard (Floor 4 after slaying the Blue-Robed Warlock!)
+    if (floor.scriptState?.collapseActive) {
+      floor.scriptState.collapseTurns = (floor.scriptState.collapseTurns ?? 0) + 1;
+      if (floor.scriptState.collapseTurns % 2 === 0) {
+        const target = this.getLeader();
+        if (target && target.alive) {
+          const save = this.rollSavingThrow(target, 'breath');
+          const dmg = save.passed ? Math.max(1, Math.floor(rollDie(6) / 2)) : rollDie(6);
+          this.vfx.triggerShake(7, 260);
+          sfx.play('trap');
+          this.spawnFloat(target.x, target.y, `RUBBLE -${dmg}`, '#ff7b29');
+          this.addLog(
+            `THE PIT COLLAPSES! Falling stone strikes ${target.name} (-${dmg} HP) — race to the Sunlit Escape Shaft (<) at Area 4-1!`,
+            'danger'
+          );
+          this.damagePartyMember(target, dmg, 'Collapsing Pit Cave-In');
+        }
+      }
+    }
   }
 
   private emitDungeonNoise(
@@ -4974,7 +7145,7 @@ export class GameController {
   private revealSecretOrTrapTip(floor: DungeonFloor, anchor: { x: number; y: number }): string | null {
     for (let y = 0; y < floor.height; y++) {
       for (let x = 0; x < floor.width; x++) {
-        if (floor.tiles[y][x] === 'door_secret' && Math.hypot(x - anchor.x, y - anchor.y) <= 14) {
+        if ((floor.tiles[y][x] === 'door_secret' || floor.tiles[y][x] === 'door_secret_oneway') && Math.hypot(x - anchor.x, y - anchor.y) <= 14) {
           floor.tiles[y][x] = 'door_secret_open';
           floor.explored[y][x] = true;
           this.spawnFloat(x, y, 'SECRET!', '#62e5ff');
@@ -5015,6 +7186,12 @@ export class GameController {
 
     if (action === 'attack') {
       this.engageMonster(leader);
+      this.emit();
+      return;
+    }
+
+    if ((partyLeader.silencedRounds ?? 0) > 0) {
+      this.addLog(`SILENCED! ${partyLeader.name} cannot speak to parley (${partyLeader.silencedRounds} turn(s) remaining)!`, 'warn');
       this.emit();
       return;
     }
@@ -5239,6 +7416,56 @@ export class GameController {
       if (m.id !== forcedTarget?.id && (m.disposition === 'truce' || m.disposition === 'surrendered')) {
         continue;
       }
+      // B2 Area 54 Disguise: Wearing Chaos Cult Robes & Amulets lets you slip past Shrine Undead & Acolyte Guards!
+      if (
+        m.id !== forcedTarget?.id &&
+        this.state.partyDisguise === 'chaos_cult' &&
+        floor.blueprintId === 'caves_of_chaos_f4' &&
+        !m.boss &&
+        (m.undead || m.kind === 'cultist_gray' || m.kind === 'cultist_crimson')
+      ) {
+        if (m.disposition !== 'truce') {
+          m.reactionRolled = true;
+          m.disposition = 'truce';
+          m.alerted = false;
+          this.spawnFloat(m.x, m.y, 'FOOLED!', '#b784ff');
+          this.addLog(`Your stolen Chaos Robes & Amulets fool ${m.name} — they salute silently and let you pass!`, 'magic');
+        }
+        continue;
+      }
+      // B6 Room 3 Robing Chamber Disguise: Wearing Veiled Society Robes & Black Hoods lets you walk right past Society acolytes & Antonito's Meeting!
+      if (
+        m.id !== forcedTarget?.id &&
+        this.state.partyDisguise === 'veiled_society' &&
+        floor.blueprintId === 'b6_chambers_f3' &&
+        m.bossId !== 'b6_cartha_radu' &&
+        (m.kind === 'bandit' || m.kind === 'cultist_gray' || m.kind === 'cultist_crimson' || m.kind === 'cultist_yellow')
+      ) {
+        if (m.disposition !== 'truce') {
+          m.reactionRolled = true;
+          m.disposition = 'truce';
+          m.alerted = false;
+          this.spawnFloat(m.x, m.y, 'VEILED!', '#b784ff');
+          this.addLog(`In your black hoods and crimson robes, ${m.name} takes you for fellow Veiled Society initiates and lets you pass!`, 'magic');
+        }
+        continue;
+      }
+      // B4 Room 7 Mask of Gorm: Giant Killer Bees recognize the Golden Mask of Gorm as friendly!
+      if (
+        m.id !== forcedTarget?.id &&
+        m.kind === 'killer_bee' &&
+        (this.state.partyDisguise === 'gorm_mask' ||
+          this.state.pack.some((i) => i.namedId === 'b4_mask_gorm' || i.templateId === 'b4_mask_gorm'))
+      ) {
+        if (m.disposition !== 'truce') {
+          m.reactionRolled = true;
+          m.disposition = 'truce';
+          m.alerted = false;
+          this.spawnFloat(m.x, m.y, 'GORM MASK!', '#ffe07d');
+          this.addLog(`Recognizing the Golden Mask of Gorm, ${m.name} buzzes peacefully past without attacking!`, 'good');
+        }
+        continue;
+      }
       const fac = this.getMonsterFaction(m);
       const group = this.getSameFactionRoomGroup(floor, m);
 
@@ -5331,6 +7558,9 @@ export class GameController {
     this.state.combat.firstMonsterKilledThisCombat = false;
     this.state.combat.initialMonsterCount = engaged.length;
 
+    // B2 Area 7b: Sleeper Traitor Companion Betrayal inside the Caves of Chaos!
+    this.checkTraitorBetrayal(floor);
+
     const names = [...new Set(engaged.map((m) => m.name))].slice(0, 3).join(', ');
     this.addLog(`COMBAT! Encountered ${engaged.length} hostile(s) (${names})!`, 'danger');
     this.startCombatRound();
@@ -5349,11 +7579,22 @@ export class GameController {
       this.state.combat.round === 1 && leader?.heroClass === 'thief' ? 1 : 0;
     const silentBonus =
       this.state.combat.round === 1 && this.hasPartyTrait('silent_step') ? 1 : 0;
+    const inDark = this.isPartyInDarkness();
+    const darkInitPenalty = inDark ? 2 : 0;
     const rawPInit = rollDie(6);
-    const pInit = Math.max(1, Math.min(6, rawPInit + thiefPointBonus + silentBonus - enc.initPenalty));
+    const pInit = Math.max(
+      1,
+      Math.min(6, rawPInit + thiefPointBonus + silentBonus - enc.initPenalty - darkInitPenalty)
+    );
     const mInit = rollDie(6);
     this.state.combat.partyInitiative = pInit;
     this.state.combat.monsterInitiative = mInit;
+    if (inDark) {
+      this.addLog(
+        'PITCH DARKNESS! Fighting blind (-4 ATK, -2 AC, -2 Initiative, no ranged attacks)! Light a torch [T] or cast Light!',
+        'danger'
+      );
+    }
     if (thiefPointBonus > 0 && leader) {
       this.addLog(
         `Point Scout! ${leader.name} leads the march and grants +1 Round 1 Party Initiative (${rawPInit}+1 -> ${Math.min(6, rawPInit + 1)})!`,
@@ -5368,7 +7609,8 @@ export class GameController {
     }
 
     for (const m of this.getLivingParty()) {
-      const maxM = getMemberMaxMoves(m, enc.movePenalty);
+      const onQuickcrete = floor.tiles[m.y]?.[m.x] === 'quickcrete';
+      const maxM = Math.max(1, getMemberMaxMoves(m, enc.movePenalty + (onQuickcrete ? 2 : 0)));
       m.maxMoves = maxM;
       m.guarding = false;
       if ((m.shieldBuffRounds ?? 0) > 0) {
@@ -5383,7 +7625,44 @@ export class GameController {
       if ((m.fearWardRounds ?? 0) > 0) {
         m.fearWardRounds = (m.fearWardRounds ?? 1) - 1;
       }
-      if ((m.paralyzedRounds ?? 0) > 0) {
+      if ((m.blindedRounds ?? 0) > 0) {
+        m.blindedRounds = (m.blindedRounds ?? 1) - 1;
+        if (m.blindedRounds === 0) {
+          this.addLog(`${m.name}'s vision clears!`, 'good');
+        }
+      }
+      if ((m.silencedRounds ?? 0) > 0) {
+        m.silencedRounds = (m.silencedRounds ?? 1) - 1;
+        if (m.silencedRounds === 0) {
+          this.addLog(`${m.name}'s voice returns!`, 'good');
+        }
+      }
+      if ((m.stenchedRounds ?? 0) > 0) {
+        m.stenchedRounds = (m.stenchedRounds ?? 1) - 1;
+        if (m.stenchedRounds === 0) {
+          this.addLog(`${m.name} shakes off the nausea!`, 'good');
+        }
+      }
+      if ((m.snaredRounds ?? 0) > 0) {
+        m.snaredRounds = Math.max(0, (m.snaredRounds ?? 0) - 1);
+      }
+      if ((m.diminishedRounds ?? 0) > 0) {
+        m.diminishedRounds = Math.max(0, (m.diminishedRounds ?? 0) - 1);
+      }
+      if (m.petrified) {
+        m.movesRemaining = 0;
+        m.hasMoved = true;
+        m.hasActed = true;
+        this.spawnFloat(m.x, m.y, 'PETRIFIED', '#b8c4d9');
+        this.addLog(`${m.name} stands frozen as solid stone! (Use Potion of Stone to Flesh or return to Town Chapel!)`, 'danger');
+      } else if ((m.laughingRounds ?? 0) > 0) {
+        m.laughingRounds = (m.laughingRounds ?? 1) - 1;
+        m.movesRemaining = 0;
+        m.hasMoved = true;
+        m.hasActed = true;
+        this.spawnFloat(m.x, m.y, 'HAHAHA!', '#ffe07d');
+        this.addLog(`${m.name} doubles over in helpless fits of laughter!`, 'warn');
+      } else if ((m.paralyzedRounds ?? 0) > 0) {
         m.paralyzedRounds = (m.paralyzedRounds ?? 1) - 1;
         m.movesRemaining = 0;
         m.hasMoved = true;
@@ -5722,7 +8001,7 @@ export class GameController {
         if (mode === 'cast_hold' && m.undead) continue;
         if (mode === 'cast_charm') {
           const fac = this.getMonsterFaction(m);
-          if (m.undead || m.boss || (fac !== 'goblinoid' && fac !== 'giant')) continue;
+          if (m.undead || m.boss || (fac !== 'goblinoid' && fac !== 'giant' && fac !== 'humanoid')) continue;
         }
         const dist = Math.hypot(m.x - actor.x, m.y - actor.y);
         if (
@@ -5747,7 +8026,7 @@ export class GameController {
 
     if (mode === 'throw_holy_water') {
       for (const m of floor.monsters) {
-        if (!m.alive || !m.undead || m.disposition === 'truce' || m.disposition === 'surrendered') continue;
+        if (!m.alive || (!m.undead && !m.unholy) || m.disposition === 'truce' || m.disposition === 'surrendered') continue;
         const dist = Math.hypot(m.x - actor.x, m.y - actor.y);
         if (
           dist <= 4 &&
@@ -5825,6 +8104,14 @@ export class GameController {
     if (!this.state.combat.active) {
       const leader = this.getLeader();
       if (!leader) return;
+      // Clicking directly on an adjacent Portal / Tentacle Elevator activates it!
+      const clickedPortal = (floor.portals ?? []).find(
+        (p) => p.x === tx && p.y === ty && Math.abs(p.x - leader.x) + Math.abs(p.y - leader.y) <= 1
+      );
+      if (clickedPortal) {
+        this.activatePortal(clickedPortal);
+        return;
+      }
       // Clicking directly on an adjacent friendly Dungeon NPC opens conversation!
       const clickedNpc = this.getNearbyDungeonNpc(tx, ty);
       if (clickedNpc) {
@@ -6121,6 +8408,14 @@ export class GameController {
     const weapon = getMemberWeapon(actor);
     const manhattan = Math.abs(actor.x - target.x) + Math.abs(actor.y - target.y);
     const isMeleeStrike = weapon.range === 1 || manhattan === 1;
+    if (!isMeleeStrike && this.isPartyInDarkness()) {
+      this.addLog(
+        `PITCH DARKNESS! ${actor.name} cannot aim a ranged shot in the dark — move into melee or create light!`,
+        'danger'
+      );
+      this.emit();
+      return;
+    }
     const holdingTorch = this.isMemberHoldingOffhandTorch(actor);
     let bonus = getMemberAttackBonus(actor, isMeleeStrike, holdingTorch);
     const darkPenalty = this.isPartyInDarkness() ? -4 : 0;
@@ -6137,6 +8432,10 @@ export class GameController {
         ));
 
     if (isBackstab) bonus += 2;
+    const isDragonBane = actor.weaponTrait === 'dragon_bane' || weapon.trait === 'dragon_bane';
+    if (isDragonBane && target.kind === 'red_dragon') {
+      bonus += 2; // +1 weapon +2 extra = +3 vs Dragons!
+    }
 
     const mastery = actor.kind === 'hero' ? getMasteryBonuses(actor) : null;
     const d20 = rollDie(20);
@@ -6163,22 +8462,51 @@ export class GameController {
         (actor.weaponMagicBonus ?? 0) +
         (mastery?.dmgBonus ?? 0);
       if (isMeleeStrike) {
-        dmg += abilityMod(actor.abilities.str);
+        dmg += abilityMod(getEffectiveStr(actor));
       }
       if (isBackstab) dmg *= 2;
       else if (rolledCrit) dmg += rollDice(weapon.damageDice, weapon.damageSides);
 
       const isSilvered = actor.weaponTrait === 'silvered' || weapon.trait === 'silvered';
+      const isPitBane = actor.weaponTrait === 'pit_bane' || weapon.trait === 'pit_bane';
       const isMagicWeapon = (actor.weaponMagicBonus ?? 0) > 0;
+      const resist = target.resistMundane ?? (target.kind === 'wight' ? 'half' : undefined);
       let resistNote = '';
       if (isSilvered && target.undead) {
         dmg += 2;
       }
-      if (target.kind === 'wight' && !isSilvered && !isMagicWeapon) {
+      if (isPitBane && (target.faction === 'cult' || target.faction === 'aberration' || target.kind === 'mindless_ghost')) {
+        dmg += 2;
+      }
+      if (isDragonBane && target.kind === 'red_dragon') {
+        dmg += 2;
+        resistNote += ' [DRAGONSLAYER +3!]';
+      }
+
+      if (resist === 'immune' && !isSilvered && !isMagicWeapon && !isPitBane) {
+        sfx.play('miss');
+        this.spawnFloat(target.x, target.y, 'IMMUNE!', '#67dcff');
+        this.addLog(
+          `${actor.name}'s mundane weapon passes harmlessly through ${target.name} — needs Silvered/Magic steel, Holy Water, or Spells!`,
+          'warn'
+        );
+        this.checkCombatEndOrAdvance();
+        this.emit();
+        return;
+      }
+
+      if (resist === 'half' && !isSilvered && !isMagicWeapon && !isPitBane) {
         dmg = Math.max(1, Math.floor(dmg / 2));
         resistNote = ' [HALF DMG — needs Silvered or Magic weapon!]';
       }
       dmg = Math.max(1, dmg);
+
+      // Interrupt enemy ritual channeling when struck!
+      if ((target.channelingRounds ?? 0) > 0) {
+        target.channelingRounds = 0;
+        this.spawnFloat(target.x, target.y, 'INTERRUPTED!', '#67dcff');
+        resistNote += ' [RITUAL INTERRUPTED!]';
+      }
 
       const isCrit = isBackstab || rolledCrit;
       target.asleep = false;
@@ -6190,7 +8518,7 @@ export class GameController {
         target.x,
         target.y,
         isCrit,
-        isMagicWeapon || isSilvered ? '#67dcff' : '#fff4c2'
+        isMagicWeapon || isSilvered || isPitBane ? '#67dcff' : '#fff4c2'
       );
       this.spawnEffect('hit_flash', target.x, target.y, target.x, target.y, '#ffd859', 260);
       this.spawnFloat(
@@ -6210,7 +8538,20 @@ export class GameController {
           resistNote,
         resistNote ? 'warn' : 'good'
       );
-      this.damageMonster(target, dmg);
+
+      // Giant Tentacle Recoil rule (DCC #68): dealing >= 5 dmg in one blow makes the tentacle recoil into the pit!
+      if (target.recoilThreshold && dmg >= target.recoilThreshold) {
+        this.spawnFloat(target.x, target.y, 'RECOILS!', '#ff85d0');
+        this.addLog(`${target.name} shrieks from the heavy blow (${dmg} dmg) and recoils back into the abyss!`, 'gold');
+        this.damageMonster(target, target.hp);
+      } else {
+        this.damageMonster(target, dmg);
+        if (target.alive && !target.undead && actor.weaponTrait === 'snake_coil' && rollDie(3) === 1) {
+          target.heldRounds = 2;
+          this.spawnFloat(target.x, target.y, 'SNAKE COIL!', '#8fff6b');
+          this.addLog(`${actor.name}'s Snake Staff transforms and coils tightly around ${target.name} (held 2 rounds)!`, 'magic');
+        }
+      }
     } else {
       sfx.play('miss');
       this.spawnFloat(target.x, target.y, 'MISS', '#9aa7b8');
@@ -6233,6 +8574,11 @@ export class GameController {
   }
 
   private consumeSpellOrScroll(actor: PartyMember, spellId: SpellId): 'slot' | 'scroll' | null {
+    if ((actor.silencedRounds ?? 0) > 0) {
+      this.spawnFloat(actor.x, actor.y, 'SILENCED!', '#62e5ff');
+      this.addLog(`SILENCED! ${actor.name} cannot speak arcane or divine words (${actor.silencedRounds} turn(s) remaining)!`, 'warn');
+      return null;
+    }
     const slotIdx = actor.spellsRemaining.indexOf(spellId);
     if (slotIdx !== -1) {
       actor.spellsRemaining.splice(slotIdx, 1);
@@ -6596,14 +8942,14 @@ export class GameController {
     const undeadTargets = floor.monsters.filter(
       (m) =>
         m.alive &&
-        m.undead &&
+        (m.undead || m.unholy) &&
         !m.fleeing &&
         Math.hypot(m.x - actor.x, m.y - actor.y) <= 5.5 &&
         this.visibility.visible.has(`${m.x},${m.y}`)
     );
 
     if (undeadTargets.length === 0) {
-      this.addLog('No visible undead within range to Turn!', 'warn');
+      this.addLog('No visible undead or unholy Pit abominations within range to Turn!', 'warn');
       this.emit();
       return;
     }
@@ -6614,10 +8960,11 @@ export class GameController {
     this.vfx.spawnHolyWave(actor.x, actor.y);
     this.spawnEffect('turn_wave', actor.x, actor.y, actor.x, actor.y, '#ffe98a', 450);
 
-    // Authentic 1981 B/X: sort lowest Hit Dice undead first and evaluate each undead tier against the B/X Turn table!
+    // Authentic 1981 B/X: sort lowest Hit Dice undead/unholy first and evaluate against Turn table!
     undeadTargets.sort((a, b) => a.hitDice - b.hitDice);
 
-    const roll = rollDice(2, 6);
+    const mazeTurnBonus = this.getWorldFlag('pit_maze_blessing') ? 1 : 0;
+    const roll = rollDice(2, 6) + mazeTurnBonus;
     let hdBudget = rollDice(2, 6);
     let turnedCount = 0;
     let destroyedCount = 0;
@@ -6712,16 +9059,23 @@ export class GameController {
     }
 
     if (hit) {
-      const dmg = rollDie(8);
+      const rawDmg = rollDie(8);
+      const dmg = target.weakFire ? rawDmg * 2 : rawDmg;
+      if ((target.regenPerRound ?? 0) > 0) target.fireSuppressedRounds = 2;
       target.asleep = false;
-      this.spawnFloat(target.x, target.y, `BURN -${dmg}!`, '#ff7b29');
-      this.addLog(`${actor.name} hurls flaming oil at ${target.name} — ${dmg} fire dmg!`, 'gold');
+      this.spawnFloat(target.x, target.y, target.weakFire ? `WEAK FIRE -${dmg}!` : `BURN -${dmg}!`, '#ff7b29');
+      this.addLog(
+        `${actor.name} hurls flaming oil at ${target.name} — ${dmg} fire dmg${target.weakFire ? ' (x2 Fire Weakness!)' : ''}${(target.regenPerRound ?? 0) > 0 ? ' [REGEN HALTED!]' : ''}!`,
+        'gold'
+      );
       this.damageMonster(target, dmg);
 
       for (const other of floor.monsters) {
         if (!other.alive || other.id === target.id) continue;
         if (Math.abs(other.x - target.x) + Math.abs(other.y - target.y) === 1) {
-          const splash = rollDie(4);
+          const rawSplash = rollDie(4);
+          const splash = other.weakFire ? rawSplash * 2 : rawSplash;
+          if ((other.regenPerRound ?? 0) > 0) other.fireSuppressedRounds = 2;
           other.asleep = false;
           this.spawnFloat(other.x, other.y, `-${splash}`, '#ff9447');
           this.damageMonster(other, splash);
@@ -6749,7 +9103,7 @@ export class GameController {
   private performThrowHolyWater(actor: PartyMember, target: MonsterEntity): void {
     if ((this.state.supplies.holyWaterVials ?? 0) <= 0) return;
     const floor = getCurrentFloor(this.state);
-    if (!floor || !target.undead) return;
+    if (!floor || (!target.undead && !target.unholy)) return;
 
     this.state.supplies.holyWaterVials = Math.max(0, (this.state.supplies.holyWaterVials ?? 1) - 1);
     actor.invisible = false;
@@ -6775,7 +9129,7 @@ export class GameController {
       this.damageMonster(target, dmg);
 
       for (const other of floor.monsters) {
-        if (!other.alive || !other.undead || other.id === target.id) continue;
+        if (!other.alive || (!other.undead && !other.unholy) || other.id === target.id) continue;
         if (Math.abs(other.x - target.x) + Math.abs(other.y - target.y) === 1) {
           const splash = rollDie(4);
           this.spawnFloat(other.x, other.y, `HOLY -${splash}`, '#ffe98a');
@@ -6806,14 +9160,230 @@ export class GameController {
     }
 
     monster.hp -= dmg;
+
+    // B2 Area 59: Evil High Priest drops below 50% HP -> Wardrobe Gold-Spill Distraction!
+    if (
+      monster.alive &&
+      monster.hp > 0 &&
+      monster.bossId === 'b2_evil_high_priest' &&
+      monster.hp <= Math.floor(monster.maxHp / 2) &&
+      !this.getWorldFlag('b2_priest_wardrobe_spilled') &&
+      floorNow
+    ) {
+      this.setWorldFlag('b2_priest_wardrobe_spilled', true);
+      floorNow.chests.push({
+        id: makeId('chest'),
+        x: monster.x,
+        y: monster.y,
+        gold: 500,
+        opened: false,
+        locked: false,
+      });
+      this.spawnMonstersAround(floorNow, 'zombie', 1, monster.x, monster.y, 'Temple Crypt Zombie');
+      this.spawnFloat(monster.x, monster.y, '500 GP SPILL!', '#ffd859');
+      this.addLog(
+        'TREACHEROUS TRICK! The Evil High Priest kicks open a hidden wardrobe, spilling 500 GP and gems across the carpet to distract you as a Temple Zombie lurches forward!',
+        'gold'
+      );
+    }
+
     if (monster.hp > 0) return;
 
     monster.hp = 0;
     monster.alive = false;
 
+    // Attacking inside the Shrine of Evil Chaos shatters any Chaos Cult Disguise!
+    if (causedByParty && this.state.partyDisguise === 'chaos_cult' && floorNow?.blueprintId === 'caves_of_chaos_f4') {
+      this.state.partyDisguise = null;
+      this.addLog('Your Chaos Cult disguise is blown!', 'warn');
+    }
+    if (causedByParty && this.state.partyDisguise === 'veiled_society' && floorNow?.blueprintId === 'b6_chambers_f3') {
+      this.state.partyDisguise = null;
+      this.addLog('Drawing steel inside the Chambers blows your Veiled Society disguise!', 'warn');
+    }
+
+    // B2 Area 43/44: Giant Fire Beetles drop glowing Fire Glands (+45 turns of free light!)
+    if (monster.special === 'fire_gland_drop') {
+      const gland = instantiateNamedItem('fire_beetle_gland');
+      if (gland) {
+        this.state.pack.push(gland);
+        this.addLog(`Harvested a glowing ${gland.name} from the slain Fire Beetle (use from Pack for 45 turns of bright light)!`, 'gold');
+      }
+    }
+
     // Classic B/X: kill XP accumulates silently until safe return to Town!
     this.state.delveMonsterXp += monster.xpValue;
     this.addLog(`${monster.name} is slain!`, 'good');
+
+    // DCC #68 Signature Mechanic: Slain Pit Cultists burst open into a Writhing Octo-Mass (1 HP)!
+    const currFloorForBurst = getCurrentFloor(this.state);
+    if (monster.spawnOnDeath && currFloorForBurst) {
+      const burstRng = new SeededRng(hashSeed(this.state.world.seed, `burst:${monster.id}:${this.state.combat.round}`));
+      const spawned = spawnMonster(monster.spawnOnDeath, monster.x, monster.y, burstRng);
+      spawned.alerted = true;
+      spawned.disposition = 'hostile';
+      currFloorForBurst.monsters.push(spawned);
+      this.vfx.spawnBurst(monster.x, monster.y, 12, ['#b784ff', '#ff59a6'], 70, 320);
+      this.spawnFloat(monster.x, monster.y, 'OCTO-MASS!', '#ff85d0');
+      this.addLog(`HORROR! A ${spawned.name} (1 HP) bursts from ${monster.name}'s collapsing robes!`, 'danger');
+    }
+
+    // Slaying the Yellow-Robed Overseer on Floor 2 breaks the Doom of Palimdybis curse!
+    if (monster.bossId === 'yellow_overseer_pit') {
+      let lifted = 0;
+      for (const h of this.getLivingHeroes()) {
+        if (h.pitCursed) {
+          h.pitCursed = false;
+          lifted += 1;
+          this.spawnFloat(h.x, h.y, 'CURSE LIFTED!', '#ffe98a');
+        }
+      }
+      if (lifted > 0) {
+        this.addLog('With Vaelor slain, the Doom of Palimdybis lifts from your party!', 'gold');
+      }
+    }
+
+    // Grand Finale (Floor 4): Slaying the High Warlock of Palimdybis rescues the Maiden & triggers the Pit Collapse!
+    if (monster.bossId === 'blue_warlock_palimdybis' && currFloorForBurst) {
+      currFloorForBurst.scriptState ??= {};
+      if (!currFloorForBurst.scriptState.sacrificeResolved) {
+        currFloorForBurst.scriptState.sacrificeResolved = 'saved';
+        this.setWorldFlag('pit_maiden_saved', true);
+        this.state.carriedGp += 500;
+        this.state.delveMonsterXp += 400;
+        this.addLog(
+          'SACRIFICE AVERTED! With the High Warlock slain, the bound villager is rescued (+500 GP & +400 Bonus XP)!',
+          'gold'
+        );
+      }
+      if (!currFloorForBurst.scriptState.collapseActive) {
+        currFloorForBurst.scriptState.collapseActive = true;
+        currFloorForBurst.scriptState.collapseTurns = 0;
+        currFloorForBurst.tiles[currFloorForBurst.stairsUp.y][currFloorForBurst.stairsUp.x] = 'stairs_up';
+        currFloorForBurst.explored[currFloorForBurst.stairsUp.y][currFloorForBurst.stairsUp.x] = true;
+        this.vfx.triggerShake(10, 500);
+        this.addLog(
+          'EARTHQUAKE! Without the Warlock’s control, Palimdybis thrashes wildly and smashes open the cavern roof! Race back to the Sunlit Escape Shaft (<) at Area 4-1 before the Pit collapses!',
+          'danger'
+        );
+      }
+    }
+
+    // B4 Room 45 -> 58: Slaying Evil Cleric Darius frees Demetrius's Spirit & restores FULL HP to the party!
+    if (monster.bossId === 'b4_darius_zargon' && this.getWorldFlag('b4_demetrius_boon')) {
+      this.setWorldFlag('b4_demetrius_boon', false);
+      this.setWorldFlag('b4_demetrius_avenged', true);
+      for (const h of this.getLivingHeroes()) {
+        h.hp = h.maxHp;
+        this.spawnFloat(h.x, h.y, 'FULL HP!', '#58c96b');
+      }
+      sfx.play('heal');
+      this.addLog(
+        'DEMETRIUS AVENGED!! As Evil Cleric Darius falls, his twin brother Demetrius’s white robe dissolves in golden light — restoring EVERY hero to FULL HP!',
+        'gold'
+      );
+    }
+
+    // B4 Room 100: Slaying Zargon drops Zargon's Indestructible Black Horn (must be cast into the Volcanic Eye of Zargon!)
+    if (monster.bossId === 'b4_zargon_lord') {
+      this.setWorldFlag('b4_zargon_slain', true);
+      const alreadyHasHorn = this.state.pack.some((i) => i.namedId === 'b4_zargon_horn');
+      if (!alreadyHasHorn) {
+        const horn = instantiateNamedItem('b4_zargon_horn');
+        if (horn) this.state.pack.push(horn);
+      }
+      sfx.play('levelup');
+      this.addLog(
+        'ZARGON FALLS!! Its twelve tentacles twitch and dissolve into slime, leaving behind ZARGON’S INDESTRUCTIBLE BLACK HORN! Cast the Horn into the volcanic EYE OF ZARGON crater nearby before it regenerates!',
+        'gold'
+      );
+    }
+
+    // B5 Area 14: Slaying the Bully Ogre Chief drops his Severed Head for Rosabella & Rosalinda's Cottage bargain!
+    if (monster.bossId === 'b5_hill_ogre') {
+      this.setWorldFlag('b5_hill_ogre_slain', true);
+      const alreadyHasHead = this.state.pack.some((i) => i.namedId === 'b5_ogre_head');
+      if (!alreadyHasHead) {
+        const head = instantiateNamedItem('b5_ogre_head');
+        if (head) this.state.pack.push(head);
+      }
+      this.addLog(
+        'BULLY OGRE SLAIN!! You claim the Bully Ogre’s Severed Head — Rosabella & Rosalinda at the Hill Cottage (#13) promised healing and magic for this trophy!',
+        'gold'
+      );
+    }
+
+    // B5 Area 101: Slaying the Young Red Dragon clears The Hill and unlocks its legendary hoard & Escape Tunnel!
+    if (monster.bossId === 'b5_red_dragon') {
+      this.setWorldFlag('b5_red_dragon_slain', true);
+      sfx.play('levelup');
+      this.addLog(
+        'THE RED DRAGON OF THE HILL FALLS!! Smoke curls from its crimson jaws as the volcanic cavern falls silent. Claim the dragon’s legendary hoard (including the Rod of Cancellation!) and return to Guido’s Fort via the Escape Tunnel!',
+        'gold'
+      );
+    }
+
+    // B6: Veiled Society Boss & Sirenflower Drops
+    if (monster.bossId === 'b6_flaviare') {
+      this.setWorldFlag('b6_flaviare_slain', true);
+      const mace = instantiateNamedItem('b6_flaviare_mace_1');
+      const gauntlets = instantiateNamedItem('b6_gauntlets_ogre_power');
+      if (mace) this.state.pack.push(mace);
+      if (gauntlets) this.state.pack.push(gauntlets);
+      this.addLog(
+        'FLAVIARE FALLS!! You claim Flaviare’s Veiled Mace +1 and her prized GAUNTLETS OF OGRE POWER (STR 18)!',
+        'gold'
+      );
+    }
+    if (monster.bossId === 'b6_antonito_radu') {
+      this.setWorldFlag('b6_antonito_slain', true);
+      const dag = instantiateNamedItem('b6_antonito_dagger_1');
+      const ring = instantiateNamedItem('ring_prot_1');
+      if (dag) this.state.pack.push(dag);
+      if (ring) this.state.pack.push(ring);
+      this.addLog(
+        'ANTONITO RADU FALLS!! Beneath his mask lies Anton Radu’s own son — you seize Antonito’s Stiletto Dagger +1 & Ring of Protection +1!',
+        'gold'
+      );
+    }
+    if (monster.bossId === 'b6_cartha_radu') {
+      this.setWorldFlag('b6_cartha_slain', true);
+      const sw2 = instantiateNamedItem('b6_cartha_sword_2');
+      const ring = instantiateNamedItem('ring_prot_1');
+      if (sw2) this.state.pack.push(sw2);
+      if (ring) this.state.pack.push(ring);
+      sfx.play('levelup');
+      this.addLog(
+        'CARTHA RADU IS SLAIN!! His Longsword +2 and Ring of Protection +1 clatter across the bloodstained carpet — speak with Zweis Radu to decide Specularum’s fate!',
+        'gold'
+      );
+    }
+    if (monster.bossId === 'b6_zweis_radu') {
+      this.setWorldFlag('b6_zweis_slain', true);
+      const sw1 = instantiateNamedItem('b6_zweis_sword_1');
+      if (sw1) this.state.pack.push(sw1);
+      if (!this.state.pack.some((i) => i.namedId === 'b6_radu_ledger')) {
+        const papers = instantiateNamedItem('b6_radu_ledger');
+        if (papers) this.state.pack.push(papers);
+      }
+      this.state.carriedGp += 3000;
+      this.addLog(
+        'ZWEIS RADU FALLS!! You seize Zweis’s Longsword +1, 3,000 GP in Radu gems, and the INCRIMINATING RADU LEDGER PAPERS — deliver them to Duke Stefan Karameikos III in Specularum!',
+        'gold'
+      );
+    }
+    if (monster.kind === 'sirenflower') {
+      for (const h of this.getLivingParty()) {
+        h.snaredRounds = 0;
+      }
+      this.state.carriedGp += 500;
+      const pot = instantiateNamedItem('b6_potion_diminution');
+      if (pot) this.state.pack.push(pot);
+      this.addLog(
+        'THE SIRENFLOWER WITHERS!! Its thorny snares go limp — among its gnarled roots you unearth 500 GP and a Potion of Diminution!',
+        'gold'
+      );
+    }
 
     // Slaying a Dungeon Boss pacifies that dungeon's Threat & triggers a local Festival in the nearby town!
     const currDungeon = getCurrentDungeon(this.state);
@@ -6938,6 +9508,14 @@ export class GameController {
   }
 
   private damagePartyMember(member: PartyMember, dmg: number, sourceName: string): void {
+    // Ring of Fire Resistance (fire_ward) halves fire/oil/flame/lava/breath damage!
+    if (
+      dmg > 1 &&
+      (member.ringTrait === 'fire_ward' || member.armorTrait === 'fire_ward') &&
+      /fire|flame|oil|lava|breath|burn/i.test(sourceName)
+    ) {
+      dmg = Math.max(1, Math.floor(dmg / 2));
+    }
     member.hp -= dmg;
     if (member.hp > 0) return;
 
@@ -7215,6 +9793,7 @@ export class GameController {
           for (const m of floor.monsters) {
             if (m.alive && m.x === h.x && m.y === h.y) {
               const burn = rollDie(4);
+              if ((m.regenPerRound ?? 0) > 0) m.fireSuppressedRounds = 2;
               this.vfx.spawnBurst(m.x, m.y, 10, ['#ff7b29', '#ffe580'], 60, 320);
               this.spawnFloat(m.x, m.y, `FLAME -${burn}`, '#ff7b29');
               this.addLog(`${m.name} burns in the blazing oil for ${burn} fire dmg!`, 'gold');
@@ -7262,6 +9841,85 @@ export class GameController {
     }
 
     const actors = this.getEngagedMonsters(floor);
+
+    // Reusable B/X Monster Regeneration (Trolls +3 HP/round, Thouls +1 HP/round — halted by Fire/Oil!)
+    for (const m of actors) {
+      if (!m.alive || !m.regenPerRound || m.regenPerRound <= 0) continue;
+      if ((m.fireSuppressedRounds ?? 0) > 0) {
+        m.fireSuppressedRounds = Math.max(0, (m.fireSuppressedRounds ?? 0) - 1);
+        this.addLog(`Scorching flames prevent ${m.name} from regenerating this round!`, 'good');
+      } else if (m.hp < m.maxHp) {
+        const healed = Math.min(m.regenPerRound, m.maxHp - m.hp);
+        m.hp += healed;
+        this.spawnFloat(m.x, m.y, `+${healed} REGEN!`, '#58c96b');
+        this.addLog(`${m.name} knits its wounds (+${healed} HP — use Oil/Fire to halt regeneration)!`, 'warn');
+      }
+    }
+
+    // Scripted Room Encounters for The Pit of Palimdybis!
+    if (floor.blueprintId === 'pit_f2' && this.state.combat.round === 3 && !floor.scriptState?.waveTriggered) {
+      const overseerEngaged = actors.some((a) => a.bossId === 'yellow_overseer_pit');
+      if (overseerEngaged) {
+        floor.scriptState ??= {};
+        floor.scriptState.waveTriggered = true;
+        const leader = this.getLeader();
+        const anchor = actors.find((a) => a.bossId === 'yellow_overseer_pit') ?? actors[0];
+        if (anchor && leader) {
+          const rng = new SeededRng(hashSeed(this.state.world.seed, `pit_f2_wave:${this.state.combat.round}`));
+          const spawnKinds: MonsterKind[] = ['cultist_gray', 'giant_tentacle'];
+          let added = 0;
+          for (const k of spawnKinds) {
+            for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1]]) {
+              const sx = anchor.x + dx;
+              const sy = anchor.y + dy;
+              if (
+                floor.tiles[sy]?.[sx] === 'floor' &&
+                !floor.monsters.some((om) => om.alive && om.x === sx && om.y === sy) &&
+                !this.getLivingParty().some((p) => p.x === sx && p.y === sy)
+              ) {
+                const m = spawnMonster(k, sx, sy, rng);
+                m.alerted = true;
+                m.disposition = 'hostile';
+                floor.monsters.push(m);
+                this.spawnFloat(sx, sy, 'REINFORCEMENTS!', '#ff85d0');
+                added += 1;
+                break;
+              }
+            }
+          }
+          if (added > 0) {
+            this.addLog(
+              'ALARM! Cultists from the Harvesting Areas rush into the Recreation Hall as a Giant Tentacle surges up from the Pit!',
+              'danger'
+            );
+          }
+        }
+      }
+    }
+
+    if (floor.blueprintId === 'pit_f4') {
+      const warlock = actors.find((a) => a.bossId === 'blue_warlock_palimdybis' && a.alive);
+      if (warlock) {
+        floor.scriptState ??= {};
+        if (!floor.scriptState.sacrificeResolved) {
+          const left = (floor.scriptState.sacrificeCountdown ?? 4) - 1;
+          floor.scriptState.sacrificeCountdown = left;
+          if (left > 0) {
+            this.addLog(
+              `SACRIFICE COUNTDOWN: Pit-Dwellers drag the bound maiden toward the chasm edge — ${left} round(s) left to slay the High Warlock!`,
+              'danger'
+            );
+          } else {
+            floor.scriptState.sacrificeResolved = 'lost';
+            this.addLog(
+              'TOO LATE! The Pit-Dwellers hurl the maiden over the precipice into Palimdybis’s waiting tentacles!',
+              'danger'
+            );
+          }
+        }
+      }
+    }
+
     for (const m of actors) {
       if (!m.alive || m.asleep || this.isPartyWiped()) continue;
 
@@ -7284,6 +9942,108 @@ export class GameController {
           bestDist = d;
           target = p;
         }
+      }
+
+      // Enemy Ritual Channeling & Special Turn Actions!
+      if (m.special === 'summon_tentacle' && !this.getWorldFlag('pit_control_tentacle')) {
+        const activeTentacles = floor.monsters.filter((om) => om.alive && om.kind === 'giant_tentacle').length;
+        const maxTentacles = m.bossId === 'blue_warlock_palimdybis' ? 3 : 1;
+        if ((m.channelingRounds ?? 0) > 0) {
+          m.channelingRounds = 0;
+          if (activeTentacles < maxTentacles) {
+            const spot = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1]]
+              .map(([dx, dy]) => ({ x: target.x + dx, y: target.y + dy }))
+              .find(
+                (pt) =>
+                  floor.tiles[pt.y]?.[pt.x] &&
+                  isWalkableTile(floor.tiles[pt.y][pt.x]) &&
+                  !floor.monsters.some((om) => om.alive && om.x === pt.x && om.y === pt.y) &&
+                  !livingParty.some((p) => p.x === pt.x && p.y === pt.y)
+              );
+            if (spot) {
+              const rng = new SeededRng(hashSeed(this.state.world.seed, `tentacle:${m.id}:${this.state.combat.round}`));
+              const tent = spawnMonster('giant_tentacle', spot.x, spot.y, rng);
+              tent.alerted = true;
+              floor.monsters.push(tent);
+              sfx.play('magic');
+              this.vfx.spawnBurst(spot.x, spot.y, 14, ['#ff85d0', '#b784ff'], 80, 340);
+              this.spawnFloat(spot.x, spot.y, 'TENTACLE!', '#ff85d0');
+              this.addLog(
+                `${m.name} completes the dark chant — a GIANT TENTACLE OF PALIMDYBIS erupts beside ${target.name}! (Deal 5+ dmg in one hit to make it recoil!)`,
+                'danger'
+              );
+              continue;
+            }
+          }
+        } else if (activeTentacles < maxTentacles && bestDist >= 2 && rollDie(3) === 1) {
+          m.channelingRounds = 1;
+          this.spawnFloat(m.x, m.y, 'CHANTING...', '#ff85d0');
+          this.addLog(
+            `${m.name} raises tentacled arms and begins CHANTING a summoning ritual! (Hit them to interrupt!)`,
+            'warn'
+          );
+          continue;
+        }
+      }
+
+      if (m.special === 'hatch_toan') {
+        const nearbyEgg = (floor.props ?? []).find(
+          (pr) => pr.kind === 'toan_egg' && !pr.used && Math.abs(pr.x - m.x) + Math.abs(pr.y - m.y) <= 2
+        );
+        if (nearbyEgg) {
+          nearbyEgg.used = true;
+          const rng = new SeededRng(hashSeed(this.state.world.seed, `hatch:${nearbyEgg.id}`));
+          const toan = spawnMonster('toan', nearbyEgg.x, nearbyEgg.y, rng);
+          toan.alerted = true;
+          floor.monsters.push(toan);
+          sfx.play('trap');
+          this.vfx.spawnBurst(nearbyEgg.x, nearbyEgg.y, 14, ['#7dff8e', '#ff85d0'], 80, 340);
+          this.spawnFloat(nearbyEgg.x, nearbyEgg.y, 'TOAN HATCHED!', '#7dff8e');
+          this.addLog(
+            `${m.name} slashes open a pulsing Incubation Egg — a BLUBBERY TOAN spills onto the flagstones!`,
+            'danger'
+          );
+          continue;
+        }
+      }
+
+      if (m.special === 'gravel_cone' && Math.hypot(target.x - m.x, target.y - m.y) <= 4.2 && rollDie(2) === 1) {
+        const coneTargets = targetPool
+          .filter((p) => Math.hypot(p.x - m.x, p.y - m.y) <= 4.2 && hasLineOfSight(floor, m.x, m.y, p.x, p.y))
+          .slice(0, 2);
+        if (coneTargets.length > 0) {
+          sfx.play('crit');
+          this.vfx.triggerShake(5, 220);
+          for (const ct of coneTargets) {
+            this.spawnEffect('spell_arc', m.x, m.y, ct.x, ct.y, '#d9a441', 260);
+            const save = this.rollSavingThrow(ct, 'breath');
+            const raw = rollDie(6) + 1;
+            const dmg = save.passed ? Math.max(1, Math.floor(raw / 2)) : raw;
+            this.spawnFloat(ct.x, ct.y, `GRAVEL -${dmg}`, '#d9a441');
+            this.addLog(
+              `${m.name} blasts a cone of razor-sharp gravel at ${ct.name} (${save.passed ? 'Saved — half' : 'Failed Save'}: ${dmg} dmg)!`,
+              'danger'
+            );
+            this.damagePartyMember(ct, dmg, `${m.name} Gravel Fusillade`);
+          }
+          continue;
+        }
+      }
+
+      // Shrieker Fungus: piercingly shrieks when approached with light, alerting nearby foes & drawing wandering monsters!
+      if (m.special === 'shriek_alarm') {
+        sfx.play('trap');
+        this.vfx.triggerShake(4, 180);
+        this.spawnFloat(m.x, m.y, 'SHRIEEEK!!', '#ff85d0');
+        this.emitDungeonNoise(floor, m.x, m.y, 12, false);
+        this.addLog(
+          `${m.name} emits a deafening, ear-splitting SHRIEK! Its alarm echoes across the caverns!`,
+          'danger'
+        );
+        if (rollDie(2) === 1) {
+          this.spawnWanderingPatrol(floor);
+        }
+        continue;
       }
 
       // Check if a Rival-Faction monster is closer in LOS (3-way dungeon melee!)
@@ -7475,6 +10235,393 @@ export class GameController {
           this.damagePartyMember(target, venom, `${m.name} Venom`);
         }
       }
+    } else if (m.special === 'petrify_gaze') {
+      const save = this.rollSavingThrow(target, 'paralysisStone');
+      if (save.passed) {
+        this.addLog(`${target.name} averts their eyes from ${m.name}'s petrifying gaze (${save.roll} vs ${save.target})!`, 'good');
+      } else {
+        const stoneDmg = rollDie(6);
+        target.paralyzedRounds = 2;
+        this.spawnFloat(target.x, target.y, `STONE -${stoneDmg}!`, '#b8c4d9');
+        this.addLog(
+          `PETRIFYING GAZE! ${target.name} stiffens into creeping stone (${save.roll} vs ${save.target}: -${stoneDmg} HP & paralyzed 2 rounds)!`,
+          'danger'
+        );
+        this.damagePartyMember(target, stoneDmg, `${m.name} Petrifying Gaze`);
+      }
+    } else if (m.special === 'blind_coals') {
+      const save = this.rollSavingThrow(target, 'breath');
+      if (!save.passed) {
+        target.blindedRounds = 2;
+        this.spawnFloat(target.x, target.y, 'BLINDED!', '#ff7b29');
+        this.addLog(
+          `${m.name} hurls glowing coals into ${target.name}'s face (${save.roll} vs ${save.target}) — BLINDED (-4 ATK) for 2 rounds!`,
+          'danger'
+        );
+      }
+    } else if (m.special === 'psionic_maw') {
+      const save = this.rollSavingThrow(target, 'spells');
+      if (save.passed) {
+        this.addLog(`${target.name} resists the Devil Toad's psionic lethargy (${save.roll} vs ${save.target})!`, 'good');
+      } else {
+        const crush = rollDie(6);
+        target.paralyzedRounds = 1;
+        this.spawnFloat(target.x, target.y, `PSIONIC -${crush}!`, '#c89bff');
+        this.addLog(
+          `PSIONIC MAW! ${m.name} overwhelms ${target.name}'s mind (${save.roll} vs ${save.target}: -${crush} crush dmg & stunned 1 round)!`,
+          'danger'
+        );
+        this.damagePartyMember(target, crush, `${m.name} Psionic Maw`);
+      }
+    } else if (m.special === 'drain_stamina') {
+      const save = this.rollSavingThrow(target, 'deathPoison');
+      if (!save.passed) {
+        const drain = rollDie(4);
+        this.spawnFloat(target.x, target.y, `SUFFOCATE -${drain}`, '#67dcff');
+        this.addLog(
+          `${m.name}'s ghostly grip drains ${target.name}'s breath (${save.roll} vs ${save.target}: -${drain} extra dmg)!`,
+          'danger'
+        );
+        this.damagePartyMember(target, drain, `${m.name} Suffocating Chill`);
+      }
+    } else if (m.special === 'assassin_venom') {
+      if (this.isMemberPoisonImmune(target)) {
+        this.spawnFloat(target.x, target.y, 'VENOMWARD!', '#7dffb2');
+      } else {
+        const save = this.rollSavingThrow(target, 'deathPoison');
+        if (!save.passed) {
+          const venom = rollDie(6);
+          target.poisoned = true;
+          this.spawnFloat(target.x, target.y, `PIT VENOM -${venom}!`, '#b784ff');
+          this.addLog(
+            `VENOM OF PALIMDYBIS! ${target.name} fails Save vs Poison (${save.roll} vs ${save.target}: -${venom} dmg & POISONED)!`,
+            'danger'
+          );
+          this.damagePartyMember(target, venom, 'Venom of Palimdybis');
+        }
+      }
+    } else if (m.special === 'stench') {
+      if (!this.isMemberPoisonImmune(target)) {
+        const save = this.rollSavingThrow(target, 'deathPoison');
+        if (!save.passed) {
+          target.stenchedRounds = 4;
+          this.spawnFloat(target.x, target.y, 'STENCH -2 ATK', '#8fff6b');
+          this.addLog(
+            `${m.name}'s revolting musk overwhelms ${target.name} (${save.roll} vs ${save.target}) — -2 Attack for 4 rounds!`,
+            'warn'
+          );
+        }
+      }
+    } else if (m.special === 'blood_drain') {
+      const drain = rollDie(3);
+      m.hp = Math.min(m.maxHp, m.hp + drain);
+      this.spawnFloat(target.x, target.y, `DRAIN -${drain}!`, '#ff5c5c');
+      this.addLog(`${m.name} latches onto ${target.name} and drains ${drain} additional blood HP!`, 'danger');
+      this.damagePartyMember(target, drain, `${m.name} Blood Drain`);
+    } else if (m.special === 'disease') {
+      if (!this.isMemberPoisonImmune(target) && rollDie(4) === 1) {
+        const save = this.rollSavingThrow(target, 'deathPoison');
+        if (!save.passed) {
+          target.diseased = true;
+          this.spawnFloat(target.x, target.y, 'DISEASED!', '#8fff6b');
+          this.addLog(
+            `${target.name} contracts rat-bite fever (${save.roll} vs ${save.target})! Cure with an Antidote or at the Chapel.`,
+            'warn'
+          );
+        }
+      }
+    } else if (m.special === 'weak_poison') {
+      if (!this.isMemberPoisonImmune(target)) {
+        const save = this.rollSavingThrow(target, 'deathPoison');
+        if (save.roll + 4 < save.target) {
+          const sick = rollDie(3);
+          target.stenchedRounds = 3;
+          this.spawnFloat(target.x, target.y, `SICK -${sick}`, '#6be04c');
+          this.addLog(
+            `${m.name}'s mildly venomous bite sickens ${target.name} (-${sick} HP & -2 ATK for 3 rounds)!`,
+            'warn'
+          );
+          this.damagePartyMember(target, sick, `${m.name} Bite`);
+        }
+      }
+    } else if (m.special === 'ooze_dissolve') {
+      const acid = rollDie(3);
+      this.spawnFloat(target.x, target.y, `CORRODE -${acid}!`, '#8fff6b');
+      this.addLog(`${m.name}'s caustic slime burns ${target.name} for +${acid} corrosive dmg! (Use Fire/Oil!)`, 'danger');
+      this.damagePartyMember(target, acid, `${m.name} Acid`);
+    } else if (m.special === 'engulf_paralyze') {
+      const save = this.rollSavingThrow(target, 'paralysisStone');
+      if (!save.passed) {
+        const acid = rollDie(4);
+        target.paralyzedRounds = 2;
+        this.spawnFloat(target.x, target.y, `ENGULF -${acid}!`, '#62e5ff');
+        this.addLog(`GELATINOUS CUBE! ${target.name} is engulfed & paralyzed 2 rounds (-${acid} acid dmg)!`, 'danger');
+        this.damagePartyMember(target, acid, 'Gelatinous Cube Acid');
+      }
+    } else if (m.special === 'hug_claw') {
+      if (rollDie(2) === 1) {
+        const hug = rollDie(4) + 1;
+        this.spawnFloat(target.x, target.y, `BEAR HUG -${hug}!`, '#ff6e59');
+        this.addLog(`${m.name} wraps ${target.name} in a crushing owlbear hug for +${hug} extra dmg!`, 'danger');
+        this.damagePartyMember(target, hug, 'Owlbear Hug');
+      }
+    } else if (m.special === 'gore_charge') {
+      if (rollDie(3) === 1) {
+        const gore = rollDie(6);
+        this.spawnFloat(target.x, target.y, `GORE -${gore}!`, '#ff5c5c');
+        this.addLog(`${m.name} lowers its horns and GORES ${target.name} for +${gore} brutal dmg!`, 'danger');
+        this.damagePartyMember(target, gore, 'Minotaur Gore');
+      }
+    } else if (m.special === 'pounce') {
+      if (rollDie(2) === 1) {
+        const rake = rollDie(4);
+        this.spawnFloat(target.x, target.y, `RAKE -${rake}!`, '#ff9447');
+        this.addLog(`${m.name} rakes ${target.name} with its hind claws for +${rake} dmg!`, 'danger');
+        this.damagePartyMember(target, rake, 'Mountain Lion Rake');
+      }
+    } else if (m.special === 'corrode_acid') {
+      const acid = rollDie(6);
+      this.spawnFloat(target.x, target.y, `OOZE ACID -${acid}!`, '#8fff6b');
+      this.addLog(`${m.name}'s gray ooze sizzles across ${target.name}'s armor (+${acid} acid dmg)!`, 'danger');
+      this.damagePartyMember(target, acid, 'Gray Ooze Acid');
+    } else if (m.special === 'snake_staff') {
+      const save = this.rollSavingThrow(target, 'spells');
+      if (!save.passed) {
+        target.paralyzedRounds = 2;
+        this.spawnFloat(target.x, target.y, 'SNAKE COIL!', '#8fff6b');
+        this.addLog(`SNAKE STAFF! ${m.name}'s staff transforms into a giant serpent, coiling tightly around ${target.name} (held 2 rounds)!`, 'danger');
+      }
+    } else if (m.special === 'medusa_gaze') {
+      const save = this.rollSavingThrow(target, 'paralysisStone');
+      if (save.passed) {
+        this.addLog(`${target.name} averts their eyes from the Medusa's petrifying gaze (${save.roll} vs ${save.target})!`, 'good');
+      } else {
+        target.petrified = true;
+        target.paralyzedRounds = 99;
+        this.spawnFloat(target.x, target.y, 'TURNED TO STONE!', '#dbe4f0');
+        this.addLog(
+          `MEDUSA'S GAZE!! ${target.name} fails Save vs Stone (${save.roll} vs ${save.target}) and PETRIFIES into solid marble! (Cure with Potion of Stone to Flesh or at Town Chapel!)`,
+          'danger'
+        );
+      }
+    } else if (m.special === 'tentacle_grab') {
+      if (rollDie(2) === 1) {
+        const squeeze = rollDie(4);
+        this.spawnFloat(target.x, target.y, `TENTACLE -${squeeze}!`, '#59a653');
+        const save = this.rollSavingThrow(target, 'paralysisStone');
+        if (!save.passed) {
+          target.paralyzedRounds = Math.max(target.paralyzedRounds ?? 0, 1);
+          this.addLog(`DECAPUS GRAB! Ten hairy tentacles hoist ${target.name} (-${squeeze} squeeze dmg & pinned 1 round)!`, 'danger');
+        } else {
+          this.addLog(`${m.name}'s tentacles lash ${target.name} for +${squeeze} crushing dmg!`, 'warn');
+        }
+        this.damagePartyMember(target, squeeze, 'Decapus Tentacles');
+      }
+    } else if (m.special === 'thorn_spray') {
+      const bleed = rollDie(3);
+      this.spawnFloat(target.x, target.y, `THORNS -${bleed}!`, '#59a653');
+      this.addLog(`${m.name} fires a whistling spray of jagged thorns into ${target.name} (+${bleed} dmg — burn it with Oil/Fire!)`, 'warn');
+      this.damagePartyMember(target, bleed, 'Archer Bush Thorns');
+    } else if (m.special === 'hypnotic_drain') {
+      const save = this.rollSavingThrow(target, 'spells');
+      const drain = rollDie(4);
+      m.hp = Math.min(m.maxHp, m.hp + drain);
+      if (!save.passed) {
+        target.paralyzedRounds = Math.max(target.paralyzedRounds ?? 0, 1);
+        this.spawnFloat(target.x, target.y, `BLOOD DRAIN -${drain}!`, '#ff6e59');
+        this.addLog(`VAMPIRE ROSE! Sweet hypnotic scent entrances ${target.name} (held 1 round) while thorns drink ${drain} HP!`, 'danger');
+      } else {
+        this.spawnFloat(target.x, target.y, `DRAIN -${drain}!`, '#ff6e59');
+        this.addLog(`${m.name}'s crimson thorns siphon ${drain} HP from ${target.name} (healing the rose)!`, 'warn');
+      }
+      this.damagePartyMember(target, drain, 'Vampire Rose');
+    } else if (m.special === 'locust_spit') {
+      const floor = getCurrentFloor(this.state);
+      if (floor) this.emitDungeonNoise(floor, m.x, m.y, 8, false);
+      if (!this.isMemberPoisonImmune(target) && rollDie(2) === 1) {
+        target.stenchedRounds = Math.max(target.stenchedRounds ?? 0, 2);
+        this.spawnFloat(target.x, target.y, 'NAUSEA SPIT!', '#d4b42c');
+        this.addLog(`CAVE LOCUST! Shrieks an alarm and spits foul brown ichor on ${target.name} (-2 ATK for 2 rounds)!`, 'warn');
+      }
+    } else if (m.special === 'iron_absorb') {
+      const hasMagic = (target.weaponMagicBonus ?? 0) > 0;
+      if (!hasMagic && rollDie(2) === 1) {
+        const save = this.rollSavingThrow(target, 'spells');
+        if (!save.passed) {
+          target.paralyzedRounds = Math.max(target.paralyzedRounds ?? 0, 1);
+          this.spawnFloat(target.x, target.y, 'WEAPON STUCK!', '#dbe4f0');
+          this.addLog(`LIVING IRON STATUE! ${target.name}'s non-magical blade fuses briefly into the iron body (struggling to wrench free for 1 round)!`, 'warn');
+        }
+      }
+    } else if (m.special === 'blind_spit') {
+      if (!this.isMemberPoisonImmune(target)) {
+        const save = this.rollSavingThrow(target, 'deathPoison');
+        if (!save.passed) {
+          target.blindedRounds = Math.max(target.blindedRounds ?? 0, 2);
+          this.spawnFloat(target.x, target.y, 'BLINDED!', '#8fff6b');
+          this.addLog(`SPITTING COBRA! Venomous spit strikes ${target.name}'s eyes (${save.roll} vs ${save.target}) — BLINDED for 2 rounds!`, 'danger');
+        }
+      }
+    } else if (m.special === 'yellow_spores') {
+      if (!this.isMemberPoisonImmune(target)) {
+        const save = this.rollSavingThrow(target, 'deathPoison');
+        if (!save.passed) {
+          const choke = rollDie(6);
+          target.stenchedRounds = Math.max(target.stenchedRounds ?? 0, 3);
+          this.spawnFloat(target.x, target.y, `SPORES -${choke}!`, '#fff078');
+          this.addLog(`YELLOW MOLD SPORE CLOUD!! ${target.name} chokes for -${choke} dmg & -2 ATK! (Immune to blades — burn with Oil or Fire!)`, 'danger');
+          this.damagePartyMember(target, choke, 'Yellow Mold Spores');
+        }
+      }
+    } else if (m.special === 'surprise_strike') {
+      if (rollDie(3) === 1) {
+        const extra = rollDie(6);
+        this.spawnFloat(target.x, target.y, `SHAPESHIFT -${extra}!`, '#b784ff');
+        this.addLog(`${m.name} morphs mid-lunge and deals a vicious +${extra} surprise strike to ${target.name}!`, 'danger');
+        this.damagePartyMember(target, extra, 'Doppelganger Ambush');
+      }
+    } else if (m.special === 'darkness_curse') {
+      if (rollDie(2) === 1) {
+        const save = this.rollSavingThrow(target, 'spells');
+        if (!save.passed) {
+          const chill = rollDie(4);
+          target.blindedRounds = Math.max(target.blindedRounds ?? 0, 2);
+          this.spawnFloat(target.x, target.y, 'DARKNESS!', '#b784ff');
+          this.addLog(`${m.name} casts Unholy Darkness & Cause Fear — ${target.name} is blinded 2 rounds (-${chill} HP)!`, 'danger');
+          this.damagePartyMember(target, chill, `${m.name} Dark Spell`);
+        }
+      }
+    } else if (m.special === 'banshee_wail') {
+      const wailDmg = rollDie(4);
+      this.vfx.spawnBurst(m.x, m.y, 16, ['#62e5ff', '#ffffff', '#b784ff'], 95, 360);
+      this.spawnFloat(m.x, m.y, `WAIL -${wailDmg}!`, '#62e5ff');
+      let hitCount = 0;
+      for (const p of this.getLivingParty()) {
+        if (Math.hypot(p.x - m.x, p.y - m.y) <= 5) {
+          hitCount += 1;
+          this.damagePartyMember(p, wailDmg, 'Banshee Wail');
+        }
+      }
+      this.addLog(`BANSHEE WAIL!! Piercing spectral shrieks chill ${hitCount} nearby hero(es) for ${wailDmg} dmg! (Magic weapons/spells only!)`, 'danger');
+    } else if (m.special === 'fox_charm') {
+      if (rollDie(2) === 1) {
+        const save = this.rollSavingThrow(target, 'spells');
+        if (!save.passed) {
+          target.paralyzedRounds = Math.max(target.paralyzedRounds ?? 0, 1);
+          this.spawnFloat(target.x, target.y, 'CHARMED!', '#ff85d0');
+          this.addLog(`WEREFOX CHARM! ${m.name} flashes a bewitching glance — ${target.name} is entranced for 1 round!`, 'warn');
+        }
+      }
+    } else if (m.special === 'polymar_ambush') {
+      if (rollDie(2) === 1) {
+        const lash = rollDie(6);
+        this.spawnFloat(target.x, target.y, `PSEUDOPOD -${lash}!`, '#b784ff');
+        this.addLog(`POLYMAR LASH! ${m.name}'s shifting mass whips an extra pseudopod into ${target.name} (+${lash} dmg)!`, 'danger');
+        this.damagePartyMember(target, lash, 'Polymar Pseudopod');
+      }
+    } else if (m.special === 'strength_drain') {
+      target.stenchedRounds = Math.max(target.stenchedRounds ?? 0, 3);
+      this.spawnFloat(target.x, target.y, 'STR DRAIN!', '#b784ff');
+      this.addLog(`SHADOW TOUCH! Icy darkness drains ${target.name}'s strength (-2 ATK for 3 rounds)!`, 'danger');
+    } else if (m.special === 'claw_rake') {
+      if (rollDie(2) === 1) {
+        const rake = rollDie(4);
+        this.spawnFloat(target.x, target.y, `CLAWS -${rake}!`, '#dbe4f0');
+        this.addLog(`${m.name} rakes ${target.name} with razor stone talons (+${rake} dmg)!`, 'warn');
+        this.damagePartyMember(target, rake, `${m.name} Claws`);
+      }
+    } else if (m.special === 'bee_sting') {
+      if (!this.isMemberPoisonImmune(target)) {
+        const save = this.rollSavingThrow(target, 'deathPoison');
+        if (!save.passed) {
+          const sting = rollDie(3);
+          target.poisoned = true;
+          this.spawnFloat(target.x, target.y, `STUNG -${sting}!`, '#ffe07d');
+          this.addLog(`KILLER BEE STING! ${target.name} fails Save vs Poison (${save.roll} vs ${save.target}) — POISONED & -${sting} venom burn!`, 'danger');
+          this.damagePartyMember(target, sting, 'Killer Bee Venom');
+        }
+      }
+    } else if (m.special === 'mummy_rot') {
+      const save = this.rollSavingThrow(target, 'paralysisStone');
+      if (!save.passed) {
+        target.paralyzedRounds = Math.max(target.paralyzedRounds ?? 0, 1);
+        target.diseased = true;
+        this.spawnFloat(target.x, target.y, 'MUMMY ROT!', '#ffe07d');
+        this.addLog(`MUMMY DREAD & ROT!! ${target.name} freezes in ancient horror (1 round) and contracts Mummy Rot! (Weak to Fire!)`, 'danger');
+      }
+    } else if (m.special === 'zargon_tentacles') {
+      const rend = rollDie(6);
+      this.spawnFloat(target.x, target.y, `6 TENTACLES -${rend}!`, '#ff5c5c');
+      const save = this.rollSavingThrow(target, 'paralysisStone');
+      if (!save.passed) {
+        target.paralyzedRounds = Math.max(target.paralyzedRounds ?? 0, 1);
+        this.addLog(`ZARGON’S SIX TALONED TENTACLES!! ${m.name} rakes ${target.name} (+${rend} dmg) and pins them briefly!`, 'danger');
+      } else {
+        this.addLog(`ZARGON’S TENTACLES slash ${target.name} for +${rend} tearing dmg!`, 'danger');
+      }
+      this.damagePartyMember(target, rend, 'Zargon Tentacles');
+    } else if (m.special === 'flock_shriek') {
+      const bleed = rollDie(3);
+      const floor = getCurrentFloor(this.state);
+      if (floor) {
+        for (const ally of floor.monsters) {
+          if (ally.alive && ally.id !== m.id && Math.abs(ally.x - m.x) + Math.abs(ally.y - m.y) <= 10) {
+            ally.alerted = true;
+          }
+        }
+      }
+      this.spawnFloat(target.x, target.y, `RAZOR BEAK -${bleed}`, '#ff7b29');
+      this.addLog(`PIRANHA BIRD SHRIEK! ${m.name} rips ${target.name} (+${bleed} dmg) and alerts nearby foes!`, 'warn');
+      this.damagePartyMember(target, bleed, 'Piranha Bird Beak');
+    } else if (m.special === 'steam_burn') {
+      const burn = rollDie(4);
+      this.spawnFloat(target.x, target.y, `STEAM BURN -${burn}!`, '#ff9f43');
+      this.addLog(`GEOTHERMAL STEAM WEEVILS! Scalding red-hot shells sear ${target.name} for +${burn} Steam Burn!`, 'danger');
+      this.damagePartyMember(target, burn, 'Steam Weevil Burn');
+    } else if (m.special === 'lava_bite') {
+      const save = this.rollSavingThrow(target, 'breath');
+      if (!save.passed) {
+        const burn = rollDie(6);
+        target.stenchedRounds = Math.max(target.stenchedRounds ?? 0, 1);
+        this.spawnFloat(target.x, target.y, `LAVA SCORCH -${burn}!`, '#ff5c5c');
+        this.addLog(
+          `LAVA LIZARD MOLTEN SHELL!! ${target.name} fails Save vs Breath (${save.roll} vs ${save.target}) — +${burn} Lava Burn & superheated steel rattles their grip!`,
+          'danger'
+        );
+        this.damagePartyMember(target, burn, 'Lava Lizard Fire');
+      }
+    } else if (m.special === 'dragon_fire_breath') {
+      // Iconic B/X Red Dragon Cone of Fire! Hits all living party members within 4 tiles (Save vs Breath halves; Ring of Fire Resistance halves again!)
+      const rawBreath = Math.min(22, Math.max(8, Math.floor(m.hp * 0.55)));
+      const targets = this.getLivingParty().filter(
+        (p) => Math.abs(p.x - m.x) + Math.abs(p.y - m.y) <= 4
+      );
+      if (targets.length > 0) {
+        sfx.play('magic');
+        this.vfx.triggerShake(8, 320);
+        this.addLog(
+          `ROAAAR!! ${m.name} unleashes a CONE OF DRAGON FIRE across ${targets.length} adventurer(s) (base ${rawBreath} Fire dmg — Save vs Breath halves)!`,
+          'danger'
+        );
+        for (const p of targets) {
+          const save = this.rollSavingThrow(p, 'breath');
+          const breathDmg = save.passed ? Math.max(1, Math.floor(rawBreath / 2)) : rawBreath;
+          this.vfx.spawnBurst(p.x, p.y, 12, ['#ff3333', '#ff7b29', '#ffe07d'], 90, 380);
+          this.spawnFloat(p.x, p.y, save.passed ? `SAVED -${breathDmg}` : `FIRE BREATH -${breathDmg}!`, '#ff5c5c');
+          this.damagePartyMember(p, breathDmg, 'Red Dragon Fire Breath');
+        }
+      }
+    } else if (m.special === 'siren_snare') {
+      // B6 Room 4 Sirenflower: Crushing barbed branches (-4 to hit while snared) + slow digestive acid (1d4)!
+      target.snaredRounds = Math.max(target.snaredRounds ?? 0, 2);
+      const acidDmg = rollDie(4);
+      this.vfx.spawnBurst(target.x, target.y, 10, ['#b784ff', '#6be04c'], 65, 300);
+      this.spawnFloat(target.x, target.y, `SNARED -${acidDmg}!`, '#b784ff');
+      this.addLog(
+        `SIRENFLOWER SNARE!! Barbed vines wrap ${target.name} (-4 ATK for 2 rounds) and sear with digestive sap (-${acidDmg} HP — burn its root with Oil/Fire)!`,
+        'danger'
+      );
+      this.damagePartyMember(target, acidDmg, 'Sirenflower Acid Vines');
     }
   }
 
@@ -7485,6 +10632,7 @@ export class GameController {
     ty: number,
     allowOpenClosedDoor = false
   ): boolean {
+    if (monster.kind === 'sirenflower') return false;
     const dirs: Array<[number, number]> = [
       [1, 0],
       [-1, 0],
@@ -7652,6 +10800,996 @@ export class GameController {
         this.checkMonsterStepTrap(floor, monster);
         break;
       }
+    }
+  }
+
+  // =========================================================================
+  // Reusable Classic B/X Dungeon Trigger, Spawn & Setpiece Primitives (B1+)
+  // =========================================================================
+
+  private spawnMonstersAround(
+    floor: DungeonFloor,
+    kind: MonsterKind,
+    count: number,
+    cx: number,
+    cy: number,
+    customName?: string
+  ): MonsterEntity[] {
+    const rng = new SeededRng(hashSeed(this.state.world.seed, `spawn:${floor.depth}:${kind}:${cx}:${cy}:${floor.monsters.length}`));
+    const spawned: MonsterEntity[] = [];
+    const offsets: Array<[number, number]> = [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+      [1, 1],
+      [-1, 1],
+      [1, -1],
+      [-1, -1],
+      [2, 0],
+      [-2, 0],
+      [0, 2],
+      [0, -2],
+    ];
+    for (let i = 0; i < count; i++) {
+      let sx = cx;
+      let sy = cy;
+      for (const [ox, oy] of offsets) {
+        const tx = cx + ox;
+        const ty = cy + oy;
+        const tile = floor.tiles[ty]?.[tx];
+        if (!tile || !isWalkableTile(tile)) continue;
+        if (floor.monsters.some((m) => m.alive && m.x === tx && m.y === ty)) continue;
+        if (this.getLivingParty().some((p) => p.x === tx && p.y === ty)) continue;
+        sx = tx;
+        sy = ty;
+        break;
+      }
+      const mon = spawnMonster(kind, sx, sy, rng, count > 1 ? i + 1 : undefined);
+      if (customName) mon.name = count > 1 ? `${customName} #${i + 1}` : customName;
+      mon.disposition = 'hostile';
+      mon.reactionRolled = true;
+      mon.alerted = true;
+      floor.monsters.push(mon);
+      this.spawnFloat(sx, sy, 'AMBUSH!', '#ff5c5c');
+      spawned.push(mon);
+    }
+    return spawned;
+  }
+
+  private snuffPartyTorches(message: string): void {
+    if ((this.state.supplies.lightSpellTurns ?? 0) > 0) {
+      this.addLog(`${message} Your magical Light spell blazes steadily through the gale!`, 'magic');
+      return;
+    }
+    if (this.state.supplies.torchTurnsLeft > 0) {
+      this.state.supplies.torchTurnsLeft = 0;
+      sfx.play('miss');
+      if (this.state.supplies.torches > 0) {
+        this.state.supplies.torches -= 1;
+        this.state.supplies.torchTurnsLeft = 60;
+        this.addLog(`${message} You scramble to strike flint and light a fresh torch (${this.state.supplies.torches} spare left).`, 'warn');
+      } else {
+        this.addLog(`${message} PITCH DARKNESS — you have no spare torches left!`, 'danger');
+      }
+    }
+  }
+
+  /**
+   * Fires reusable step triggers (Magic Mouths, Wind Corridor, Dead-End Portcullis Trap,
+   * Silent Teleporter Rooms, Cross-Floor Pit Drop, Day/Night Bat Cavern, Spore Garden, Exit Cave).
+   * Returns true if the trigger relocated the party or exited the dungeon.
+   */
+  private checkFloorTriggers(floor: DungeonFloor, nx: number, ny: number): boolean {
+    if (!floor.triggers || floor.triggers.length === 0) return false;
+    const leader = this.getLeader();
+    if (!leader) return false;
+
+    for (const trig of floor.triggers) {
+      if (trig.x !== nx || trig.y !== ny) continue;
+      if (trig.once && trig.triggered) continue;
+
+      if (trig.kind === 'magic_mouth') {
+        trig.triggered = true;
+        sfx.play('magic');
+        this.vfx.spawnHolyWave(nx, ny);
+        this.spawnFloat(nx, ny, 'MAGIC MOUTH!', '#b784ff');
+        this.addLog(
+          trig.message ?? 'A booming spectral voice echoes from the stone walls!',
+          'magic'
+        );
+      } else if (trig.kind === 'wind_corridor') {
+        if (Math.random() < 0.8) {
+          this.vfx.triggerShake(3, 140);
+          this.spawnFloat(nx, ny, 'HOWLING WIND!', '#62e5ff');
+          this.snuffPartyTorches(
+            trig.message ?? 'HOWLING WIND CORRIDOR! Ceiling vents shriek as an icy blast snuffs your torch!'
+          );
+        } else {
+          this.addLog('An eerie gust whistles through the ceiling vents, making your torchlight gutter wildly.', 'warn');
+        }
+      } else if (trig.kind === 'portcullis_trap') {
+        trig.triggered = true;
+        const gx = trig.gateX ?? nx;
+        const gy = trig.gateY ?? ny;
+        if (floor.tiles[gy]?.[gx] && floor.tiles[gy][gx] !== 'gate_closed') {
+          floor.tiles[gy][gx] = 'gate_closed';
+          floor.explored[gy][gx] = true;
+          sfx.play('trap');
+          this.vfx.triggerShake(7, 260);
+          this.spawnFloat(gx, gy, 'CLAAANG!!', '#ff5c5c');
+          this.addLog(
+            trig.message ?? 'CLAAANG!! A concealed iron portcullis slams shut behind you! Search the alcove for a counterweight lever!',
+            'danger'
+          );
+          this.recomputeVisibility();
+        }
+      } else if (trig.kind === 'silent_teleport') {
+        if (typeof trig.targetX === 'number' && typeof trig.targetY === 'number') {
+          // Authentic B1 Rooms XV & XVI: silent swap without loud flash or fanfare!
+          this.deployPartyNear(floor, trig.targetX, trig.targetY);
+          this.recomputeVisibility();
+          this.addLog(
+            trig.message ?? 'A faint shiver tickles your neck as the sparkling crystal walls hum softly around you...',
+            'normal'
+          );
+          return true;
+        }
+      } else if (trig.kind === 'cross_floor_pit') {
+        trig.triggered = true;
+        const destDepth = trig.targetDepth ?? floor.depth + 1;
+        const enc = computePartyEncumbrance(this.state);
+        sfx.play('trap');
+        this.vfx.triggerShake(8, 300);
+        this.addLog(
+          trig.message ?? 'THE FLOOR SPLITS OPEN! Your entire party plunges 40 feet down a dark chute—SPLASHING into a deep underground Water Pit on Floor 2!',
+          'danger'
+        );
+        // Apply water-cushioned fall damage (heavier packs risk drowning bruise!)
+        for (const m of this.getLivingParty()) {
+          const save = this.rollSavingThrow(m, 'breath');
+          const dmg =
+            enc.tier === 'overloaded'
+              ? save.passed
+                ? rollDie(4)
+                : rollDie(6) + 2
+              : save.passed
+                ? 1
+                : rollDie(3);
+          this.damagePartyMember(m, dmg, 'Quasqueton Pit Chute');
+        }
+        if (!this.isPartyWiped()) {
+          let landX = trig.targetX;
+          let landY = trig.targetY;
+          if (landX === undefined || landY === undefined) {
+            const curDungeon = getCurrentDungeon(this.state);
+            if (curDungeon) {
+              const df = getOrGenerateFloor(curDungeon, destDepth);
+              outer: for (let wy = 0; wy < df.height; wy++) {
+                for (let wx = 0; wx < df.width; wx++) {
+                  if (df.tiles[wy][wx] === 'water_shallow') {
+                    landX = wx;
+                    landY = wy;
+                    break outer;
+                  }
+                }
+              }
+            }
+          }
+          this.teleportPartyToFloor(destDepth, landX, landY, undefined, 'Hidden Pit Chute');
+        }
+        return true;
+      } else if (trig.kind === 'bat_cavern') {
+        const tod = this.state.world.timeOfDay ?? 'day';
+        if (tod === 'dusk' || tod === 'night') {
+          if (!trig.triggered) {
+            trig.triggered = true;
+            this.addLog(
+              'GRAND CAVERN OF THE BATS: Cool night air drifts down through the high skylight—the bats have flown out to hunt! The cavern is blissfully quiet.',
+              'good'
+            );
+          }
+        } else {
+          // Daytime roosting bats agitated by torches/Light!
+          trig.triggered = true;
+          const hasLight = !this.isPartyInDarkness();
+          if (hasLight) {
+            sfx.play('trap');
+            this.vfx.triggerShake(4, 200);
+            this.spawnFloat(nx, ny, 'BAT SWARM!', '#b784ff');
+            const scratch = rollDie(3);
+            this.addLog(
+              `GRAND CAVERN OF THE BATS (${tod.toUpperCase()}): Bright torchlight awakens thousands of roosting bats! Swirling wings scratch ${leader.name} (-${scratch} HP) and alert nearby monsters! (Visit at Dusk/Night for empty skies!)`,
+              'danger'
+            );
+            this.damagePartyMember(leader, scratch, 'Agitated Bat Swarm');
+            this.emitDungeonNoise(floor, nx, ny, 9, false);
+          } else {
+            this.addLog(
+              'Thousands of bats rustle overhead in the darkened cavern—without torchlight, they stay asleep.',
+              'good'
+            );
+          }
+        }
+      } else if (trig.kind === 'spore_garden') {
+        trig.triggered = true;
+        const save = this.rollSavingThrow(leader, 'deathPoison');
+        if (!save.passed && !this.isMemberPoisonImmune(leader)) {
+          leader.blindedRounds = 2;
+          this.spawnFloat(nx, ny, 'SPORE CLOUD!', '#8fff6b');
+          this.addLog(
+            `FUNGAL GARDEN: Disturbed rainbow mushrooms burst in choking spores — ${leader.name} fails Save vs Poison (${save.roll} vs ${save.target}) and is BLINDED for 2 rounds!`,
+            'warn'
+          );
+        } else {
+          this.addLog('Bioluminescent mushroom caps puff harmless glittering spores past your boots.', 'normal');
+        }
+      } else if (trig.kind === 'exit_surface') {
+        this.addLog(
+          trig.message ?? 'SECRET EXIT CAVE! Daylight filters through a concealed hillside boulder—you slip safely out of Quasqueton back to Oakhaven!',
+          'gold'
+        );
+        this.returnToTown(false);
+        return true;
+      } else if (trig.kind === 'tripwire_net') {
+        trig.triggered = true;
+        sfx.play('trap');
+        this.vfx.triggerShake(5, 220);
+        this.spawnFloat(nx, ny, 'NET TRAP!!', '#ff9447');
+        for (const m of this.getLivingParty()) {
+          const save = this.rollSavingThrow(m, 'breath');
+          if (!save.passed) m.paralyzedRounds = 1;
+        }
+        this.addLog(
+          trig.message ?? 'CLANG-WHUMP!! Your boots snap an invisible tripwire — a heavy tarred net crashes down while tin bells alert the Orcs!',
+          'danger'
+        );
+        this.emitDungeonNoise(floor, nx, ny, 10, false);
+        this.checkForCombatTrigger();
+      } else if (trig.kind === 'bell_alarm') {
+        trig.triggered = true;
+        this.state.partyDisguise = null;
+        sfx.play('trap');
+        this.vfx.triggerShake(8, 360);
+        this.spawnFloat(nx, ny, 'DOOM BELL!!', '#ff5c5c');
+        const wave = this.spawnMonstersAround(floor, 'skeleton', 2, nx, ny, 'Temple Skeleton');
+        const wave2 = this.spawnMonstersAround(floor, 'zombie', 2, nx, ny, 'Temple Zombie');
+        this.addLog(
+          trig.message ?? 'BONG!! BONG!! The Great Iron Bell of Chaos tolls across the Temple — Skeletons & Zombies pour forth from Hall 57!',
+          'danger'
+        );
+        const first = wave[0] ?? wave2[0];
+        if (first && !this.state.combat.active) {
+          this.engageMonster(first);
+        }
+      } else if (trig.kind === 'labyrinth_haze') {
+        const save = this.rollSavingThrow(leader, 'spells');
+        if (!save.passed) {
+          sfx.play('magic');
+          this.spawnFloat(nx, ny, 'DISORIENTED!', '#b784ff');
+          for (let dy = -3; dy <= 3; dy++) {
+            for (let dx = -3; dx <= 3; dx++) {
+              if (Math.abs(dx) + Math.abs(dy) >= 2 && floor.explored[ny + dy]?.[nx + dx]) {
+                floor.explored[ny + dy][nx + dx] = false;
+              }
+            }
+          }
+          this.addLog(
+            `MINOTAUR LABYRINTH HAZE! Dizzying magic twists your sense of direction (${save.roll} vs ${save.target}) — portions of your map blur!`,
+            'magic'
+          );
+          this.recomputeVisibility();
+        } else {
+          trig.triggered = true;
+          this.addLog(`${leader.name} shakes off the Minotaur Labyrinth's confusion spell (${save.roll} vs ${save.target})!`, 'good');
+        }
+      } else if (trig.kind === 'throne_skeletons') {
+        trig.triggered = true;
+        sfx.play('trap');
+        this.vfx.triggerShake(5, 220);
+        const spawned = this.spawnMonstersAround(floor, 'skeleton', 4, nx, ny, 'Hall Skeleton');
+        this.addLog(
+          trig.message ?? 'CLATTER!! The moment you approach the ruby-studded throne, the silent skeletons propped along the walls jerk upright with rusted scimitars!',
+          'danger'
+        );
+        if (spawned[0] && !this.state.combat.active) {
+          this.engageMonster(spawned[0]);
+        }
+      } else if (trig.kind === 'cube_ambush') {
+        trig.triggered = true;
+        sfx.play('trap');
+        const spawned = this.spawnMonstersAround(floor, 'gelatinous_cube', 1, nx, ny, 'Gelatinous Cube');
+        this.addLog(
+          trig.message ?? 'SHLURP!! A nearly invisible 10-foot GELATINOUS CUBE glides silently out of the shadows, sealing the storage corridor!',
+          'danger'
+        );
+        if (spawned[0] && !this.state.combat.active) {
+          this.engageMonster(spawned[0]);
+        }
+      } else if (trig.kind === 'ruby_glow_warning') {
+        trig.triggered = true;
+        sfx.play('magic');
+        this.vfx.spawnHolyWave(nx, ny);
+        this.spawnFloat(nx, ny, 'RUBY GLOW!', '#ff6e59');
+        this.addLog(
+          trig.message ?? 'A pulsing wall of crimson light shimmers behind the archway. Faerie Protectors whisper: "We hold the breach open for you—shatter the Eye of Arik and leave Princess Argenta’s royal chambers untouched!"',
+          'magic'
+        );
+      } else if (trig.kind === 'haunted_ballroom') {
+        trig.triggered = true;
+        sfx.play('magic');
+        this.vfx.spawnBurst(nx, ny, 16, ['#dbe4f0', '#b784ff', '#62e5ff'], 75, 360);
+        this.spawnFloat(nx, ny, 'PHANTOM WALTZ!', '#b784ff');
+        let spooked = 0;
+        for (const m of this.getLivingParty()) {
+          const save = this.rollSavingThrow(m, 'spells');
+          if (!save.passed) {
+            spooked += 1;
+            const chill = rollDie(4);
+            m.stenchedRounds = Math.max(m.stenchedRounds ?? 0, 2);
+            this.damagePartyMember(m, chill, 'Haunted Ballroom Phantoms');
+          }
+        }
+        if (spooked > 0) {
+          this.addLog(
+            `HAUNTED BALLROOM! Spectral waltzing nobles spin through your ranks — ${spooked} companion(s) reel in icy dread (-1d4 HP & shaken)!`,
+            'danger'
+          );
+        } else {
+          this.addLog('Ghostly noble dancers glide silently across the marble ballroom, but your party steels its nerve!', 'good');
+        }
+      } else if (trig.kind === 'guillotine_blade') {
+        trig.triggered = true;
+        const thiefSpot = leader.heroClass === 'thief' && rollDie(6) <= 4;
+        const save = this.rollSavingThrow(leader, 'paralysisStone');
+        if (thiefSpot || save.passed) {
+          sfx.play('door');
+          this.spawnFloat(nx, ny, 'DODGED BLADE!', '#ffe07d');
+          this.addLog(
+            `SWOOSH-CLANG!! A bronze guillotine blade drops from the corridor ceiling — ${leader.name} dives clear in the nick of time!`,
+            'good'
+          );
+        } else {
+          const dmg = rollDie(10);
+          sfx.play('trap');
+          this.vfx.triggerShake(6, 240);
+          this.spawnFloat(nx, ny, `GUILLOTINE -${dmg}!`, '#ff5c5c');
+          this.addLog(
+            `SWOOSH-CRACK!! A hidden ceiling guillotine slashes down on ${leader.name} for -${dmg} HP!`,
+            'danger'
+          );
+          this.damagePartyMember(leader, dmg, 'Palace Guillotine Trap');
+        }
+      } else if (trig.kind === 'oil_pit_trap') {
+        trig.triggered = true;
+        sfx.play('trap');
+        this.vfx.triggerShake(5, 220);
+        const dmg = rollDie(6);
+        this.spawnFloat(nx, ny, `OIL PIT -${dmg}!`, '#ff9447');
+        if (!floor.hazards) floor.hazards = [];
+        floor.hazards.push({ x: nx, y: ny, kind: 'fire', roundsLeft: 4 });
+        this.addLog(
+          `WHOOSH!! The floor gives way into an oil-slicked pit — sparks ignite the fumes as ${leader.name} scrambles out (-${dmg} HP)!`,
+          'danger'
+        );
+        this.damagePartyMember(leader, dmg, 'Palace Oil Pit Trap');
+      } else if (trig.kind === 'rolling_boulder') {
+        trig.triggered = true;
+        sfx.play('trap');
+        this.vfx.triggerShake(9, 420);
+        const save = this.rollSavingThrow(leader, 'breath');
+        if (save.passed) {
+          this.spawnFloat(nx, ny, 'DODGED BOULDER!', '#ffe07d');
+          this.addLog(
+            'RUMBLE-CRAAASH!! A 10-foot stone boulder roars down the burial corridor — your party dives into a side alcove just in time!',
+            'good'
+          );
+        } else {
+          const dmg = rollDice(2, 6);
+          this.spawnFloat(nx, ny, `BOULDER -${dmg}!`, '#ff5c5c');
+          this.addLog(
+            `RUMBLE-CRAAASH!! A 10-foot rolling boulder clips ${leader.name} for -${dmg} HP before slamming into the far wall!`,
+            'danger'
+          );
+          this.damagePartyMember(leader, dmg, 'Rolling Boulder Trap');
+        }
+      } else if (trig.kind === 'pendulum_blades') {
+        trig.triggered = true;
+        sfx.play('trap');
+        this.vfx.triggerShake(5, 220);
+        const save = this.rollSavingThrow(leader, 'breath');
+        if (save.passed) {
+          this.spawnFloat(nx, ny, 'DUCKED BLADES!', '#ffe07d');
+          this.addLog('SWOOSH-SWOOSH!! Three slime-coated pendulum scythes swing from the tomb ceiling — you duck clean beneath them!', 'good');
+        } else {
+          const dmg = rollDie(10);
+          this.spawnFloat(nx, ny, `PENDULUM -${dmg}!`, '#ff5c5c');
+          this.addLog(`SWOOSH!! Swinging ceiling pendulum blades slash ${leader.name} for -${dmg} HP! (The green goo on the blades is harmless!)`, 'danger');
+          this.damagePartyMember(leader, dmg, 'Pendulum Blade Trap');
+        }
+      } else if (trig.kind === 'b6_collapsing_beam') {
+        trig.triggered = true;
+        sfx.play('trap');
+        this.vfx.triggerShake(6, 280);
+        const save = this.rollSavingThrow(leader, 'breath');
+        if (save.passed) {
+          this.spawnFloat(nx, ny, 'DODGED BEAM!', '#ffe07d');
+          this.addLog('CRACK!! The kobolds yank away their makeshift timber prop, dropping the cellar ceiling beam — you leap clear!', 'good');
+        } else {
+          const dmg = rollDie(6);
+          this.spawnFloat(nx, ny, `BEAM -${dmg}!`, '#ff5c5c');
+          this.addLog(`CRACK-BOOM!! The kobolds’ tricked cellar beam crashes onto ${leader.name} for -${dmg} HP!`, 'danger');
+          this.damagePartyMember(leader, dmg, 'Kobold Collapsing Beam');
+        }
+      } else if (trig.kind === 'b6_refuse_pit') {
+        trig.triggered = true;
+        sfx.play('trap');
+        this.vfx.triggerShake(4, 200);
+        const save = this.rollSavingThrow(leader, 'paralysisStone');
+        if (save.passed) {
+          this.spawnFloat(nx, ny, 'LEAPED CLEAR!', '#ffe07d');
+          this.addLog('SPLORCH!! The inn’s rotting refuse cistern bursts open above you — your party leaps clear of the filth!', 'good');
+        } else {
+          leader.stenchedRounds = Math.max(leader.stenchedRounds ?? 0, 4);
+          this.spawnFloat(nx, ny, 'STENCH (-2 ATK)!', '#8fff6b');
+          this.addLog(`SPLORCH!! Foul inn slops deluge ${leader.name} from a collapsing refuse pit (-2 ATK for 4 rounds)!`, 'warn');
+        }
+      } else if (trig.kind === 'b6_veiled_ambush_lamps') {
+        trig.triggered = true;
+        sfx.play('trap');
+        this.vfx.triggerShake(4, 180);
+        this.state.supplies.torchTurnsLeft = Math.min(this.state.supplies.torchTurnsLeft, 6);
+        this.spawnFloat(nx, ny, 'LAMPS OUT!', '#b784ff');
+        this.addLog('CLICK-WHOOSH!! Hooded figures shutter every Specularum streetlamp at once — darkness falls over Lantern Alley for the Veiled Society ambush!', 'danger');
+      } else if (trig.kind === 'b6_collapsing_booth') {
+        trig.triggered = true;
+        sfx.play('trap');
+        this.vfx.triggerShake(5, 220);
+        const save = this.rollSavingThrow(leader, 'breath');
+        if (save.passed) {
+          this.spawnFloat(nx, ny, 'VAULTED BOOTH!', '#ffe07d');
+          this.addLog('CRASH!! Fleeing Society crossbowmen topple a fruit vendor’s stall across the alley — you vault cleanly over the wreckage!', 'good');
+        } else {
+          const dmg = rollDie(6);
+          this.spawnFloat(nx, ny, `BOOTH -${dmg}!`, '#ff5c5c');
+          this.addLog(`CRASH!! A sabotaged merchant booth slams into ${leader.name} (-${dmg} HP) during the alley chase!`, 'danger');
+          this.damagePartyMember(leader, dmg, 'Collapsing Vendor Booth');
+        }
+      } else if (trig.kind === 'b6_riot_crowd') {
+        trig.triggered = true;
+        sfx.play('step');
+        this.spawnFloat(nx, ny, 'RIOT CROWD!', '#ffb347');
+        this.addLog('PANICKED CROWD!! Dozens of fleeing market-goers surge through the lane — push through carefully so the hooded killers don’t slip away!', 'warn');
+      } else if (trig.kind === 'b6_runaway_cart') {
+        trig.triggered = true;
+        sfx.play('trap');
+        this.vfx.triggerShake(7, 300);
+        const bestHero = [...this.getLivingHeroes()].sort((a, b) => getEffectiveStr(b) - getEffectiveStr(a))[0];
+        if (bestHero && getEffectiveStr(bestHero) >= 16) {
+          this.state.delveMonsterXp += 75;
+          this.spawnFloat(nx, ny, 'CART STOPPED! +75 XP', '#ffe07d');
+          this.addLog(`HEROIC FEAT!! A runaway fishmonger’s cart barrels down the cobbles — ${bestHero.name} braces and halts it bare-handed, saving two bystanders (+75 XP)!`, 'gold');
+        } else {
+          const save = this.rollSavingThrow(leader, 'breath');
+          if (save.passed) {
+            this.spawnFloat(nx, ny, 'DODGED CART!', '#ffe07d');
+            this.addLog('CLATTER-SMASH!! A runaway fishmonger’s cart hurtles down the hill — you dive into a doorway as mackerel rain across the cobbles!', 'good');
+          } else {
+            const dmg = rollDie(8);
+            this.spawnFloat(nx, ny, `CART -${dmg}!`, '#ff5c5c');
+            this.addLog(`CLATTER-SMASH!! A runaway fishmonger’s cart clips ${leader.name} for -${dmg} HP as it smashes down the slope!`, 'danger');
+            this.damagePartyMember(leader, dmg, 'Runaway Fishmonger Cart');
+          }
+        }
+      } else if (trig.kind === 'water_trap') {
+        trig.triggered = true;
+        sfx.play('trap');
+        this.vfx.triggerShake(5, 220);
+        const dmg = rollDie(6);
+        this.spawnFloat(nx, ny, `FLOOD -${dmg}!`, '#5ea6ff');
+        this.addLog(
+          `SLAAAM!! Stone doors lock as churning water floods the chamber! You brace and wedge a drain open after taking -${dmg} battering dmg!`,
+          'danger'
+        );
+        this.damagePartyMember(leader, dmg, 'Tier 3 Water Trap');
+      } else if (trig.kind === 'crashing_walls') {
+        trig.triggered = true;
+        sfx.play('trap');
+        this.vfx.triggerShake(7, 320);
+        const save = this.rollSavingThrow(leader, 'breath');
+        const dmg = save.passed ? 2 : rollDie(8);
+        this.spawnFloat(nx, ny, `CRASHING WALLS -${dmg}!`, '#ff9447');
+        this.addLog(
+          `BOOM!! The corridor walls slam together and spring apart (-${dmg} HP) — the thunderous echo alerts Evil Cleric Darius ahead!`,
+          'danger'
+        );
+        this.damagePartyMember(leader, dmg, 'Crashing Walls Trap');
+        this.emitDungeonNoise(floor, nx, ny, 10, false);
+      } else if (trig.kind === 'ghostly_haunts') {
+        trig.triggered = true;
+        sfx.play('magic');
+        this.vfx.spawnHolyWave(nx, ny);
+        this.spawnFloat(nx, ny, 'ROYAL HAUNTS!', '#62e5ff');
+        const save = this.rollSavingThrow(leader, 'spells');
+        if (!save.passed) {
+          leader.stenchedRounds = Math.max(leader.stenchedRounds ?? 0, 2);
+          this.addLog(
+            'GHOSTLY HAUNTS: Shimmering phantoms of King Alexander & Queen Zenobia warn "Turn back; only death awaits you!" — icy dread rattles your nerves!',
+            'magic'
+          );
+        } else {
+          this.addLog(
+            'GHOSTLY HAUNTS: Spectral visions of King Alexander & Queen Zenobia warn you away, yet your band stands resolute!',
+            'magic'
+          );
+        }
+      } else if (trig.kind === 'zargon_slide') {
+        trig.triggered = true;
+        sfx.play('trap');
+        this.vfx.triggerShake(6, 260);
+        this.spawnFloat(nx, ny, 'SLIDE TO ZARGON!', '#ff5c5c');
+        this.addLog(
+          trig.message ?? 'WHOOOSH!! The stone hallway tilts into a greased chute — tumbling you straight toward Room 100, the slime-covered LAIR OF ZARGON!',
+          'danger'
+        );
+      } else if (trig.kind === 'steam_geyser') {
+        trig.triggered = true;
+        sfx.play('trap');
+        this.vfx.triggerShake(5, 220);
+        const save = this.rollSavingThrow(leader, 'breath');
+        const dmg = save.passed ? Math.max(1, Math.floor(rollDie(6) / 2)) : rollDie(6);
+        this.spawnFloat(nx, ny, `STEAM JET -${dmg}!`, '#ff9f43');
+        this.addLog(
+          trig.message ?? `HSSSSSH!! A volcanic Steam Geyser erupts beneath ${leader.name} (${save.passed ? 'Save vs Breath halves' : 'full scald'} — ${dmg} Steam Burn)!`,
+          'danger'
+        );
+        this.damagePartyMember(leader, dmg, 'Volcanic Steam Burn');
+      } else if (trig.kind === 'trapdoor_chute') {
+        trig.triggered = true;
+        sfx.play('trap');
+        this.vfx.triggerShake(7, 300);
+        const save = this.rollSavingThrow(leader, 'breath');
+        const fallDmg = save.passed ? Math.max(1, Math.floor(rollDie(6) / 2)) : rollDie(6);
+        this.damagePartyMember(leader, fallDmg, 'Trapdoor Chute Fall');
+        const targetDepth = trig.targetDepth ?? 4;
+        this.addLog(
+          trig.message ?? `WHOOOSH!! The iron floor drops open — plummeting your party 300 feet down a smooth chute into the Twisting Labyrinth (Level II)! (${leader.name} takes ${fallDmg} tumble dmg)`,
+          'danger'
+        );
+        if (!this.isPartyWiped()) {
+          this.teleportPartyToFloor(targetDepth, trig.targetX, trig.targetY, undefined, 'Trapdoor Chute');
+        }
+        return true;
+      } else if (trig.kind === 'chamber_darkness') {
+        trig.triggered = true;
+        const hasMagicLight =
+          (this.state.supplies.lightSpellTurns ?? 0) > 0 ||
+          this.getLivingParty().some(
+            (m) => m.weaponTrait === 'glowing_light' || m.trinketTrait === 'revealing'
+          );
+        if (hasMagicLight) {
+          this.spawnFloat(nx, ny, 'DARKNESS PIERCED!', '#ffe07d');
+          this.addLog(
+            'CHAMBER OF DARKNESS (#91): Unnatural gloom clings to the cavern, but your magical radiance pierces it—revealing a fallen Cleric’s pouch!',
+            'magic'
+          );
+        } else {
+          this.state.supplies.torchTurnsLeft = 0;
+          this.spawnFloat(nx, ny, 'PITCH DARK!', '#b784ff');
+          this.addLog(
+            trig.message ?? 'CHAMBER OF DARKNESS (#91): Magical darkness snuffs your mundane torchlight! Cast Light or wield a Glowing Blade to search clearly.',
+            'warn'
+          );
+        }
+      }
+    }
+
+    return false;
+  }
+
+  /** Sleeper Traitor Companions turn hostile mid-combat inside their module dungeons (B2 Brother Malvyn, B3 Doppelganger & Candella)! */
+  private checkTraitorBetrayal(floor: DungeonFloor): void {
+    const curDungeon = getCurrentDungeon(this.state);
+    if (!curDungeon) return;
+    const traitorIdx = this.state.party.findIndex((m) => {
+      if (!m.alive || !m.traitorId) return false;
+      if (m.traitorId === 'keep_evil_priest_7b') {
+        return curDungeon.id === 'caverns_of_chaos' || curDungeon.id === 'borderlands_wilds';
+      }
+      if (m.traitorId === 'b3_doppelganger_traitor' || m.traitorId === 'b3_candella_thief') {
+        return curDungeon.id === 'palace_of_silver_princess';
+      }
+      return true;
+    });
+    if (traitorIdx === -1) return;
+
+    const traitor = this.state.party[traitorIdx];
+    const tid = traitor.traitorId!;
+    this.state.party.splice(traitorIdx, 1);
+    const hostileBoss = spawnNamedBoss(tid, traitor.x, traitor.y);
+    if (hostileBoss) {
+      hostileBoss.alerted = true;
+      hostileBoss.disposition = 'hostile';
+      hostileBoss.reactionRolled = true;
+      floor.monsters.push(hostileBoss);
+      sfx.play('trap');
+      this.vfx.triggerShake(8, 340);
+      this.spawnFloat(traitor.x, traitor.y, 'BETRAYAL!!', '#ff5c5c');
+      if (tid === 'keep_evil_priest_7b') {
+        this.setWorldFlag('b2_priest_betrayed', true);
+        this.addLog(
+          `TREACHERY!! ${traitor.name} laughs darkly and raises his Mace +1 against YOUR backs! "FOOLS! The Curate warned you—Chaos claims your souls!"`,
+          'danger'
+        );
+      } else if (tid === 'b3_doppelganger_traitor') {
+        this.setWorldFlag('b3_doppelganger_revealed', true);
+        this.addLog(
+          `SHAPESHIFTER AMBUSH!! "${traitor.name}" melts into a gaunt gray-skinned DOPPELGANGER and lunges at your backs mid-battle!`,
+          'danger'
+        );
+      } else if (tid === 'b3_candella_thief') {
+        const stolen = Math.min(this.state.carriedGp, 75);
+        this.state.carriedGp = Math.max(0, this.state.carriedGp - stolen);
+        this.setWorldFlag('b3_candella_betrayed', true);
+        this.addLog(
+          `BACKSTAB!! ${traitor.name} flashes a cutpurse grin${stolen > 0 ? `, snatches ${stolen} GP from your belt,` : ''} and draws a hidden dagger! "Sorry darlings—every thief for herself!"`,
+          'danger'
+        );
+      }
+    }
+  }
+
+  /** Authentic B3 Room 76 Finale: Shatter the Eye of Arik via any of 3 canonical methods + Palace Honor Anti-Looting Check! */
+  private resolveB3EyeOfArikFinale(method: 'harp' | 'statuettes' | 'sword'): void {
+    if (this.getWorldFlag('b3_eye_destroyed')) return;
+    this.setWorldFlag('b3_eye_destroyed', true);
+    this.setWorldFlag('b3_victory_method', method);
+
+    const leader = this.getLeader();
+    sfx.play('levelup');
+    if (leader) {
+      this.vfx.spawnBurst(leader.x, leader.y, 28, ['#ffffff', '#62e5ff', '#ffe07d', '#ff6e59'], 120, 560);
+      this.spawnFloat(leader.x, leader.y, 'EYE SHATTERED!!', '#ffe07d');
+    }
+
+    if (method === 'harp') {
+      this.addLog(
+        'THREE CRYSTAL NOTES!! You strike Rowena’s pure silver chord on the Ice Harp — the Eye of Arik resonates violently and SHATTERS into harmless crimson dust!',
+        'gold'
+      );
+    } else if (method === 'statuettes') {
+      this.addLog(
+        'ARIKSBANE AWAKENS!! Holding aloft the two Silver Dragon Statuettes shatters the Dimensional Ice — the magnificent white dragon ARIKSBANE roars through the Throne Room and freezes the Eye of Arik to glittering splinters!',
+        'gold'
+      );
+    } else {
+      // Disintegrate the Ruby Sword of Arik from pack or hero hand
+      const rubyTplName = NAMED_ITEMS.b3_ruby_sword_arik.name;
+      const packIdx = this.state.pack.findIndex(
+        (i) => i.namedId === 'b3_ruby_sword_arik' || i.name === rubyTplName
+      );
+      if (packIdx >= 0) {
+        this.state.pack.splice(packIdx, 1);
+      } else {
+        for (const h of this.getLivingHeroes()) {
+          if (h.weaponDisplayName === rubyTplName) {
+            h.weaponId = 'longsword';
+            h.weaponMagicBonus = 0;
+            h.weaponDisplayName = undefined;
+            h.weaponTrait = undefined;
+            break;
+          }
+        }
+      }
+      this.addLog(
+        'THE RUBY SWORD STRIKES HOME!! The moment Arik’s cursed blade touches the Eye of Arik, both artifacts flare blinding scarlet and DISINTEGRATE into nothingness!',
+        'gold'
+      );
+    }
+
+    // Mark dungeon conquered & complete quest_b3_eye_of_arik!
+    const palace = this.state.world.dungeons['palace_of_silver_princess'];
+    if (palace) {
+      palace.bossDefeated = true;
+      palace.threat = 0;
+    }
+    const q = this.state.world.quests['quest_b3_eye_of_arik'];
+    if (q && (q.status === 'active' || q.status === 'available')) {
+      q.progress = q.targetCount;
+      if (q.status === 'active') q.status = 'completed';
+    }
+
+    // Palace Honor Anti-Looting Check!
+    const lootedRoyal = Boolean(this.getWorldFlag('b3_palace_looted'));
+    const royalRewardGp = lootedRoyal ? 1500 : 3000;
+    this.state.carriedGp += royalRewardGp;
+    this.state.delveMonsterXp += 800;
+
+    if (!lootedRoyal) {
+      const medal = instantiateNamedItem('b3_silver_honor_medal');
+      if (medal) this.state.pack.push(medal);
+      this.addLog(
+        `PRINCESS ARGENTA & ELLIS THE STRONG ARE FREE!! The petrified court awakens and the Ruby Glow fades from Haven! Seeing her royal chambers untouched, Argenta awards your honorable band +${royalRewardGp} GP, +800 XP, and the SILVER HONOR MEDAL OF HAVEN!`,
+        'gold'
+      );
+    } else {
+      this.addLog(
+        `PRINCESS ARGENTA & ELLIS THE STRONG ARE FREE!! Haven is saved — yet Argenta notes with quiet sorrow that her personal royal chambers were pilfered. She grants a halved reward of +${royalRewardGp} GP & +800 XP (Silver Honor Medal withheld).`,
+        'warn'
+      );
+    }
+  }
+
+  /** Authentic B4 Expert Finale: Cast Zargon's Indestructible Black Horn into the Volcanic Eye of Zargon! */
+  private resolveB4DestroyZargonHorn(): void {
+    if (this.getWorldFlag('b4_horn_destroyed')) return;
+    this.setWorldFlag('b4_horn_destroyed', true);
+
+    // Consume Zargon's Black Horn from pack
+    const hornIdx = this.state.pack.findIndex(
+      (i) => i.namedId === 'b4_zargon_horn' || i.templateId === 'b4_zargon_horn'
+    );
+    if (hornIdx >= 0) this.state.pack.splice(hornIdx, 1);
+
+    const leader = this.getLeader();
+    sfx.play('levelup');
+    if (leader) {
+      this.vfx.spawnBurst(leader.x, leader.y, 30, ['#ff7b29', '#ffe07d', '#ff3333', '#ffffff'], 130, 600);
+      this.spawnFloat(leader.x, leader.y, 'ZARGON UNMADE!!', '#ffe07d');
+    }
+
+    const lostCity = this.state.world.dungeons['lost_city_cynidicea'];
+    if (lostCity) {
+      lostCity.bossDefeated = true;
+      lostCity.threat = 0;
+    }
+    const q = this.state.world.quests['quest_b4_zargon_horn'];
+    if (q && (q.status === 'active' || q.status === 'available')) {
+      q.progress = q.targetCount;
+      if (q.status === 'active') q.status = 'completed';
+    }
+
+    // Bonus if the party united all 3 Pyramid Factions (Gorm, Usamigaras & Madarua)!
+    const unitedAll =
+      Boolean(this.getWorldFlag('b4_joined_gorm')) &&
+      Boolean(this.getWorldFlag('b4_joined_usamigaras')) &&
+      Boolean(this.getWorldFlag('b4_joined_madarua'));
+    const rewardGp = unitedAll ? 3500 : 2500;
+    this.state.carriedGp += rewardGp;
+    this.state.delveMonsterXp += 1200;
+
+    const signet = instantiateNamedItem('b4_cynidicea_crown');
+    if (signet) this.state.pack.push(signet);
+
+    this.addLog(
+      `THE EYE OF ZARGON CLAIMS THE HORN!! Zargon’s Black Horn shatters in volcanic fire — the ancient horror can NEVER regenerate! The dream-fog lifts from Underground Cynidicea! You earn +${rewardGp} GP${unitedAll ? ' (incl. +1,000 GP Three-Faction Unity Bonus!)' : ''}, +1,200 XP, and the ROYAL SIGNET OF RESTORED CYNIDICEA (+2 AC & Saves)!`,
+      'gold'
+    );
+  }
+
+  /** Authentic B5 Area 30 Table 4: Garden of the Magic Fountain (1d8 permanent gamble, once per hero!) */
+  private resolveB5MagicFountain(): void {
+    const heroes = this.getLivingHeroes();
+    const eligible = heroes.filter((h) => !this.getWorldFlag(`b5_fountain_${h.id}`));
+    if (eligible.length === 0) {
+      this.addLog('Every living hero has already drunk from the Monastery Magic Fountain — its clear waters offer no further magic.', 'normal');
+      return;
+    }
+
+    for (const h of eligible) {
+      this.setWorldFlag(`b5_fountain_${h.id}`, true);
+      const roll = rollDie(8);
+      sfx.play(roll >= 4 ? 'levelup' : 'magic');
+
+      if (roll === 1) {
+        h.abilities.str = Math.max(3, h.abilities.str - 1);
+        h.abilities.int = Math.max(3, h.abilities.int - 1);
+        h.abilities.wis = Math.max(3, h.abilities.wis - 1);
+        h.abilities.con = Math.max(3, h.abilities.con - 1);
+        h.abilities.dex = Math.max(3, h.abilities.dex - 1);
+        h.abilities.cha = Math.max(3, h.abilities.cha - 1);
+        this.spawnFloat(h.x, h.y, '-1 ALL STATS!', '#ff5c5c');
+        this.addLog(`Magic Fountain (1d8=1): Bitter chill saps ${h.name} — permanent -1 to ALL ability scores!`, 'danger');
+      } else if (roll === 2) {
+        h.maxHp = Math.max(1, h.maxHp - 1);
+        h.hp = Math.min(h.hp, h.maxHp);
+        this.spawnFloat(h.x, h.y, '-1 MAX HP!', '#ff7b29');
+        this.addLog(`Magic Fountain (1d8=2): Acrid water burns ${h.name} — permanent -1 Max HP (now ${h.maxHp})!`, 'danger');
+      } else if (roll === 3) {
+        h.paralyzedRounds = 2;
+        this.spawnFloat(h.x, h.y, 'PARALYZED!', '#b784ff');
+        this.addLog(`Magic Fountain (1d8=3): ${h.name} stiffens in sudden paralysis for 2 turns!`, 'warn');
+      } else if (roll === 4) {
+        h.maxHp += 2;
+        h.hp = Math.min(h.maxHp, h.hp + 2);
+        this.spawnFloat(h.x, h.y, '+2 MAX HP!', '#58c96b');
+        this.addLog(`Magic Fountain (1d8=4): Golden warmth surges through ${h.name} — permanent +2 Max HP (now ${h.maxHp})!`, 'gold');
+      } else if (roll === 5) {
+        const prime = h.heroClass ? CLASS_META[h.heroClass].primeReq : 'str';
+        h.abilities[prime] = Math.min(18, h.abilities[prime] + 1);
+        this.spawnFloat(h.x, h.y, `+1 ${prime.toUpperCase()}!`, '#ffe07d');
+        this.addLog(`Magic Fountain (1d8=5): Monastic clarity sharpens ${h.name} — permanent +1 ${prime.toUpperCase()} (now ${h.abilities[prime]})!`, 'gold');
+      } else if (roll === 6) {
+        h.abilities.dex = Math.min(18, h.abilities.dex + 2);
+        this.spawnFloat(h.x, h.y, '+2 DEX!', '#62e5ff');
+        this.addLog(`Magic Fountain (1d8=6): Quicksilver grace fills ${h.name} — permanent +2 DEX (now ${h.abilities.dex})!`, 'gold');
+      } else if (roll === 7) {
+        h.abilities.str = Math.min(18, h.abilities.str + 2);
+        h.abilities.con = Math.min(18, h.abilities.con + 2);
+        this.spawnFloat(h.x, h.y, '+2 STR & CON!', '#ffe07d');
+        this.addLog(`Magic Fountain (1d8=7): Titanic vitality floods ${h.name} — permanent +2 STR & +2 CON!`, 'gold');
+      } else {
+        h.abilities.str = Math.min(18, h.abilities.str + 1);
+        h.abilities.int = Math.min(18, h.abilities.int + 1);
+        h.abilities.wis = Math.min(18, h.abilities.wis + 1);
+        h.abilities.con = Math.min(18, h.abilities.con + 1);
+        h.abilities.dex = Math.min(18, h.abilities.dex + 1);
+        h.abilities.cha = Math.min(18, h.abilities.cha + 1);
+        this.spawnFloat(h.x, h.y, '+1 ALL STATS!!', '#ffe07d');
+        this.addLog(`Magic Fountain (1d8=8): MIRACULOUS ELIXIR!! ${h.name} gains permanent +1 to ALL ability scores!!`, 'gold');
+      }
+    }
+  }
+
+  /** Authentic B5 Area 101: Subdue / Outwit the Young Red Dragon into truce & tribute! */
+  private resolveB5SubdueDragon(floor: DungeonFloor | null): void {
+    this.setWorldFlag('b5_dragon_subdued', true);
+    if (floor) {
+      for (const m of floor.monsters) {
+        if (m.alive && (m.bossId === 'b5_red_dragon' || m.kind === 'red_dragon')) {
+          m.disposition = 'surrendered';
+          m.alerted = false;
+          this.spawnFloat(m.x, m.y, 'SUBDUED!', '#ffe07d');
+        }
+      }
+    }
+    const hill = this.state.world.dungeons['horror_on_the_hill'];
+    if (hill) {
+      hill.bossDefeated = true;
+      hill.threat = 0;
+    }
+    const q = this.state.world.quests['quest_b5_red_dragon'];
+    if (q && (q.status === 'active' || q.status === 'available')) {
+      q.progress = q.targetCount;
+      if (q.status === 'active') q.status = 'completed';
+    }
+    this.state.delveMonsterXp += 1000;
+    sfx.play('levelup');
+    this.addLog(
+      'RED DRAGON SUBDUED!! Impressed by your daring flattery and Dragonslayer poise, the Young Red Dragon concedes The Hill, yields its hoard’s Rod of Cancellation, and swears peace with Guido’s Fort! (+1,000 XP)',
+      'gold'
+    );
+  }
+
+  /** Authentic B1 Area XLV: Cavern of the Mystical Stone (1 permanent d20 gamble per hero!) */
+  private resolveMysticalStoneGamble(floor: DungeonFloor | null): void {
+    const heroes = this.getLivingHeroes();
+    const eligible = heroes.filter((h) => !this.getWorldFlag(`quasqueton_stone_${h.id}`));
+    if (eligible.length === 0) {
+      this.addLog('Every living hero has already tasted a chip of the Mystical Stone—its glowing mica stays silent.', 'normal');
+      return;
+    }
+
+    for (const h of eligible) {
+      this.setWorldFlag(`quasqueton_stone_${h.id}`, true);
+      const roll = rollDie(20);
+      sfx.play(roll >= 11 ? 'levelup' : 'magic');
+
+      if (roll <= 2) {
+        h.blindedRounds = 3;
+        this.spawnFloat(h.x, h.y, 'BLINDED!', '#ff7b29');
+        this.addLog(`Mystical Stone (d20=${roll}): ${h.name}'s eyes flash white — temporarily BLINDED for 3 turns!`, 'warn');
+      } else if (roll <= 4) {
+        h.stenchedRounds = 6;
+        this.spawnFloat(h.x, h.y, 'NAUSEA -2', '#8fff6b');
+        this.addLog(`Mystical Stone (d20=${roll}): Bitter mineral fumes sicken ${h.name} (-2 ATK for 6 turns)!`, 'warn');
+      } else if (roll === 5) {
+        h.abilities.cha = Math.max(3, h.abilities.cha - 1);
+        this.spawnFloat(h.x, h.y, '-1 CHA!', '#b784ff');
+        this.addLog(`Mystical Stone (d20=${roll}): Violet freckles spread across ${h.name}'s brow — permanent -1 CHA (now ${h.abilities.cha})!`, 'danger');
+      } else if (roll === 6) {
+        h.silencedRounds = 8;
+        this.spawnFloat(h.x, h.y, 'MUTED!', '#62e5ff');
+        this.addLog(`Mystical Stone (d20=${roll}): ${h.name}'s voice vanishes in a shimmer — SILENCED for 8 turns!`, 'warn');
+      } else if (roll <= 8) {
+        h.hp = h.maxHp;
+        h.poisoned = false;
+        h.diseased = false;
+        this.spawnFloat(h.x, h.y, 'FULL HEAL!', '#58c96b');
+        this.addLog(`Mystical Stone (d20=${roll}): Warm light floods ${h.name}'s veins — FULL HP restored & ailments cured!`, 'good');
+      } else if (roll <= 10) {
+        h.invisible = true;
+        this.spawnFloat(h.x, h.y, 'INVISIBLE!', '#67dcff');
+        this.addLog(`Mystical Stone (d20=${roll}): ${h.name} fades into crystal mist — INVISIBLE (+4 ATK first strike)!`, 'magic');
+      } else if (roll <= 12) {
+        this.state.carriedGp += 500;
+        this.spawnFloat(h.x, h.y, '+500 GP PEARL!', '#ffd859');
+        this.addLog(`Mystical Stone (d20=${roll}): A flawless 500 GP iridescent pearl materializes inside ${h.name}'s palm!`, 'gold');
+      } else if (roll === 13) {
+        h.abilities.str = Math.min(18, h.abilities.str + 1);
+        this.spawnFloat(h.x, h.y, '+1 STR!', '#ffd859');
+        this.addLog(`Mystical Stone (d20=${roll}): Titan vigor surges into ${h.name} — permanent +1 STR (now ${h.abilities.str})!`, 'gold');
+      } else if (roll === 14) {
+        h.abilities.dex = Math.min(18, h.abilities.dex + 1);
+        this.spawnFloat(h.x, h.y, '+1 DEX!', '#ffd859');
+        this.addLog(`Mystical Stone (d20=${roll}): Quicksilver reflexes bless ${h.name} — permanent +1 DEX (now ${h.abilities.dex})!`, 'gold');
+      } else if (roll === 15) {
+        h.abilities.con = Math.min(18, h.abilities.con + 1);
+        h.maxHp += 2;
+        h.hp += 2;
+        this.spawnFloat(h.x, h.y, '+1 CON +2 HP!', '#ffd859');
+        this.addLog(`Mystical Stone (d20=${roll}): Stone resilience fortifies ${h.name} — permanent +1 CON & +2 Max HP!`, 'gold');
+      } else if (roll === 16) {
+        h.abilities.int = Math.min(18, h.abilities.int + 1);
+        this.spawnFloat(h.x, h.y, '+1 INT!', '#62e5ff');
+        this.addLog(`Mystical Stone (d20=${roll}): Arcane insight awakens in ${h.name} — permanent +1 INT (now ${h.abilities.int})!`, 'gold');
+      } else if (roll === 17) {
+        h.abilities.wis = Math.min(18, h.abilities.wis + 1);
+        this.spawnFloat(h.x, h.y, '+1 WIS!', '#62e5ff');
+        this.addLog(`Mystical Stone (d20=${roll}): Ancient clarity fills ${h.name} — permanent +1 WIS (now ${h.abilities.wis})!`, 'gold');
+      } else if (roll === 18) {
+        h.abilities.cha = Math.min(18, h.abilities.cha + 1);
+        this.spawnFloat(h.x, h.y, '+1 CHA!', '#ffd859');
+        this.addLog(`Mystical Stone (d20=${roll}): Regal presence crowns ${h.name} — permanent +1 CHA (now ${h.abilities.cha})!`, 'gold');
+      } else if (roll === 19) {
+        h.weaponMagicBonus = Math.min(3, (h.weaponMagicBonus ?? 0) + 1);
+        this.spawnFloat(h.x, h.y, 'WEAPON +1!', '#ffe98a');
+        this.addLog(`Mystical Stone (d20=${roll}): Runes blaze along ${h.name}'s weapon — permanently enchanted to +${h.weaponMagicBonus}!`, 'gold');
+      } else {
+        // d20 = 20: Full Heal + Permanent +2 Max HP + 250 GP crystal!
+        h.maxHp += 2;
+        h.hp = h.maxHp;
+        this.state.carriedGp += 250;
+        this.spawnFloat(h.x, h.y, 'BLESSED +2 HP!', '#ffe98a');
+        this.addLog(`Mystical Stone (NATURAL 20!): ${h.name} absorbs pure starlight — +2 permanent Max HP, Full Heal & a 250 GP star-gem!`, 'gold');
+      }
+    }
+    if (floor) this.recomputeVisibility();
+  }
+
+  /** Authentic B1 Area XXXII: Advisor Marevak's Locked Desk (d12 random curio/magic table!) */
+  private resolveMarevakDeskLoot(): void {
+    if (this.getWorldFlag('quasqueton_marevak_looted')) {
+      this.addLog('Advisor Marevak’s mahogany drawers are already picked clean.', 'normal');
+      return;
+    }
+    this.setWorldFlag('quasqueton_marevak_looted', true);
+    const roll = rollDie(12);
+    const giveNamed = (id: string) => {
+      const it = instantiateNamedItem(id);
+      if (it) {
+        this.state.pack.push(it);
+        this.addLog(`Marevak’s Desk (d12=${roll}): Found ${it.identified ? it.name : `${it.unidentifiedName ?? it.name} (Unidentified)`}!`, 'gold');
+      }
+    };
+
+    sfx.play('chest');
+    if (roll <= 2) {
+      giveNamed('ring_prot_1');
+    } else if (roll <= 4) {
+      giveNamed('quasqueton_dagger_1');
+    } else if (roll <= 6) {
+      giveNamed('boots_of_silence');
+    } else if (roll <= 8) {
+      giveNamed('potion_invisibility');
+    } else if (roll === 9) {
+      this.state.pack.push({
+        id: makeId('item'),
+        category: 'scroll',
+        templateId: 'scroll_web',
+        name: 'Scroll of Web',
+        identified: true,
+        weightCn: 2,
+        valueGp: 150,
+        spellId: 'web',
+      });
+      this.addLog(`Marevak’s Desk (d12=${roll}): Found an arcane Scroll of Web tucked beneath leather ledgers!`, 'magic');
+    } else if (roll === 10) {
+      giveNamed('false_magic_wand');
+    } else if (roll === 11) {
+      giveNamed('cursed_scroll_cha');
+    } else {
+      giveNamed('bag_of_devouring');
     }
   }
 }

@@ -828,16 +828,18 @@ body {
 }
 
 .dialogue-dialog {
-  inline-size: min(580px, 94vw);
+  inline-size: min(640px, 94vw);
   max-block-size: 82dvb;
   border: 3px solid var(--accent-gold);
   background: #121824;
   box-shadow: 0 14px 40px rgba(0, 0, 0, 0.72);
+  overflow-x: hidden;
 }
 
 .dialogue-shell {
   display: flex;
   flex-direction: column;
+  min-inline-size: 0;
 }
 
 .dialogue-header {
@@ -899,10 +901,19 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+  inline-size: 100%;
+  max-inline-size: 100%;
   text-align: left;
+  white-space: normal;
   padding: 9px 12px;
   font-size: 13px;
   line-height: 1.35;
+}
+
+.dialogue-choice-btn > span:first-child {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  overflow-wrap: break-word;
 }
 
 .dialogue-choice-key {
@@ -913,6 +924,7 @@ body {
 
 .dialogue-choice-tag {
   flex: 0 0 auto;
+  white-space: nowrap;
   font-size: 10px;
   font-weight: 700;
   padding: 2px 6px;

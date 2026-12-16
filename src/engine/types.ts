@@ -33,7 +33,22 @@ export type ItemTrait =
   | 'venomward'
   | 'silent_step'
   | 'revealing'
-  | 'heavy_idol';
+  | 'heavy_idol'
+  | 'pit_bane'
+  | 'divination_wand'
+  | 'fake_magic'
+  | 'devouring'
+  | 'snake_coil'
+  | 'paralyze_wand'
+  | 'healing_staff'
+  | 'enemy_detect'
+  | 'prot_good'
+  | 'fire_gland'
+  | 'glowing_light'
+  | 'silver_honor'
+  | 'fire_ward'
+  | 'dragon_bane'
+  | 'ogre_strength';
 
 export interface WeaponDef {
   id: string;
@@ -96,6 +111,8 @@ export interface InventoryItem {
   id: string;
   category: ItemCategory;
   templateId: string;
+  /** Optional key into NAMED_ITEMS so dialogues/quests can reliably detect named weapons/armor too. */
+  namedId?: string;
   name: string;
   unidentifiedName?: string;
   identified: boolean;
@@ -105,7 +122,8 @@ export interface InventoryItem {
   weightCn: number;
   valueGp: number;
   spellId?: SpellId;
-  potionEffect?: 'heal' | 'antidote';
+  potionEffect?: 'heal' | 'antidote' | 'silvery_elixir' | 'control_tentacle' | 'invisibility' | 'stone_to_flesh' | 'diminution';
+  charges?: number;
   questId?: string;
 }
 
@@ -166,7 +184,19 @@ export interface PartyMember {
   blessCombatRounds?: number;
   fearWardRounds?: number;
   paralyzedRounds?: number;
+  blindedRounds?: number;
+  silencedRounds?: number;
+  stenchedRounds?: number;
+  laughingRounds?: number;
+  snaredRounds?: number;
+  diminishedRounds?: number;
   poisoned?: boolean;
+  diseased?: boolean;
+  petrified?: boolean;
+  /** Sleeper traitor ID (e.g. Keep Area 7b Evil Priest who betrays the party mid-combat in the Caves!) */
+  traitorId?: string;
+  /** Pit of Palimdybis / dark projection curse (-1 ATK & -1 Saves until cleared) */
+  pitCursed?: boolean;
   /** BECMI-style Weapon Mastery ranks: weaponId -> rank (0=Basic, 1=Skilled, 2=Expert, 3=Master) */
   weaponMastery?: Record<string, number>;
   masteryPoints?: number;
@@ -211,14 +241,26 @@ export type TileKind =
   | 'floor'
   | 'door_closed'
   | 'door_locked'
+  | 'door_false'
   | 'door_secret'
+  | 'door_secret_oneway'
   | 'door_secret_open'
   | 'door_open'
   | 'door_spiked'
   | 'gate_closed'
   | 'gate_open'
   | 'stairs_up'
-  | 'stairs_down';
+  | 'stairs_down'
+  | 'chasm'
+  | 'bridge_closed'
+  | 'bridge_open'
+  | 'acid'
+  | 'quickcrete'
+  | 'water_shallow'
+  | 'crystal_floor'
+  | 'maze_white'
+  | 'maze_black'
+  | 'rubble_wall';
 
 export interface TrapEntity {
   id: string;
@@ -240,6 +282,59 @@ export interface ChestEntity {
   locked?: boolean;
   bonusItem?: 'oil' | 'torch' | 'scroll_mm';
   lootItem?: InventoryItem;
+  /** B1 Area VII: Permanent illusionary hoard that vanishes the instant it's touched! */
+  illusionary?: boolean;
+  /** B1 Area LIV: Animated guardians (e.g., Wax Berserkers) that awaken when treasure is touched! */
+  guardSpawn?: { kind: MonsterKind; count: number; name?: string };
+  /** B3 Palace Honor check: looting Princess Argenta's personal furnishings forfeits the Silver Honor Medal & halves reward! */
+  royalFurnishing?: boolean;
+}
+
+export interface TriggerEntity {
+  id: string;
+  x: number;
+  y: number;
+  kind:
+    | 'magic_mouth'
+    | 'wind_corridor'
+    | 'portcullis_trap'
+    | 'silent_teleport'
+    | 'cross_floor_pit'
+    | 'bat_cavern'
+    | 'spore_garden'
+    | 'exit_surface'
+    | 'tripwire_net'
+    | 'bell_alarm'
+    | 'labyrinth_haze'
+    | 'throne_skeletons'
+    | 'cube_ambush'
+    | 'ruby_glow_warning'
+    | 'haunted_ballroom'
+    | 'guillotine_blade'
+    | 'b6_collapsing_beam'
+    | 'b6_refuse_pit'
+    | 'b6_runaway_cart'
+    | 'b6_collapsing_booth'
+    | 'b6_riot_crowd'
+    | 'b6_veiled_ambush_lamps'
+    | 'oil_pit_trap'
+    | 'rolling_boulder'
+    | 'pendulum_blades'
+    | 'water_trap'
+    | 'crashing_walls'
+    | 'ghostly_haunts'
+    | 'zargon_slide'
+    | 'steam_geyser'
+    | 'trapdoor_chute'
+    | 'chamber_darkness';
+  once?: boolean;
+  triggered?: boolean;
+  message?: string;
+  targetDepth?: number;
+  targetX?: number;
+  targetY?: number;
+  gateX?: number;
+  gateY?: number;
 }
 
 export interface BrazierEntity {
@@ -254,7 +349,14 @@ export interface HazardTile {
   roundsLeft: number;
 }
 
-export type PropKind = 'note' | 'lever' | 'oil_barrel' | 'shrine' | 'key_cache';
+export type PropKind =
+  | 'note'
+  | 'lever'
+  | 'oil_barrel'
+  | 'shrine'
+  | 'key_cache'
+  | 'toan_egg'
+  | 'obstacle';
 
 export interface PropEntity {
   id: string;
@@ -267,7 +369,34 @@ export interface PropEntity {
   keyId?: string;
   keyName?: string;
   targetGate?: { x: number; y: number };
+  /** Multi-lever gate puzzle group ID (e.g. B3 Gatehouse A+B twin portcullis — all levers in group must be pulled!). */
+  leverGroupId?: string;
+  leverLabel?: string;
   shrineEffect?: 'heal' | 'bless' | 'torch' | 'chill';
+  /** Optional Dialogue NPC ID to open interactive OSR obstacle choices (e.g. Cliff Gap / Drawbridge / Mineral Column). */
+  dialogueNpcId?: string;
+}
+
+export interface PortalDestination {
+  label: string;
+  targetDepth: number;
+  targetX?: number;
+  targetY?: number;
+  targetPortalId?: string;
+  requiredFlag?: string;
+  requiredKeyId?: string;
+  description?: string;
+}
+
+export interface PortalEntity {
+  id: string;
+  x: number;
+  y: number;
+  kind: 'elevator' | 'egg_portal' | 'pattern_portal' | 'altar_portal' | 'chasm_drop';
+  name: string;
+  requiredKeyId?: string;
+  requiredKeyName?: string;
+  destinations: PortalDestination[];
 }
 
 export type MonsterKind =
@@ -278,9 +407,128 @@ export type MonsterKind =
   | 'ghoul'
   | 'giant_spider'
   | 'ogre'
-  | 'wight';
+  | 'wight'
+  | 'cultist_gray'
+  | 'cultist_crimson'
+  | 'cultist_yellow'
+  | 'cultist_blue'
+  | 'octo_mass'
+  | 'toan'
+  | 'giant_tentacle'
+  | 'basilisk'
+  | 'devil_toad'
+  | 'mindless_ghost'
+  | 'mineral_muncher'
+  | 'pit_person'
+  | 'pit_assassin'
+  | 'kobold'
+  | 'hobgoblin'
+  | 'gnoll'
+  | 'troglodyte'
+  | 'bandit'
+  | 'berserker'
+  | 'gnome'
+  | 'zombie'
+  | 'giant_rat'
+  | 'giant_centipede'
+  | 'stirge'
+  | 'carrion_crawler'
+  | 'shrieker'
+  | 'ochre_jelly'
+  | 'green_slime'
+  | 'bugbear'
+  | 'owlbear'
+  | 'minotaur'
+  | 'gelatinous_cube'
+  | 'gray_ooze'
+  | 'medusa'
+  | 'lizard_man'
+  | 'mountain_lion'
+  | 'fire_beetle'
+  | 'decapus'
+  | 'archer_bush'
+  | 'vampire_rose'
+  | 'cave_locust'
+  | 'werewolf'
+  | 'doppelganger'
+  | 'white_ape'
+  | 'living_statue'
+  | 'spitting_cobra'
+  | 'yellow_mold'
+  | 'banshee'
+  | 'werefox'
+  | 'polymar'
+  | 'shadow'
+  | 'gargoyle'
+  | 'killer_bee'
+  | 'thoul'
+  | 'mummy'
+  | 'troll'
+  | 'zargon'
+  | 'piranha_bird'
+  | 'steam_weevil'
+  | 'lava_lizard'
+  | 'robber_fly'
+  | 'red_dragon'
+  | 'sirenflower';
 
-export type MonsterFaction = 'goblinoid' | 'undead' | 'vermin' | 'giant';
+export type MonsterFaction =
+  | 'goblinoid'
+  | 'undead'
+  | 'vermin'
+  | 'giant'
+  | 'cult'
+  | 'aberration'
+  | 'humanoid'
+  | 'ooze';
+
+export type MonsterSpecial =
+  | 'paralyze'
+  | 'poison'
+  | 'weak_poison'
+  | 'disease'
+  | 'stench'
+  | 'blood_drain'
+  | 'shriek_alarm'
+  | 'ooze_dissolve'
+  | 'petrify_gaze'
+  | 'gravel_cone'
+  | 'blind_coals'
+  | 'psionic_maw'
+  | 'summon_tentacle'
+  | 'hatch_toan'
+  | 'drain_stamina'
+  | 'assassin_venom'
+  | 'engulf_paralyze'
+  | 'hug_claw'
+  | 'gore_charge'
+  | 'pounce'
+  | 'corrode_acid'
+  | 'snake_staff'
+  | 'medusa_gaze'
+  | 'fire_gland_drop'
+  | 'tentacle_grab'
+  | 'thorn_spray'
+  | 'hypnotic_drain'
+  | 'locust_spit'
+  | 'iron_absorb'
+  | 'blind_spit'
+  | 'yellow_spores'
+  | 'surprise_strike'
+  | 'darkness_curse'
+  | 'banshee_wail'
+  | 'fox_charm'
+  | 'polymar_ambush'
+  | 'strength_drain'
+  | 'claw_rake'
+  | 'bee_sting'
+  | 'mummy_rot'
+  | 'zargon_tentacles'
+  | 'flock_shriek'
+  | 'steam_burn'
+  | 'lava_bite'
+  | 'dragon_fire_breath'
+  | 'siren_snare';
 
 export type MonsterDisposition = 'hostile' | 'wary' | 'truce' | 'surrendered';
 
@@ -309,9 +557,24 @@ export interface MonsterEntity {
   xpValue: number;
   morale: number;
   undead: boolean;
+  /** Turnable unholy cultists/aberrations (Cleric Turn Undead works on them too!). */
+  unholy?: boolean;
+  /** Mundane weapon resistance: 'half' (Wights/Toans) or 'immune' (Mindless Ghosts/Green Slime). */
+  resistMundane?: 'half' | 'immune';
+  /** Vulnerable to fire/oil/magic flame (x2 damage — Oozes, Mummies & Trolls!). */
+  weakFire?: boolean;
+  /** Regenerates HP each combat round unless suppressed by Fire/Oil (Thouls, Trolls, Vampires!). */
+  regenPerRound?: number;
+  fireSuppressedRounds?: number;
+  /** Automatically bursts/spawns this monster kind upon death (e.g. Pit Cultist -> Octo-mass!). */
+  spawnOnDeath?: MonsterKind;
+  /** If dealt >= this damage in a single hit, creature recoils & withdraws (Giant Tentacle!). */
+  recoilThreshold?: number;
+  /** Active channeling countdown for ritual summoning / spells (interruptible by damage!). */
+  channelingRounds?: number;
   large?: boolean;
   boss?: boolean;
-  special?: 'paralyze' | 'poison';
+  special?: MonsterSpecial;
   hitDice: number;
   alive: boolean;
   asleep: boolean;
@@ -332,7 +595,7 @@ export interface RoomRect {
   secret?: boolean;
 }
 
-export type BiomeId = 'crypt' | 'cavern' | 'ruins';
+export type BiomeId = 'crypt' | 'cavern' | 'ruins' | 'pit' | 'quasqueton' | 'borderlands_wilds' | 'caves_of_chaos' | 'silver_palace' | 'lost_city' | 'horror_hill' | 'city_streets';
 
 export type FloorSpec =
   | {
@@ -373,8 +636,23 @@ export interface DungeonFloor {
   braziers: BrazierEntity[];
   hazards?: HazardTile[];
   props?: PropEntity[];
+  portals?: PortalEntity[];
+  triggers?: TriggerEntity[];
   npcs?: DungeonNpcEntity[];
   monsters: MonsterEntity[];
+  /** Blueprint ID if handcrafted (used for scripted encounters & puzzles). */
+  blueprintId?: string;
+  /** Looping Maze progress trail (visited white marble coordinates in current run). */
+  mazeVisited?: string[];
+  mazeSolved?: boolean;
+  /** Scripted encounter state (reinforcement waves, finale countdown, collapse). */
+  scriptState?: {
+    waveTriggered?: boolean;
+    sacrificeCountdown?: number;
+    sacrificeResolved?: 'saved' | 'lost';
+    collapseActive?: boolean;
+    collapseTurns?: number;
+  };
   turnClock?: number;
   handcrafted?: boolean;
   /** True once clearing all foes on this floor awarded its -5% Threat bonus (resets on reinforcement). */
@@ -410,13 +688,18 @@ export type BuildingId =
   | 'apothecary'
   | 'emporium'
   | 'bank'
-  | 'house';
+  | 'house'
+  | 'carpenter'
+  | 'mason';
+
+export type ArtisanId = 'carpenter' | 'mason';
 
 export interface BuildingConstruction {
   targetLevel: number;
   startedDay: number;
   completeDay: number;
   totalDays: number;
+  artisan?: ArtisanId;
 }
 
 export interface BuildingState {
@@ -459,7 +742,194 @@ export interface QuestState {
   rewardItemId?: string;
 }
 
-export type TownStyle = 'village' | 'keep';
+export type TownStyle = 'village' | 'keep' | 'city';
+
+export type TownTileKind =
+  | 'grass'
+  | 'dirt_road'
+  | 'cobble'
+  | 'planks'
+  | 'water'
+  | 'tree'
+  | 'fence'
+  | 'wall_stone'
+  | 'garden'
+  | 'bridge';
+
+export interface TownBuildingPlot {
+  buildingId: BuildingId;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  doorX: number;
+  doorY: number;
+  roofColor: string;
+  roofHighlight: string;
+  wallStyle: 'timber' | 'stone' | 'manor' | 'shrine' | 'palisade';
+  shortLabel: string;
+}
+
+export interface TownProp {
+  x: number;
+  y: number;
+  kind:
+    | 'lantern'
+    | 'well'
+    | 'barrel'
+    | 'weapon_rack'
+    | 'herb_garden'
+    | 'gravestone'
+    | 'notice_board'
+    | 'signpost'
+    | 'market_stall'
+    | 'fountain'
+    | 'ship_prow'
+    | 'festival_banner'
+    | 'crate_stack';
+  solid?: boolean;
+  action?: 'quests' | 'map';
+  label?: string;
+}
+
+export interface TownStreetNpc {
+  npcId: string;
+  x: number;
+  y: number;
+  requireFlag?: string;
+  requireBuildingId?: BuildingId;
+}
+
+export interface TownDungeonPortal {
+  dungeonId: string;
+  depth?: number;
+  x: number;
+  y: number;
+  label: string;
+  sublabel: string;
+  /** Optional world flag required to unlock/reveal this urban entrance */
+  requireFlag?: string;
+}
+
+export interface TownMapLayout {
+  townId: string;
+  style: TownStyle;
+  width: number;
+  height: number;
+  spawnX: number;
+  spawnY: number;
+  gateTiles: Array<{ x: number; y: number }>;
+  gateLabel: string;
+  tiles: TownTileKind[][];
+  buildings: TownBuildingPlot[];
+  props: TownProp[];
+  streetNpcs: TownStreetNpc[];
+  portals?: TownDungeonPortal[];
+}
+
+export type InteriorTileKind =
+  | 'void'
+  | 'wall'
+  | 'wood_floor'
+  | 'stone_floor'
+  | 'carpet'
+  | 'counter'
+  | 'grass_yard'
+  | 'exit_mat';
+
+export type InteriorPropKind =
+  | 'hearth'
+  | 'table'
+  | 'chair'
+  | 'bed'
+  | 'barrel'
+  | 'bookshelf'
+  | 'weapon_rack'
+  | 'anvil'
+  | 'armor_stand'
+  | 'altar'
+  | 'pew'
+  | 'vault_door'
+  | 'gold_chest'
+  | 'alchemy_table'
+  | 'cauldron'
+  | 'arcane_circle'
+  | 'scroll_desk'
+  | 'trophy_mount'
+  | 'gravestone'
+  | 'candle_stand'
+  | 'war_table'
+  | 'stash_chest'
+  | 'sawhorse'
+  | 'stone_block'
+  | 'drafting_bench';
+
+export type InteriorStationId =
+  | 'tavern_bar'
+  | 'tavern_recruits'
+  | 'outfitter_arms'
+  | 'outfitter_supplies'
+  | 'temple_altar'
+  | 'temple_sage'
+  | 'bank_teller'
+  | 'apothecary_counter'
+  | 'emporium_curios'
+  | 'emporium_scribe'
+  | 'watch_table'
+  | 'house_rest'
+  | 'house_stash'
+  | 'house_roster'
+  | 'graveyard_memorial'
+  | 'carpenter_bench'
+  | 'mason_desk';
+
+export interface InteriorProp {
+  x: number;
+  y: number;
+  kind: InteriorPropKind;
+  solid?: boolean;
+  label?: string;
+}
+
+export interface InteriorStation {
+  id: InteriorStationId;
+  label: string;
+  shortLabel: string;
+  /** Interaction tiles (walking onto, bumping, or clicking activates this station!) */
+  x: number;
+  y: number;
+  /** Optional standing tile right in front of a counter/altar/desk where the player walks to interact */
+  standX: number;
+  standY: number;
+  /** Optional sprite behind the counter (e.g. generic clerk/proprietor if no named NPC occupies it) */
+  keeperSprite?: string;
+  keeperName?: string;
+  keeperX?: number;
+  keeperY?: number;
+}
+
+export interface InteriorSeatSlot {
+  x: number;
+  y: number;
+  /** Prefer placing proprietor / main building NPC here (e.g. behind tavern bar or beside altar) */
+  preferProprietor?: boolean;
+}
+
+export interface BuildingInteriorLayout {
+  buildingId: BuildingId;
+  width: number;
+  height: number;
+  spawnX: number;
+  spawnY: number;
+  exitTiles: Array<{ x: number; y: number }>;
+  wallStyle: 'timber' | 'stone' | 'manor' | 'shrine';
+  ambientRgb: string;
+  tiles: InteriorTileKind[][];
+  props: InteriorProp[];
+  stations: InteriorStation[];
+  /** Named NPC seat/standing slots inside this building (tables, bar, hearth, pews, benches!) */
+  npcSeats: InteriorSeatSlot[];
+}
 
 export interface EmporiumCurioSlot {
   tier: 1 | 2 | 3;
@@ -492,7 +962,7 @@ export interface TownState {
 }
 
 export type LocationRef =
-  | { kind: 'town'; townId: string }
+  | { kind: 'town'; townId: string; buildingId?: BuildingId }
   | { kind: 'dungeon'; dungeonId: string; depth: number };
 
 export type WorldEventEffect =
@@ -545,6 +1015,12 @@ export interface DialogueCondition {
   notBossDefeated?: string;
   buildingLevelMin?: { buildingId: BuildingId; level: number };
   buildingNotBuilt?: BuildingId;
+  hasKey?: string;
+  hasItem?: string;
+  minItemCount?: { itemId: string; count: number };
+  hasSupply?: 'torches' | 'oilFlasks' | 'ironSpikes' | 'hasTenFootPole' | 'hasCrowbar' | 'hasThievesTools';
+  hasOpenHeroSlot?: boolean;
+  hasOpenHirelingSlot?: boolean;
 }
 
 export type DialogueEffect =
@@ -557,13 +1033,43 @@ export type DialogueEffect =
   | { type: 'spend_rations'; amount: number }
   | { type: 'give_torches'; amount: number }
   | { type: 'give_key'; id: string; name: string }
+  | { type: 'give_item'; itemId: string }
   | { type: 'reveal_secrets' }
   | { type: 'open_floor_gates' }
+  | { type: 'open_bridges' }
   | { type: 'truce_faction'; faction: MonsterFaction }
   | { type: 'incite_faction'; faction: MonsterFaction; targetFaction: MonsterFaction }
   | { type: 'remove_dungeon_npc' }
+  | { type: 'mark_prop_used' }
+  | { type: 'recruit_hero'; heroClass: HeroClass; name: string; level?: number }
+  | { type: 'recruit_traitor'; heroClass: HeroClass; name: string; level?: number; traitorId: string }
+  | { type: 'recruit_hireling'; role: HirelingRole; name: string }
+  | { type: 'set_disguise'; disguise: string | null; message?: string }
+  | { type: 'spawn_boss'; bossId: string; message?: string }
+  | { type: 'teleport_party'; targetDepth: number; targetX?: number; targetY?: number; targetPortalId?: string }
+  | { type: 'curse_party' }
+  | { type: 'damage_party'; amount: number; source: string }
   | { type: 'start_combat_with_speaker' }
   | { type: 'heal_party'; amount: number }
+  | { type: 'status_party'; status: 'silenced' | 'stenched' | 'laughing' | 'blinded' | 'poisoned'; rounds?: number; message?: string }
+  | { type: 'spawn_monsters'; kind: MonsterKind; count: number; name?: string }
+  | { type: 'summon_wandering'; message?: string }
+  | { type: 'snuff_torches'; message?: string }
+  | { type: 'mystical_stone_roll' }
+  | { type: 'roll_marevak_desk' }
+  | { type: 'disbelieve_illusion'; restoreHp?: number; message?: string }
+  | { type: 'check_pendant_curse' }
+  | { type: 'complete_b3_eye_of_arik'; method: 'harp' | 'statuettes' | 'sword' }
+  | { type: 'dungeon_safe_rest'; factionName: string }
+  | { type: 'gamble_wheel'; wagerGp: number }
+  | { type: 'demetrius_boon' }
+  | { type: 'destroy_zargon_horn' }
+  | { type: 'roll_b5_magic_fountain' }
+  | { type: 'sabotage_supplies'; xpBonus: number; label: string }
+  | { type: 'consume_item'; itemId: string }
+  | { type: 'subdue_b5_dragon' }
+  | { type: 'mark_quest_complete'; questId: string }
+  | { type: 'exit_to_town'; message?: string }
   | { type: 'log'; text: string; tone?: LogTone };
 
 export interface DialogueChoice {
@@ -610,6 +1116,9 @@ export interface ActiveDialogueState {
   attitude: NpcAttitude;
   monsterId?: string;
   dungeonNpcId?: string;
+  propId?: string;
+  /** Optional portal prompt mode (e.g. Tentacle Elevator multi-stop selector!). */
+  portalId?: string;
   notice?: string;
 }
 
@@ -693,6 +1202,12 @@ export interface CampaignState {
   torchCarrierId?: string;
   /** Named dungeon keys carried on the party's keyring (0 cn, unlocks matching/locked doors silently) */
   keys?: Array<{ id: string; name: string }>;
+  /** Active dungeon faction disguise (e.g. 'chaos_cult' from Shrine Area 54 robes & amulets!) */
+  partyDisguise?: string | null;
+  /** Current walkable town position (remembered per town so you don't snap back unexpectedly). */
+  townPos?: { townId: string; x: number; y: number };
+  /** Current position inside an entered building interior (cleared on exit). */
+  townInteriorPos?: { townId: string; buildingId: BuildingId; x: number; y: number };
   fallen: FallenRecord[];
   combat: CombatState;
   log: LogEntry[];

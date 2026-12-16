@@ -27,7 +27,8 @@ import {
   WEAPONS,
 } from '../engine/bxRules';
 import { getCurrentDungeon, getCurrentFloor, getCurrentTown } from '../engine/world';
-import { BuildingId, BuildingState, CombatActionMode, PartyMember, SpellId } from '../engine/types';
+import { ArtisanId, BuildingId, BuildingState, CombatActionMode, InteriorStationId, PartyMember, SpellId } from '../engine/types';
+import { getBuildingInterior } from '../data/buildingInteriors';
 import { NAMED_ITEMS } from '../data/items';
 import { getSpriteAtlas } from '../render/sprites';
 import { sfx } from '../audio/sfx';
@@ -36,7 +37,7 @@ export type TownPanelView =
   | { kind: 'overview' }
   | { kind: 'quests' }
   | { kind: 'map' }
-  | { kind: 'building'; buildingId: BuildingId };
+  | { kind: 'building'; buildingId: BuildingId; stationId?: InteriorStationId | null };
 
 function esc(str: string): string {
   return str
@@ -345,29 +346,42 @@ export class HudController {
     const keyNames = (state.keys ?? []).map((k) => k.name).join(', ');
 
     const heroTorchCarrier = this.controller.getHeroTorchCarrier();
+    const hasRevealing = this.controller.hasPartyTrait('revealing');
+    const hasGlowingSword = this.controller.hasPartyTrait('glowing_light');
+    const lightSpellLeft = state.supplies.lightSpellTurns ?? 0;
     const torchBearerNote = this.controller.hasActiveTorchbearer()
       ? 'Held by your Torchbearer hireling (6.2 tile radius; all heroes keep both hands free!).'
-      : (state.supplies.lightSpellTurns ?? 0) > 0
-        ? `Magical Light spell active (${state.supplies.lightSpellTurns}T remaining; both hands free!).`
-        : this.controller.hasPartyTrait('revealing')
-          ? 'Lantern of Revealing active (both hands free!).'
-          : heroTorchCarrier
-            ? `No Torchbearer! ${heroTorchCarrier.name} holds the torch in their off-hand (stows shield, -2 ATK on 2H weapons). Change carrier in [I] Sheet or hire a Torchbearer!`
-            : 'Torchlight remaining.';
+      : lightSpellLeft > 0
+        ? `Magical Light spell active (${lightSpellLeft}T remaining; both hands free!).`
+        : hasRevealing
+          ? 'Lantern of Revealing / True Sight relic provides permanent magical light (both hands free!).'
+          : hasGlowingSword
+            ? 'Radiant Blade casts permanent magical light (no torches needed!).'
+            : heroTorchCarrier
+              ? `No Torchbearer! ${heroTorchCarrier.name} holds the torch in their off-hand (stows shield, -2 ATK on 2H weapons). Change carrier in [I] Sheet or hire a Torchbearer!`
+              : 'Torchlight remaining.';
 
-    this.topBarEl.innerHTML = `
-      <div class="top-group">
-        <span class="top-stat"><span class="val-gold">${esc(dungeon?.name ?? 'DUNGEON')} — FL ${floor?.depth ?? 1}</span></span>
-        ${
-          inDark
-            ? `<span class="top-stat" title="Pitch Darkness: -4 ATK, -2 AC, cannot Search or read clues!"><span class="val-red">PITCH DARK (-4 ATK/-2 AC)</span>${state.supplies.torches > 0 ? `<button type="button" class="btn btn-sm btn-gold" data-action="light-torch">[T] Torch (${state.supplies.torches})</button>` : ''}</span>`
-            : `<span class="top-stat" title="${esc(torchBearerNote)}">
+    const hasInfra = this.controller
+      .getLivingHeroes()
+      .some((h) => h.heroClass && CLASS_META[h.heroClass].hasInfravision);
+    const darkLabel = hasInfra ? 'INFRAVISION (DARK -4 ATK/-2 AC)' : 'PITCH DARK (-4 ATK/-2 AC)';
+    const lightStatHtml = inDark
+      ? `<span class="top-stat" title="1981 B/X Darkness${hasInfra ? ' (Dwarf/Elf Thermal Infravision: cold blue-gray stone + red heat signatures on living foes; undead & oozes stay cold!)' : ''}: -4 ATK, -2 AC, -2 Init, no ranged attacks, cannot Search or read clues!"><span class="val-red">${darkLabel}</span>${state.supplies.torches > 0 ? `<button type="button" class="btn btn-sm btn-gold" data-action="light-torch">[T] Torch (${state.supplies.torches})</button>` : ''}</span>`
+      : state.supplies.torchTurnsLeft <= 0 && (hasRevealing || hasGlowingSword)
+        ? `<span class="top-stat" title="${esc(torchBearerNote)}"><span class="label">LIGHT</span> <span class="val-cyan">${hasGlowingSword ? 'RADIANT BLADE' : 'REVEALING RELIC'}</span> <span class="label">(0 Torches)</span></span>`
+        : state.supplies.torchTurnsLeft <= 0 && lightSpellLeft > 0
+          ? `<span class="top-stat" title="${esc(torchBearerNote)}"><span class="label">LIGHT SPELL</span> <span class="val-cyan">${lightSpellLeft}T</span> <span class="label">(${state.supplies.torches} Torches)</span></span>`
+          : `<span class="top-stat" title="${esc(torchBearerNote)}">
                 <span class="label">LIGHT</span>
                 <span class="val-orange">${state.supplies.torchTurnsLeft}T</span>
                 <span class="torch-meter"><span class="torch-meter-fill" style="display:block;inline-size:${torchPct}%"></span></span>
                 <span class="label">(${state.supplies.torches}${heroTorchCarrier ? ` · ${esc(heroTorchCarrier.name)}` : ''})</span>
-              </span>`
-        }
+              </span>`;
+
+    this.topBarEl.innerHTML = `
+      <div class="top-group">
+        <span class="top-stat"><span class="val-gold">${esc(dungeon?.name ?? 'DUNGEON')} — FL ${floor?.depth ?? 1}</span></span>
+        ${lightStatHtml}
         <span class="top-stat" title="Delve Momentum: Clear rooms, open chests & descend deeper in one run to boost XP tally, chest gold & rare loot odds!"><span class="label">STREAK</span> <span class="${momClass}">${mom.label}</span></span>
       </div>
       <div class="top-group">
@@ -417,6 +431,9 @@ export class HudController {
       const heroOnStairsUp =
         state.combat.phase === 'party' &&
         this.controller.getLivingHeroes().some((h) => floor.tiles[h.y]?.[h.x] === 'stairs_up');
+      const darkBanner = this.controller.isPartyInDarkness()
+        ? `<div class="stairs-prompt" style="border-color:var(--accent-red);background:rgba(46,12,18,0.92);color:#ff9c9c;"><span>PITCH DARKNESS — -4 ATK · -2 AC · -2 INIT · NO RANGED SHOTS!</span></div>`
+        : '';
       if (heroOnStairsUp) {
         const townName =
           state.world.towns[getCurrentDungeon(state)?.connectedTownId ?? 'oakhaven']?.name ?? 'Town';
@@ -425,13 +442,14 @@ export class HudController {
             ? `Flee Up to ${townName}`
             : `Flee Up to Floor ${floor.depth - 1}`;
         this.overlayEl.innerHTML = `
+          ${darkBanner}
           <div class="stairs-prompt">
             <span>At Entry Stairs</span>
             <button type="button" class="btn btn-gold btn-sm" data-action="use-stairs" title="Bolt up the stairs out of combat (adjacent foes get 1 parting blow)">[E] ${esc(escapeLabel)}</button>
           </div>
         `;
       } else {
-        this.overlayEl.innerHTML = '';
+        this.overlayEl.innerHTML = darkBanner;
       }
       return;
     }
@@ -462,14 +480,18 @@ export class HudController {
     }
 
     const tile = floor.tiles[leader.y][leader.x];
+    const nearbyPortal = (floor.portals ?? []).find(
+      (p) => Math.abs(p.x - leader.x) + Math.abs(p.y - leader.y) <= 1
+    );
+
     if (tile === 'stairs_up') {
       const label =
-        floor.depth === 1
-          ? `Return to Oakhaven & Tally XP (+${state.carriedGp} GP)`
+        floor.depth === 1 || floor.scriptState?.collapseActive
+          ? `Escape to Town & Tally XP (+${state.carriedGp} GP)`
           : `Ascend to Floor ${floor.depth - 1}`;
       this.overlayEl.innerHTML = `
         <div class="stairs-prompt">
-          <span>Stone Stairs Up</span>
+          <span>${floor.scriptState?.collapseActive ? 'Sunlit Escape Shaft (Pit Collapsing!)' : 'Stone Stairs Up'}</span>
           <button type="button" class="btn btn-gold btn-sm" data-action="use-stairs">[E] ${label}</button>
         </div>
       `;
@@ -478,6 +500,26 @@ export class HudController {
         <div class="stairs-prompt">
           <span>Stairs Down to Floor ${floor.depth + 1}</span>
           <button type="button" class="btn btn-gold btn-sm" data-action="use-stairs">[E] Descend Deeper</button>
+        </div>
+      `;
+    } else if (nearbyPortal) {
+      this.overlayEl.innerHTML = `
+        <div class="stairs-prompt">
+          <span>${esc(nearbyPortal.name)}</span>
+          <button type="button" class="btn btn-gold btn-sm" data-action="use-stairs">[E] Activate Portal</button>
+        </div>
+      `;
+    } else if (this.controller.isPartyInDarkness()) {
+      const hasInfra = this.controller
+        .getLivingHeroes()
+        .some((h) => h.heroClass && CLASS_META[h.heroClass].hasInfravision);
+      const darkMsg = hasInfra
+        ? 'THERMAL INFRAVISION (PITCH DARK) — Cold stone, red heat on living foes, undead unseen as heat · -4 ATK · -2 AC · No Search/Ranged!'
+        : 'PITCH DARKNESS — -4 ATK · -2 AC · -2 Init · Cannot Search, Read Clues, or Shoot Ranged!';
+      this.overlayEl.innerHTML = `
+        <div class="stairs-prompt" style="border-color:var(--accent-red);background:rgba(46,12,18,0.92);color:#ff9c9c;">
+          <span>${darkMsg}</span>
+          ${state.supplies.torches > 0 ? `<button type="button" class="btn btn-gold btn-sm" data-action="light-torch">[T] Light Torch (${state.supplies.torches})</button>` : ''}
         </div>
       `;
     } else {
@@ -528,7 +570,14 @@ export class HudController {
     const statusTags: string[] = [];
     if (holdingTorch) statusTags.push('TORCH');
     if (m.poisoned) statusTags.push('PSN');
-    if ((m.paralyzedRounds ?? 0) > 0) statusTags.push('PARA');
+    if (m.diseased) statusTags.push('FEVER');
+    if (m.petrified) statusTags.push('STONE');
+    if ((m.paralyzedRounds ?? 0) > 0 && !m.petrified) statusTags.push('PARA');
+    if ((m.blindedRounds ?? 0) > 0) statusTags.push('BLIND');
+    if ((m.silencedRounds ?? 0) > 0) statusTags.push('SIL');
+    if ((m.stenchedRounds ?? 0) > 0) statusTags.push('SICK');
+    if ((m.laughingRounds ?? 0) > 0) statusTags.push('LAUGH');
+    if (m.pitCursed) statusTags.push('CURSED');
     if (m.invisible) statusTags.push('INV');
     if ((m.mirrorImages ?? 0) > 0) statusTags.push(`IMGx${m.mirrorImages}`);
     if ((m.shieldBuffRounds ?? 0) > 0) statusTags.push('SHD');
@@ -732,7 +781,15 @@ export class HudController {
             ? `<button type="button" class="btn btn-gold" data-action="talk-npc" data-npc-id="${esc(nearbyNpc.npcId)}" data-dungeon-npc-id="${esc(nearbyNpc.id)}" title="Speak with ${esc(nearbyNpc.name)}">[E] Talk: ${esc(nearbyNpc.name)}</button>`
             : nearbyProp
               ? `<button type="button" class="btn btn-gold" data-action="interact-prop" title="${esc(nearbyProp.text ?? nearbyProp.name)}">${propLabel}</button>`
-              : `<button type="button" class="btn ${onStairs ? 'btn-gold' : ''}" data-action="use-stairs" ${!onStairs ? 'disabled' : ''}>[E] Use Stairs</button>`
+              : (() => {
+                  const adjPortal = floor && leader
+                    ? (floor.portals ?? []).find((p) => Math.abs(p.x - leader.x) + Math.abs(p.y - leader.y) <= 1)
+                    : null;
+                  if (adjPortal) {
+                    return `<button type="button" class="btn btn-gold" data-action="use-stairs">[E] ${esc(adjPortal.name)}</button>`;
+                  }
+                  return `<button type="button" class="btn ${onStairs ? 'btn-gold' : ''}" data-action="use-stairs" ${!onStairs ? 'disabled' : ''}>[E] Use Stairs</button>`;
+                })()
         }
         ${disarmBtn}
         ${nearbyTruce?.dialogueNpcId ? `<button type="button" class="btn btn-gold" data-action="talk-npc" data-npc-id="${esc(nearbyTruce.dialogueNpcId)}" data-monster-id="${esc(nearbyTruce.id)}">Talk: ${esc(nearbyTruce.name)}</button>` : ''}
@@ -853,13 +910,19 @@ export class HudController {
     } else if (this.townView.kind === 'map') {
       panelBody = this.renderMapTab();
     } else {
-      panelBody = this.renderBuildingPanel(this.townView.buildingId);
+      panelBody = this.renderBuildingPanel(
+        this.townView.buildingId,
+        this.townView.stationId ?? this.controller.activeInteriorStationId
+      );
     }
 
+    const insideBid = this.controller.getCurrentBuildingId();
     const footerButtons =
       this.townView.kind === 'map'
         ? `<button type="button" class="btn" data-action="town-view" data-view="overview">&larr; RETURN TO ${esc(town.name.toUpperCase())}</button>`
-        : `<button type="button" class="btn btn-gold" data-action="town-view" data-view="map">LEAVE TOWN &rarr; WORLD MAP</button>`;
+        : insideBid
+          ? `<button type="button" class="btn btn-gold" data-action="exit-building">&larr; EXIT TO ${esc(town.name.toUpperCase())} STREETS</button>`
+          : `<button type="button" class="btn btn-gold" data-action="town-view" data-view="map">LEAVE TOWN &rarr; WORLD MAP</button>`;
 
     this.sidePanelEl.innerHTML = `
       <div class="tablist" role="tablist" aria-label="Town Navigation">
@@ -962,15 +1025,33 @@ export class HudController {
       `;
     }
 
+    const town = getCurrentTown(state);
+    const reqArtisan = this.controller.getRequiredArtisanForUpgrade(b.id, b.level);
+    const artisanLabel =
+      reqArtisan === 'carpenter' ? 'Carpenter’s Workshop' : 'Stone Mason’s Yard';
+    const tierBadge =
+      reqArtisan === 'mason'
+        ? '<span class="pill-badge magic">STONE MASON</span>'
+        : '<span class="pill-badge">CARPENTER (WOOD)</span>';
+    const workshopBuilt = Boolean(town && reqArtisan && (town.buildings[reqArtisan]?.level ?? 0) >= 1);
+
     return `
-      <div class="section-title">${isUnbuilt ? 'Construct Building' : `Upgrade to Level ${b.level + 1}`}</div>
-      <div class="town-row">
+      <div class="section-title">${isUnbuilt ? 'Vacant Building Plot' : `Next Upgrade: Level ${b.level + 1}`} ${tierBadge}</div>
+      <div class="town-row" style="background:#141b2a;border-style:dashed;">
         <div class="town-row-info">
-          <span class="town-row-title">${isUnbuilt ? `Build ${esc(b.name)}` : `${esc(b.name)} Lv ${b.level + 1}`}</span>
+          <span class="town-row-title">${isUnbuilt ? `Commission ${esc(b.name)}` : `${esc(b.name)} Lv ${b.level + 1}`} (${nextCost} GP · ${nextDays}d)</span>
           <span class="town-row-sub" style="color:var(--accent-cyan)">${esc(nextNote ?? b.description)}</span>
-          <span class="town-row-sub">Takes ${nextDays} day${nextDays === 1 ? '' : 's'} to complete (paid upfront).</span>
+          <span class="town-row-sub">${
+            workshopBuilt
+              ? `Visit the ${artisanLabel} to commission this ${reqArtisan === 'mason' ? 'stone masonry' : 'timber'} project.`
+              : `No ${artisanLabel} here yet — commission one via the ${reqArtisan === 'mason' ? 'Carpenter’s Workshop' : 'Stone Mason’s Yard'} first!`
+          }</span>
         </div>
-        <button type="button" class="btn btn-sm btn-gold" data-action="upgrade-building" data-building-id="${b.id}" ${this.controller.getAvailableTownGp() < nextCost ? 'disabled' : ''}>${isUnbuilt ? `Build (${nextCost} GP · ${nextDays}d)` : `Upgrade (${nextCost} GP · ${nextDays}d)`}</button>
+        ${
+          workshopBuilt && reqArtisan
+            ? `<button type="button" class="btn btn-sm btn-gold" data-action="open-building" data-building-id="${reqArtisan}">Go to ${reqArtisan === 'carpenter' ? 'Carpenter' : 'Mason'}</button>`
+            : ''
+        }
       </div>
     `;
   }
@@ -1044,42 +1125,144 @@ export class HudController {
       .map((m, idx) => this.renderMemberCard(m, idx, true, true))
       .join('');
 
+    const fastWalkOrder: Array<{ id: BuildingId; label: string }> = [
+      { id: 'tavern', label: 'Tavern' },
+      { id: 'outfitter', label: 'Outfitter' },
+      { id: 'temple', label: 'Temple' },
+      { id: 'bank', label: 'Bank' },
+      { id: 'apothecary', label: 'Apothecary' },
+      { id: 'emporium', label: 'Emporium' },
+      { id: 'watch', label: 'Watch' },
+      { id: 'house', label: 'Estate' },
+      { id: 'carpenter', label: 'Carpenter' },
+      { id: 'mason', label: 'Stone Mason' },
+      { id: 'graveyard', label: 'Fallen' },
+    ];
+    const fastWalkButtons = fastWalkOrder
+      .map(({ id, label }) => {
+        const b = town.buildings[id];
+        if (!b) return '';
+        const unbuilt = b.level === 0;
+        const badge = unbuilt ? ' (Plot)' : b.maxLevel > 1 ? ` L${b.level}` : '';
+        return `<button type="button" class="btn btn-sm ${unbuilt ? '' : 'btn-gold'}" style="${unbuilt ? 'opacity:0.75;' : ''}" data-action="open-building" data-building-id="${id}">${label}${badge}</button>`;
+      })
+      .join('');
+
     return `
       ${returnBanner}
       ${eventsBanner}
       ${constructionHtml}
       <div class="section-title">${esc(town.name)} Square — Active Party (${heroCount}/4 Heroes, ${hireCount}/2 Hirelings)</div>
-      ${partyCards || '<div class="town-row-sub">No active adventurers. Click the Tavern on the town map to recruit!</div>'}
+      ${partyCards || '<div class="town-row-sub">No active adventurers. Walk to the Tavern to recruit!</div>'}
+      <div class="section-title">Fast-Walk Shortcuts</div>
+      <div style="display:flex;flex-wrap:wrap;gap:5px;margin-bottom:8px;">
+        ${fastWalkButtons}
+      </div>
       <div class="town-row" style="background:#131a29;border-style:dashed">
         <div class="town-row-info">
-          <span class="town-row-title" style="color:var(--accent-cyan)">Explore ${esc(town.name)}</span>
-          <span class="town-row-sub">Click any building or empty plot on the town map to enter, shop, build, or upgrade it. Click the Notice Board for Quests or the Signpost for the World Map.</span>
+          <span class="town-row-title" style="color:var(--accent-cyan)">Walk ${esc(town.name)}</span>
+          <span class="town-row-sub">Use WASD / Arrows or click anywhere on the town map to walk. Bump or click buildings, street NPCs, Notice Board, or the Gate to interact.</span>
         </div>
       </div>
     `;
   }
 
-  private renderBuildingPanel(buildingId: BuildingId): string {
+  private renderInteriorStationNav(buildingId: BuildingId, activeStation: InteriorStationId | null): string {
+    const insideBid = this.controller.getCurrentBuildingId();
+    if (insideBid !== buildingId) return '';
+    const layout = getBuildingInterior(buildingId);
+    const pills = layout.stations
+      .map(
+        (st) =>
+          `<button type="button" class="btn btn-sm ${activeStation === st.id ? 'btn-gold active' : ''}" data-action="select-station" data-station-id="${st.id}">${esc(st.shortLabel)}</button>`
+      )
+      .join('');
+    return `
+      <div class="town-row" style="background:#131b2c;border-color:var(--accent-gold);flex-direction:column;align-items:stretch;gap:6px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
+          <span class="town-row-title" style="color:var(--accent-gold)">Inside Building · Locations</span>
+          <button type="button" class="btn btn-sm" data-action="exit-building">&larr; Exit [Esc]</button>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:5px;">
+          ${pills}
+        </div>
+      </div>
+    `;
+  }
+
+  private renderInteriorLobbyGuide(buildingId: BuildingId): string {
+    const town = getCurrentTown(this.controller.state)!;
+    const bState = town.buildings[buildingId];
+    const layout = getBuildingInterior(buildingId);
+    const stationRows = layout.stations
+      .map(
+        (st) => `
+          <div class="town-row">
+            <div class="town-row-info">
+              <span class="town-row-title" style="color:var(--accent-gold)">${esc(st.shortLabel)}</span>
+              <span class="town-row-sub">${esc(st.label)}</span>
+            </div>
+            <button type="button" class="btn btn-sm btn-gold" data-action="select-station" data-station-id="${st.id}">Go Here</button>
+          </div>
+        `
+      )
+      .join('');
+    return `
+      ${this.renderBuildingHeader(bState)}
+      <div class="section-title">Walk Up to a Station Inside</div>
+      <div class="town-row-sub" style="padding:2px 4px 6px;">Walk up to any counter, table, altar, or seated NPC on the map — or pick a location below.</div>
+      ${stationRows}
+    `;
+  }
+
+  private renderBuildingPanel(buildingId: BuildingId, stationId: InteriorStationId | null = null): string {
+    const town = getCurrentTown(this.controller.state);
+    const bState = town?.buildings[buildingId];
+    const insideHere = this.controller.getCurrentBuildingId() === buildingId && (bState?.level ?? 0) > 0;
+    const navHtml = insideHere ? this.renderInteriorStationNav(buildingId, stationId) : '';
+
+    // When you first walk inside a building (no station focused yet), show the Lobby Guide & seated NPCs!
+    if (insideHere && !stationId) {
+      return `${navHtml}${this.renderInteriorLobbyGuide(buildingId)}`;
+    }
+
+    let content = '';
     switch (buildingId) {
       case 'tavern':
-        return this.renderTavernBuilding();
+        content = this.renderTavernBuilding(stationId);
+        break;
       case 'outfitter':
-        return this.renderOutfitterBuilding();
+        content = this.renderOutfitterBuilding(stationId);
+        break;
       case 'temple':
-        return this.renderTempleBuilding();
+        content = this.renderTempleBuilding(stationId);
+        break;
       case 'graveyard':
-        return this.renderGraveyardBuilding();
+        content = this.renderGraveyardBuilding();
+        break;
       case 'watch':
-        return this.renderWatchBuilding();
+        content = this.renderWatchBuilding();
+        break;
       case 'apothecary':
-        return this.renderApothecaryBuilding();
+        content = this.renderApothecaryBuilding();
+        break;
       case 'emporium':
-        return this.renderEmporiumBuilding();
+        content = this.renderEmporiumBuilding(stationId);
+        break;
       case 'bank':
-        return this.renderBankBuilding();
+        content = this.renderBankBuilding();
+        break;
       case 'house':
-        return this.renderHouseBuilding();
+        content = this.renderHouseBuilding(stationId);
+        break;
+      case 'carpenter':
+        content = this.renderArtisanWorkshopBuilding('carpenter');
+        break;
+      case 'mason':
+        content = this.renderArtisanWorkshopBuilding('mason');
+        break;
     }
+    return `${navHtml}${content}`;
   }
 
   private renderQuestsTab(): string {
@@ -1202,7 +1385,7 @@ export class HudController {
     `;
   }
 
-  private renderTavernBuilding(): string {
+  private renderTavernBuilding(stationId: InteriorStationId | null = null): string {
     const state = this.controller.state;
     const town = getCurrentTown(state)!;
     const tav = town.buildings.tavern;
@@ -1229,34 +1412,18 @@ export class HudController {
       })
       .join('');
 
-    return `
-      ${this.renderBuildingHeader(tav)}
-      <div class="section-title">Inn Rooms &amp; Recovery</div>
+    const showBar = !stationId || stationId === 'tavern_bar';
+    const showRecruits = !stationId || stationId === 'tavern_recruits';
+
+    const barHtml = showBar
+      ? `
+      <div class="section-title">Innkeeper’s Bar — Lodging &amp; Recovery</div>
       <div class="town-row">
         <div class="town-row-info">
           <span class="town-row-title">Rest Overnight &amp; Memorize Spells (1d)</span>
           <span class="town-row-sub">Heals HP, cures poison, restores spell slots &amp; brings fresh travelers to the bar.${tav.level >= 2 ? ' (Free lodging at Lv 2+!)' : ''}</span>
         </div>
         <button type="button" class="btn btn-gold btn-sm" data-action="rest-town">${restFee > 0 ? `Rest (${restFee} GP)` : 'Rest (Free)'}</button>
-      </div>
-
-      <div class="section-title">Recruit Adventurers (${heroCount}/4 Heroes in Party)</div>
-      ${recruitsHtml || '<div class="town-row-sub">Rest overnight to draw new travelers to town.</div>'}
-
-      <div class="section-title">Hire Retainers (${hireCount}/2 Hirelings)</div>
-      <div class="town-row">
-        <div class="town-row-info">
-          <span class="town-row-title">Torchbearer (HP 3, +350 cn)</span>
-          <span class="town-row-sub">Expands dungeon torchlight radius while alive &amp; steady.</span>
-        </div>
-        <button type="button" class="btn btn-sm" data-action="hire-hireling" data-role="torchbearer" ${hireCount >= 2 || this.controller.getAvailableTownGp() < torchWage ? 'disabled' : ''}>${torchWage} GP</button>
-      </div>
-      <div class="town-row">
-        <div class="town-row-info">
-          <span class="town-row-title">Porter (HP 4, +800 cn Capacity!)</span>
-          <span class="town-row-sub">Huge loot capacity so heavy gold hauls don't slow your party.</span>
-        </div>
-        <button type="button" class="btn btn-sm" data-action="hire-hireling" data-role="porter" ${hireCount >= 2 || this.controller.getAvailableTownGp() < porterWage ? 'disabled' : ''}>${porterWage} GP</button>
       </div>
 
       <div class="section-title">Tavern Rumor Mill (1/Day) ${this.controller.hasHeardRumorToday() ? '<span class="pill-badge">HEARD TODAY</span>' : ''}</div>
@@ -1291,10 +1458,40 @@ export class HudController {
         <button type="button" class="btn btn-sm btn-gold" data-action="carouse" data-tier="grand" ${this.controller.hasCarousedToday() || this.controller.getAvailableTownGp() < 300 || heroCount === 0 ? 'disabled' : ''}>${this.controller.hasCarousedToday() ? 'Done Today' : '300 GP'}</button>
       </div>
       ${this.renderBuildingUpgradeCard(tav)}
+    `
+      : '';
+
+    const recruitsSectionHtml = showRecruits
+      ? `
+      <div class="section-title">Adventurer’s Table — Recruit Heroes (${heroCount}/4 in Party)</div>
+      ${recruitsHtml || '<div class="town-row-sub">Rest overnight to draw new travelers to town.</div>'}
+
+      <div class="section-title">Hire Retainers (${hireCount}/2 Hirelings)</div>
+      <div class="town-row">
+        <div class="town-row-info">
+          <span class="town-row-title">Torchbearer (HP 3, +350 cn)</span>
+          <span class="town-row-sub">Expands dungeon torchlight radius while alive &amp; steady.</span>
+        </div>
+        <button type="button" class="btn btn-sm" data-action="hire-hireling" data-role="torchbearer" ${hireCount >= 2 || this.controller.getAvailableTownGp() < torchWage ? 'disabled' : ''}>${torchWage} GP</button>
+      </div>
+      <div class="town-row">
+        <div class="town-row-info">
+          <span class="town-row-title">Porter (HP 4, +800 cn Capacity!)</span>
+          <span class="town-row-sub">Huge loot capacity so heavy gold hauls don't slow your party.</span>
+        </div>
+        <button type="button" class="btn btn-sm" data-action="hire-hireling" data-role="porter" ${hireCount >= 2 || this.controller.getAvailableTownGp() < porterWage ? 'disabled' : ''}>${porterWage} GP</button>
+      </div>
+    `
+      : '';
+
+    return `
+      ${this.renderBuildingHeader(tav)}
+      ${barHtml}
+      ${recruitsSectionHtml}
     `;
   }
 
-  private renderOutfitterBuilding(): string {
+  private renderOutfitterBuilding(stationId: InteriorStationId | null = null): string {
     const state = this.controller.state;
     const town = getCurrentTown(state)!;
     const outf = town.buildings.outfitter;
@@ -1390,8 +1587,11 @@ export class HudController {
           ? ' <span class="pill-badge">-15% FESTIVAL</span>'
           : '');
 
-    return `
-      ${this.renderBuildingHeader(outf)}
+    const showSupplies = !stationId || stationId === 'outfitter_supplies';
+    const showArms = !stationId || stationId === 'outfitter_arms';
+
+    const suppliesHtml = showSupplies
+      ? `
       <div class="section-title">1980s Delving Supplies${priceTag}</div>
       <div class="town-row">
         <div class="town-row-info">
@@ -1460,15 +1660,26 @@ export class HudController {
             </div>`
           : ''
       }
+      ${this.renderBuildingUpgradeCard(outf)}
+    `
+      : '';
 
+    const armsHtml = showArms
+      ? `
       <div class="section-title">Mundane Arms &amp; Armor</div>
       <div class="gear-hero-picker">${heroButtons || '<span class="town-row-sub">Recruit a hero in the Tavern first.</span>'}</div>
       ${gearRows}
-      ${this.renderBuildingUpgradeCard(outf)}
+    `
+      : '';
+
+    return `
+      ${this.renderBuildingHeader(outf)}
+      ${suppliesHtml}
+      ${armsHtml}
     `;
   }
 
-  private renderTempleBuilding(): string {
+  private renderTempleBuilding(stationId: InteriorStationId | null = null): string {
     const state = this.controller.state;
     const town = getCurrentTown(state)!;
     const chap = town.buildings.temple;
@@ -1494,9 +1705,12 @@ export class HudController {
             .join('')
         : `<div class="town-row-sub">No unidentified magic items in your pack.</div>`;
 
-    return `
-      ${this.renderBuildingHeader(chap)}
-      <div class="section-title">Sanctuary &amp; Blessings</div>
+    const showAltar = !stationId || stationId === 'temple_altar';
+    const showSage = !stationId || stationId === 'temple_sage';
+
+    const altarHtml = showAltar
+      ? `
+      <div class="section-title">High Altar — Sanctuary &amp; Blessings</div>
       <div class="town-row">
         <div class="town-row-info">
           <span class="town-row-title">Tithe: Blessing of Dawn ${allBlessed ? '<span class="pill-badge">ACTIVE</span>' : ''}</span>
@@ -1511,13 +1725,10 @@ export class HudController {
         </div>
         <button type="button" class="btn btn-sm" data-action="buy-supply" data-supply="holy_water" ${this.controller.getAvailableTownGp() < this.controller.getEffectivePrice(25) ? 'disabled' : ''}>${this.controller.getEffectivePrice(25)} GP</button>
       </div>
-
-      <div class="section-title">Sage Identification Desk (${idCost} GP)</div>
-      ${sageRows}
       ${(() => {
         const cursedHeroes = this.controller
           .getLivingHeroes()
-          .filter((h) => h.weaponCursed || h.backupWeaponCursed);
+          .filter((h) => h.weaponCursed || h.backupWeaponCursed || h.pitCursed);
         if (cursedHeroes.length === 0) return '';
         const curseCost = this.controller.getRemoveCurseCost();
         return `
@@ -1527,8 +1738,8 @@ export class HudController {
               (h) => `
                 <div class="town-row">
                   <div class="town-row-info">
-                    <span class="town-row-title">${esc(h.name)} — ${esc(h.weaponDisplayName ?? 'Cursed Blade')} <span class="pill-badge danger">CURSED</span></span>
-                    <span class="town-row-sub">Purify the dark binding so the weapon can be safely wielded or unequipped.</span>
+                    <span class="town-row-title">${esc(h.name)} — ${esc(h.pitCursed ? 'Doom of Palimdybis (-1 ATK/Saves)' : (h.weaponDisplayName ?? 'Cursed Blade'))} <span class="pill-badge danger">CURSED</span></span>
+                    <span class="town-row-sub">Purify all dark bindings and abyssal hexes afflicting this hero.</span>
                   </div>
                   <button type="button" class="btn btn-sm btn-gold" data-action="remove-curse" data-member-id="${h.id}" ${this.controller.getAvailableTownGp() < curseCost ? 'disabled' : ''}>Purify (${curseCost} GP)</button>
                 </div>
@@ -1538,6 +1749,20 @@ export class HudController {
         `;
       })()}
       ${this.renderBuildingUpgradeCard(chap)}
+    `
+      : '';
+
+    const sageHtml = showSage
+      ? `
+      <div class="section-title">Chapel Sage’s Lectern — Identify Relics (${idCost} GP)</div>
+      ${sageRows}
+    `
+      : '';
+
+    return `
+      ${this.renderBuildingHeader(chap)}
+      ${altarHtml}
+      ${sageHtml}
     `;
   }
 
@@ -1647,7 +1872,7 @@ export class HudController {
     `;
   }
 
-  private renderEmporiumBuilding(): string {
+  private renderEmporiumBuilding(stationId: InteriorStationId | null = null): string {
     const state = this.controller.state;
     const town = getCurrentTown(state)!;
     const emp = town.buildings.emporium;
@@ -1750,17 +1975,18 @@ export class HudController {
         `;
       }
 
+      const showCurios = !stationId || stationId === 'emporium_curios';
+      const showScribe = !stationId || stationId === 'emporium_scribe';
       bodyHtml = `
-        <div class="section-title">Rare Curio Vault (1 Unique Relic per Level)</div>
-        ${curioRows}
-        ${scribeSectionHtml}
+        ${showCurios ? `<div class="section-title">Rare Curio Vault (1 Unique Relic per Level)</div>${curioRows}` : ''}
+        ${showScribe ? scribeSectionHtml : ''}
       `;
     }
 
     return `
       ${this.renderBuildingHeader(emp)}
       ${bodyHtml}
-      ${this.renderBuildingUpgradeCard(emp)}
+      ${!stationId || stationId === 'emporium_curios' ? this.renderBuildingUpgradeCard(emp) : ''}
     `;
   }
 
@@ -1799,7 +2025,7 @@ export class HudController {
     `;
   }
 
-  private renderHouseBuilding(): string {
+  private renderHouseBuilding(stationId: InteriorStationId | null = null): string {
     const state = this.controller.state;
     const town = getCurrentTown(state)!;
     const house = town.buildings.house;
@@ -1943,8 +2169,15 @@ export class HudController {
 
     const homeLabel = lv >= 3 ? 'Borderlands Manor' : lv === 2 ? 'Stone Guildhouse' : 'Adventurer’s Cottage';
 
+    const showRest = !stationId || stationId === 'house_rest';
+    const showStash = !stationId || stationId === 'house_stash';
+    const showRoster = !stationId || stationId === 'house_roster';
+
     return `
       ${this.renderBuildingHeader(house)}
+      ${
+        showRest
+          ? `
       <div class="section-title">${homeLabel} — Hearth &amp; Rest</div>
       <div class="town-row">
         <div class="town-row-info">
@@ -1953,15 +2186,107 @@ export class HudController {
         </div>
         <button type="button" class="btn btn-sm btn-gold" data-action="rest-home">Rest Free</button>
       </div>
-
-      <div class="section-title">Stash Expedition Pack (${state.pack.length} Carried · ${enc.packCn} cn) ${state.pack.length > 0 ? `<button type="button" class="btn btn-sm" style="float:right;margin-top:-3px" data-action="house-stash-all">Stash All</button>` : ''}</div>
-      ${packRows}
-
-      <div class="section-title">${esc(town.name)} Armory Chest (${stash.length} Stored · 0 cn)</div>
-      ${stashRows}
-      ${benchHtml}
       ${trophyHtml}
       ${this.renderBuildingUpgradeCard(house)}
+      `
+          : ''
+      }
+      ${
+        showStash
+          ? `
+      <div class="section-title">Stash Expedition Pack (${state.pack.length} Carried · ${enc.packCn} cn) ${state.pack.length > 0 ? `<button type="button" class="btn btn-sm" style="float:right;margin-top:-3px" data-action="house-stash-all">Stash All</button>` : ''}</div>
+      ${packRows}
+      <div class="section-title">${esc(town.name)} Armory Chest (${stash.length} Stored · 0 cn)</div>
+      ${stashRows}
+      `
+          : ''
+      }
+      ${
+        showRoster
+          ? benchHtml ||
+            `<div class="section-title">Reserve Hero Bench</div><div class="town-row-sub">Upgrade your Estate to Level 2 (Stone Guildhouse) at the Hearth &amp; Rest station to unlock off-duty Reserve Heroes!</div>`
+          : ''
+      }
+    `;
+  }
+
+  private renderArtisanWorkshopBuilding(artisan: ArtisanId): string {
+    const state = this.controller.state;
+    const town = getCurrentTown(state)!;
+    const workshop = town.buildings[artisan];
+    const currDay = state.world.day;
+
+    if (workshop.level === 0) {
+      return `
+        ${this.renderBuildingHeader(workshop)}
+        ${this.renderBuildingUpgradeCard(workshop)}
+      `;
+    }
+
+    const busyJob = this.controller.getActiveArtisanProject(artisan);
+    const titleLabel =
+      artisan === 'carpenter'
+        ? 'Timber Commissions (New Builds Lv 0→1 & Wood Expansions Lv 1→2)'
+        : 'Masonry Commissions (Stone Conversions Lv 2→3 & Stone Fortifications)';
+
+    let busyHtml = '';
+    if (busyJob && busyJob.construction) {
+      const proj = busyJob.construction;
+      const daysLeft = Math.max(1, proj.completeDay - currDay);
+      const elapsed = Math.max(0, Math.min(proj.totalDays, currDay - proj.startedDay));
+      const pct = Math.max(12, Math.round((elapsed / Math.max(1, proj.totalDays)) * 100));
+      busyHtml = `
+        <div class="section-title">Busy On Site (1 Project Limit)</div>
+        <div class="town-row" style="border-color:#d99a2b;background:#262014">
+          <div class="town-row-info">
+            <span class="town-row-title">${esc(busyJob.name)} &rarr; Lv ${proj.targetLevel} <span class="pill-badge build">${daysLeft}d LEFT</span></span>
+            <span class="town-row-sub">The ${artisan === 'carpenter' ? 'Master Carpenter' : 'Master Stone Mason'} cannot start another commission until this project finishes on Day ${proj.completeDay}.</span>
+            <div class="build-progress-wrap">
+              <div class="build-progress-track"><div class="build-progress-fill" style="width:${pct}%"></div></div>
+              <span class="town-row-sub" style="color:#ffd37a">Day ${currDay} / ${proj.completeDay}</span>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    const commissions = this.controller.getArtisanCommissionList(artisan);
+    const availableGp = this.controller.getAvailableTownGp();
+    const rowsHtml =
+      commissions.length > 0
+        ? commissions
+            .map((b) => {
+              const isNew = b.level === 0;
+              const cost = isNew ? (b.buildCost ?? 0) : (b.upgradeCosts?.[b.level - 1] ?? 0);
+              const days = this.controller.getBuildingProjectDays(b);
+              const note = isNew ? b.description : (b.upgradeNotes?.[b.level - 1] ?? b.description);
+              const isThisBusy = Boolean(b.construction);
+              const stoneTag =
+                artisan === 'mason' && !isNew
+                  ? '<span class="pill-badge magic">CONVERTS TO STONE</span>'
+                  : isNew
+                    ? '<span class="pill-badge">NEW BUILD</span>'
+                    : '<span class="pill-badge">TIMBER LV 2</span>';
+              const disabled = Boolean(busyJob) || isThisBusy || availableGp < cost;
+              return `
+                <div class="town-row">
+                  <div class="town-row-info">
+                    <span class="town-row-title">${esc(b.name)} &rarr; Lv ${b.level + 1} ${stoneTag}</span>
+                    <span class="town-row-sub" style="color:var(--accent-cyan)">${esc(note)}</span>
+                    <span class="town-row-sub">Duration: ${days} day${days === 1 ? '' : 's'} (paid upfront)</span>
+                  </div>
+                  <button type="button" class="btn btn-sm btn-gold" data-action="commission-building" data-artisan="${artisan}" data-building-id="${b.id}" ${disabled ? 'disabled' : ''}>${isThisBusy ? 'In Progress' : busyJob ? 'Busy' : `${cost} GP · ${days}d`}</button>
+                </div>
+              `;
+            })
+            .join('')
+        : `<div class="town-row"><div class="town-row-info"><span class="town-row-title">All ${artisan === 'carpenter' ? 'timber' : 'stone masonry'} commissions completed!</span><span class="town-row-sub">${artisan === 'carpenter' ? 'Visit the Stone Mason’s Yard for Lv 3 stone conversions and fortifications.' : `${esc(town.name)} now stands in full dressed stone!`}</span></div></div>`;
+
+    return `
+      ${this.renderBuildingHeader(workshop)}
+      ${busyHtml}
+      <div class="section-title">${titleLabel}</div>
+      ${rowsHtml}
     `;
   }
 
@@ -2003,8 +2328,17 @@ export class HudController {
   private renderTownActionHints(): void {
     const state = this.controller.state;
     const readyLevels = state.party.filter((m) => canLevelUp(m)).length;
+    const near = this.controller.getNearbyTownInteraction();
+    const insideBid = this.controller.getCurrentBuildingId();
+    const interactBtn = near
+      ? `<button type="button" class="btn btn-gold" data-action="town-interact">[E] ${esc(near.label)}</button>`
+      : '';
+    const exitBtn = insideBid
+      ? `<button type="button" class="btn" data-action="exit-building">&larr; Exit Building [Esc]</button>`
+      : '';
     this.actionBarEl.innerHTML = `
-      <button type="button" class="btn" data-action="rest-town">Rest &amp; Heal</button>
+      ${interactBtn}
+      ${exitBtn}
       <button type="button" class="btn" data-action="open-sheet">Pack &amp; Spells (${state.pack.length})</button>
       <button type="button" class="btn ${readyLevels > 0 ? 'btn-gold' : ''}" data-action="town-view" data-view="overview">
         ${readyLevels > 0 ? `Level Up (${readyLevels})!` : 'Town Square'}
@@ -2603,17 +2937,34 @@ export class HudController {
         case 'town-view': {
           const v = target.dataset.view as 'overview' | 'quests' | 'map' | undefined;
           if (v) {
-            this.setTownView({ kind: v });
+            if (v === 'overview' && this.controller.getCurrentBuildingId()) {
+              this.controller.exitTownBuilding();
+            } else {
+              this.setTownView({ kind: v });
+            }
+          }
+          break;
+        }
+        case 'exit-building':
+          this.controller.exitTownBuilding();
+          break;
+        case 'select-station': {
+          const sid = target.dataset.stationId as InteriorStationId | undefined;
+          if (sid) {
+            this.controller.selectInteriorStation(sid);
           }
           break;
         }
         case 'open-building': {
           const bid = target.dataset.buildingId as BuildingId | undefined;
           if (bid) {
-            this.setTownView({ kind: 'building', buildingId: bid });
+            this.controller.fastWalkToBuilding(bid);
           }
           break;
         }
+        case 'town-interact':
+          this.controller.interactAdjacentInTown();
+          break;
         case 'pass-time':
           this.controller.passTimePhase();
           break;
@@ -2629,6 +2980,14 @@ export class HudController {
             this.setTownView({ kind: 'overview' });
           }
           break;
+        case 'commission-building': {
+          const artisan = target.dataset.artisan as ArtisanId | undefined;
+          const bid = target.dataset.buildingId as BuildingId | undefined;
+          if (artisan && bid) {
+            this.controller.commissionBuildingUpgrade(artisan, bid);
+          }
+          break;
+        }
         case 'upgrade-building': {
           const bid = target.dataset.buildingId as
             | 'tavern'
