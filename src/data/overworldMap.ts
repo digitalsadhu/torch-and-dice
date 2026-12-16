@@ -185,6 +185,13 @@ export const DUNGEON_HEXES: Record<string, { q: number; r: number }> = {
   horror_on_the_hill: { q: 1, r: 3 },
   veiled_society: { q: 11, r: 13 },
   temple_of_gray_mountain: { q: 10, r: 1 },
+  // Six Classic TSR Adventure Modules (B10, B11, B12, N1, X2, I1)
+  kings_festival: { q: 4, r: 6 },
+  queens_harvest: { q: 15, r: 6 },
+  nights_dark_terror: { q: 16, r: 4 },
+  reptile_god_cult: { q: 19, r: 6 },
+  castle_amber: { q: 2, r: 11 },
+  forbidden_city: { q: 6, r: 1 },
 };
 
 /** Starter dungeons visible from Day 1; deeper frontier dungeons sit under Fog of War until scouted! */
@@ -194,6 +201,7 @@ export const STARTER_REVEALED_DUNGEONS: string[] = [
   'ravine_of_chaos',
   'borderlands_wilds',
   'veiled_society',
+  'kings_festival',
 ];
 
 export const OVERWORLD_POIS: OverworldPoiDef[] = [

@@ -18,6 +18,8 @@ import { createLootItem, makeId, spawnMonster } from '../engine/bxRules';
 import { hashSeed, SeededRng } from '../engine/rng';
 import { instantiateNamedItem } from './items';
 import { spawnNamedBoss } from './bosses';
+import { B10_B11_B12_BLUEPRINTS } from './modules/b10_b11_b12_blueprints';
+import { N1_X2_I1_BLUEPRINTS } from './modules/n1_x2_i1_blueprints';
 
 export interface BlueprintPortalSpec {
   id: string;
@@ -4233,6 +4235,8 @@ export const FLOOR_BLUEPRINTS: Record<string, FloorBlueprint> = {
       '                                   ',
     ],
   },
+  ...B10_B11_B12_BLUEPRINTS,
+  ...N1_X2_I1_BLUEPRINTS,
 };
 
 export function compileBlueprintFloor(

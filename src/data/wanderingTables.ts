@@ -10,6 +10,7 @@
 
 import { BiomeId, DungeonFloor, WanderingGroupEntry } from '../engine/types';
 import { hashSeed, SeededRng } from '../engine/rng';
+import { CLASSIC_6_WANDERING_TABLES } from './modules/classicWandering';
 
 export const BLUEPRINT_WANDERING_TABLES: Record<string, WanderingGroupEntry[]> = {
   // ---- Forgotten Underkeep (4-Floor Megadungeon) ----
@@ -361,6 +362,7 @@ export const BLUEPRINT_WANDERING_TABLES: Record<string, WanderingGroupEntry[]> =
     { label: '1 Gargoyle', members: [{ kind: 'gargoyle', count: 1 }] },
     { label: '1 Wight', members: [{ kind: 'wight', count: 1 }] },
   ],
+  ...CLASSIC_6_WANDERING_TABLES,
 };
 
 const BIOME_FALLBACK_TABLES: Record<BiomeId, WanderingGroupEntry[]> = {

@@ -4548,6 +4548,18 @@ export class GameController {
     const q = this.state.world.quests[questId];
     if (!q || q.status !== 'available') return;
     q.status = 'active';
+    // Reveal the quest's target dungeon on the Overworld Hex Map when a quest giver sends you there!
+    const ow = this.state.world.overworld;
+    if (ow && q.dungeonId && DUNGEON_HEXES[q.dungeonId]) {
+      const dh = DUNGEON_HEXES[q.dungeonId];
+      if (!ow.discoveredDungeons.includes(q.dungeonId)) {
+        ow.discoveredDungeons.push(q.dungeonId);
+      }
+      const key = hexKey(dh.q, dh.r);
+      if (!ow.exploredHexes.includes(key)) {
+        ow.exploredHexes.push(key);
+      }
+    }
     // If player already holds the target relic, mark complete immediately!
     if (q.objectiveType === 'retrieve_relic') {
       if (this.state.pack.some((i) => i.templateId === q.targetId || i.questId === q.id)) {
@@ -6558,6 +6570,10 @@ export class GameController {
     const dungeon = getCurrentDungeon(this.state);
     const townId = dungeon?.connectedTownId ?? 'oakhaven';
     this.state.world.currentLocation = { kind: 'town', townId };
+    const owRet = this.getOverworldState();
+    if (TOWN_HEXES[townId]) {
+      owRet.partyHex = { q: TOWN_HEXES[townId].q, r: TOWN_HEXES[townId].r };
+    }
     this.activeDialogue = null;
     this.resetCombatState();
     this.ensureTownPartyPositions(true);

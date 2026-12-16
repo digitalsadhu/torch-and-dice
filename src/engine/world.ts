@@ -23,7 +23,7 @@ import { generateDungeonFloor } from './dungeonGen';
 import { compileBlueprintFloor } from '../data/blueprints';
 import { rollInitialWanderingPool } from '../data/wanderingTables';
 import { buildBorderlandsWorld } from '../data/worldPack';
-import { buildInitialOverworldState } from '../data/overworldMap';
+import { buildInitialOverworldState, DUNGEON_HEXES, hexKey, STARTER_REVEALED_DUNGEONS } from '../data/overworldMap';
 import { hashSeed, SeededRng } from './rng';
 
 const STORAGE_KEY = 'torch_and_dice_bx_campaign_v1';
@@ -267,11 +267,17 @@ export function loadCampaign(): CampaignState | null {
     } else {
       // Ensure any dungeons already mapped in existing saves are marked discovered on the hex map!
       const disc = new Set(parsed.world.overworld.discoveredDungeons ?? []);
+      const exp = new Set(parsed.world.overworld.exploredHexes ?? []);
+      for (const sid of STARTER_REVEALED_DUNGEONS) {
+        disc.add(sid);
+        const pos = DUNGEON_HEXES[sid];
+        if (pos) exp.add(hexKey(pos.q, pos.r));
+      }
       for (const [did, d] of Object.entries(parsed.world.dungeons ?? {})) {
         if (Object.keys(d.floors ?? {}).length > 0 || d.bossDefeated) disc.add(did);
       }
       parsed.world.overworld.discoveredDungeons = [...disc];
-      parsed.world.overworld.exploredHexes ??= [];
+      parsed.world.overworld.exploredHexes = [...exp];
       parsed.world.overworld.visitedPois ??= [];
       if (typeof parsed.world.overworld.dayProgress !== 'number') parsed.world.overworld.dayProgress = 0;
     }

@@ -1,0 +1,1255 @@
+import type { NpcDefinition } from '../../engine/types';
+
+/**
+ * Town Quest Givers, Prisoners, Parley Leaders, and Iconic Allies for Six Classic TSR Modules:
+ * B11 (King's Festival), B12 (Queen's Harvest), B10 (Night's Dark Terror),
+ * N1 (Against the Cult of the Reptile God), X2 (Castle Amber), and I1 (Dwellers of the Forbidden City).
+ */
+export const CLASSIC_6_NPCS: Record<string, NpcDefinition> = {
+  // =========================================================================
+  // B11: KING'S FESTIVAL — TOWN QUEST GIVER & DUNGEON NPCS
+  // =========================================================================
+  b11_janner_tracker: {
+    id: 'b11_janner_tracker',
+    name: 'Janner of Stallanford',
+    title: 'Wufwolde Hills Tracker (B11)',
+    sprite: 'fighter',
+    attitude: 'Friendly',
+    townId: 'oakhaven',
+    buildingId: 'tavern',
+    questIds: ['quest_b11_rescue_aralic', 'quest_b11_petrides_crypt'],
+    entryRules: [
+      { condition: { questStatus: { questId: 'quest_b11_petrides_crypt', status: 'completed' } }, nodeId: 'crypt_turnin' },
+      { condition: { questStatus: { questId: 'quest_b11_rescue_aralic', status: 'completed' } }, nodeId: 'aralic_turnin' },
+      { condition: { questStatus: { questId: 'quest_b11_petrides_crypt', status: 'claimed' } }, nodeId: 'all_done' },
+      { condition: { questStatus: { questId: 'quest_b11_rescue_aralic', status: 'claimed' } }, nodeId: 'offer_crypt' },
+      { condition: { questStatus: { questId: 'quest_b11_rescue_aralic', status: 'active' } }, nodeId: 'active' },
+    ],
+    nodes: {
+      root: {
+        id: 'root',
+        text: '“Orcs hit Stallanford on the eve of King’s Festival, burned the chapel, and dragged off Priest Aralic! I tracked them straight to the Wufwolde Orc Caves north-west of here. Bring Aralic home and slay their Chief!”',
+        choices: [
+          {
+            label: 'Mark the Wufwolde Orc Caves on our map—we’ll rescue Aralic!',
+            tag: 'Accept B11 Quest',
+            tone: 'gold',
+            effects: [{ type: 'accept_quest', questId: 'quest_b11_rescue_aralic' }],
+            nextNodeId: 'accepted',
+          },
+          { label: 'We’ll prepare our torches first.' },
+        ],
+      },
+      accepted: {
+        id: 'accepted',
+        text: '“Marked on your overworld chart! Watch for a Bugbear Envoy wearing a shiny iron ring—and check behind Aralic’s cell; the old priest swears there’s a secret door into a deeper crypt.”',
+        choices: [{ label: 'We’ll bring him back safely.' }],
+      },
+      active: {
+        id: 'active',
+        text: '“King’s Festival won’t feel right till Aralic’s back at the altar. Clear the Orc Chief in the Wufwolde Orc Caves and free the priest!”',
+        choices: [{ label: 'On our way.' }],
+      },
+      aralic_turnin: {
+        id: 'aralic_turnin',
+        text: '“By King Halav’s beard—you broke the Wufwolde orcs and freed Aralic! Take 220 GP and Aralic’s Continual Light Gem! Wait—he says a chaotic priest named Petrides lurks deeper below the caves...”',
+        choices: [
+          {
+            label: 'Claim Reward (220 GP + Continual Light Gem)',
+            tag: 'Complete Quest',
+            tone: 'gold',
+            effects: [{ type: 'claim_quest', questId: 'quest_b11_rescue_aralic' }],
+            nextNodeId: 'offer_crypt',
+          },
+        ],
+      },
+      offer_crypt: {
+        id: 'offer_crypt',
+        text: '“Aralic warns that Petrides the Chaotic Cleric commands undead and a regenerating Thoul on Level 2 beneath the Orc Caves. Purge Petrides and recover the Staff of Healing—Stallanford pays 350 GP!”',
+        choices: [
+          {
+            label: 'We’ll descend into Petrides’ Crypt and end his evil.',
+            tag: 'Accept Quest',
+            tone: 'gold',
+            condition: { questStatus: { questId: 'quest_b11_petrides_crypt', status: 'available' } },
+            effects: [{ type: 'accept_quest', questId: 'quest_b11_petrides_crypt' }],
+            nextNodeId: 'crypt_active',
+          },
+          { label: 'We’ll head back down soon.' },
+        ],
+      },
+      crypt_active: {
+        id: 'crypt_active',
+        text: '“Bring silver or magic if you can—and keep an eye out for any papers on Petrides’ body. Something bigger than a hill raid is brewing toward Penhaligon.”',
+        choices: [{ label: 'Count on us.' }],
+      },
+      crypt_turnin: {
+        id: 'crypt_turnin',
+        text: '“Petrides is dust and the Stallanford bells ring again! Take 350 GP and the Staff of Healing—and tell Lord Kaerin at Ironford Keep about that dark-queen letter you found!”',
+        choices: [
+          {
+            label: 'Claim Reward (350 GP + Staff of Healing)',
+            tag: 'Complete Quest',
+            tone: 'gold',
+            effects: [{ type: 'claim_quest', questId: 'quest_b11_petrides_crypt' }],
+            nextNodeId: 'all_done',
+          },
+        ],
+      },
+      all_done: {
+        id: 'all_done',
+        text: '“Stallanford owes you a debt for life! If you want the rest of that bone-tube mystery, speak with Lord Kaerin Penhaligon over at Ironford Keep.”',
+        choices: [{ label: 'Safe trails, Janner.' }],
+      },
+    },
+  },
+
+  b11_harribal_prisoner: {
+    id: 'b11_harribal_prisoner',
+    name: 'Harribal Flatfeet',
+    title: 'Chained Halfling Scout',
+    sprite: 'halfling',
+    attitude: 'Friendly',
+    nodes: {
+      root: {
+        id: 'root',
+        text: '“Bless your boots! That spider-loving lieutenant chained me here three days ago. Free me and I’ll share the trail snacks and torches I hid under the straw!”',
+        choices: [
+          {
+            label: 'Strike off his chains and help him escape.',
+            tag: '+3 Torches · +3 Rations',
+            tone: 'gold',
+            condition: { notFlag: 'b11_harribal_freed' },
+            effects: [
+              { type: 'set_flag', key: 'b11_harribal_freed', value: true },
+              { type: 'give_torches', amount: 3 },
+              { type: 'give_rations', amount: 3 },
+              { type: 'log', text: 'Harribal slips you 3 Torches and 3 Rations before sprinting for Stallanford!', tone: 'gold' },
+            ],
+            nextNodeId: 'freed',
+          },
+          { label: 'Keep quiet till the room is clear.' },
+        ],
+      },
+      freed: {
+        id: 'freed',
+        text: '“Watch the northeast corner—there’s a secret stone door right beside Priest Aralic’s cell! Good luck, friends!”',
+        choices: [{ label: 'Run straight for daylight, Harribal!' }],
+      },
+    },
+  },
+
+  b11_coward_orc: {
+    id: 'b11_coward_orc',
+    name: 'Gorg, Cowardly Orc',
+    title: 'Turncoat Orc Lieutenant',
+    sprite: 'orc',
+    attitude: 'Wary',
+    nodes: {
+      root: {
+        id: 'root',
+        text: '“Don’t swing! Don’t swing! I hate the Chief and his twitchy spellcaster! Spare Gorg and I tell you where the Chief hides his gold and the secret door down to the bad priest’s crypt!”',
+        choices: [
+          {
+            label: 'Spare Gorg in exchange for his map secrets.',
+            tag: 'Parley',
+            tone: 'magic',
+            condition: { notFlag: 'b11_gorg_spared' },
+            effects: [
+              { type: 'set_flag', key: 'b11_gorg_spared', value: true },
+              { type: 'give_gold', amount: 35 },
+              { type: 'log', text: 'Gorg hands over 35 GP in hush-money and reveals the secret crypt door behind Aralic’s cell!', tone: 'magic' },
+            ],
+            nextNodeId: 'spared',
+          },
+          { label: 'Stay out of our sight, orc.' },
+        ],
+      },
+      spared: {
+        id: 'spared',
+        text: '“Chief’s magic sword hits hard, and the Bugbear Envoy wears an iron protection ring! Now Gorg runs far away from Wufwolde!”',
+        choices: [{ label: 'Smart choice.' }],
+      },
+    },
+  },
+
+  b11_aralic_prisoner: {
+    id: 'b11_aralic_prisoner',
+    name: 'Priest Aralic',
+    title: 'Kidnapped Cleric of Stallanford',
+    sprite: 'cleric',
+    attitude: 'Friendly',
+    nodes: {
+      root: {
+        id: 'root',
+        text: '“Thank the Dawn—and get me out of this tight stone box! Let me mend your wounds right now. Before you leave, search the east wall—a chaotic cleric named Petrides commands undead in a crypt below!”',
+        choices: [
+          {
+            label: 'Accept Aralic’s blessing and escort him toward safety.',
+            tag: 'Heal Party',
+            tone: 'gold',
+            condition: { notFlag: 'b11_aralic_blessed' },
+            effects: [
+              { type: 'set_flag', key: 'b11_aralic_blessed', value: true },
+              { type: 'heal_party', amount: 8 },
+              { type: 'log', text: 'Priest Aralic channels Dawn’s Mercy (+8 HP to all heroes) and reveals the secret crypt stairs!', tone: 'gold' },
+            ],
+            nextNodeId: 'blessed',
+          },
+          { label: 'Rest easy, Father—we’ll handle Petrides.' },
+        ],
+      },
+      blessed: {
+        id: 'blessed',
+        text: '“May King Halav’s light shield you in the crypt below! Tell Janner at Oakhaven I’m safe when you surface.”',
+        choices: [{ label: 'Safe journey back to Stallanford!' }],
+      },
+    },
+  },
+
+  // =========================================================================
+  // B12: QUEEN'S HARVEST — TOWN QUEST GIVER & DUNGEON NPCS
+  // =========================================================================
+  b12_lord_kaerin: {
+    id: 'b12_lord_kaerin',
+    name: 'Lord Kaerin Penhaligon',
+    title: 'Heir of Wizard Kavorquian (B12)',
+    sprite: 'fighter',
+    attitude: 'Friendly',
+    townId: 'ironford_keep',
+    buildingId: 'tavern',
+    questIds: ['quest_b12_kavorquian_vault', 'quest_b12_queens_harvest'],
+    entryRules: [
+      { condition: { questStatus: { questId: 'quest_b12_queens_harvest', status: 'completed' } }, nodeId: 'queen_turnin' },
+      { condition: { questStatus: { questId: 'quest_b12_kavorquian_vault', status: 'completed' } }, nodeId: 'vault_turnin' },
+      { condition: { questStatus: { questId: 'quest_b12_queens_harvest', status: 'claimed' } }, nodeId: 'all_done' },
+      { condition: { questStatus: { questId: 'quest_b12_kavorquian_vault', status: 'claimed' } }, nodeId: 'offer_queen' },
+      { condition: { questStatus: { questId: 'quest_b12_kavorquian_vault', status: 'active' } }, nodeId: 'active' },
+    ],
+    nodes: {
+      root: {
+        id: 'root',
+        text: '“My late father Kavorquian sealed his basement vault with constructs and traps—and inside rests our family’s Diamond Tiara! Recover it within forty-eight hours and I’ll pay 400 GP plus my Gem-Hilted Greatsword +2.”',
+        choices: [
+          {
+            label: 'Mark Kavorquian’s Estate & Haradraith’s Keep on our chart!',
+            tag: 'Accept B12 Quest',
+            tone: 'gold',
+            effects: [{ type: 'accept_quest', questId: 'quest_b12_kavorquian_vault' }],
+            nextNodeId: 'accepted',
+          },
+          { label: 'We’ll prepare first, my lord.' },
+        ],
+      },
+      accepted: {
+        id: 'accepted',
+        text: '“Beware the password pit at the basement stairs, a Gargoyle in the weapons room, and rival Specularum thieves prowling the vaults. Bring back that Tiara and Kavorquian’s Diary!”',
+        choices: [{ label: 'Consider it done.' }],
+      },
+      active: {
+        id: 'active',
+        text: '“Time ticks on, friends! Retrieve Kavorquian’s Diamond Tiara from Level 1 of Queen’s Harvest before raiders strip the vault.”',
+        choices: [{ label: 'We’re on it.' }],
+      },
+      vault_turnin: {
+        id: 'vault_turnin',
+        text: '“The Diamond Tiara—and Kavorquian’s Diary! Gods above... Baron Sherlane just confirmed it: my estranged sister Ilyana Penhaligon calls herself Queen at Haradraith’s Keep and plans a Harvest of Death!”',
+        choices: [
+          {
+            label: 'Claim Reward (400 GP + Kaerin’s Greatsword +2)',
+            tag: 'Complete Quest',
+            tone: 'gold',
+            effects: [{ type: 'claim_quest', questId: 'quest_b12_kavorquian_vault' }],
+            nextNodeId: 'offer_queen',
+          },
+        ],
+      },
+      offer_queen: {
+        id: 'offer_queen',
+        text: '“Baron Sherlane says an army would only warn Ilyana—a small blade-sharp band must strike Haradraith’s Keep (Floors 2–3) and slay Queen Ilyana! Penhaligon offers 900 GP and her Sovereign Blade Elendorath +2.”',
+        choices: [
+          {
+            label: 'We’ll storm Haradraith’s Keep and end Ilyana’s Harvest!',
+            tag: 'Accept Quest',
+            tone: 'gold',
+            condition: { questStatus: { questId: 'quest_b12_queens_harvest', status: 'available' } },
+            effects: [{ type: 'accept_quest', questId: 'quest_b12_queens_harvest' }],
+            nextNodeId: 'queen_active',
+          },
+          { label: 'We’ll resupply before assaulting the keep.' },
+        ],
+      },
+      queen_active: {
+        id: 'queen_active',
+        text: '“The Dark Web Orcs in the courtyard resent Ilyana’s favored goblins—parley with Dyarr-Dakk if you can, and watch out for Bernal’s zombies in the throne dungeon!”',
+        choices: [{ label: 'We’ll bring down the mad queen.' }],
+      },
+      queen_turnin: {
+        id: 'queen_turnin',
+        text: '“Ilyana has fallen and Penhaligon is saved! Lady Arteris has declared a public holiday in your honor—take 900 GP and Elendorath, Sovereign Blade +2!”',
+        choices: [
+          {
+            label: 'Claim Reward (900 GP + Elendorath +2)',
+            tag: 'Complete Quest',
+            tone: 'gold',
+            effects: [{ type: 'claim_quest', questId: 'quest_b12_queens_harvest' }],
+            nextNodeId: 'all_done',
+          },
+        ],
+      },
+      all_done: {
+        id: 'all_done',
+        text: '“The bells of Penhaligon and Ironford ring for you, champions. Every mug in this keep is yours!”',
+        choices: [{ label: 'To Penhaligon!' }],
+      },
+    },
+  },
+
+  b12_sarrah_thief: {
+    id: 'b12_sarrah_thief',
+    name: 'Sarrah of Specularum',
+    title: 'Rival Vault Thief',
+    sprite: 'thief',
+    attitude: 'Wary',
+    nodes: {
+      root: {
+        id: 'root',
+        text: '“Whoa—lower the steel! My partner Erren tried to fleece me and bolted, leaving me stuck with Mordrain’s raiders blocking the locked treasure vault. Truce—and I’ll slip you my spare vault key!”',
+        choices: [
+          {
+            label: 'Call a truce and take her spare key.',
+            tag: 'Get Key',
+            tone: 'magic',
+            condition: { notFlag: 'b12_sarrah_truce' },
+            effects: [
+              { type: 'set_flag', key: 'b12_sarrah_truce', value: true },
+              { type: 'give_key', id: 'bp_key_b12_kavorquian_vault_f1', name: 'Kavorquian Vault Key' },
+              { type: 'log', text: 'Sarrah tosses you Kavorquian’s Master Vault Key and warns of Mordrain’s raiders!', tone: 'magic' },
+            ],
+            nextNodeId: 'helped',
+          },
+          { label: 'Stay clear of our blades.' },
+        ],
+      },
+      helped: {
+        id: 'helped',
+        text: '“Check the locked chest behind Mordrain—that’s where the Diamond Tiara and old Kavorquian’s diary are hidden. Good hunting!”',
+        choices: [{ label: 'Watch your pockets, Sarrah.' }],
+      },
+    },
+  },
+
+  b12_dyarr_dakk: {
+    id: 'b12_dyarr_dakk',
+    name: 'Dyarr-Dakk',
+    title: 'Dark Web Orc Captain',
+    sprite: 'orc',
+    attitude: 'Wary',
+    nodes: {
+      root: {
+        id: 'root',
+        text: '“Hold steel, soft-skins! Ilyana’s magic sword binds the goblins and hobgoblins, not us Dark Web orcs. Pay 50 GP for our silence and we’ll stand down while you butcher Klossarek’s wolf-rats!”',
+        choices: [
+          {
+            label: 'Pay 50 GP to buy Dark Web neutrality and intel.',
+            tag: '50 GP · Parley',
+            tone: 'gold',
+            condition: { minGold: 50, notFlag: 'b12_orc_truce' },
+            effects: [
+              { type: 'spend_gold', amount: 50 },
+              { type: 'set_flag', key: 'b12_orc_truce', value: true },
+              { type: 'heal_party', amount: 5 },
+              { type: 'log', text: 'Dyarr-Dakk pockets 50 GP, shares keep layouts, and lets your party catch breath (+5 HP)!', tone: 'gold' },
+            ],
+            nextNodeId: 'truce',
+          },
+          { label: 'We’ll keep moving.' },
+        ],
+      },
+      truce: {
+        id: 'truce',
+        text: '“Commander Merkul guards the trapdoor to Ilyana’s dungeons in the southeast quarters. Bring us Klossarek’s ears and we’ll cheer from the battlements!”',
+        choices: [{ label: 'Fair deal, orc.' }],
+      },
+    },
+  },
+
+  b12_sarala_prisoner: {
+    id: 'b12_sarala_prisoner',
+    name: 'Sarala',
+    title: 'Caged Shepherdess (Weretigress)',
+    sprite: 'elf',
+    attitude: 'Friendly',
+    nodes: {
+      root: {
+        id: 'root',
+        text: '“Blackmaer threw me in this cage after hunting me with silver steel. Unlock the latch and I’ll lend my fangs and fury against the mad queen’s hounds!”',
+        choices: [
+          {
+            label: 'Unlock Sarala’s cage and accept her blessing.',
+            tag: 'Free Ally · +10 HP',
+            tone: 'gold',
+            condition: { notFlag: 'b12_sarala_freed' },
+            effects: [
+              { type: 'set_flag', key: 'b12_sarala_freed', value: true },
+              { type: 'heal_party', amount: 10 },
+              { type: 'log', text: 'Sarala shifts briefly into golden tigress form, invigorating your party (+10 HP) before stalking toward the throne hall!', tone: 'magic' },
+            ],
+            nextNodeId: 'freed',
+          },
+          { label: 'Stay hidden a moment longer.' },
+        ],
+      },
+      freed: {
+        id: 'freed',
+        text: '“I need no blade, only freedom—and vengeance on Ilyana’s dogs! Strike hard at Bernal first so he cannot raise more dead!”',
+        choices: [{ label: 'Together against the Queen!' }],
+      },
+    },
+  },
+
+  // =========================================================================
+  // B10: NIGHT'S DARK TERROR — TOWN QUEST GIVER & DUNGEON NPCS
+  // =========================================================================
+  b10_pyotr_sukiskyn: {
+    id: 'b10_pyotr_sukiskyn',
+    name: 'Pyotr of Sukiskyn',
+    title: 'Borderland Horse-Breeder (B10)',
+    sprite: 'fighter',
+    attitude: 'Friendly',
+    townId: 'ironford_keep',
+    buildingId: 'tavern',
+    questIds: ['quest_b10_rescue_stephan', 'quest_b10_lost_valley'],
+    entryRules: [
+      { condition: { questStatus: { questId: 'quest_b10_lost_valley', status: 'completed' } }, nodeId: 'valley_turnin' },
+      { condition: { questStatus: { questId: 'quest_b10_rescue_stephan', status: 'completed' } }, nodeId: 'stephan_turnin' },
+      { condition: { questStatus: { questId: 'quest_b10_lost_valley', status: 'claimed' } }, nodeId: 'all_done' },
+      { condition: { questStatus: { questId: 'quest_b10_rescue_stephan', status: 'claimed' } }, nodeId: 'offer_valley' },
+      { condition: { questStatus: { questId: 'quest_b10_rescue_stephan', status: 'active' } }, nodeId: 'active' },
+    ],
+    nodes: {
+      root: {
+        id: 'root',
+        text: '“Goblin tribes led by Iron Ring slavers besieged my Sukiskyn homestead, stole our ancient Hutaakan Tapestry clue, and dragged my brother Stephan to the cursed ruins of Xitaqa! Slay Iron Ring Master Golthar and free Stephan for 650 GP and the elven sword Silmar +2!”',
+        choices: [
+          {
+            label: 'Mark Sukiskyn & the Black Peak trail—we’ll rescue Stephan!',
+            tag: 'Accept B10 Quest',
+            tone: 'gold',
+            effects: [{ type: 'accept_quest', questId: 'quest_b10_rescue_stephan' }],
+            nextNodeId: 'accepted',
+          },
+          { label: 'We need more gear before facing the Iron Ring.' },
+        ],
+      },
+      accepted: {
+        id: 'accepted',
+        text: '“Thank the spirits! Break the Wolfskull siege (Floor 1), storm Xitaqa (Floor 2), watch for Golthar’s Invisible Minotaur Maze, and seize the Silver Needle & Golden Thread!”',
+        choices: [{ label: 'We’ll bring Stephan home.' }],
+      },
+      active: {
+        id: 'active',
+        text: '“Golthar’s Iron Ring holds my brother Stephan inside the Ruins of Xitaqa (Floor 2 of Night’s Dark Terror). Strike hard and claim the Silver Needle!”',
+        choices: [{ label: 'We’re marching now.' }],
+      },
+      stephan_turnin: {
+        id: 'stephan_turnin',
+        text: '“Stephan lives, Golthar is slain, and the Silver Needle made our tapestry glow with a golden map! It leads behind Foamfire Falls into the Lost Valley of Hutaaka—take 650 GP and Silmar +2!”',
+        choices: [
+          {
+            label: 'Claim Reward (650 GP + Silmar +2)',
+            tag: 'Complete Quest',
+            tone: 'gold',
+            effects: [{ type: 'claim_quest', questId: 'quest_b10_rescue_stephan' }],
+            nextNodeId: 'offer_valley',
+          },
+        ],
+      },
+      offer_valley: {
+        id: 'offer_valley',
+        text: '“The glowing tapestry reveals an ancient jackal-headed civilization trapped behind Foamfire Falls (Floors 3–4), where an eldritch horror called Kartoeba—The Thing in the Pit—slumbers under the Temple of Pflarr. Destroy Kartoeba for 1,400 GP and the High Priestess’s Plate Mail +2!”',
+        choices: [
+          {
+            label: 'We’ll enter the Lost Valley of Hutaaka and slay Kartoeba!',
+            tag: 'Accept Quest',
+            tone: 'gold',
+            condition: { questStatus: { questId: 'quest_b10_lost_valley', status: 'available' } },
+            effects: [{ type: 'accept_quest', questId: 'quest_b10_lost_valley' }],
+            nextNodeId: 'valley_active',
+          },
+          { label: 'We’ll ready spells and silver first.' },
+        ],
+      },
+      valley_active: {
+        id: 'valley_active',
+        text: '“Beware the jackal-headed Hutaakan priestess Kforedz, the Traldar rebels of Ronkan, and the wights guarding Pflarr’s Catacombs!”',
+        choices: [{ label: 'Into the Lost Valley!' }],
+      },
+      valley_turnin: {
+        id: 'valley_turnin',
+        text: '“The Thing in the Pit is slain and the Lost Valley breathes free! All Karameikos shall hear of your deeds—claim 1,400 GP and the High Priestess’s Plate Mail +2!”',
+        choices: [
+          {
+            label: 'Claim Reward (1,400 GP + Plate Mail +2)',
+            tag: 'Complete Quest',
+            tone: 'gold',
+            effects: [{ type: 'claim_quest', questId: 'quest_b10_lost_valley' }],
+            nextNodeId: 'all_done',
+          },
+        ],
+      },
+      all_done: {
+        id: 'all_done',
+        text: '“Sukiskyn’s white horses run free once more, and the Iron Ring is broken across the Dymrak. Drink deep, heroes!”',
+        choices: [{ label: 'Farewell, Pyotr.' }],
+      },
+    },
+  },
+
+  b10_babushka_prisoner: {
+    id: 'b10_babushka_prisoner',
+    name: 'Babushka',
+    title: 'Rescued Sukiskyn Elder',
+    sprite: 'cleric',
+    attitude: 'Friendly',
+    nodes: {
+      root: {
+        id: 'root',
+        text: '“Ah, brave children! Those Wolfskull dogs dragged poor Stephan away to the Iron Ring wizard Golthar in the Ruins of Xitaqa! Take my herbal poultice and hurry after him!”',
+        choices: [
+          {
+            label: 'Free Babushka and accept her poultice.',
+            tag: '+8 HP · +2 Rations',
+            tone: 'gold',
+            condition: { notFlag: 'b10_babushka_freed' },
+            effects: [
+              { type: 'set_flag', key: 'b10_babushka_freed', value: true },
+              { type: 'heal_party', amount: 8 },
+              { type: 'give_rations', amount: 2 },
+              { type: 'log', text: 'Babushka tends your bruises (+8 HP, +2 Rations) and points toward Xitaqa!', tone: 'gold' },
+            ],
+            nextNodeId: 'freed',
+          },
+          { label: 'Keep safe behind us, Grandmother.' },
+        ],
+      },
+      freed: {
+        id: 'freed',
+        text: '“Beware the hollow log trap and the three regenerating thouls near the east stair down to Xitaqa!”',
+        choices: [{ label: 'Thank you, Babushka.' }],
+      },
+    },
+  },
+
+  b10_stephan_prisoner: {
+    id: 'b10_stephan_prisoner',
+    name: 'Stephan of Sukiskyn',
+    title: 'Bound Brother of Pyotr',
+    sprite: 'fighter',
+    attitude: 'Friendly',
+    nodes: {
+      root: {
+        id: 'root',
+        text: '“You broke through the invisible minotaur maze! Cut these ropes—Golthar is right through that jade statue gallery with the Silver Needle & Golden Thread!”',
+        choices: [
+          {
+            label: 'Cut Stephan’s bonds and share supplies.',
+            tag: '+10 HP · +2 Torches',
+            tone: 'gold',
+            condition: { notFlag: 'b10_stephan_freed' },
+            effects: [
+              { type: 'set_flag', key: 'b10_stephan_freed', value: true },
+              { type: 'heal_party', amount: 10 },
+              { type: 'give_torches', amount: 2 },
+              { type: 'log', text: 'Stephan grabs his pack (+10 HP morale rally, +2 Torches) and warns of Golthar’s secret spy corridor!', tone: 'gold' },
+            ],
+            nextNodeId: 'freed',
+          },
+          { label: 'Stay behind us, Stephan.' },
+        ],
+      },
+      freed: {
+        id: 'freed',
+        text: '“Don’t slash the portraits in Golthar’s gallery—they shock you! Find the secret door to his inner chamber and seize the Silver Needle!”',
+        choices: [{ label: 'Golthar is finished.' }],
+      },
+    },
+  },
+
+  // =========================================================================
+  // N1: AGAINST THE CULT OF THE REPTILE GOD — TOWN QUEST GIVER & DUNGEON NPCS
+  // =========================================================================
+  n1_mayor_zakarias: {
+    id: 'n1_mayor_zakarias',
+    name: 'Mayor Zakarias Ormond',
+    title: 'Embargoed Mayor of Orlane (N1)',
+    sprite: 'fighter',
+    attitude: 'Friendly',
+    townId: 'borderlands_keep',
+    buildingId: 'tavern',
+    questIds: ['quest_n1_orlane_cult', 'quest_n1_reptile_god'],
+    entryRules: [
+      { condition: { questStatus: { questId: 'quest_n1_reptile_god', status: 'completed' } }, nodeId: 'naga_turnin' },
+      { condition: { questStatus: { questId: 'quest_n1_orlane_cult', status: 'completed' } }, nodeId: 'cult_turnin' },
+      { condition: { questStatus: { questId: 'quest_n1_reptile_god', status: 'claimed' } }, nodeId: 'all_done' },
+      { condition: { questStatus: { questId: 'quest_n1_orlane_cult', status: 'claimed' } }, nodeId: 'offer_naga' },
+      { condition: { questStatus: { questId: 'quest_n1_orlane_cult', status: 'active' } }, nodeId: 'active' },
+    ],
+    nodes: {
+      root: {
+        id: 'root',
+        text: '“My farming village of Orlane in the Rushmoors is being hollowed out from within! Villagers vanish at night and return vacant-eyed, flashing a palm-to-forehead sign. Unmask the Temple of Merikka and defeat High Cleric Abramo for 420 GP and the Silver Brooch of Shielding!”',
+        choices: [
+          {
+            label: 'Mark Orlane & the Rushmoors on our map—we’ll expose the cult!',
+            tag: 'Accept N1 Quest',
+            tone: 'gold',
+            effects: [{ type: 'accept_quest', questId: 'quest_n1_orlane_cult' }],
+            nextNodeId: 'accepted',
+          },
+          { label: 'Give us a moment to ready antidotes.' },
+        ],
+      },
+      accepted: {
+        id: 'accepted',
+        text: '“Don’t drink the ale at the Golden Grain Inn! Seek out old hermit Ramne and his weasel Whiskers—I used to distrust him, yet he may be our last true ally in Orlane.”',
+        choices: [{ label: 'We’ll tear the mask off this cult.' }],
+      },
+      active: {
+        id: 'active',
+        text: '“High Cleric Abramo has corrupted the Temple of Merikka (Floor 1 of Against the Cult of the Reptile God). Stop him and free any captives!”',
+        choices: [{ label: 'On our way.' }],
+      },
+      cult_turnin: {
+        id: 'cult_turnin',
+        text: '“Abramo defeated—and Cirilli Finla named the horror pulling Orlane’s strings: Explictica Defilus, a Spirit Naga lurking deep beneath the Rushmoors! Take 420 GP and the Silver Brooch of Shielding.”',
+        choices: [
+          {
+            label: 'Claim Reward (420 GP + Brooch of Shielding)',
+            tag: 'Complete Quest',
+            tone: 'gold',
+            effects: [{ type: 'claim_quest', questId: 'quest_n1_orlane_cult' }],
+            nextNodeId: 'offer_naga',
+          },
+        ],
+      },
+      offer_naga: {
+        id: 'offer_naga',
+        text: '“Only slaying Explictica Defilus in her sunken Rushmoors lair (Floors 2–3) will break her permanent charm over my townsfolk! Bring her down for 1,000 GP and the Ring of Free Action!”',
+        choices: [
+          {
+            label: 'We’ll wade into the Rushmoors and slay the Reptile God!',
+            tag: 'Accept Quest',
+            tone: 'gold',
+            condition: { questStatus: { questId: 'quest_n1_reptile_god', status: 'available' } },
+            effects: [{ type: 'accept_quest', questId: 'quest_n1_reptile_god' }],
+            nextNodeId: 'naga_active',
+          },
+          { label: 'We’ll buy antitoxins first.' },
+        ],
+      },
+      naga_active: {
+        id: 'naga_active',
+        text: '“Watch for troglodyte stench, a siren harpy over the mud pit, and the rotating naga-statue secret door behind Garath Primo’s altar!”',
+        choices: [{ label: 'The Reptile God dies tonight.' }],
+      },
+      naga_turnin: {
+        id: 'naga_turnin',
+        text: '“The trance broke across all Orlane at once! Families are weeping with joy—take 1,000 GP and the Ring of Free Action with Orlane’s eternal gratitude!”',
+        choices: [
+          {
+            label: 'Claim Reward (1,000 GP + Ring of Free Action)',
+            tag: 'Complete Quest',
+            tone: 'gold',
+            effects: [{ type: 'claim_quest', questId: 'quest_n1_reptile_god' }],
+            nextNodeId: 'all_done',
+          },
+        ],
+      },
+      all_done: {
+        id: 'all_done',
+        text: '“The Inn of the Slumbering Serpent raises a toast to the slayers of Explictica Defilus every night!”',
+        choices: [{ label: 'Glad Orlane is free, Mayor.' }],
+      },
+    },
+  },
+
+  n1_ramne_hermit: {
+    id: 'n1_ramne_hermit',
+    name: 'Ramne & Whiskers',
+    title: 'Hermit Wizard of Orlane',
+    sprite: 'magic-user',
+    attitude: 'Friendly',
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'A silver-bearded hermit strokes a bright-eyed weasel on his shoulder. “Heh—you didn’t drink Bertram’s sleep-ale! Whiskers tracked the troglodytes straight to the Rushmoors dike. Take my ward-blessing before tackling Abramo!”',
+        choices: [
+          {
+            label: 'Accept Ramne’s arcane ward and Whiskers’ swamp map.',
+            tag: '+10 HP · +2 Torches',
+            tone: 'magic',
+            condition: { notFlag: 'n1_ramne_aided' },
+            effects: [
+              { type: 'set_flag', key: 'n1_ramne_aided', value: true },
+              { type: 'heal_party', amount: 10 },
+              { type: 'give_torches', amount: 2 },
+              { type: 'log', text: 'Ramne casts a restorative ward (+10 HP, +2 Torches) and warns: "Speak EXPLICITICA on Level 2’s glyph chest!"', tone: 'magic' },
+            ],
+            nextNodeId: 'aided',
+          },
+          { label: 'Thank you, Ramne.' },
+        ],
+      },
+      aided: {
+        id: 'aided',
+        text: '“On Level 3, rotate the stone naga statue’s head at Garath Primo’s altar—that drops the hidden wall to Explictica’s flooded throne!”',
+        choices: [{ label: 'Invaluable counsel!' }],
+      },
+    },
+  },
+
+  n1_cirilli_prisoner: {
+    id: 'n1_cirilli_prisoner',
+    name: 'Cirilli Finla',
+    title: 'Caged Orlane Villager',
+    sprite: 'halfling',
+    attitude: 'Friendly',
+    nodes: {
+      root: {
+        id: 'root',
+        text: '“Please—unlock this cage! I overheard Abramo whispering to the monster in the swamp: her name is Explictica Defilus, a great serpent with a woman’s face! Here—take the silver coin I hid in my hem!”',
+        choices: [
+          {
+            label: 'Free Cirilli and guide her toward the safe house.',
+            tag: '+60 GP · Clue',
+            tone: 'gold',
+            condition: { notFlag: 'n1_cirilli_freed' },
+            effects: [
+              { type: 'set_flag', key: 'n1_cirilli_freed', value: true },
+              { type: 'give_gold', amount: 60 },
+              { type: 'log', text: 'Cirilli Finla is freed (+60 GP gratitude purse) and confirms Explictica Defilus’s name!', tone: 'gold' },
+            ],
+            nextNodeId: 'freed',
+          },
+          { label: 'Hold on, we’re clearing the temple.' },
+        ],
+      },
+      freed: {
+        id: 'freed',
+        text: '“Free the other villagers in the Cells of the Doomed beneath the Rushmoors—they refused to bow to the Naga!”',
+        choices: [{ label: 'We won’t leave them behind.' }],
+      },
+    },
+  },
+
+  n1_orlane_captives: {
+    id: 'n1_orlane_captives',
+    name: 'Orlane Captives',
+    title: 'Prisoners in the Cells of the Doomed',
+    sprite: 'fighter',
+    attitude: 'Friendly',
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'A Hookhill merchant and three bruised villagers grip the rusted bars. “We resisted the cult and they threw us here for the reptiles! Break the lock and take the merchant’s hidden purse!”',
+        choices: [
+          {
+            label: 'Break the cell locks and escort them to the stairs.',
+            tag: '+180 GP · +8 HP',
+            tone: 'gold',
+            condition: { notFlag: 'n1_captives_freed' },
+            effects: [
+              { type: 'set_flag', key: 'n1_captives_freed', value: true },
+              { type: 'give_gold', amount: 180 },
+              { type: 'heal_party', amount: 8 },
+              { type: 'log', text: 'You rescue the Cells of the Doomed captives (+180 GP gratitude purse, +8 HP rally)!', tone: 'gold' },
+            ],
+            nextNodeId: 'freed',
+          },
+          { label: 'Stay quiet till we slay the Naga.' },
+        ],
+      },
+      freed: {
+        id: 'freed',
+        text: '“Explictica lies just beyond Garath Primo’s rotating naga statue! May the gods guide your steel!”',
+        choices: [{ label: 'Run for Orlane!' }],
+      },
+    },
+  },
+
+  // =========================================================================
+  // X2: CASTLE AMBER — TOWN QUEST GIVER & DUNGEON NPCS
+  // =========================================================================
+  x2_gerard_troubadour: {
+    id: 'x2_gerard_troubadour',
+    name: 'Gérard de l’Automne',
+    title: 'Mist-Touched Glantrian Troubadour (X2)',
+    sprite: 'elf',
+    attitude: 'Friendly',
+    townId: 'specularum',
+    buildingId: 'tavern',
+    questIds: ['quest_x2_silver_keys', 'quest_x2_curse_of_amber'],
+    entryRules: [
+      { condition: { questStatus: { questId: 'quest_x2_curse_of_amber', status: 'completed' } }, nodeId: 'tomb_turnin' },
+      { condition: { questStatus: { questId: 'quest_x2_silver_keys', status: 'completed' } }, nodeId: 'keys_turnin' },
+      { condition: { questStatus: { questId: 'quest_x2_curse_of_amber', status: 'claimed' } }, nodeId: 'all_done' },
+      { condition: { questStatus: { questId: 'quest_x2_silver_keys', status: 'claimed' } }, nodeId: 'offer_tomb' },
+      { condition: { questStatus: { questId: 'quest_x2_silver_keys', status: 'active' } }, nodeId: 'active' },
+    ],
+    nodes: {
+      root: {
+        id: 'root',
+        text: '“A choking Gray Mist has swallowed a hill road west of Specularum, manifesting the cursed Château d’Amberville! Brave the mad House of Amber, gather the Silver Keys, and shatter the Amber Golem at the Gate to Averoigne for 850 GP and a Displacer Cloak!”',
+        choices: [
+          {
+            label: 'Mark Castle Amber on our map—we’ll brave the Gray Mist!',
+            tag: 'Accept X2 Quest',
+            tone: 'gold',
+            effects: [{ type: 'accept_quest', questId: 'quest_x2_silver_keys' }],
+            nextNodeId: 'accepted',
+          },
+          { label: 'That sounds delightfully lethal—let us prepare first.' },
+        ],
+      },
+      accepted: {
+        id: 'accepted',
+        text: '“Beware the ghostly banquet, the glass-domed Indoor Forest, and mad cousins Richard, Simon, and Catherine! Seek out dog-headed Claude Amber in the East Library—he alone remains sane.”',
+        choices: [{ label: 'Into the Gray Mist!' }],
+      },
+      active: {
+        id: 'active',
+        text: '“Shatter the Amber Golem guarding the Gate of the Silver Keys on Level 2 of Castle Amber to open the road into Averoigne!”',
+        choices: [{ label: 'We’ll break through.' }],
+      },
+      keys_turnin: {
+        id: 'keys_turnin',
+        text: '“You bested the Amber Golem and crossed into medieval Averoigne! Claim 850 GP and the Amberville Displacer Cloak—now only the Tomb of Stephen Amber remains!”',
+        choices: [
+          {
+            label: 'Claim Reward (850 GP + Displacer Cloak)',
+            tag: 'Complete Quest',
+            tone: 'gold',
+            effects: [{ type: 'claim_quest', questId: 'quest_x2_silver_keys' }],
+            nextNodeId: 'offer_tomb',
+          },
+        ],
+      },
+      offer_tomb: {
+        id: 'offer_tomb',
+        text: '“Claim the Enchanted Sword of Sylaire, Viper Mirror, and Ring of Eibon across Averoigne (Floor 3), conquer the Elemental Tomb (Floor 4), and slay the Five-Headed Hydra guarding Prince Stephen’s Crypt for 2,000 GP and Prince Stephen’s Sovereign Ring +3!”',
+        choices: [
+          {
+            label: 'We’ll conquer Averoigne and break Prince Stephen’s curse!',
+            tag: 'Accept Quest',
+            tone: 'gold',
+            condition: { questStatus: { questId: 'quest_x2_curse_of_amber', status: 'available' } },
+            effects: [{ type: 'accept_quest', questId: 'quest_x2_curse_of_amber' }],
+            nextNodeId: 'tomb_active',
+          },
+          { label: 'We’ll sharpen our blades first.' },
+        ],
+      },
+      tomb_active: {
+        id: 'tomb_active',
+        text: '“Mind the Sleeping Blue Dragon in the Tomb’s outer vault and burn the assassination tapestry beside Stephen’s casket once the Five-Headed Hydra falls!”',
+        choices: [{ label: 'House Amber shall be freed.' }],
+      },
+      tomb_turnin: {
+        id: 'tomb_turnin',
+        text: '“The Gray Mist has lifted and Prince Stephen Amber walks free! Troubadours from Glantri to Specularum sing your saga—take 2,000 GP and Stephen’s Sovereign Ring +3!”',
+        choices: [
+          {
+            label: 'Claim Reward (2,000 GP + Stephen’s Ring +3)',
+            tag: 'Complete Quest',
+            tone: 'gold',
+            effects: [{ type: 'claim_quest', questId: 'quest_x2_curse_of_amber' }],
+            nextNodeId: 'all_done',
+          },
+        ],
+      },
+      all_done: {
+        id: 'all_done',
+        text: '“No finer ballad has ever been sung in the Golden Griffin than the Liberation of Château d’Amberville!”',
+        choices: [{ label: 'Play on, Gérard.' }],
+      },
+    },
+  },
+
+  x2_madeline_amber: {
+    id: 'x2_madeline_amber',
+    name: 'Madeline Amber',
+    title: 'Entombed Sister of Charles',
+    sprite: 'fighter',
+    attitude: 'Friendly',
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'A pale noblewoman bursts gasping from a bricked-up chapel alcove! “My mad brother Charles buried me alive during a cataleptic trance! Take my gold brooch and steer clear of Simon’s sanctum!”',
+        choices: [
+          {
+            label: 'Help Madeline recover and accept her gratitude.',
+            tag: '+150 GP · +8 HP',
+            tone: 'gold',
+            condition: { notFlag: 'x2_madeline_freed' },
+            effects: [
+              { type: 'set_flag', key: 'x2_madeline_freed', value: true },
+              { type: 'give_gold', amount: 150 },
+              { type: 'heal_party', amount: 8 },
+              { type: 'log', text: 'Madeline Amber gifts you 150 GP and tends your wounds (+8 HP)!', tone: 'gold' },
+            ],
+            nextNodeId: 'freed',
+          },
+          { label: 'Catch your breath, Lady Madeline.' },
+        ],
+      },
+      freed: {
+        id: 'freed',
+        text: '“My cousin Claude in the East Library still keeps his wits—he holds the scroll that explains how to escape the Gray Mist!”',
+        choices: [{ label: 'We’ll find Claude.' }],
+      },
+    },
+  },
+
+  x2_claude_amber: {
+    id: 'x2_claude_amber',
+    name: 'Claude Amber',
+    title: 'Dog-Headed Scholar of House Amber',
+    sprite: 'cleric',
+    attitude: 'Friendly',
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'A courteous gentleman with the noble head of a hound bows over ancient tomes. “Ah—sane visitors! Take Scroll #3 and my master key to the Gate of the Silver Keys. Beyond lies Averoigne, where four relics summon Prince Stephen’s Tomb!”',
+        choices: [
+          {
+            label: 'Accept Scroll #3 and Claude’s Silver Key.',
+            tag: 'Get Key · +10 HP',
+            tone: 'magic',
+            condition: { notFlag: 'x2_claude_scroll' },
+            effects: [
+              { type: 'set_flag', key: 'x2_claude_scroll', value: true },
+              { type: 'give_key', id: 'bp_key_x2_chapel_dungeons_f2', name: 'Silver Key of Amberville' },
+              { type: 'heal_party', amount: 10 },
+              { type: 'log', text: 'Claude Amber grants you the Silver Key of Amberville and restorative tea (+10 HP)!', tone: 'magic' },
+            ],
+            nextNodeId: 'given',
+          },
+          { label: 'Thank you, Lord Claude.' },
+        ],
+      },
+      given: {
+        id: 'given',
+        text: '“Shatter the Amber Golem in the southeast dungeon to enter Averoigne—then seek Gaspard du Nord at the Inn of Bonne Jouissance!”',
+        choices: [{ label: 'We’ll break your family’s curse.' }],
+      },
+    },
+  },
+
+  x2_gaspard_du_nord: {
+    id: 'x2_gaspard_du_nord',
+    name: 'Gaspard du Nord',
+    title: 'Alchemist of Vyones (Bonne Jouissance)',
+    sprite: 'magic-user',
+    attitude: 'Friendly',
+    nodes: {
+      root: {
+        id: 'root',
+        text: '“Outlanders from Château d’Amberville! My former master Nathaire marches a hundred-foot Colossus on Vyones—take my black-powder alchemical vials, topple the Colossus, slay werewolf Malachie at Sylaire, and claim the Ring of Eibon from Périgon Abbey!”',
+        choices: [
+          {
+            label: 'Take Gaspard’s alchemical supplies and healing draught.',
+            tag: '+12 HP · +3 Torches',
+            tone: 'magic',
+            condition: { notFlag: 'x2_gaspard_supplied' },
+            effects: [
+              { type: 'set_flag', key: 'x2_gaspard_supplied', value: true },
+              { type: 'heal_party', amount: 12 },
+              { type: 'give_torches', amount: 3 },
+              { type: 'give_key', id: 'bp_key_x2_averoigne_f3', name: 'Averoigne Ritual Seal' },
+              { type: 'log', text: 'Gaspard outfits your party (+12 HP, +3 Torches, Ritual Seal to Stephen’s Tomb)!', tone: 'magic' },
+            ],
+            nextNodeId: 'supplied',
+          },
+          { label: 'We’ll break the siege of Vyones.' },
+        ],
+      },
+      supplied: {
+        id: 'supplied',
+        text: '“Once you hold the Sword of Sylaire, Viper Mirror, and Ring of Eibon, the shimmering portal in the southeast opens straight into Stephen Amber’s Tomb!”',
+        choices: [{ label: 'For Averoigne!' }],
+      },
+    },
+  },
+
+  x2_stephen_amber: {
+    id: 'x2_stephen_amber',
+    name: 'Prince Stephen Amber',
+    title: 'Freed Sovereign of House D’Amberville',
+    sprite: 'magic-user',
+    attitude: 'Friendly',
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'Warm amber light floods the crypt as the assassination tapestry turns to ash. Prince Stephen rises from his mahogany casket! “My treacherous kin’s coup is undone! Take my Royal Gratitude Purse and the Sovereign Ring—you are heroes of Glantri and Averoigne!”',
+        choices: [
+          {
+            label: 'Accept Prince Stephen’s royal blessing and treasure.',
+            tag: '+500 GP · Full Rally',
+            tone: 'gold',
+            condition: { notFlag: 'x2_stephen_blessed' },
+            effects: [
+              { type: 'set_flag', key: 'x2_stephen_blessed', value: true },
+              { type: 'give_gold', amount: 500 },
+              { type: 'heal_party', amount: 25 },
+              { type: 'log', text: 'Prince Stephen Amber’s amber aura restores your party (+25 HP) and bestows 500 GP in antique jewels!', tone: 'gold' },
+            ],
+            nextNodeId: 'freed',
+          },
+          { label: 'It was an honor, Your Highness.' },
+        ],
+      },
+      freed: {
+        id: 'freed',
+        text: '“Return to Specularum and tell Gérard de l’Automne the Gray Mist has vanished forever!”',
+        choices: [{ label: 'Farewell, Prince Stephen!' }],
+      },
+    },
+  },
+
+  // =========================================================================
+  // I1: DWELLERS OF THE FORBIDDEN CITY — TOWN QUEST GIVER & DUNGEON NPCS
+  // =========================================================================
+  i1_chief_kalo: {
+    id: 'i1_chief_kalo',
+    name: 'Chief Kalo',
+    title: 'Jungle Village Elder (I1)',
+    sprite: 'fighter',
+    attitude: 'Friendly',
+    townId: 'kota_hutan',
+    buildingId: 'tavern',
+    questIds: ['quest_i1_forbidden_cartel', 'quest_i1_serpent_god'],
+    entryRules: [
+      { condition: { questStatus: { questId: 'quest_i1_serpent_god', status: 'completed' } }, nodeId: 'serpent_turnin' },
+      { condition: { questStatus: { questId: 'quest_i1_forbidden_cartel', status: 'completed' } }, nodeId: 'horan_turnin' },
+      { condition: { questStatus: { questId: 'quest_i1_serpent_god', status: 'claimed' } }, nodeId: 'all_done' },
+      { condition: { questStatus: { questId: 'quest_i1_forbidden_cartel', status: 'claimed' } }, nodeId: 'offer_serpent' },
+      { condition: { questStatus: { questId: 'quest_i1_forbidden_cartel', status: 'active' } }, nodeId: 'active' },
+    ],
+    nodes: {
+      root: {
+        id: 'root',
+        text: '“Serpent-men and Tasloi raiders from the Forbidden City in the northern rift valley stole our trade caravans—and abducted my son Zura! Break Archmage Horan’s cartel inside the mountain ruins for 1,100 GP and Horan’s Jewel of Flawlessness!”',
+        choices: [
+          {
+            label: 'Mark the Forbidden City on our map—we’ll shatter the cartel!',
+            tag: 'Accept I1 Quest',
+            tone: 'gold',
+            effects: [{ type: 'accept_quest', questId: 'quest_i1_forbidden_cartel' }],
+            nextNodeId: 'accepted',
+          },
+          { label: 'We’ll gather antidotes and rations first.' },
+        ],
+      },
+      accepted: {
+        id: 'accepted',
+        text: '“Three rival powers infest the valley: Tasloi and Bugbears in the ruins, King Groak’s Bullywugs and their Pan Lung dragon in the lake, and Archmage Horan with the Yuan-Ti in the inner sanctum!”',
+        choices: [{ label: 'We’ll find your son, Chief Kalo.' }],
+      },
+      active: {
+        id: 'active',
+        text: '“Archmage Horan commands the raider cartel from his restored estate on Floor 4 of the Forbidden City. Bring him down!”',
+        choices: [{ label: 'On our way.' }],
+      },
+      horan_turnin: {
+        id: 'horan_turnin',
+        text: '“Horan’s cartel is broken! Take 1,100 GP and the Jewel of Flawlessness—now finish the Yuan-Ti Matriarch and bring my son Zura home from the Hall of the Serpent God!”',
+        choices: [
+          {
+            label: 'Claim Reward (1,100 GP + Jewel of Flawlessness)',
+            tag: 'Complete Quest',
+            tone: 'gold',
+            effects: [{ type: 'claim_quest', questId: 'quest_i1_forbidden_cartel' }],
+            nextNodeId: 'offer_serpent',
+          },
+        ],
+      },
+      offer_serpent: {
+        id: 'offer_serpent',
+        text: '“The Yuan-Ti Abomination Matriarch prepares a dark sacrifice in the Amphitheatre (Floor 4). Slay her to save Zura and our allied villages will award 1,800 GP and the Pan Lung’s Sunken Trident +3!”',
+        choices: [
+          {
+            label: 'We’ll slay the Yuan-Ti Matriarch and rescue Zura!',
+            tag: 'Accept Quest',
+            tone: 'gold',
+            condition: { questStatus: { questId: 'quest_i1_serpent_god', status: 'available' } },
+            effects: [{ type: 'accept_quest', questId: 'quest_i1_serpent_god' }],
+            nextNodeId: 'serpent_active',
+          },
+          { label: 'We’ll prepare anti-venom first.' },
+        ],
+      },
+      serpent_active: {
+        id: 'serpent_active',
+        text: '“Bring the Serpent-Bane blade from the Yellow Musk cave if you found it—it bites deep into Yuan-Ti scales!”',
+        choices: [{ label: 'Zura will come home alive.' }],
+      },
+      serpent_turnin: {
+        id: 'serpent_turnin',
+        text: '“Zura lives, and the serpent-cult’s shadow is lifted from the mountain valley! Accept 1,800 GP and the Sunken Trident +3 with the blood-oath of our people!”',
+        choices: [
+          {
+            label: 'Claim Reward (1,800 GP + Trident +3)',
+            tag: 'Complete Quest',
+            tone: 'gold',
+            effects: [{ type: 'claim_quest', questId: 'quest_i1_serpent_god' }],
+            nextNodeId: 'all_done',
+          },
+        ],
+      },
+      all_done: {
+        id: 'all_done',
+        text: '“Southern caravans travel in peace once more, and Zura speaks of your valor by every cookfire.”',
+        choices: [{ label: 'Peace to your valley, Chief.' }],
+      },
+    },
+  },
+
+  i1_xorn_trader: {
+    id: 'i1_xorn_trader',
+    name: 'Shrewd Xorn',
+    title: 'Gold-Hungry Fissure Guardian',
+    sprite: 'rock_man',
+    attitude: 'Wary',
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'Three rocky arms emerge from the cavern wall, a central mouth clicking eagerly. “Clink-clink! Soft-flesh smells of tasty gold! Feed me 40 GP and I tell you the secret web-bypass past the Tasloi stake-trap!”',
+        choices: [
+          {
+            label: 'Toss 40 GP into its stone maw for safe passage & intel.',
+            tag: '40 GP · Parley',
+            tone: 'gold',
+            condition: { minGold: 40, notFlag: 'i1_xorn_fed' },
+            effects: [
+              { type: 'spend_gold', amount: 40 },
+              { type: 'set_flag', key: 'i1_xorn_fed', value: true },
+              { type: 'give_torches', amount: 3 },
+              { type: 'log', text: 'The Xorn crunches your gold happily and spits out 3 pitch-dry Torches plus cave directions!', tone: 'gold' },
+            ],
+            nextNodeId: 'fed',
+          },
+          { label: 'Keep your stone paws to yourself.' },
+        ],
+      },
+      fed: {
+        id: 'fed',
+        text: '“Delicious! Look out for the Carrion Crawler chimney east of here, and don’t trust the Aboleth’s shiny illusion bridge!”',
+        choices: [{ label: 'Good trade, Xorn.' }],
+      },
+    },
+  },
+
+  i1_shruzgrap: {
+    id: 'i1_shruzgrap',
+    name: 'Shruzgrap',
+    title: 'Scheming Bugbear Rebel',
+    sprite: 'bugbear',
+    attitude: 'Wary',
+    nodes: {
+      root: {
+        id: 'root',
+        text: '“Psst—outsiders! The Boss hogs all the caravan loot and swings a wicked bleeding sword! Put The Boss in the dirt in the east hall and I’ll let you walk out with his Sword of Wounding AND a pouch of silver!”',
+        choices: [
+          {
+            label: 'Accept Shruzgrap’s treacherous intel and advance.',
+            tag: 'Parley · +75 GP',
+            tone: 'magic',
+            condition: { notFlag: 'i1_shruzgrap_deal' },
+            effects: [
+              { type: 'set_flag', key: 'i1_shruzgrap_deal', value: true },
+              { type: 'give_gold', amount: 75 },
+              { type: 'log', text: 'Shruzgrap slips you 75 GP in bribe coin and marks The Boss’s flank door!', tone: 'magic' },
+            ],
+            nextNodeId: 'deal',
+          },
+          { label: 'We make no pacts with brigands.' },
+        ],
+      },
+      deal: {
+        id: 'deal',
+        text: '“Strike hard and fast—The Boss keeps a pet warthog and swings like an ogre. Leave the ruins to Shruzgrap after!”',
+        choices: [{ label: 'We’ll see who stands.' }],
+      },
+    },
+  },
+
+  i1_aratheas_elf: {
+    id: 'i1_aratheas_elf',
+    name: 'Aratheas',
+    title: 'Stranded Elven Mage',
+    sprite: 'elf',
+    attitude: 'Friendly',
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'A haughty high elf adjusts torn emerald robes among the mongrelman rubble. “Finally—civilized company! The mongrelmen fear my spells too much to kill me, yet I need an escort out. Let me mend your wounds and reveal their hidden ring vault!”',
+        choices: [
+          {
+            label: 'Welcome Aratheas’s arcane aid.',
+            tag: '+12 HP · Secret Hint',
+            tone: 'magic',
+            condition: { notFlag: 'i1_aratheas_aided' },
+            effects: [
+              { type: 'set_flag', key: 'i1_aratheas_aided', value: true },
+              { type: 'heal_party', amount: 12 },
+              { type: 'log', text: 'Aratheas weaves elven restoration (+12 HP) and points to the hidden Ring of Vitality beside his alcove!', tone: 'magic' },
+            ],
+            nextNodeId: 'aided',
+          },
+          { label: 'Stay close until the path clears.' },
+        ],
+      },
+      aided: {
+        id: 'aided',
+        text: '“Remember: Horan stole the Pan Lung dragon’s iridescent God-Egg and hid it in his Lily Pond on Floor 4. Grab it before facing the Yuan-Ti!”',
+        choices: [{ label: 'Well met, Aratheas.' }],
+      },
+    },
+  },
+
+  i1_zura_prisoner: {
+    id: 'i1_zura_prisoner',
+    name: 'Zura',
+    title: 'Abducted Chief’s Son',
+    sprite: 'fighter',
+    attitude: 'Friendly',
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'A young jungle warrior strains against serpent-carved shackles beside the altar! “My father sent you! Cut me loose—the Yuan-Ti Matriarch meant to feed me to the great constrictors at sundown!”',
+        choices: [
+          {
+            label: 'Cut Zura free and claim the altar’s Rope & Gold Disks.',
+            tag: '+250 GP · +15 HP',
+            tone: 'gold',
+            condition: { notFlag: 'i1_zura_rescued' },
+            effects: [
+              { type: 'set_flag', key: 'i1_zura_rescued', value: true },
+              { type: 'give_gold', amount: 250 },
+              { type: 'heal_party', amount: 15 },
+              { type: 'log', text: 'You rescue Chief Kalo’s son Zura (+250 GP gold altar disks, +15 HP triumphant rally)!', tone: 'gold' },
+            ],
+            nextNodeId: 'freed',
+          },
+          { label: 'Hold fast—we’ll finish the snakes!' },
+        ],
+      },
+      freed: {
+        id: 'freed',
+        text: '“I will march straight back to Kota-Hutan and tell Chief Kalo of your triumph! May the jungle spirits guard your steps!”',
+        choices: [{ label: 'Safe home, Zura!' }],
+      },
+    },
+  },
+};

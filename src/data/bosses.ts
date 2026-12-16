@@ -1,5 +1,6 @@
 import { MonsterEntity, MonsterKind, MonsterSpecial } from '../engine/types';
 import { getDefaultFactionForKind, makeId } from '../engine/bxRules';
+import { CLASSIC_6_BOSSES } from './modules/classicBosses';
 
 export interface BossDef {
   id: string;
@@ -1209,6 +1210,7 @@ export const NAMED_BOSSES: Record<string, BossDef> = {
     hitDice: 6,
     isDungeonLord: true,
   },
+  ...CLASSIC_6_BOSSES,
 };
 
 export function spawnNamedBoss(bossId: string, x: number, y: number): MonsterEntity | null {

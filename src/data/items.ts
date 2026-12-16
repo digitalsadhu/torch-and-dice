@@ -1,5 +1,6 @@
 import { InventoryItem, ItemTrait } from '../engine/types';
 import { makeId } from '../engine/bxRules';
+import { CLASSIC_6_ITEMS } from './modules/classicItems';
 
 export interface NamedItemTemplate {
   templateId: string;
@@ -1563,6 +1564,7 @@ export const NAMED_ITEMS: Record<string, NamedItemTemplate> = {
     weightCn: 2,
     valueGp: 5400,
   },
+  ...CLASSIC_6_ITEMS,
 };
 
 /** Curated pools for Arcane Emporium stock: 1 random unique curio per town per Emporium level (Lv 1 < Lv 2 < Lv 3). */

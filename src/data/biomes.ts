@@ -257,6 +257,38 @@ export const BLUEPRINT_ENVIRONMENT: Record<string, FloorEnvOverride> = {
   b9_princess_sylvia_f3: { tileset: 'cavern_rock', openSky: false, ambientParticle: 'dust', biomeRuleLabel: 'Oliver of Hom’s Hill Fortress — Packed-earth tunnels' },
   b9_great_escape_f4: { tileset: 'urban_street', openSky: false, ambientParticle: 'dust', biomeRuleLabel: 'Enemy Military Outpost — Timber-and-stone garrison halls' },
   b9_elwyn_sanctuary_f5: { tileset: 'eldritch_iron', openSky: false, ambientParticle: 'embers', lightRadiusMod: -1, tileTint: 'rgba(92, 34, 72, 0.14)', biomeRuleLabel: 'Elwyn’s Black Iron Fortress — Jagged iron spire (-1 torch radius)' },
+
+  // B11: King's Festival
+  b11_orc_caves_f1: { tileset: 'cavern_rock', openSky: false, ambientParticle: 'dust', biomeRuleLabel: 'Wufwolde Orc Caves — Echoing hillside warrens & underground streams' },
+  b11_petrides_crypt_f2: { tileset: 'stone_crypt', openSky: false, ambientParticle: 'spores', biomeRuleLabel: 'Deeper Crypt of Petrides — Restless barrow vaults & chaotic altars' },
+
+  // B12: Queen's Harvest
+  b12_kavorquian_vault_f1: { tileset: 'stone_crypt', openSky: false, ambientParticle: 'sparkle', tileTint: 'rgba(54, 48, 96, 0.12)', biomeRuleLabel: 'Kavorquian’s Sealed Basement — Arcane wizard vault & clockwork traps' },
+  b12_queens_keep_f2: { tileset: 'urban_street', openSky: true, ambientParticle: 'embers', biomeRuleLabel: 'Haradraith’s Keep Courtyard — Open-sky battlements & boiling oil vats' },
+  b12_queens_dungeons_f3: { tileset: 'eldritch_iron', openSky: false, ambientParticle: 'embers', tileTint: 'rgba(116, 36, 48, 0.14)', biomeRuleLabel: 'Dungeons of Queen Ilyana — Chaotic strongholds & royal tomb vaults' },
+
+  // B10: Night's Dark Terror
+  b10_sukiskyn_wolfskull_f1: { tileset: 'wilderness_forest', openSky: true, ambientParticle: 'embers', biomeRuleLabel: 'Sukiskyn Siege & Petrified Forest — Burning timber palisades & goblin lairs' },
+  b10_xitaqa_golthar_f2: { tileset: 'stone_crypt', openSky: false, ambientParticle: 'sparkle', tileTint: 'rgba(64, 52, 92, 0.12)', biomeRuleLabel: 'Ruins of Xitaqa & Golthar’s Tower — Iron Ring fortress & invisible maze' },
+  b10_lost_valley_f3: { tileset: 'wilderness_forest', openSky: true, ambientParticle: 'leaves', biomeRuleLabel: 'Foamfire Pass & Lost Valley of Hutaaka — Sunlit hidden canyon & ancient ruins' },
+  b10_temple_pflarr_f4: { tileset: 'eldritch_iron', openSky: false, ambientParticle: 'spores', lightRadiusMod: -1, tileTint: 'rgba(42, 72, 108, 0.16)', biomeRuleLabel: 'Temple of Pflarr & Catacombs of Kartoeba — Blue-flame pit (-1 torch radius)' },
+
+  // N1: Against the Cult of the Reptile God
+  n1_orlane_cult_f1: { tileset: 'urban_street', openSky: false, ambientParticle: 'rain', biomeRuleLabel: 'Infiltrated Orlane — Secret cellar tunnels & corrupted Temple of Merikka' },
+  n1_rushmoors_dike_f2: { tileset: 'cavern_rock', openSky: false, ambientParticle: 'spores', tileTint: 'rgba(34, 86, 56, 0.15)', biomeRuleLabel: 'Rushmoors Dike — Waterlogged mud tunnels & stench-filled trog halls' },
+  n1_lair_explictica_f3: { tileset: 'eldritch_iron', openSky: false, ambientParticle: 'spores', lightRadiusMod: -1, tileTint: 'rgba(28, 106, 62, 0.16)', biomeRuleLabel: 'Sunken Lair of Explictica Defilus — Ghostly green-lit naga caverns (-1 torch)' },
+
+  // X2: Castle Amber (Château d'Amberville)
+  x2_chateau_west_f1: { tileset: 'marble_palace', openSky: true, ambientParticle: 'sparkle', tileTint: 'rgba(148, 104, 42, 0.12)', biomeRuleLabel: 'Château d’Amberville & Glass-Domed Indoor Forest — Surreal amber halls' },
+  x2_chapel_dungeons_f2: { tileset: 'stone_crypt', openSky: false, ambientParticle: 'spores', tileTint: 'rgba(92, 56, 112, 0.14)', biomeRuleLabel: 'Amberville Chapel & Dungeons — Mad nobility, letter squares & Mist Gate' },
+  x2_averoigne_f3: { tileset: 'wilderness_forest', openSky: true, ambientParticle: 'rain', tileTint: 'rgba(58, 64, 96, 0.12)', biomeRuleLabel: 'Province of Averoigne — Haunted French forests, Sylaire & besieged Vyones' },
+  x2_tomb_stephen_f4: { tileset: 'eldritch_iron', openSky: false, ambientParticle: 'sparkle', lightRadiusMod: -1, tileTint: 'rgba(156, 112, 34, 0.15)', biomeRuleLabel: 'Tomb of Stephen Amber — Elemental guardian gauntlet & cursed crypt (-1 torch)' },
+
+  // I1: Dwellers of the Forbidden City
+  i1_jungle_gates_f1: { tileset: 'cavern_rock', openSky: false, ambientParticle: 'spores', tileTint: 'rgba(36, 94, 54, 0.14)', biomeRuleLabel: 'Forbidden City Approaches — Yellow musk caves, subterranean river & cliff gates' },
+  i1_ruined_city_f2: { tileset: 'wilderness_forest', openSky: true, ambientParticle: 'leaves', tileTint: 'rgba(42, 98, 46, 0.11)', biomeRuleLabel: 'Ruined Forbidden City — Sunlit overgrown canopy, bugbear halls & mongrel ruins' },
+  i1_bullywug_lake_f3: { tileset: 'wilderness_forest', openSky: true, ambientParticle: 'rain', tileTint: 'rgba(24, 82, 74, 0.14)', biomeRuleLabel: 'Bullywug Stockade & Pan Lung Lake — Open-sky black marsh & dragon lagoon' },
+  i1_yuan_ti_sanctum_f4: { tileset: 'eldritch_iron', openSky: false, ambientParticle: 'spores', lightRadiusMod: -1, tileTint: 'rgba(38, 108, 48, 0.16)', biomeRuleLabel: 'Court of Horan & Yuan-Ti Serpent Sanctum — Venomous inner ziggurat (-1 torch)' },
 };
 
 export interface ResolvedFloorEnvironment {
