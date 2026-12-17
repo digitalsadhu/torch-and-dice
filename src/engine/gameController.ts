@@ -34,7 +34,20 @@ import {
   WeatherId,
   WanderingGroupEntry,
   WorldEventEffect,
+  WorldFactionId,
 } from './types';
+import {
+  getArcaneDiscountMultiplier,
+  getChurchDiscountMultiplier,
+  getCrownRewardMultiplier,
+  getFactionStanding,
+  getMerchantBuyMultiplier,
+  getMerchantSellBonus,
+  getRangerForageBonus,
+  getRangerLostReduction,
+  getSylvanTownMultiplier,
+  WORLD_FACTIONS,
+} from '../data/factions';
 import { getFloorEnvironment } from '../data/biomes';
 import { getSettlementTierInfo, getTownMageArchive } from '../data/worldPack';
 import {
@@ -664,6 +677,33 @@ export class GameController {
     );
   }
 
+  public getReputation(factionId: WorldFactionId): number {
+    return this.state.world.reputation?.[factionId] ?? 0;
+  }
+
+  public adjustReputation(factionId: WorldFactionId, delta: number, reason?: string): void {
+    if (delta === 0) return;
+    if (!this.state.world.reputation) this.state.world.reputation = {};
+    const prev = this.state.world.reputation[factionId] ?? 0;
+    const prevTier = getFactionStanding(prev).tier;
+    const next = Math.max(-50, Math.min(100, prev + delta));
+    this.state.world.reputation[factionId] = next;
+    const nextTier = getFactionStanding(next).tier;
+    const f = WORLD_FACTIONS[factionId];
+    if (prevTier !== nextTier && delta > 0) {
+      sfx.play('quest');
+      this.addLog(
+        `REPUTATION RISE! ${f.icon} ${f.name} now regards your band as ${nextTier} (${next})!`,
+        'gold'
+      );
+    } else if (reason) {
+      this.addLog(
+        `${f.icon} ${f.shortName} Standing ${delta > 0 ? `+${delta}` : delta} (${next}, ${nextTier})${reason ? ` — ${reason}` : ''}`,
+        delta > 0 ? 'good' : 'warn'
+      );
+    }
+  }
+
   public getShopPriceMultiplier(): number {
     const townId = getCurrentTown(this.state)?.id;
     let mult = 1.0;
@@ -672,6 +712,8 @@ export class GameController {
     const fest = getCalendarDate(this.state.world.day).activeFestival;
     if (fest?.priceMultiplier) mult *= fest.priceMultiplier;
     if (townId === 'oakhaven' && this.getWorldFlag('oakhaven_smith_haggle')) mult *= 0.95;
+    mult *= getMerchantBuyMultiplier(this.getReputation('merchants'));
+    mult *= getSylvanTownMultiplier(this.getReputation('sylvan_elves'), townId);
     return mult;
   }
 
@@ -1719,6 +1761,25 @@ export class GameController {
         'good'
       );
     }
+
+    // World Faction standing gains for slaying Borderland dungeon bosses!
+    const did = conqueredDungeon?.id ?? '';
+    if (isDungeonLord) {
+      this.adjustReputation('crown', 14);
+      this.adjustReputation('rangers', 10);
+      if (did === 'rahasia_temple' || did === 'forbidden_city' || did === 'silver_princess') {
+        this.adjustReputation('sylvan_elves', 14);
+      }
+      if (did === 'crypt' || did === 'reptile_god' || did === 'castle_amber' || did === 'lost_city') {
+        this.adjustReputation('dawn_church', 14);
+      }
+      if (did === 'quasqueton' || did === 'castle_amber' || did === 'caldwell_estate') {
+        this.adjustReputation('arcane_collegium', 10);
+      }
+    } else {
+      this.adjustReputation('crown', 5);
+      this.adjustReputation('rangers', 4);
+    }
   }
 
   private refreshThreatWorldEvents(): void {
@@ -2074,6 +2135,8 @@ export class GameController {
         `CARAVAN DELIVERED! Safely escorted ${c.cargoName} to ${this.state.world.towns[tid].name} — paid +${c.rewardGp} GP & +${c.rewardXpEach} XP each!`,
         'gold'
       );
+      this.adjustReputation('merchants', 15, 'Caravan safely escorted');
+      this.adjustReputation('crown', 5);
     } else {
       this.addLog(`Entered ${this.state.world.towns[tid].name}.`, 'good');
     }
@@ -2248,6 +2311,10 @@ export class GameController {
     }
     if (lostChance > 0 && weatherMeta.lostChanceBonus > 0) {
       lostChance = Math.min(0.55, lostChance + weatherMeta.lostChanceBonus);
+    }
+    const rangerReduction = getRangerLostReduction(this.getReputation('rangers'));
+    if (lostChance > 0 && rangerReduction > 0) {
+      lostChance = Math.max(0, lostChance - rangerReduction);
     }
     if (lostChance > 0 && !findTownAtHex(targetQ, targetR) && Math.random() < lostChance) {
       const altNeighbors = getHexNeighbors(ow.partyHex.q, ow.partyHex.r).filter(
@@ -2553,7 +2620,8 @@ export class GameController {
         const rm = (ow.roamers ?? []).find((r) => r.id === sk.roamerId);
         if (rm && !rm.resolved) {
           rm.resolved = true;
-          const pay = rm.rewardGp ?? sk.rewardGp ?? 150;
+          const rawPay = rm.rewardGp ?? sk.rewardGp ?? 150;
+          const pay = Math.round(rawPay * getCrownRewardMultiplier(this.getReputation('crown')));
           this.state.treasuryGp += pay;
           sfx.play('levelup');
           if (rm.kind === 'raider_warband' && rm.targetTownId) {
@@ -2566,8 +2634,12 @@ export class GameController {
               `WAR-BAND INTERCEPTED! ${rm.name} crushed — collected +${pay} GP Militia bounty & pushed regional Threat back!`,
               'gold'
             );
+            this.adjustReputation('merchants', 10, 'Trade road secured');
+            this.adjustReputation('crown', 8);
           } else {
             this.addLog(`BOUNTY CLAIMED! ${rm.name} slain — Watch pays +${pay} GP trophy reward!`, 'gold');
+            this.adjustReputation('rangers', 10, 'Monster bounty hunted');
+            this.adjustReputation('crown', 6);
           }
         }
       }
@@ -2847,11 +2919,12 @@ export class GameController {
       this.advanceWorldDay();
     }
     const bonus = this.getLivingHeroes().some((h) => h.heroClass === 'elf' || h.heroClass === 'halfling') ? 2 : 0;
-    const found = rollDie(4) + 1 + bonus;
+    const rangerBonus = getRangerForageBonus(this.getReputation('rangers'));
+    const found = rollDie(4) + 1 + bonus + rangerBonus;
     this.state.supplies.rations += found;
     sfx.play('quest');
     this.addLog(
-      `Foraged & hunted in the ${TERRAIN_META[t].label} (0.5d): gathered +${found} Rations${bonus > 0 ? ' (Elf/Halfling woodcraft!)' : ''}!`,
+      `Foraged & hunted in the ${TERRAIN_META[t].label} (0.5d): gathered +${found} Rations${bonus > 0 ? ' (Elf/Halfling woodcraft!)' : ''}${rangerBonus > 0 ? ` (+${rangerBonus} Rangers’ Lodge)` : ''}!`,
       'good'
     );
     this.emit();
@@ -4033,7 +4106,8 @@ export class GameController {
     const empLv = town?.buildings.emporium?.level ?? 0;
     const spellLv = SPELLS[spellId]?.level ?? 1;
     const basePerLv = empLv >= 3 ? 60 : empLv === 2 ? 75 : 100;
-    return this.getEffectivePrice(basePerLv * spellLv);
+    const arcaneMult = getArcaneDiscountMultiplier(this.getReputation('arcane_collegium'));
+    return Math.max(10, Math.round(this.getEffectivePrice(basePerLv * spellLv) * arcaneMult));
   }
 
   private tickBankInterest(): void {
@@ -4340,7 +4414,8 @@ export class GameController {
   public getMarketSellBonusMult(): number {
     const town = getCurrentTown(this.state);
     const lv = town?.buildings.market_hall?.level ?? 0;
-    return lv >= 3 ? 1.35 : lv === 2 ? 1.25 : lv === 1 ? 1.15 : 1.0;
+    const base = lv >= 3 ? 1.35 : lv === 2 ? 1.25 : lv === 1 ? 1.15 : 1.0;
+    return base + getMerchantSellBonus(this.getReputation('merchants'));
   }
 
   public getStablesPackMulePrice(): number {
@@ -4455,7 +4530,8 @@ export class GameController {
           : lv === 2
             ? 85
             : 35;
-    return this.getEffectivePrice(base);
+    const arcaneMult = getArcaneDiscountMultiplier(this.getReputation('arcane_collegium'));
+    return Math.max(15, Math.round(this.getEffectivePrice(base) * arcaneMult));
   }
 
   public mageTowerLearnSpell(memberId: string, spellId: SpellId): void {
@@ -4497,6 +4573,7 @@ export class GameController {
       `${member.name} transcribed ${def.name} (Lv ${def.level}) into their spellbook at ${town.name}’s Mage’s Tower (${cost} GP)!`,
       'magic'
     );
+    this.adjustReputation('arcane_collegium', 5);
     this.emit();
   }
 
@@ -4960,6 +5037,7 @@ export class GameController {
       `${member.name} scribes a Scroll of ${SPELLS[spellId].name} (${cost} GP) — Scroll Case ${member.scrolls.length}/${cap}.`,
       'magic'
     );
+    this.adjustReputation('arcane_collegium', 3);
     this.emit();
   }
 
@@ -5003,7 +5081,9 @@ export class GameController {
     }
 
     q.status = 'claimed';
-    this.state.treasuryGp += q.rewardGp;
+    const crownMult = getCrownRewardMultiplier(this.getReputation('crown'));
+    const payoutGp = Math.round(q.rewardGp * crownMult);
+    this.state.treasuryGp += payoutGp;
 
     for (const h of this.getLivingHeroes()) {
       const gained = Math.round(q.rewardXpEach * getPrimeReqXpMultiplier(h));
@@ -5022,9 +5102,23 @@ export class GameController {
 
     sfx.play('quest');
     this.addLog(
-      `Quest Complete: "${q.title}"! Claimed ${q.rewardGp} GP, +${q.rewardXpEach} XP each${itemText}!`,
+      `Quest Complete: "${q.title}"! Claimed ${payoutGp} GP${payoutGp > q.rewardGp ? ' (Crown Bonus!)' : ''}, +${q.rewardXpEach} XP each${itemText}!`,
       'gold'
     );
+    // Award faction standing matching the quest's regional sponsor!
+    const qLower = `${q.id} ${q.title} ${q.townId}`.toLowerCase();
+    this.adjustReputation('crown', 12);
+    if (q.townId === 'kota_hutan' || qLower.includes('rahasia') || qLower.includes('elven') || qLower.includes('sylvan')) {
+      this.adjustReputation('sylvan_elves', 16);
+    } else if (q.townId === 'specularum' || qLower.includes('veiled') || qLower.includes('guild') || qLower.includes('merchant')) {
+      this.adjustReputation('merchants', 14);
+    } else if (qLower.includes('crypt') || qLower.includes('undead') || qLower.includes('cult') || qLower.includes('dawn') || qLower.includes('chapel')) {
+      this.adjustReputation('dawn_church', 15);
+    } else if (qLower.includes('wizard') || qLower.includes('amber') || qLower.includes('quasqueton') || qLower.includes('arcane')) {
+      this.adjustReputation('arcane_collegium', 14);
+    } else {
+      this.adjustReputation('rangers', 12);
+    }
     this.emit();
   }
 
@@ -5033,7 +5127,9 @@ export class GameController {
     const lv = town?.buildings.temple.level ?? 1;
     const base = lv >= 3 ? 10 : lv === 2 ? 15 : 25;
     const towerLv = town?.buildings.mage_tower?.level ?? 0;
-    return towerLv >= 2 ? Math.max(5, Math.floor(base * 0.5)) : base;
+    const afterTower = towerLv >= 2 ? Math.max(5, Math.floor(base * 0.5)) : base;
+    const churchMult = getChurchDiscountMultiplier(this.getReputation('dawn_church'));
+    return Math.max(5, Math.round(afterTower * churchMult));
   }
 
   public restInTown(): void {
@@ -5298,6 +5394,8 @@ export class GameController {
         `FESTIVAL CHAMPION!! ${champ.name} wins the ${mode === 'archery' ? 'Grand Archery Contest' : 'Borderland Melee Tourney'} (1d20=${roll} + ${statBonus} = ${total})! Won +${prizeGp} GP, +${prizeXp} XP each & +1 Hireling Morale!`,
         'gold'
       );
+      this.adjustReputation('crown', 8);
+      this.adjustReputation('merchants', 5);
     } else {
       const consolationGp = 35;
       const consolationXp = 45;
@@ -5381,7 +5479,9 @@ export class GameController {
   public getBlessingCost(): number {
     if (getCalendarDate(this.state.world.day).activeFestival?.freeChapelBless) return 0;
     const town = getCurrentTown(this.state);
-    return (town?.buildings.temple.level ?? 1) >= 2 ? 75 : 100;
+    const base = (town?.buildings.temple.level ?? 1) >= 2 ? 75 : 100;
+    const churchMult = getChurchDiscountMultiplier(this.getReputation('dawn_church'));
+    return Math.max(15, Math.round(base * churchMult));
   }
 
   public donateForBlessing(): void {
@@ -5407,6 +5507,7 @@ export class GameController {
       `Tithed ${cost} GP at ${town.buildings.temple.name} — Party receives Blessing of Dawn (+1 Attack & +1 Saving Throws for next delve)!`,
       'gold'
     );
+    this.adjustReputation('dawn_church', 6);
     this.emit();
   }
 

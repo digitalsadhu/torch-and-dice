@@ -1309,6 +1309,14 @@ export type TimeOfDay = 'dawn' | 'day' | 'dusk' | 'night';
 
 export type WeatherId = 'clear' | 'rain' | 'fog' | 'blizzard' | 'heatwave' | 'eerie_mist';
 
+export type WorldFactionId =
+  | 'crown'
+  | 'merchants'
+  | 'dawn_church'
+  | 'arcane_collegium'
+  | 'rangers'
+  | 'sylvan_elves';
+
 export interface WorldState {
   seed: number;
   regionName: string;
@@ -1316,6 +1324,8 @@ export interface WorldState {
   timeOfDay?: TimeOfDay;
   weather?: WeatherId;
   lastCarouseDay?: number;
+  /** Persistent standing (-50..100) with the 6 regional Borderland factions. */
+  reputation?: Partial<Record<WorldFactionId, number>>;
   towns: Record<string, TownState>;
   dungeons: Record<string, DungeonState>;
   quests: Record<string, QuestState>;

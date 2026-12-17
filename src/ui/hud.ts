@@ -37,6 +37,12 @@ import { NAMED_ITEMS } from '../data/items';
 import { getFloorEnvironment } from '../data/biomes';
 import { getCalendarDate, SEASON_META } from '../data/calendar';
 import { WEATHER_META } from '../data/weather';
+import {
+  getActiveFactionPerkText,
+  getFactionStanding,
+  WORLD_FACTION_ORDER,
+  WORLD_FACTIONS,
+} from '../data/factions';
 import { getSettlementTierInfo, getTownMageArchive, RESIDENTIAL_BUILDING_IDS } from '../data/worldPack';
 import { getTownMapLayout } from '../data/townMaps';
 import {
@@ -2398,6 +2404,25 @@ export class HudController {
              <div style="display:flex;flex-wrap:wrap;gap:5px;margin-bottom:8px;">${residentialButtons}</div>`
           : ''
       }
+      <div class="section-title">Borderland Factions &amp; Renown</div>
+      ${WORLD_FACTION_ORDER.map((fid) => {
+        const def = WORLD_FACTIONS[fid];
+        const score = this.controller.getReputation(fid);
+        const st = getFactionStanding(score);
+        const pct = Math.max(0, Math.min(100, score));
+        const perkText = getActiveFactionPerkText(fid, score);
+        return `
+          <div class="town-row" style="padding:5px 8px;margin-bottom:4px;background:#111826;">
+            <div class="town-row-info" style="width:100%;">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+                <span class="town-row-title" style="font-size:11.5px;">${def.icon} ${esc(def.name)}</span>
+                <span class="pill-badge" style="color:${st.color};border-color:${st.color};">${esc(st.tier)} (${score})</span>
+              </div>
+              <div class="build-progress-track" style="height:4px;margin:3px 0;"><div class="build-progress-fill" style="width:${pct}%;background:${st.color};"></div></div>
+              <span class="town-row-sub" style="font-size:10px;">${esc(perkText)}</span>
+            </div>
+          </div>`;
+      }).join('')}
       <div class="town-row" style="background:#131a29;border-style:dashed">
         <div class="town-row-info">
           <span class="town-row-title" style="color:var(--accent-cyan)">Walk ${esc(town.name)}</span>
