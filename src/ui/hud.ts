@@ -1,4 +1,4 @@
-import { BossDefeatBannerInfo, GameController, LevelUpReport, SleepTransitionInfo } from '../engine/gameController';
+import { BossDefeatBannerInfo, GameController, LevelUpReport, LootAcquiredInfo, SleepTransitionInfo } from '../engine/gameController';
 import {
   abilityMod,
   ARCANE_SPELLS,
@@ -127,12 +127,14 @@ export class HudController {
   private dialogEl = document.getElementById('sheet-dialog') as HTMLDialogElement;
   private dialogueEl = document.getElementById('dialogue-dialog') as HTMLDialogElement;
   private levelUpEl = document.getElementById('levelup-dialog') as HTMLDialogElement;
+  private lootEl = document.getElementById('loot-dialog') as HTMLDialogElement;
 
   private townView: TownPanelView = { kind: 'overview' };
   private selectedOutfitterHeroId: string | null = null;
   private selectedScribeCasterId: string | null = null;
   private sheetHeroId: string | null = null;
   private sheetNotice: { text: string; tone: 'good' | 'warn' | 'magic' } | null = null;
+  private activeLootInfo: LootAcquiredInfo | null = null;
   private pendingLevelUp: {
     report: LevelUpReport;
     selectedWeaponKey: string | 'save';
@@ -152,6 +154,7 @@ export class HudController {
   ) {
     this.controller.onSleepTransition = (info) => this.playSleepTransition(info);
     this.controller.onBossDefeated = (info) => this.playBossDefeatBanner(info);
+    this.controller.onLootAcquired = (info) => this.showLootModal(info);
     this.levelUpEl.addEventListener('close', () => {
       if (this.pendingLevelUp) {
         this.finalizeLevelUpDialog();
@@ -562,6 +565,174 @@ export class HudController {
         <div class="lu-footer">
           <button type="button" class="btn btn-gold" data-action="lu-confirm">Confirm &amp; Complete Level Up</button>
           ${otherReadyHero ? `<button type="button" class="btn" data-action="lu-confirm-next" data-next-id="${otherReadyHero.id}">Confirm &amp; Level Up ${esc(otherReadyHero.name)} &rarr;</button>` : ''}
+        </div>
+      </div>
+    `;
+  }
+
+  public showLootModal(info: LootAcquiredInfo): void {
+    this.activeLootInfo = info;
+    this.renderLootModal();
+    if (!this.lootEl.open) {
+      this.lootEl.showModal();
+    }
+  }
+
+  private renderLootModal(): void {
+    const info = this.activeLootInfo;
+    if (!info) return;
+    const state = this.controller.state;
+    const atlas = getSpriteAtlas();
+    const enc = computePartyEncumbrance(state);
+
+    const hasMagicOrBook =
+      info.kind === 'library' ||
+      info.items.some((i) => !i.identified || i.category === 'scroll' || Boolean(i.spellbookSpells?.length));
+    const themeClass =
+      info.kind === 'boss' ? 'loot-theme-boss' : hasMagicOrBook ? 'loot-theme-magic' : 'loot-theme-gold';
+    const iconKey =
+      info.kind === 'library' ? 'prop_library' : info.kind === 'boss' ? 'wight' : 'chest_open';
+    const iconUrl = atlas.canvases[iconKey]?.toDataURL() ?? atlas.canvases.chest_open.toDataURL();
+
+    const questHtml =
+      info.questCompletedTitles && info.questCompletedTitles.length > 0
+        ? info.questCompletedTitles
+            .map(
+              (qt) =>
+                `<div class="loot-quest-banner">★ QUEST OBJECTIVE COMPLETE: <strong>${esc(qt)}</strong> — Return to Town to claim your reward!</div>`
+            )
+            .join('')
+        : '';
+
+    const bossHtml =
+      info.bossNames && info.bossNames.length > 0
+        ? `
+          <div class="loot-section">
+            <div class="lu-section-title">☠ Vanquished Foes</div>
+            <div class="loot-boss-list">
+              ${info.bossNames.map((b) => `<div class="loot-boss-name">${esc(b)}</div>`).join('')}
+              ${info.xpGained ? `<div class="loot-xp-pill">+${info.xpGained.toLocaleString()} Boss XP Awarded!</div>` : ''}
+            </div>
+          </div>
+        `
+        : '';
+
+    const readyHeroes = state.party.filter((m) => canLevelUp(m));
+    const levelReadyHtml =
+      info.kind === 'boss' && readyHeroes.length > 0
+        ? `<div class="loot-level-banner">★ LEVEL UP READY: ${readyHeroes.map((h) => `<strong>${esc(h.name)}</strong>`).join(', ')} — Return to Town or open [I] Sheet to advance!</div>`
+        : '';
+
+    const goldAndSupplies: string[] = [];
+    if (info.gold && info.gold > 0) {
+      goldAndSupplies.push(
+        `<span class="loot-coin-pill">🪙 +${info.gold.toLocaleString()} GP${info.streakLabel ? ` (${esc(info.streakLabel)} Streak!)` : ''}</span>`
+      );
+    }
+    for (const sup of info.supplies ?? []) {
+      goldAndSupplies.push(`<span class="pill-badge">${esc(sup)}</span>`);
+    }
+    const goldRowHtml =
+      goldAndSupplies.length > 0
+        ? `<div class="loot-coins-row">${goldAndSupplies.join('')}</div>`
+        : '';
+
+    const spellHtml = info.learnedSpell
+      ? `
+        <div class="loot-item-card magic">
+          <div class="loot-item-head">
+            <span class="loot-item-name">✦ ${esc(info.learnedSpell.name)}</span>
+            <span class="pill-badge magic">ARCANE LV ${info.learnedSpell.level}</span>
+          </div>
+          <div class="loot-item-meta">Inscribed permanently into ${esc(info.learnedSpell.learners.join(' & '))}’s Spellbook!</div>
+          <div class="loot-item-desc">${esc(info.learnedSpell.description)}</div>
+        </div>
+      `
+      : '';
+
+    const itemsHtml = info.items
+      .map((item) => {
+        // Re-fetch live item from pack so casting Detect Magic inside the modal updates identification live!
+        const live = state.pack.find((p) => p.id === item.id) ?? item;
+        const isBook = Boolean(live.spellbookSpells && live.spellbookSpells.length > 0);
+        const title = live.identified
+          ? live.name
+          : `${live.unidentifiedName ?? 'Mysterious Relic'} (Unidentified)`;
+        const badge = isBook
+          ? '<span class="pill-badge magic">CAPTURED SPELLBOOK</span>'
+          : !live.identified
+            ? '<span class="pill-badge magic">UNIDENTIFIED (?)</span>'
+            : live.questId
+              ? '<span class="pill-badge" style="color:var(--accent-gold);border-color:var(--accent-gold)">QUEST RELIC</span>'
+              : `<span class="pill-badge">${live.category.toUpperCase()}</span>`;
+        const traitStr = live.identified && live.trait ? ` · ${getItemTraitLabel(live.trait)}` : '';
+        const bookList = isBook
+          ? `<div class="loot-item-desc" style="color:#dfc4ff;">Inscribed Spells: ${live.spellbookSpells!
+              .map((sp) => `<strong>${esc(SPELLS[sp]?.name ?? sp)}</strong> [L${SPELLS[sp]?.level ?? 1}]`)
+              .join(' · ')} — Open [I] Pack to copy into your Spellbook!</div>`
+          : !live.identified
+            ? '<div class="loot-item-desc">Identify at a Town Chapel, or cast <strong>Detect Magic</strong> to reveal its enchantment!</div>'
+            : live.category === 'scroll' && live.spellId && SPELLS[live.spellId]
+              ? `<div class="loot-item-desc">${esc(SPELLS[live.spellId].description)} — Cast in battle OR copy permanently to your Spellbook in [I] Pack!</div>`
+              : '';
+        return `
+          <div class="loot-item-card ${isBook || !live.identified || live.category === 'scroll' ? 'magic' : ''}">
+            <div class="loot-item-head">
+              <span class="loot-item-name">${isBook ? '📖 ' : ''}${esc(title)}</span>
+              ${badge}
+            </div>
+            <div class="loot-item-meta">${live.weightCn} cn${live.identified ? ` · Value ${live.valueGp.toLocaleString()} GP` : ''}${traitStr}</div>
+            ${bookList}
+          </div>
+        `;
+      })
+      .join('');
+
+    const encWarnHtml =
+      enc.tier === 'overloaded'
+        ? `<div class="loot-enc-warn danger">⚠ PARTY OVERLOADED (${enc.loadCn}/${enc.capacityCn} cn): -2 MV, -1 AC, 2× Torch Burn! Open [I] Pack to drop excess gold or stash gear.</div>`
+        : enc.tier === 'heavy'
+          ? `<div class="loot-enc-warn">⚖ HEAVY LOAD (${enc.loadCn}/${enc.capacityCn} cn): -1 Combat MV.</div>`
+          : '';
+
+    const hasUnidentified = info.items.some((item) => {
+      const live = state.pack.find((p) => p.id === item.id) ?? item;
+      return !live.identified;
+    });
+    const canDetectMagic =
+      hasUnidentified &&
+      !state.combat.active &&
+      this.controller
+        .getLivingHeroes()
+        .some((h) => h.spellsRemaining.includes('detect-magic') || h.scrolls.includes('detect-magic'));
+
+    this.lootEl.className = `retro-dialog loot-dialog ${themeClass}`;
+    this.lootEl.innerHTML = `
+      <div class="dialog-shell">
+        <div class="panel-header loot-header">
+          <span>${esc(info.title.toUpperCase())}</span>
+          <button type="button" class="btn btn-sm" data-action="loot-close">[Esc]</button>
+        </div>
+        <div class="loot-body">
+          <div class="loot-banner-row">
+            <img class="portrait" style="inline-size:44px;block-size:44px;" src="${iconUrl}" alt="Spoils" />
+            <div class="loot-banner-text">
+              <div class="loot-title">${esc(info.title)}</div>
+              ${info.subtitle ? `<div class="loot-subtitle">${esc(info.subtitle)}</div>` : ''}
+            </div>
+          </div>
+          ${questHtml}
+          ${bossHtml}
+          ${levelReadyHtml}
+          ${goldRowHtml}
+          ${spellHtml}
+          ${itemsHtml}
+          ${encWarnHtml}
+        </div>
+        <div class="lu-footer">
+          ${canDetectMagic ? `<button type="button" class="btn" data-action="loot-detect-magic">✦ Cast Detect Magic</button>` : ''}
+          <button type="button" class="btn" data-action="loot-open-pack">Open [I] Pack &amp; Equip</button>
+          <button type="button" class="btn btn-gold" data-action="loot-close">Continue Delving [Space]</button>
         </div>
       </div>
     `;
@@ -4953,6 +5124,19 @@ export class HudController {
           break;
         case 'lu-confirm-next':
           this.finalizeLevelUpDialog(target.dataset.nextId);
+          break;
+        case 'loot-close':
+          if (this.lootEl.open) this.lootEl.close();
+          this.activeLootInfo = null;
+          break;
+        case 'loot-open-pack':
+          if (this.lootEl.open) this.lootEl.close();
+          this.activeLootInfo = null;
+          this.openCharacterSheet();
+          break;
+        case 'loot-detect-magic':
+          this.controller.castExplorationUtilitySpell('detect-magic');
+          if (this.lootEl.open) this.renderLootModal();
           break;
         case 'order-up': {
           e.stopPropagation();

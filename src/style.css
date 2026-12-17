@@ -1461,6 +1461,184 @@ body {
   gap: 8px;
 }
 
+/* Treasure & Boss Spoils Modal */
+.loot-dialog {
+  inline-size: min(560px, 92vw);
+  max-block-size: 86dvb;
+  border: 2px solid var(--accent-gold);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.85), 0 0 22px rgba(255, 216, 89, 0.22);
+}
+
+.loot-dialog.loot-theme-magic {
+  border-color: var(--accent-magic);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.85), 0 0 24px rgba(200, 155, 255, 0.28);
+}
+
+.loot-dialog.loot-theme-boss {
+  border-color: #ff9c47;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.88), 0 0 26px rgba(255, 140, 60, 0.32);
+}
+
+.loot-header {
+  background: linear-gradient(90deg, #2d2412, #1b2436);
+}
+
+.loot-theme-magic .loot-header {
+  background: linear-gradient(90deg, #27183c, #1b2436);
+  color: var(--accent-magic);
+}
+
+.loot-theme-boss .loot-header {
+  background: linear-gradient(90deg, #3c1918, #241b2c);
+  color: #ffd875;
+}
+
+.loot-body {
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  overflow-y: auto;
+  min-block-size: 0;
+}
+
+.loot-banner-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 10px;
+  background: #141c2b;
+  border: 1px solid var(--border-stone);
+}
+
+.loot-title {
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--accent-gold);
+}
+
+.loot-subtitle {
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.loot-coins-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.loot-coin-pill {
+  padding: 4px 10px;
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--accent-gold);
+  background: rgba(255, 216, 89, 0.14);
+  border: 1px solid var(--border-gold);
+}
+
+.loot-quest-banner {
+  padding: 7px 10px;
+  font-size: 12px;
+  color: #fff2b2;
+  background: rgba(201, 154, 59, 0.22);
+  border: 1px solid var(--accent-gold);
+}
+
+.loot-level-banner {
+  padding: 7px 10px;
+  font-size: 12px;
+  color: #b7f7c2;
+  background: rgba(88, 201, 107, 0.18);
+  border: 1px solid var(--accent-green);
+}
+
+.loot-section {
+  padding: 8px 10px;
+  background: #1a1522;
+  border: 1px solid #59353c;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.loot-boss-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.loot-boss-name {
+  font-size: 13px;
+  font-weight: 800;
+  color: #ffd099;
+}
+
+.loot-xp-pill {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--accent-cyan);
+}
+
+.loot-item-card {
+  padding: 9px 11px;
+  background: #1a2335;
+  border: 2px solid var(--border-gold);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.loot-item-card.magic {
+  background: #1f1933;
+  border-color: var(--accent-magic);
+}
+
+.loot-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.loot-item-name {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--accent-gold);
+}
+
+.loot-item-card.magic .loot-item-name {
+  color: #e4c7ff;
+}
+
+.loot-item-meta {
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.loot-item-desc {
+  font-size: 11px;
+  color: #cfd9ec;
+  line-height: 1.35;
+}
+
+.loot-enc-warn {
+  padding: 6px 10px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--accent-orange);
+  background: rgba(255, 142, 60, 0.14);
+  border: 1px solid var(--accent-orange);
+}
+
+.loot-enc-warn.danger {
+  color: #ff9c9c;
+  background: rgba(255, 91, 91, 0.18);
+  border-color: var(--accent-red);
+}
+
 .boss-banner-meta {
   font-size: 11px;
   font-weight: 700;

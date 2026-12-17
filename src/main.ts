@@ -200,6 +200,22 @@ function bootstrap(): void {
     const dialog = document.getElementById('sheet-dialog') as HTMLDialogElement | null;
     if (dialog?.open) return;
 
+    const levelUpDialog = document.getElementById('levelup-dialog') as HTMLDialogElement | null;
+    if (levelUpDialog?.open) return;
+
+    const lootDialog = document.getElementById('loot-dialog') as HTMLDialogElement | null;
+    if (lootDialog?.open) {
+      if (e.key === ' ' || e.key === 'Enter' || e.key === 'Escape') {
+        e.preventDefault();
+        lootDialog.close();
+      } else if (e.key.toLowerCase() === 'i') {
+        e.preventDefault();
+        lootDialog.close();
+        hud.openCharacterSheet(controller.getActiveCombatMember()?.id);
+      }
+      return;
+    }
+
     // While NPC Dialogue is open, Esc closes it and [1]-[6] pick numbered dialogue responses!
     if (controller.activeDialogue) {
       if (e.key === 'Escape') {

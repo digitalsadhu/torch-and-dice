@@ -16,6 +16,7 @@ import {
   HeroClass,
   HirelingRole,
   InteriorStationId,
+  InventoryItem,
   LogTone,
   MonsterEntity,
   MonsterKind,
@@ -196,6 +197,20 @@ export interface BossDefeatBannerInfo {
   subtitle?: string;
 }
 
+export interface LootAcquiredInfo {
+  kind: 'chest' | 'boss' | 'library';
+  title: string;
+  subtitle?: string;
+  gold?: number;
+  streakLabel?: string;
+  supplies?: string[];
+  items: InventoryItem[];
+  learnedSpell?: { name: string; level: number; description: string; learners: string[] };
+  bossNames?: string[];
+  xpGained?: number;
+  questCompletedTitles?: string[];
+}
+
 export type TownPanelAction =
   | { kind: 'building'; buildingId: BuildingId; stationId?: InteriorStationId | null }
   | { kind: 'station'; buildingId: BuildingId; stationId: InteriorStationId | null }
@@ -222,6 +237,15 @@ export class GameController {
   public onTownPanelAction?: (action: TownPanelAction) => void;
   public onSleepTransition?: (info: SleepTransitionInfo) => void;
   public onBossDefeated?: (info: BossDefeatBannerInfo) => void;
+  public onLootAcquired?: (info: LootAcquiredInfo) => void;
+  private pendingBattleSpoils: {
+    bossNames: string[];
+    xpGained: number;
+    items: InventoryItem[];
+    gold: number;
+    supplies: string[];
+    questCompletedTitles: string[];
+  } | null = null;
 
   private lastTownStepAt = 0;
   private lastDungeonStepAt = 0;
@@ -8103,6 +8127,7 @@ export class GameController {
       }
     }
 
+    const completedQuestTitles: string[] = [];
     if (chest.lootItem) {
       this.state.pack.push(chest.lootItem);
       const label = chest.lootItem.identified
@@ -8120,6 +8145,7 @@ export class GameController {
           q.progress = q.targetCount;
           if (q.status === 'active') {
             q.status = 'completed';
+            completedQuestTitles.push(q.title);
             this.addLog(`QUEST OBJECTIVE COMPLETE: Recovered ${chest.lootItem.name}! Return to turn it in.`, 'gold');
           }
         }
@@ -8129,6 +8155,42 @@ export class GameController {
     const extraStr = extras.length > 0 ? ` and ${extras.join(', ')}` : '';
     const streakStr = mom.tier > 1 ? ` [${mom.label} Streak!]` : '';
     this.addLog(`Opened treasure chest: found ${boostedGold} GP${extraStr}!${streakStr}`, 'gold');
+
+    // Only show the Treasure Acquired modal for notable chests (item/relic/quest) — plain gold chests stay snappy!
+    if (chest.lootItem || completedQuestTitles.length > 0) {
+      const supplyList: string[] = [];
+      if (chest.bonusItem === 'oil') supplyList.push('1 Flask of Oil');
+      else if (chest.bonusItem === 'torch') supplyList.push('2 Torches');
+      if (this.state.combat.active) {
+        this.pendingBattleSpoils ??= {
+          bossNames: [],
+          xpGained: 0,
+          items: [],
+          gold: 0,
+          supplies: [],
+          questCompletedTitles: [],
+        };
+        this.pendingBattleSpoils.gold += boostedGold;
+        this.pendingBattleSpoils.supplies.push(...supplyList);
+        if (chest.lootItem) this.pendingBattleSpoils.items.push(chest.lootItem);
+        this.pendingBattleSpoils.questCompletedTitles.push(...completedQuestTitles);
+      } else {
+        this.onLootAcquired?.({
+          kind: 'chest',
+          title: chest.lootItem?.questId
+            ? 'Quest Relic Discovered!'
+            : chest.lootItem && !chest.lootItem.identified
+              ? 'Mysterious Treasure Found!'
+              : 'Treasure Chest Spoils!',
+          subtitle: 'Recovered from dungeon vault',
+          gold: boostedGold,
+          streakLabel: mom.tier > 1 ? mom.label : undefined,
+          supplies: supplyList,
+          items: chest.lootItem ? [chest.lootItem] : [],
+          questCompletedTitles: completedQuestTitles,
+        });
+      }
+    }
 
     // Classic OSR consequence: looting a chest watched by Truce/Wary monsters shatters the truce!
     const chestRoom = floor.rooms.find(
@@ -8821,10 +8883,22 @@ export class GameController {
           `${prop.name} (3T research): ${learners.map((c) => c.name).join(' & ')} discovered & transcribed ${spDef.name} (Lv ${spDef.level})!`,
           'magic'
         );
+        this.onLootAcquired?.({
+          kind: 'library',
+          title: 'Arcane Tome Discovered!',
+          subtitle: prop.name,
+          items: [],
+          learnedSpell: {
+            name: spDef.name,
+            level: spDef.level,
+            description: spDef.description,
+            learners: learners.map((c) => c.name),
+          },
+        });
       } else {
         const bonusSp = shelf[shelf.length - 1] ?? 'web';
         const spDef = SPELLS[bonusSp];
-        this.state.pack.push({
+        const scrollItem: InventoryItem = {
           id: makeId('scroll'),
           category: 'scroll',
           templateId: `scroll_${bonusSp}`,
@@ -8833,13 +8907,20 @@ export class GameController {
           weightCn: 5,
           valueGp: 90 * spDef.level,
           spellId: bonusSp,
-        });
+        };
+        this.state.pack.push(scrollItem);
         sfx.play('chest');
         this.spawnFloat(prop.x, prop.y, `SCROLL FOUND!`, '#c89bff');
         this.addLog(
           `${prop.name}: Your mages already know these tomes, but tucked inside a false spine you salvage a Scroll of ${spDef.name}!`,
           'magic'
         );
+        this.onLootAcquired?.({
+          kind: 'library',
+          title: 'Hidden Scroll Salvaged!',
+          subtitle: prop.name,
+          items: [scrollItem],
+        });
       }
       this.emit();
       return;
@@ -13503,17 +13584,41 @@ export class GameController {
     });
 
     // Captured Enemy Spellbook Trophy Drop from Named Arcane Bosses!
+    let droppedBook: InventoryItem | undefined;
     const bookId = monster.bossId ? BOSS_SPELLBOOK_DROPS[monster.bossId] : undefined;
     if (bookId && !this.getWorldFlag(`spellbook_drop_${monster.bossId}`)) {
       this.setWorldFlag(`spellbook_drop_${monster.bossId}`, true);
       const bookItem = instantiateNamedItem(bookId);
       if (bookItem) {
         this.state.pack.push(bookItem);
+        droppedBook = bookItem;
         const list = (bookItem.spellbookSpells ?? []).map((s) => SPELLS[s]?.name ?? s).join(', ');
         this.addLog(
           `CAPTURED ENEMY SPELLBOOK! Recovered ${bookItem.name} (${list}) — open [I] Pack to copy its spells!`,
           'magic'
         );
+      }
+    }
+
+    // Record Boss Spoils so the Triumph Modal summarizes all defeated bosses & drops cleanly on Victory!
+    this.pendingBattleSpoils ??= {
+      bossNames: [],
+      xpGained: 0,
+      items: [],
+      gold: 0,
+      supplies: [],
+      questCompletedTitles: [],
+    };
+    this.pendingBattleSpoils.bossNames.push(monster.name);
+    this.pendingBattleSpoils.xpGained += monster.xpValue;
+    if (droppedBook) this.pendingBattleSpoils.items.push(droppedBook);
+    if (monster.bossId) {
+      for (const q of Object.values(this.state.world.quests)) {
+        if (q.objectiveType === 'slay_boss' && q.targetId === monster.bossId && q.status === 'completed') {
+          if (!this.pendingBattleSpoils.questCompletedTitles.includes(q.title)) {
+            this.pendingBattleSpoils.questCompletedTitles.push(q.title);
+          }
+        }
       }
     }
   }
@@ -14401,6 +14506,7 @@ export class GameController {
     if (!floor) return;
 
     if (this.isPartyWiped()) {
+      this.pendingBattleSpoils = null;
       this.resetCombatState();
       this.addLog('TOTAL PARTY WIPE! All adventurers have fallen in the dark.', 'danger');
       return;
@@ -14408,6 +14514,8 @@ export class GameController {
 
     const activeFoes = this.getEngagedMonsters(floor);
     if (activeFoes.length === 0) {
+      const spoils = this.pendingBattleSpoils;
+      this.pendingBattleSpoils = null;
       this.resetCombatState();
       if (
         this.state.world.currentLocation.kind === 'dungeon' &&
@@ -14417,11 +14525,52 @@ export class GameController {
           'Wilderness Victory! Grab any loot chest and step onto the Exit [E] (or click Return to Overworld) to resume your march!',
           'gold'
         );
+        if (spoils && (spoils.bossNames.length > 0 || spoils.items.length > 0)) {
+          this.onLootAcquired?.({
+            kind: spoils.bossNames.length > 0 ? 'boss' : 'chest',
+            title: spoils.bossNames.length > 0 ? 'Boss Spoils & Victory!' : 'Battle Spoils Recovered!',
+            subtitle: 'Wilderness Encounter',
+            gold: spoils.gold || undefined,
+            supplies: spoils.supplies,
+            items: spoils.items,
+            bossNames: spoils.bossNames,
+            xpGained: spoils.xpGained || undefined,
+            questCompletedTitles: spoils.questCompletedTitles,
+          });
+        }
         return;
       }
       this.state.delveStreak = (this.state.delveStreak ?? 0) + 1;
       const mom = getDelveMomentum(this.state.delveStreak);
       this.addLog(`Victory! The chamber falls quiet. (Delve Momentum: ${mom.label})`, 'gold');
+      if (spoils && (spoils.bossNames.length > 0 || spoils.items.length > 0)) {
+        // Also check any slay_boss quests that completed during the final blow!
+        for (const q of Object.values(this.state.world.quests)) {
+          if (q.status === 'completed' && q.objectiveType === 'slay_boss' && spoils.bossNames.length > 0) {
+            if (!spoils.questCompletedTitles.includes(q.title)) {
+              const curDungeonId =
+                this.state.world.currentLocation.kind === 'dungeon'
+                  ? this.state.world.currentLocation.dungeonId
+                  : null;
+              if (q.dungeonId === curDungeonId) {
+                spoils.questCompletedTitles.push(q.title);
+              }
+            }
+          }
+        }
+        this.onLootAcquired?.({
+          kind: spoils.bossNames.length > 0 ? 'boss' : 'chest',
+          title: spoils.bossNames.length > 0 ? 'Boss Vanquished — Spoils Acquired!' : 'Battle Loot Acquired!',
+          subtitle: `Delve Momentum: ${mom.label}`,
+          gold: spoils.gold || undefined,
+          streakLabel: mom.tier > 1 ? mom.label : undefined,
+          supplies: spoils.supplies,
+          items: spoils.items,
+          bossNames: spoils.bossNames,
+          xpGained: spoils.xpGained || undefined,
+          questCompletedTitles: spoils.questCompletedTitles,
+        });
+      }
       return;
     }
 
