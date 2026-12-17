@@ -848,6 +848,10 @@ export interface DungeonFloor {
   handcrafted?: boolean;
   /** True once clearing all foes on this floor awarded its -5% Threat bonus (resets on reinforcement). */
   clearedThreatAwarded?: boolean;
+  /** Last campaign day the party entered this floor (drives Gygaxian fortification & restocking). */
+  lastVisitedDay?: number;
+  /** True once environmental storytelling wall-lore notes have been placed on this floor. */
+  ecologySeeded?: boolean;
 }
 
 export interface DungeonState {

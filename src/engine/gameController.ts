@@ -51,6 +51,7 @@ import {
 } from '../data/factions';
 import { TROPHY_DROP_RULES, TROPHY_RECIPES } from '../data/trophyCrafting';
 import { generateCampfireBanter, pickBossEpithet, rollBattleScar } from '../data/personality';
+import { runDungeonEcologyOnEntry } from '../data/dungeonEcology';
 import { getFloorEnvironment } from '../data/biomes';
 import { getSettlementTierInfo, getTownEconomy, getTownMageArchive } from '../data/worldPack';
 import {
@@ -7580,6 +7581,8 @@ export class GameController {
     this.recomputeVisibility();
 
     this.addLog(`Descended into ${dungeon.name} — Floor ${clampedDepth}. Watch for traps & locked vaults.`, 'gold');
+    const eco = runDungeonEcologyOnEntry(dungeon, floor, this.state.world.day);
+    for (const l of eco.logs) this.addLog(l.text, l.tone);
     this.emit();
   }
 
@@ -7762,6 +7765,8 @@ export class GameController {
           : `Descended into ${dungeon.name} — Floor ${nextDepth}! Delve Momentum rises to ${mom.label}!`,
         'gold'
       );
+      const ecoNext = runDungeonEcologyOnEntry(dungeon, nextFloor, this.state.world.day);
+      for (const l of ecoNext.logs) this.addLog(l.text, l.tone);
       this.emit();
       return;
     }
@@ -7833,6 +7838,8 @@ export class GameController {
       }
     }
     this.deployPartyNear(destFloor, ax, ay);
+    const ecoDest = runDungeonEcologyOnEntry(dungeon, destFloor, this.state.world.day);
+    for (const l of ecoDest.logs) this.addLog(l.text, l.tone);
     if (targetDepth > prevDepth) {
       this.state.delveStreak = (this.state.delveStreak ?? 0) + 1;
     }
