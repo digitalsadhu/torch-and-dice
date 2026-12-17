@@ -579,6 +579,98 @@ export class HudController {
     `;
   }
 
+  public openStrongholdDialog(): void {
+    const sh = this.controller.state.world.stronghold;
+    const eligible = this.controller.isStrongholdEligible();
+    const claimCost = this.controller.getStrongholdClaimCost();
+    const availGp = this.controller.getAvailableTownGp();
+    const bonuses = this.controller.getStrongholdBonuses();
+    const day = this.controller.state.world.day;
+
+    let bodyHtml = '';
+    if (!sh?.claimed) {
+      bodyHtml = `
+        <div class="town-row" style="background:#171d2c;border-color:#d4b362;">
+          <div class="town-row-info">
+            <span class="town-row-title" style="color:#ffd859;">🏰 Classic BECMI Name-Level Stronghold Charter</span>
+            <span class="town-row-sub">Reach <strong>Level 5</strong> with any living Hero OR pacify <strong>Castle Caldwell</strong> to claim your own fortified Borderland Stronghold!</span>
+            <span class="town-row-sub" style="color:#8cf2cc;">Grants weekly barony taxes (+80 &rarr; +340 GP/wk), Men-at-Arms Patrols that cut regional Threat &amp; scatter Raiders, and a Trophy Hall granting permanent combat auras!</span>
+          </div>
+        </div>
+        <div class="town-row">
+          <div class="town-row-info">
+            <span class="town-row-title">Claim Borderland Stronghold Charter</span>
+            <span class="town-row-sub">${eligible ? 'Requirements met! Raise your banner across the Borderlands.' : 'Locked — reach Level 5 or clear Castle Caldwell first.'}</span>
+          </div>
+          <button type="button" class="btn btn-sm btn-gold" data-action="sh-claim" ${!eligible || availGp < claimCost ? 'disabled' : ''}>${claimCost} GP</button>
+        </div>`;
+    } else {
+      const tierLabel = sh.tier === 3 ? 'Grand Borderland Citadel' : sh.tier === 2 ? 'Baronial Castle' : 'Restored Tower Keep';
+      const maxGuards = sh.tier === 3 ? 20 : sh.tier === 2 ? 12 : 6;
+      const weeklyTax = (sh.tier === 3 ? 340 : sh.tier === 2 ? 180 : 80) + Math.floor(sh.garrisonCount / 2) * 12;
+      const upgradeCost = sh.tier === 1 ? 1500 : 3000;
+      const patrolReady = sh.garrisonCount >= 3 && day - sh.lastPatrolDay >= 3;
+      const patrolWait = Math.max(0, 3 - (day - sh.lastPatrolDay));
+
+      bodyHtml = `
+        <div class="town-row" style="background:linear-gradient(90deg,#241d11,#171e2e);border-color:#ffd859;">
+          <div class="town-row-info">
+            <span class="town-row-title" style="color:#ffd859;font-size:13px;">🏰 ${esc(sh.name)} — ${tierLabel} (Tier ${sh.tier}/3)</span>
+            <span class="town-row-sub" style="color:#8cf2cc;">Weekly Domain Taxes: <strong>+${weeklyTax} GP/wk</strong> · Garrison: <strong>${sh.garrisonCount}/${maxGuards} Men-at-Arms</strong></span>
+          </div>
+        </div>
+        <div class="section-title">Domain Actions &amp; Garrison</div>
+        <div class="town-row">
+          <div class="town-row-info">
+            <span class="town-row-title">Enlist Man-at-Arms (${sh.garrisonCount}/${maxGuards})</span>
+            <span class="town-row-sub">Each 2 guards add +12 GP/wk tax &amp; passively dampen dungeon Threat daily.</span>
+          </div>
+          <button type="button" class="btn btn-sm btn-gold" data-action="sh-guard" ${sh.garrisonCount >= maxGuards || availGp < 30 ? 'disabled' : ''}>30 GP</button>
+        </div>
+        <div class="town-row">
+          <div class="town-row-info">
+            <span class="town-row-title">Dispatch Borderland Patrol</span>
+            <span class="town-row-sub">Slashes Threat across all active dungeons by -${10 + Math.min(10, sh.garrisonCount)}%${sh.garrisonCount >= 5 ? ' &amp; scatters 1 active Raider War-Band!' : ' (5+ guards also scatter Raider War-Bands!)'}</span>
+          </div>
+          <button type="button" class="btn btn-sm btn-green" data-action="sh-patrol" ${!patrolReady ? 'disabled' : ''}>${patrolReady ? 'Ride Out' : sh.garrisonCount < 3 ? 'Need 3' : `${patrolWait}d`}</button>
+        </div>
+        ${
+          sh.tier < 3
+            ? `<div class="town-row">
+                 <div class="town-row-info">
+                   <span class="town-row-title">Expand to Tier ${sh.tier + 1} (${sh.tier === 1 ? 'Baronial Castle' : 'Grand Citadel'})</span>
+                   <span class="town-row-sub">Boosts weekly tax &amp; raises garrison capacity to ${sh.tier === 1 ? 12 : 20} Men-at-Arms.</span>
+                 </div>
+                 <button type="button" class="btn btn-sm btn-gold" data-action="sh-upgrade" ${availGp < upgradeCost ? 'disabled' : ''}>${upgradeCost} GP</button>
+               </div>`
+            : ''
+        }
+        <div class="section-title" style="color:#ffd859;">🏆 Trophy Hall (${bonuses.trophyCount} Mounted Banners)</div>
+        <div class="town-row" style="background:#131a29;">
+          <div class="town-row-info">
+            <span class="town-row-sub">Active Auras: ${bonuses.moraleBonus ? '<strong style="color:#7cf59b">+1 Retainer Morale (1+)</strong>' : '1+ Trophy: +1 Morale'} · ${bonuses.dmgBonus ? '<strong style="color:#ffd859">+1 Hero Damage (3+)</strong>' : '3+ Trophies: +1 Damage'} · ${bonuses.saveBonus ? '<strong style="color:#7ce2ff">+1 Saves (6+)</strong>' : '6+ Trophies: +1 Saves'}</span>
+            <span class="town-row-sub" style="margin-top:4px;">${sh.trophies.length > 0 ? `Displayed: ${esc(sh.trophies.join(' · '))}` : 'Pacify dungeons to mount vanquished Dungeon Lord banners here!'}</span>
+          </div>
+        </div>`;
+    }
+
+    this.chronicleEl.innerHTML = `
+      <div class="dialog-shell" style="max-inline-size:620px;">
+        <div class="panel-header">
+          <span>🏰 BORDERLAND STRONGHOLD &amp; DOMAIN</span>
+          <button type="button" class="btn btn-sm" data-action="close-chronicle">Close [Esc]</button>
+        </div>
+        <div class="dialog-body" style="display:flex;flex-direction:column;gap:8px;max-block-size:74vh;overflow-y:auto;">
+          ${bodyHtml}
+        </div>
+        <div class="lu-footer">
+          <button type="button" class="btn btn-gold" data-action="close-chronicle">Done</button>
+        </div>
+      </div>
+    `;
+    if (!this.chronicleEl.open) this.chronicleEl.showModal();
+  }
+
   public openChronicleDialog(): void {
     const state = this.controller.state;
     const cal = getCalendarDate(state.world.day);
@@ -2424,7 +2516,10 @@ export class HudController {
         <div class="town-row-info" style="width:100%;">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
             <span class="town-row-title" style="color:var(--accent-gold);">${esc(town.name)} — ${esc(tierInfo.label)} <span class="pill-badge">POP ${tierInfo.population}</span>${tierInfo.weeklyIncomeGp > 0 ? ` <span class="pill-badge">+${tierInfo.weeklyIncomeGp} GP/wk</span>` : ''}</span>
-            <button type="button" class="btn btn-sm" data-action="open-chronicle" title="${esc(fameInfo.title)}">📰 Herald</button>
+            <div style="display:flex;gap:4px;">
+              <button type="button" class="btn btn-sm" data-action="open-stronghold" title="BECMI Name-Level Stronghold, Trophy Hall & Patrols">🏰 Stronghold</button>
+              <button type="button" class="btn btn-sm" data-action="open-chronicle" title="${esc(fameInfo.title)}">📰 Herald</button>
+            </div>
           </div>
           <span class="town-row-sub" style="color:#d4b362;">★ Company Renown: <strong>${esc(fameInfo.title)}</strong></span>
           <span class="town-row-sub" style="color:#8cf2cc;">🏷️ <strong>${esc(townEco.specialty)}</strong> (${esc(townEco.badge)}) — ${esc(townEco.desc)}</span>
@@ -5457,6 +5552,25 @@ export class HudController {
           break;
         case 'open-chronicle':
           this.openChronicleDialog();
+          break;
+        case 'open-stronghold':
+          this.openStrongholdDialog();
+          break;
+        case 'sh-claim':
+          this.controller.claimStronghold();
+          this.openStrongholdDialog();
+          break;
+        case 'sh-upgrade':
+          this.controller.upgradeStronghold();
+          this.openStrongholdDialog();
+          break;
+        case 'sh-guard':
+          this.controller.recruitStrongholdGuard();
+          this.openStrongholdDialog();
+          break;
+        case 'sh-patrol':
+          this.controller.dispatchStrongholdPatrol();
+          this.openStrongholdDialog();
           break;
         case 'close-chronicle':
           if (this.chronicleEl.open) this.chronicleEl.close();

@@ -1344,6 +1344,17 @@ export interface ChronicleEntry {
   body: string;
 }
 
+export interface StrongholdState {
+  claimed: boolean;
+  name: string;
+  tier: 1 | 2 | 3;
+  garrisonCount: number;
+  lastTaxDay: number;
+  lastPatrolDay: number;
+  /** Pacified Dungeon Lord trophies mounted in the Trophy Hall (unlocks passive campaign auras!). */
+  trophies: string[];
+}
+
 export interface WorldState {
   seed: number;
   regionName: string;
@@ -1355,6 +1366,8 @@ export interface WorldState {
   reputation?: Partial<Record<WorldFactionId, number>>;
   /** Living world history broadsheet ("The Karameikan Herald"). */
   chronicle?: ChronicleEntry[];
+  /** Classic BECMI Name-Level Domain Stronghold (Lv 5+ or Castle Caldwell cleared). */
+  stronghold?: StrongholdState;
   towns: Record<string, TownState>;
   dungeons: Record<string, DungeonState>;
   quests: Record<string, QuestState>;

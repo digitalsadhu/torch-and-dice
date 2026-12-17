@@ -1949,6 +1949,7 @@ export class GameController {
     this.tickTownConstruction();
     this.tickBankInterest();
     this.tickTownCivicIncome();
+    this.tickStrongholdDomain();
 
     for (const d of Object.values(this.state.world.dungeons)) {
       if (!this.isDungeonThreatActive(d)) continue;
@@ -4397,6 +4398,187 @@ export class GameController {
         `Guild Vault Interest (Day ${day}): Earned +${interest} GP on your banked reserves (Vault: ${this.state.bankedGp.toLocaleString()} GP)!`,
         'gold'
       );
+    }
+  }
+
+  public isStrongholdEligible(): boolean {
+    if (this.state.world.stronghold?.claimed) return true;
+    const hasNameLevel = this.getLivingHeroes().some((h) => h.level >= 5);
+    const caldwellCleared = Boolean(this.state.world.dungeons.castle_caldwell?.bossDefeated);
+    return hasNameLevel || caldwellCleared;
+  }
+
+  public getStrongholdClaimCost(): number {
+    return this.state.world.dungeons.castle_caldwell?.bossDefeated ? 400 : 800;
+  }
+
+  public getStrongholdBonuses(): { dmgBonus: number; moraleBonus: number; saveBonus: number; trophyCount: number } {
+    const sh = this.state.world.stronghold;
+    if (!sh?.claimed) return { dmgBonus: 0, moraleBonus: 0, saveBonus: 0, trophyCount: 0 };
+    const pacifiedNames = Object.values(this.state.world.dungeons)
+      .filter((d) => d.bossDefeated)
+      .map((d) => d.name);
+    for (const n of pacifiedNames) {
+      if (!sh.trophies.includes(n)) sh.trophies.push(n);
+    }
+    const c = sh.trophies.length;
+    return {
+      trophyCount: c,
+      moraleBonus: c >= 1 ? 1 : 0,
+      dmgBonus: c >= 3 ? 1 : 0,
+      saveBonus: c >= 6 ? 1 : 0,
+    };
+  }
+
+  public claimStronghold(): void {
+    if (this.state.world.stronghold?.claimed) return;
+    if (!this.isStrongholdEligible()) {
+      this.addLog('Reach Level 5 with a Hero (BECMI Name-Level) or pacify Castle Caldwell to claim a Domain Stronghold!', 'warn');
+      this.emit();
+      return;
+    }
+    const cost = this.getStrongholdClaimCost();
+    if (!this.spendTownGold(cost)) {
+      this.addLog(`Need ${cost} GP charter & restoration fee to claim your Borderland Stronghold.`, 'warn');
+      this.emit();
+      return;
+    }
+    const caldwell = Boolean(this.state.world.dungeons.castle_caldwell?.bossDefeated);
+    const name = caldwell ? 'Caldwell Keep' : 'Borderland Bastion';
+    const pacified = Object.values(this.state.world.dungeons)
+      .filter((d) => d.bossDefeated)
+      .map((d) => d.name);
+    this.state.world.stronghold = {
+      claimed: true,
+      name,
+      tier: 1,
+      garrisonCount: 3,
+      lastTaxDay: this.state.world.day,
+      lastPatrolDay: 0,
+      trophies: pacified,
+    };
+    sfx.play('levelup');
+    this.addLog(
+      `DOMAIN STRONGHOLD CLAIMED!! "${name}" raises your banner (${cost} GP, 3 Men-at-Arms sworn, +80 GP/wk domain taxes & Trophy Hall unlocked)!`,
+      'gold'
+    );
+    this.adjustReputation('crown', 15, 'Granted Borderland Barony');
+    this.recordChronicle(
+      'town',
+      `New Barony Raised: ${name}`,
+      `Under royal charter, your company restored ${name} as a fortified Borderland Stronghold, rallying men-at-arms and hanging vanquished trophies in its great hall.`
+    );
+    this.emit();
+  }
+
+  public upgradeStronghold(): void {
+    const sh = this.state.world.stronghold;
+    if (!sh?.claimed || sh.tier >= 3) return;
+    const cost = sh.tier === 1 ? 1500 : 3000;
+    if (!this.spendTownGold(cost)) {
+      this.addLog(`Need ${cost} GP to expand ${sh.name} to Tier ${sh.tier + 1}!`, 'warn');
+      this.emit();
+      return;
+    }
+    sh.tier = (sh.tier + 1) as 2 | 3;
+    sfx.play('levelup');
+    const title = sh.tier === 2 ? 'Baronial Castle' : 'Grand Borderland Citadel';
+    this.addLog(
+      `STRONGHOLD EXPANDED!! ${sh.name} is now a ${title} (Tier ${sh.tier}) — higher weekly taxes & larger Men-at-Arms garrison!`,
+      'gold'
+    );
+    this.recordChronicle(
+      'town',
+      `${sh.name} Expanded into a ${title}`,
+      `Master stone masons completed curtain walls and keep towers at ${sh.name}, cementing your company’s domain over the frontier.`
+    );
+    this.emit();
+  }
+
+  public recruitStrongholdGuard(): void {
+    const sh = this.state.world.stronghold;
+    if (!sh?.claimed) return;
+    const maxGuards = sh.tier === 3 ? 20 : sh.tier === 2 ? 12 : 6;
+    if (sh.garrisonCount >= maxGuards) {
+      this.addLog(`${sh.name} barracks are at full capacity (${sh.garrisonCount}/${maxGuards} Men-at-Arms)!`, 'warn');
+      this.emit();
+      return;
+    }
+    const cost = 30;
+    if (!this.spendTownGold(cost)) {
+      this.addLog(`Need ${cost} GP to outfit a veteran Man-at-Arms.`, 'warn');
+      this.emit();
+      return;
+    }
+    sh.garrisonCount += 1;
+    sfx.play('quest');
+    this.addLog(`Enlisted a sworn Man-at-Arms at ${sh.name} (${sh.garrisonCount}/${maxGuards} Garrison).`, 'good');
+    this.emit();
+  }
+
+  public dispatchStrongholdPatrol(): void {
+    const sh = this.state.world.stronghold;
+    if (!sh?.claimed) return;
+    const day = this.state.world.day;
+    if (sh.garrisonCount < 3) {
+      this.addLog('Need at least 3 Men-at-Arms in garrison to dispatch a Borderland Patrol!', 'warn');
+      this.emit();
+      return;
+    }
+    if (day - sh.lastPatrolDay < 3) {
+      this.addLog(`Your patrol is still riding circuit — ready again in ${3 - (day - sh.lastPatrolDay)} day(s).`, 'warn');
+      this.emit();
+      return;
+    }
+    sh.lastPatrolDay = day;
+    const threatCut = 10 + Math.min(10, sh.garrisonCount);
+    let pushed = 0;
+    for (const d of Object.values(this.state.world.dungeons)) {
+      if (this.isDungeonThreatActive(d) && (d.threat ?? 0) > 0) {
+        d.threat = Math.max(0, Math.round(((d.threat ?? 0) - threatCut) * 10) / 10);
+        pushed += 1;
+      }
+    }
+    // Garrison patrol can also scatter 1 active Raider War-Band!
+    const ow = this.getOverworldState();
+    const raider = (ow.roamers ?? []).find((r) => !r.resolved && r.kind === 'raider_warband');
+    let raiderNote = '';
+    if (raider && sh.garrisonCount >= 5) {
+      raider.resolved = true;
+      raiderNote = ` & scattered ${raider.name} on the highway`;
+    }
+    this.refreshThreatWorldEvents();
+    sfx.play('quest');
+    this.addLog(
+      `STRONGHOLD PATROL! ${sh.garrisonCount} Men-at-Arms rode out from ${sh.name}: cut regional Threat by -${threatCut}% across ${pushed} dungeon(s)${raiderNote}!`,
+      'gold'
+    );
+    this.emit();
+  }
+
+  private tickStrongholdDomain(): void {
+    const sh = this.state.world.stronghold;
+    if (!sh?.claimed) return;
+    const day = this.state.world.day;
+    if (day - sh.lastTaxDay >= 7) {
+      sh.lastTaxDay = day;
+      const baseTax = sh.tier === 3 ? 340 : sh.tier === 2 ? 180 : 80;
+      const patrolBonus = Math.floor(sh.garrisonCount / 2) * 12;
+      const total = baseTax + patrolBonus;
+      this.state.treasuryGp += total;
+      this.addLog(
+        `Domain Revenue (${sh.name}): Steward remitted +${total} GP in weekly barony taxes & road tariffs!`,
+        'gold'
+      );
+    }
+    // Passive garrison threat dampening (-0.5% per 2 guards each day)
+    if (sh.garrisonCount >= 2) {
+      const dampen = Math.floor(sh.garrisonCount / 2) * 0.5;
+      for (const d of Object.values(this.state.world.dungeons)) {
+        if (this.isDungeonThreatActive(d) && (d.threat ?? 0) > 0) {
+          d.threat = Math.max(0, Math.round(((d.threat ?? 0) - dampen) * 10) / 10);
+        }
+      }
     }
   }
 
@@ -13301,10 +13483,12 @@ export class GameController {
     }
 
     if (hit) {
+      const strongholdBonus = actor.kind === 'hero' ? this.getStrongholdBonuses().dmgBonus : 0;
       let dmg =
         rollDice(weapon.damageDice, weapon.damageSides) +
         (actor.weaponMagicBonus ?? 0) +
-        (mastery?.dmgBonus ?? 0);
+        (mastery?.dmgBonus ?? 0) +
+        strongholdBonus;
       if (isMeleeStrike) {
         dmg += abilityMod(getEffectiveStr(actor));
       }
