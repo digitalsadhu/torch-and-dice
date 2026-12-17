@@ -2344,11 +2344,47 @@ export class HudController {
            </div>
          </div>`;
 
+    const festActive = this.controller.isTownFestivalActive();
+    const festDay = state.world.day;
+    const tourneyDone = !!state.world.flags?.[`fest_tourney_${town.id}_${festDay}`];
+    const curioDone = !!state.world.flags?.[`fest_curio_${town.id}_${festDay}`];
+    const blessDone = !!state.world.flags?.[`fest_bless_${town.id}_${festDay}`];
+    const availGp = this.controller.getAvailableTownGp();
+    const festPavilionHtml = festActive
+      ? `
+      <div class="section-title" style="color:#ffd859;">🎪 Festival Grounds Pavilion (Open Today!)</div>
+      <div class="town-row" style="border-color:#9e7d26;background:#1e1910;">
+        <div class="town-row-info">
+          <span class="town-row-title" style="color:#ffe28a;">Borderland Tourney (25 GP Wager)</span>
+          <span class="town-row-sub">Champion rolls 1d20 + ATK/DEX vs DC 15: Win <strong>150 GP, 120 XP &amp; +1 Morale</strong> (runner-up gets 35 GP &amp; 45 XP).</span>
+        </div>
+        <div style="display:flex;gap:4px;">
+          <button type="button" class="btn btn-sm btn-gold" data-action="fest-tourney" data-mode="melee" ${tourneyDone || availGp < 25 || heroCount === 0 ? 'disabled' : ''}>${tourneyDone ? 'Done' : '⚔ Melee'}</button>
+          <button type="button" class="btn btn-sm btn-gold" data-action="fest-tourney" data-mode="archery" ${tourneyDone || availGp < 25 || heroCount === 0 ? 'disabled' : ''}>${tourneyDone ? 'Done' : '🏹 Archery'}</button>
+        </div>
+      </div>
+      <div class="town-row" style="border-color:#8456c4;background:#181424;">
+        <div class="town-row-info">
+          <span class="town-row-title" style="color:#d6b8ff;">Traveling Bazaar Curio Booth (90 GP)</span>
+          <span class="town-row-sub">Acquire a rare Arcane Scroll (cast or scribe into Spellbook!) + 2 Honeyed Festival Rations.</span>
+        </div>
+        <button type="button" class="btn btn-sm btn-gold" data-action="fest-curio" ${curioDone || availGp < 90 ? 'disabled' : ''}>${curioDone ? 'Claimed' : '90 GP'}</button>
+      </div>
+      <div class="town-row" style="border-color:#44997a;background:#111f1d;">
+        <div class="town-row-info">
+          <span class="town-row-title" style="color:#8cf2cc;">Sacred Festival Blessing (Free)</span>
+          <span class="town-row-sub">Full HP heal, cure Poison/Disease &amp; grant <strong>+1 ATK / +1 Saves</strong> for your next delve.</span>
+        </div>
+        <button type="button" class="btn btn-sm btn-green" data-action="fest-bless" ${blessDone ? 'disabled' : ''}>${blessDone ? 'Blessed' : 'Bless Band'}</button>
+      </div>`
+      : '';
+
     return `
       ${settlementCard}
       ${festivalBanner}
       ${returnBanner}
       ${eventsBanner}
+      ${festPavilionHtml}
       ${constructionHtml}
       <div class="section-title">${esc(town.name)} Square — Active Party (${heroCount}/4 Heroes, ${hireCount}/2 Hirelings)</div>
       ${partyCards || '<div class="town-row-sub">No active adventurers. Walk to the Tavern to recruit!</div>'}
@@ -2695,7 +2731,7 @@ export class HudController {
       <div class="town-row">
         <div class="town-row-info">
           <span class="town-row-title">Modest Tavern Feast (+60–110 XP each${xpTag})</span>
-          <span class="town-row-sub">Buy rounds for the locals — earns bonus XP &amp; a random borderland tale.</span>
+          <span class="town-row-sub">1d8 OSR Carousing Table — bonus XP plus drunken maps, hot dice, tavern brawls, rumors or windfalls!</span>
         </div>
         <button type="button" class="btn btn-sm btn-gold" data-action="carouse" data-tier="modest" ${this.controller.hasCarousedToday() || this.controller.getAvailableTownGp() < modestCost || heroCount === 0 ? 'disabled' : ''}>${this.controller.hasCarousedToday() ? 'Done Today' : `${modestCost} GP`}</button>
       </div>
@@ -5132,6 +5168,17 @@ export class HudController {
           if (tier) this.controller.carouseInTown(tier);
           break;
         }
+        case 'fest-tourney': {
+          const mode = target.dataset.mode === 'archery' ? 'archery' : 'melee';
+          this.controller.enterFestivalTourney(mode);
+          break;
+        }
+        case 'fest-curio':
+          this.controller.buyFestivalCurio();
+          break;
+        case 'fest-bless':
+          this.controller.claimFestivalBlessing();
+          break;
         case 'donate-blessing':
           this.controller.donateForBlessing();
           break;

@@ -5177,8 +5177,8 @@ export class GameController {
       h.xp += gained;
     }
 
-    // Classic OSR Carousing Mishap / Boon Table!
-    const eventRoll = rollDie(6);
+    // Classic OSR Carousing Mishap / Boon Table (1d8)!
+    const eventRoll = rollDie(8);
     let eventNote = '';
     if (eventRoll === 1) {
       this.state.supplies.oilFlasks += 2;
@@ -5201,8 +5201,9 @@ export class GameController {
     } else if (eventRoll === 4) {
       for (const h of heroes) {
         if (h.hp > 1) h.hp -= 1;
+        h.xp += 35;
       }
-      eventNote = 'A tavern brawl breaks out at midnight — bruised knuckles (-1 HP), legendary tales!';
+      eventNote = 'A midnight tavern brawl earns bruised knuckles (-1 HP) and +35 Bonus XP in legend!';
     } else if (eventRoll === 5) {
       town.tavernRecruits = rollTavernRecruits(
         hashSeed(this.state.world.seed, `carouse:${this.state.world.day}`),
@@ -5210,13 +5211,168 @@ export class GameController {
         Math.min(3, town.buildings.tavern.level + 1)
       );
       eventNote = 'Your tales attract seasoned adventurers to the Tavern roster!';
+    } else if (eventRoll === 6) {
+      const ow = this.getOverworldState();
+      const hidden = Object.keys(DUNGEON_HEXES).find((did) => !ow.discoveredDungeons.includes(did));
+      if (hidden && DUNGEON_HEXES[hidden]) {
+        ow.discoveredDungeons.push(hidden);
+        const pos = DUNGEON_HEXES[hidden];
+        if (!ow.exploredHexes.includes(hexKey(pos.q, pos.r))) ow.exploredHexes.push(hexKey(pos.q, pos.r));
+        const dName = this.state.world.dungeons[hidden]?.name ?? hidden;
+        eventNote = `A tipsy cartographer sketches ${dName} (${pos.q},${pos.r}) onto your Overworld Atlas!`;
+      } else {
+        this.state.supplies.heartyRations = (this.state.supplies.heartyRations ?? 0) + 3;
+        eventNote = 'A generous baker slips 3 Hearty Trail Rations into your pack!';
+      }
+    } else if (eventRoll === 7) {
+      const rebate = Math.round(cost * 0.45);
+      this.state.treasuryGp += rebate;
+      eventNote = `Hot dice! You win back +${rebate} GP at the hearthstone gambling table!`;
     } else {
-      eventNote = 'Locals toast your band until dawn — spirits are sky-high!';
+      for (const m of this.state.party) {
+        if (m.alive && m.kind === 'hireling') m.morale = Math.min(12, m.morale + 1);
+      }
+      eventNote = 'Locals toast your band until dawn — hireling morale rises (+1) and spirits soar!';
     }
 
     sfx.play('quest');
     this.addLog(
       `Caroused at ${town.buildings.tavern.name} (${cost} GP): +${baseXp} XP each! ${eventNote}`,
+      'gold'
+    );
+    this.emit();
+  }
+
+  public isTownFestivalActive(): boolean {
+    const town = getCurrentTown(this.state);
+    if (!town) return false;
+    if (getCalendarDate(this.state.world.day).activeFestival) return true;
+    return (this.state.world.events ?? []).some(
+      (e) =>
+        e.effect === 'festival_discount' &&
+        (!e.townId || e.townId === town.id) &&
+        (!e.expiresDay || this.state.world.day <= e.expiresDay)
+    );
+  }
+
+  public enterFestivalTourney(mode: 'melee' | 'archery'): void {
+    const town = getCurrentTown(this.state);
+    if (!town || !this.isTownFestivalActive()) return;
+    const day = this.state.world.day;
+    const flagKey = `fest_tourney_${town.id}_${day}`;
+    if (this.getWorldFlag(flagKey)) {
+      this.addLog('Your champion already competed in today’s Festival Tourney!', 'warn');
+      this.emit();
+      return;
+    }
+    const entryGp = 25;
+    if (!this.spendTownGold(entryGp)) {
+      this.addLog(`Need ${entryGp} GP entry wager for the Festival Tourney.`, 'warn');
+      this.emit();
+      return;
+    }
+    const heroes = this.getLivingHeroes();
+    if (heroes.length === 0) return;
+    const champ =
+      mode === 'archery'
+        ? [...heroes].sort((a, b) => b.abilities.dex - a.abilities.dex)[0]
+        : [...heroes].sort((a, b) => getMemberAttackBonus(b, true) - getMemberAttackBonus(a, true))[0];
+    const statBonus =
+      mode === 'archery'
+        ? abilityMod(champ.abilities.dex) + champ.baseAttackBonus
+        : getMemberAttackBonus(champ, true);
+    const roll = rollDie(20);
+    const total = roll + statBonus;
+    this.setWorldFlag(flagKey, true);
+
+    if (total >= 15) {
+      const prizeGp = 150;
+      const prizeXp = 120;
+      this.state.treasuryGp += prizeGp;
+      for (const h of heroes) h.xp += Math.round(prizeXp * getPrimeReqXpMultiplier(h));
+      for (const m of this.state.party) {
+        if (m.alive && m.kind === 'hireling') m.morale = Math.min(12, m.morale + 1);
+      }
+      sfx.play('levelup');
+      this.addLog(
+        `FESTIVAL CHAMPION!! ${champ.name} wins the ${mode === 'archery' ? 'Grand Archery Contest' : 'Borderland Melee Tourney'} (1d20=${roll} + ${statBonus} = ${total})! Won +${prizeGp} GP, +${prizeXp} XP each & +1 Hireling Morale!`,
+        'gold'
+      );
+    } else {
+      const consolationGp = 35;
+      const consolationXp = 45;
+      this.state.treasuryGp += consolationGp;
+      for (const h of heroes) h.xp += consolationXp;
+      sfx.play('chest');
+      this.addLog(
+        `Hard-fought Festival ${mode === 'archery' ? 'Archery' : 'Melee'} bout (${champ.name}: 1d20=${roll} + ${statBonus} = ${total} vs DC 15) — crowd cheers your runner-up finish (+${consolationGp} GP & +${consolationXp} XP each)!`,
+        'good'
+      );
+    }
+    this.emit();
+  }
+
+  public buyFestivalCurio(): void {
+    const town = getCurrentTown(this.state);
+    if (!town || !this.isTownFestivalActive()) return;
+    const day = this.state.world.day;
+    const flagKey = `fest_curio_${town.id}_${day}`;
+    if (this.getWorldFlag(flagKey)) {
+      this.addLog('You already claimed today’s Traveling Festival Bazaar curio!', 'warn');
+      this.emit();
+      return;
+    }
+    const cost = 90;
+    if (!this.spendTownGold(cost)) {
+      this.addLog(`Need ${cost} GP for the Festival Bazaar Curio.`, 'warn');
+      this.emit();
+      return;
+    }
+    const rng = new SeededRng(hashSeed(this.state.world.seed, `fest_bazaar:${town.id}:${day}`));
+    const rareSpells: SpellId[] = ['web', 'invisibility', 'mirror-image', 'fireball', 'haste', 'dispel-magic', 'knock'];
+    const picked = rng.pick(rareSpells);
+    const spDef = SPELLS[picked];
+    const scrollItem: InventoryItem = {
+      id: makeId('scroll'),
+      category: 'scroll',
+      templateId: `scroll_${picked}`,
+      name: `Festival Scroll of ${spDef.name}`,
+      identified: true,
+      weightCn: 5,
+      valueGp: 110 * spDef.level,
+      spellId: picked,
+    };
+    this.state.pack.push(scrollItem);
+    this.state.supplies.heartyRations = (this.state.supplies.heartyRations ?? 0) + 2;
+    this.setWorldFlag(flagKey, true);
+    sfx.play('chest');
+    this.addLog(
+      `Festival Bazaar (${cost} GP): Acquired ${scrollItem.name} (cast or copy to Spellbook!) + 2 Honeyed Festival Rations!`,
+      'magic'
+    );
+    this.emit();
+  }
+
+  public claimFestivalBlessing(): void {
+    const town = getCurrentTown(this.state);
+    if (!town || !this.isTownFestivalActive()) return;
+    const day = this.state.world.day;
+    const flagKey = `fest_bless_${town.id}_${day}`;
+    if (this.getWorldFlag(flagKey)) {
+      this.addLog('Your band already received today’s Festival Sacred Blessing.', 'warn');
+      this.emit();
+      return;
+    }
+    for (const m of this.getLivingParty()) {
+      m.hp = m.maxHp;
+      m.poisoned = false;
+      m.diseased = false;
+      if (m.kind === 'hero') m.blessedDelve = true;
+    }
+    this.setWorldFlag(flagKey, true);
+    sfx.play('heal');
+    this.addLog(
+      `FESTIVAL BLESSING! Full HP restored, ailments cured, and +1 ATK / +1 Saves granted for your next delve!`,
       'gold'
     );
     this.emit();
