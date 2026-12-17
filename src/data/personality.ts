@@ -73,68 +73,94 @@ export function generateCampfireBanter(
   const speaker = living[Math.floor(Math.random() * living.length)];
   const other = living.find((m) => m.id !== speaker.id);
   const fullName = speaker.epithet ? `${speaker.name} ${speaker.epithet}` : speaker.name;
+  const prefix = ctx.isCamp ? 'Campfire Banter' : 'Tavern Banter';
+
+  // Loyal Warhound gets charming nonverbal hearth/campfire flavor instead of spoken dialogue!
+  if (speaker.kind === 'hireling' && speaker.hirelingRole === 'warhound') {
+    return ctx.isCamp
+      ? `${prefix} — ${speaker.name} circles the camp once, sniffs the dark air, and curls vigilantly beside your boots.`
+      : `${prefix} — ${speaker.name} thumps a tail happily on the tavern floorboards and dozes warm beside the inn hearth.`;
+  }
 
   const lines: string[] = [];
 
   if (ctx.lastFallenName && Math.random() < 0.35) {
     lines.push(
-      `Campfire Banter — ${fullName} raises a tin cup quietly: "To ${ctx.lastFallenName}. May their torch never go out."`
+      `${prefix} — ${fullName} raises a ${ctx.isCamp ? 'tin cup' : 'tankard'} quietly: "To ${ctx.lastFallenName}. May their torch never go out."`
     );
   }
   if (speaker.scars && speaker.scars.length > 0 && Math.random() < 0.45) {
     const scar = speaker.scars[speaker.scars.length - 1];
     lines.push(
-      `Campfire Banter — ${fullName} rubs their ${scar}: "Still aches when evil’s close. Keep steel within arm’s reach."`
+      `${prefix} — ${fullName} rubs their ${scar}: "Still aches when evil’s close. Keep steel within arm’s reach."`
     );
   }
-  if (ctx.weather === 'rain' || ctx.weather === 'blizzard') {
-    lines.push(
-      `Campfire Banter — ${fullName} wrings out a cloak by the embers: "Cursed ${ctx.weather === 'blizzard' ? 'frost' : 'rain'}... at least the fire still catches."`
-    );
-  } else if (ctx.weather === 'eerie_mist' || ctx.weather === 'fog') {
-    lines.push(
-      `Campfire Banter — ${fullName} peers into the mist: "Something watched us from the treeline an hour back. Double watch tonight."`
-    );
+  if (ctx.isCamp) {
+    // Outdoor camp weather banter (never shown when resting indoors at an Inn!)
+    if (!ctx.dungeonName && (ctx.weather === 'rain' || ctx.weather === 'blizzard')) {
+      lines.push(
+        `${prefix} — ${fullName} wrings out a cloak by the embers: "Cursed ${ctx.weather === 'blizzard' ? 'frost' : 'rain'}... at least the fire still catches."`
+      );
+    } else if (!ctx.dungeonName && (ctx.weather === 'eerie_mist' || ctx.weather === 'fog')) {
+      lines.push(
+        `${prefix} — ${fullName} peers into the mist: "Something watched us from the treeline an hour back. Double watch tonight."`
+      );
+    }
+  } else {
+    // Cozy indoor Tavern/Inn weather banter!
+    if (ctx.weather === 'rain' || ctx.weather === 'blizzard') {
+      lines.push(
+        `${prefix} — ${fullName} listens to the ${ctx.weather === 'blizzard' ? 'blizzard howl' : 'rain drum'} against the inn shutters: "Glad we’re under a warm roof tonight instead of a wet cloak!"`
+      );
+    } else if (ctx.weather === 'eerie_mist' || ctx.weather === 'fog') {
+      lines.push(
+        `${prefix} — ${fullName} warms their palms by the tavern hearth: "Thick mist out on the roads — drink up before we march back into it at dawn."`
+      );
+    }
   }
 
   if (speaker.heroClass === 'dwarf') {
     lines.push(
-      `Campfire Banter — ${fullName} whets their blade: "Good stonework tells you who built a hall. Bad stonework tells you who died there."`
+      `${prefix} — ${fullName} whets their blade: "Good stonework tells you who built a hall. Bad stonework tells you who died there."`
     );
   } else if (speaker.heroClass === 'elf') {
     lines.push(
-      `Campfire Banter — ${fullName} hums a quiet Sylvan air: "Even beneath stone, the old roots remember the stars."`
+      `${prefix} — ${fullName} hums a quiet Sylvan air: "Even beneath stone, the old roots remember the stars."`
     );
   } else if (speaker.heroClass === 'thief') {
     lines.push(
-      `Campfire Banter — ${fullName} flicks a copper coin across their knuckles: "Never trust an unlocked chest or a smiling innkeeper."`
+      `${prefix} — ${fullName} flicks a copper coin across their knuckles: "Never trust an unlocked chest or a smiling innkeeper."`
     );
   } else if (speaker.heroClass === 'magic-user') {
     lines.push(
-      `Campfire Banter — ${fullName} checks their spellbook by firelight: "One smudged rune and a Fireball becomes a very brief autobiography."`
+      `${prefix} — ${fullName} checks their spellbook by ${ctx.isCamp ? 'firelight' : 'candlelight'}: "One smudged rune and a Fireball becomes a very brief autobiography."`
     );
   } else if (speaker.heroClass === 'cleric') {
     lines.push(
-      `Campfire Banter — ${fullName} polishes their holy symbol: "The Dawn watches over fools and heroes alike — mostly fools."`
+      `${prefix} — ${fullName} polishes their holy symbol: "The Dawn watches over fools and heroes alike — mostly fools."`
     );
   } else if (speaker.kind === 'hireling') {
     lines.push(
-      `Campfire Banter — ${fullName} checks the torch bundle: "Say the word, boss — I’ll hold the light steady even if a wyrm breathes down my neck."`
+      `${prefix} — ${fullName} checks the torch bundle: "Say the word, boss — I’ll hold the light steady even if a wyrm breathes down my neck."`
     );
   }
 
   if (other && ctx.dungeonName) {
     lines.push(
-      `Campfire Banter — ${fullName} nods to ${other.name}: "Once we clear ${ctx.dungeonName}, the next round at the tavern’s on the treasury."`
+      `${prefix} — ${fullName} nods to ${other.name}: "Once we clear ${ctx.dungeonName}, the next round at the tavern’s on the treasury."`
     );
   } else if (other && ctx.townName) {
     lines.push(
-      `Campfire Banter — ${fullName} stretches out at ${ctx.townName}: "Soft beds make soft knees, ${other.name} — best check our packs at dawn."`
+      `${prefix} — ${fullName} stretches out at ${ctx.townName}: "Soft beds make soft knees, ${other.name} — best check our packs at dawn."`
     );
   }
 
   if (lines.length === 0) {
-    lines.push(`Campfire Banter — ${fullName} stirs the embers: "Still breathing, still paid. Tomorrow we push deeper."`);
+    lines.push(
+      ctx.isCamp
+        ? `${prefix} — ${fullName} stirs the embers: "Still breathing, still paid. Tomorrow we push deeper."`
+        : `${prefix} — ${fullName} raises a mug by the tavern hearth: "Still breathing, still paid. Tomorrow we push deeper."`
+    );
   }
 
   return lines[Math.floor(Math.random() * lines.length)];
