@@ -5798,10 +5798,11 @@ export class GameController {
     const idx = this.state.pack.findIndex((i) => i.id === itemId);
     if (idx === -1) return;
     const item = this.state.pack[idx];
+    const displayName = item.identified ? item.name : (item.unidentifiedName ?? 'Mysterious Relic');
     const cargo = computeCartCargoCn(cart);
     if (cargo.loadCn + item.weightCn > cargo.capacityCn) {
       this.addLog(
-        `Not enough room in your ${CART_TIER_META[cart.tier].shortName} for ${item.name} (${item.weightCn} cn)!`,
+        `Not enough room in your ${CART_TIER_META[cart.tier].shortName} for ${displayName} (${item.weightCn} cn)!`,
         'warn'
       );
       this.emit();
@@ -5810,7 +5811,7 @@ export class GameController {
     this.state.pack.splice(idx, 1);
     cart.items.push(item);
     sfx.play('step');
-    this.addLog(`Stashed ${item.name} (${item.weightCn} cn) in the ${CART_TIER_META[cart.tier].shortName}.`, 'good');
+    this.addLog(`Stashed ${displayName} (${item.weightCn} cn) in the ${CART_TIER_META[cart.tier].shortName}.`, 'good');
     this.emit();
   }
 
@@ -5820,9 +5821,10 @@ export class GameController {
     const idx = cart.items.findIndex((i) => i.id === itemId);
     if (idx === -1) return;
     const [item] = cart.items.splice(idx, 1);
+    const displayName = item.identified ? item.name : (item.unidentifiedName ?? 'Mysterious Relic');
     this.state.pack.push(item);
     sfx.play('step');
-    this.addLog(`Retrieved ${item.name} from the ${CART_TIER_META[cart.tier].shortName} into your Pack.`, 'good');
+    this.addLog(`Retrieved ${displayName} from the ${CART_TIER_META[cart.tier].shortName} into your Pack.`, 'good');
     this.emit();
   }
 
@@ -12778,7 +12780,8 @@ export class GameController {
       const nonQuestIdx = cart.items.findIndex((i) => !i.questId);
       if (nonQuestIdx !== -1 && !isWagon) {
         const [stolenItem] = cart.items.splice(nonQuestIdx, 1);
-        cart.lastRaidNotice = `UNGUARDED CART RAIDED! Goblin scavengers looted ${stolenItem.name} from your unguarded Mule Cart outside! Assign a Guard next delve!`;
+        const stolenName = stolenItem.identified ? stolenItem.name : (stolenItem.unidentifiedName ?? 'Mysterious Relic');
+        cart.lastRaidNotice = `UNGUARDED CART RAIDED! Goblin scavengers looted ${stolenName} from your unguarded Mule Cart outside! Assign a Guard next delve!`;
         this.addLog(
           'Distant footsteps echo near the dungeon entrance — your unguarded Mule Cart may have been pilfered!',
           'warn'

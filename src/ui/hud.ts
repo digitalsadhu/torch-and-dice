@@ -454,32 +454,40 @@ export class HudController {
     const packRows =
       state.pack.length > 0
         ? state.pack
-            .map(
-              (it) => `
+            .map((it) => {
+              const displayName = it.identified
+                ? esc(it.name)
+                : `${esc(it.unidentifiedName ?? 'Mysterious Relic')} <span class="pill-badge magic">UNIDENTIFIED</span>`;
+              const valueStr = it.identified ? `${it.valueGp} GP` : 'Unidentified';
+              return `
                 <div class="town-row" style="padding:4px 7px;">
                   <div class="town-row-info">
-                    <span class="town-row-title" style="font-size:11px;">${esc(it.name)}</span>
-                    <span class="town-row-sub">${it.weightCn} cn · ${it.valueGp} GP</span>
+                    <span class="town-row-title" style="font-size:11px;">${displayName}</span>
+                    <span class="town-row-sub">${it.weightCn} cn · ${valueStr}</span>
                   </div>
                   <button type="button" class="btn btn-sm" data-action="cart-item-in" data-item-id="${it.id}" ${!accessible ? 'disabled' : ''}>Stash &rarr;</button>
-                </div>`
-            )
+                </div>`;
+            })
             .join('')
         : '<div style="font-size:11px;color:#8ea2bc;padding:6px;">Party pack is empty.</div>';
 
     const cartItemRows =
       cart.items.length > 0
         ? cart.items
-            .map(
-              (it) => `
+            .map((it) => {
+              const displayName = it.identified
+                ? esc(it.name)
+                : `${esc(it.unidentifiedName ?? 'Mysterious Relic')} <span class="pill-badge magic">UNIDENTIFIED</span>`;
+              const valueStr = it.identified ? `${it.valueGp} GP` : 'Unidentified';
+              return `
                 <div class="town-row" style="padding:4px 7px;border-color:#5b4b25;">
                   <div class="town-row-info">
-                    <span class="town-row-title" style="font-size:11px;color:#ffd859;">${esc(it.name)}</span>
-                    <span class="town-row-sub">${it.weightCn} cn · ${it.valueGp} GP</span>
+                    <span class="town-row-title" style="font-size:11px;color:#ffd859;">${displayName}</span>
+                    <span class="town-row-sub">${it.weightCn} cn · ${valueStr}</span>
                   </div>
                   <button type="button" class="btn btn-sm btn-gold" data-action="cart-item-out" data-item-id="${it.id}" ${!accessible ? 'disabled' : ''}>&larr; Take</button>
-                </div>`
-            )
+                </div>`;
+            })
             .join('')
         : '<div style="font-size:11px;color:#8ea2bc;padding:6px;">No items stashed in cart bed.</div>';
 
