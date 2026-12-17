@@ -318,8 +318,13 @@ export function migrateCampaignState(parsed: CampaignState): CampaignState | nul
       for (const [qid, qDef] of Object.entries(freshWorld.quests)) {
         if (!parsed.world.quests[qid]) {
           parsed.world.quests[qid] = qDef;
-        } else if (qDef.recommendedLevel) {
-          parsed.world.quests[qid].recommendedLevel = qDef.recommendedLevel;
+        } else {
+          if (qDef.recommendedLevel) {
+            parsed.world.quests[qid].recommendedLevel = qDef.recommendedLevel;
+          }
+          if (qid === 'quest_n1_orlane_cult' || qid === 'quest_n1_reptile_god') {
+            parsed.world.quests[qid].townId = 'orlane';
+          }
         }
       }
     }
@@ -398,6 +403,7 @@ export function migrateCampaignState(parsed: CampaignState): CampaignState | nul
       } else {
         const ed = parsed.world.dungeons[did];
         ed.subtitle ??= dDef.subtitle;
+        if (did === 'reptile_god_cult') ed.connectedTownId = dDef.connectedTownId;
         ed.difficulty ??= dDef.difficulty;
         ed.mapX = dDef.mapX;
         ed.mapY = dDef.mapY;

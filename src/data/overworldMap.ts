@@ -145,8 +145,8 @@ const OVERWORLD_ROWS: string[] = [
   'hh~ff.=f~fffhhhhhh^hhh', // r=4  Night's Dark Terror (16,4)
   'ff~ff.=f~ffhhhhhh^hhhh', // r=5  Sunken Barrow (14,5) · Pit of Palimdybis (17,5)
   'ff~ff.=f~hhhhhhhhhsshh', // r=6  King's Festival (4,6) · Ravine of Chaos (9,6) · Queen's Harvest (15,6) · Reptile God (19,6)
-  'hf~f..========hhhssssh', // r=7  Quasqueton (3,7) · East Borderland Highway == Ironford Keep (13,7)
-  'h.f~~===~..=..===ssss^', // r=8  Journey to Rock (1,8) · Oakhaven (5,8) · Ironford -> Borderlands Road · Wilds (19,8)
+  'hf~f..============sssh', // r=7  Quasqueton (3,7) · Ironford Keep (13,7) == Orlane (17,7) · Rushmoors Swamp
+  'h.f~~===~..=..====sss^', // r=8  Journey to Rock (1,8) · Oakhaven (5,8) · Orlane <-> Borderlands Road · Wilds (19,8)
   'h.ff~..=~..=....==sss^', // r=9  Crypt (5,9) · Underkeep (11,9) · Borderlands Keep (17,9) · Caves (20,9)
   'hhff~..=~..=..h.h.dddh', // r=10 Palace of Silver Princess (14,10)
   'hhf.~..=~.=..hhhdddddh', // r=11 Castle Amber (2,11) · Cynidicean Desert frontier
@@ -167,6 +167,7 @@ export const TOWN_HEXES: Record<string, { q: number; r: number; isPort?: boolean
   guidos_fort: { q: 3, r: 2, isPort: true },
   specularum: { q: 10, r: 13, isPort: true },
   kota_hutan: { q: 8, r: 2 },
+  orlane: { q: 17, r: 7 },
 };
 
 export const DUNGEON_HEXES: Record<string, { q: number; r: number }> = {

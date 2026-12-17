@@ -582,11 +582,10 @@ export const CLASSIC_6_NPCS: Record<string, NpcDefinition> = {
   n1_mayor_zakarias: {
     id: 'n1_mayor_zakarias',
     name: 'Mayor Zakarias Ormond',
-    title: 'Embargoed Mayor of Orlane (N1)',
+    title: 'Mayor of Orlane (#10 Manor)',
     sprite: 'fighter',
     attitude: 'Friendly',
-    townId: 'borderlands_keep',
-    buildingId: 'tavern',
+    townId: 'orlane',
     questIds: ['quest_n1_orlane_cult', 'quest_n1_reptile_god'],
     entryRules: [
       { condition: { questStatus: { questId: 'quest_n1_reptile_god', status: 'completed' } }, nodeId: 'naga_turnin' },
@@ -598,21 +597,21 @@ export const CLASSIC_6_NPCS: Record<string, NpcDefinition> = {
     nodes: {
       root: {
         id: 'root',
-        text: '“My farming village of Orlane in the Rushmoors is being hollowed out from within! Villagers vanish at night and return vacant-eyed, flashing a palm-to-forehead sign. Unmask the Temple of Merikka and defeat High Cleric Abramo for 420 GP and the Silver Brooch of Shielding!”',
+        text: 'Mayor Zakarias speaks in hushed tones beside his woodcarving manor while his bodyguard Traver Stoutheart watches the lane. “Our quiet village is being hollowed out from within! Citizens vanish at night and return cold-eyed, pressing their right palm to their foreheads. I suspect the Village Store, the Smithy, and even the Temple of Merikka—and truth be told, I wonder if that strange hermit Ramne in the western Elm Grove is behind it! Unmask the cult and bring down High Cleric Abramo for 420 GP and the Brooch of Shielding!”',
         choices: [
           {
-            label: 'Mark Orlane & the Rushmoors on our map—we’ll expose the cult!',
+            label: 'We’ll investigate Orlane and expose the cult!',
             tag: 'Accept N1 Quest',
             tone: 'gold',
             effects: [{ type: 'accept_quest', questId: 'quest_n1_orlane_cult' }],
             nextNodeId: 'accepted',
           },
-          { label: 'Give us a moment to ready antidotes.' },
+          { label: 'Give us a moment to question the townsfolk.' },
         ],
       },
       accepted: {
         id: 'accepted',
-        text: '“Don’t drink the ale at the Golden Grain Inn! Seek out old hermit Ramne and his weasel Whiskers—I used to distrust him, yet he may be our last true ally in Orlane.”',
+        text: '“Stay at Belba & Ollwin’s Slumbering Serpent north of the West Bridge—avoid the Golden Grain Inn! Speak with Dorian & Llywillan across the road, Vilma Merridie east of the stream, and Alan Clayborn up north. When you’re ready to strike, slip down the Golden Grain cellar trapdoor or storm the Temple of Merikka atop the northeast hill!”',
         choices: [{ label: 'We’ll tear the mask off this cult.' }],
       },
       active: {
@@ -677,9 +676,10 @@ export const CLASSIC_6_NPCS: Record<string, NpcDefinition> = {
   n1_ramne_hermit: {
     id: 'n1_ramne_hermit',
     name: 'Ramne & Whiskers',
-    title: 'Hermit Wizard of Orlane',
+    title: 'Hermit Wizard (#27 Elm Grove)',
     sprite: 'magic-user',
     attitude: 'Friendly',
+    townId: 'orlane',
     entryRules: [{ condition: { flag: 'n1_ramne_aided' }, nodeId: 'aided' }],
     nodes: {
       root: {
@@ -763,6 +763,521 @@ export const CLASSIC_6_NPCS: Record<string, NpcDefinition> = {
         id: 'freed',
         text: '“Free the other villagers in the Cells of the Doomed beneath the Rushmoors—they refused to bow to the Naga!”',
         choices: [{ label: 'We won’t leave them behind.' }],
+      },
+    },
+  },
+
+  n1_belba_ollwin: {
+    id: 'n1_belba_ollwin',
+    name: 'Belba & Ollwin Cralloon',
+    title: 'Innkeepers (#25 Slumbering Serpent)',
+    sprite: 'halfling',
+    attitude: 'Friendly',
+    townId: 'orlane',
+    buildingId: 'tavern',
+    entryRules: [
+      { condition: { questStatus: { questId: 'quest_n1_reptile_god', status: 'claimed' } }, nodeId: 'liberated' },
+    ],
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'Warm firelight and the aroma of spiced Orlane Special wine greet you inside the Inn of the Slumbering Serpent. Belba wipes down the oak bar while Ollwin leans close. “Thank goodness you came here instead of the Golden Grain! Something rotten has infected Orlane—folks go missing for a week and return stiff as puppets.”',
+        choices: [
+          {
+            label: 'Ask Ollwin who in Orlane can still be trusted.',
+            nextNodeId: 'trusted_list',
+          },
+          {
+            label: 'Ask about the strange hermit Mayor Zakarias mentioned.',
+            nextNodeId: 'about_ramne',
+          },
+          { label: 'Pour us a glass of Orlane Special—we’re staying here.' },
+        ],
+      },
+      trusted_list: {
+        id: 'trusted_list',
+        text: 'Belba lowers her voice. “Trust Mayor Ormond (#10), Kilian at the Livery Stable (#8), Alan & Marieke Clayborn up the north road (#23), and dear Vilma Merridie (#20) east of the stream. Steer clear of Bertram at the Golden Grain (#6), Constable Grover (#2), and the Hill Temple (#21) after sundown!”',
+        choices: [
+          { label: 'And what about the hermit in the western Elm Grove?', nextNodeId: 'about_ramne' },
+          { label: 'Good to know—we’ll watch our backs.' },
+        ],
+      },
+      about_ramne: {
+        id: 'about_ramne',
+        text: 'Ollwin shakes his head firmly. “Old Ramne (#27) in the Elm Grove west of the bridge is eccentric, aye, but he buys his tea and parchment right here—he’s NO cultist! In fact, his sharp-eyed weasel Whiskers has been tracking scaly beasts slipping out of town toward the Rushmoors. Go talk to him!”',
+        choices: [{ label: 'We’ll head west into the Elm Grove right away.' }],
+      },
+      liberated: {
+        id: 'liberated',
+        text: 'Belba uncorks a dusty reserve bottle of Orlane Special with a radiant grin! “Every glass tonight is on the house for the heroes who broke the Naga’s charm over Orlane!”',
+        choices: [{ label: 'Cheers to a free Orlane!' }],
+      },
+    },
+  },
+
+  n1_bertram_beswill: {
+    id: 'n1_bertram_beswill',
+    name: 'Bertram Beswill',
+    title: 'Innkeeper (#6 Golden Grain Inn)',
+    sprite: 'thief',
+    attitude: 'Wary',
+    townId: 'orlane',
+    entryRules: [
+      { condition: { questStatus: { questId: 'quest_n1_reptile_god', status: 'claimed' } }, nodeId: 'freed' },
+      { condition: { flag: 'n1_golden_grain_exposed' }, nodeId: 'exposed' },
+    ],
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'A thin, overly eager man stands outside the cheerless Golden Grain Inn. For a split second, his right palm brushes his forehead in a strange gesture. “Ah—wealthy travelers! Come inside! My cook Snigrot just tapped a complimentary cask of our finest dark ale, and we have private rooms with stout locks…”',
+        choices: [
+          {
+            label: 'Examine the “complimentary” tankard carefully before drinking.',
+            tag: 'Investigate',
+            tone: 'gold',
+            effects: [
+              { type: 'set_flag', key: 'n1_golden_grain_exposed', value: true },
+              {
+                type: 'log',
+                text: 'CLUE! Bitter sleep-sedative coats the rim of Bertram’s house ale—and muddy boot-tracks lead to a cellar trapdoor right beside the Golden Grain Inn!',
+                tone: 'gold',
+              },
+            ],
+            nextNodeId: 'sniffed_ale',
+          },
+          {
+            label: 'Subtly press your right palm to your forehead to bluff him.',
+            tag: 'Cult Sign Bluff',
+            tone: 'magic',
+            effects: [
+              { type: 'set_flag', key: 'n1_golden_grain_exposed', value: true },
+              {
+                type: 'log',
+                text: 'CULT SIGN LEARNED! Your palm-to-forehead bluff fools Bertram—he whispers that the cellar tunnels connect straight to the cultists and the Temple of Merikka!',
+                tone: 'magic',
+              },
+            ],
+            nextNodeId: 'bluffed',
+          },
+          { label: 'No thanks—we’re lodging at the Slumbering Serpent.' },
+        ],
+      },
+      sniffed_ale: {
+        id: 'sniffed_ale',
+        text: 'A faint, chalky bitterness hangs over the foam—a potent sleep-draught! Bertram’s smile vanishes into a cold hiss as he steps back toward the cellar trapdoor beside the inn. “Meddling fools… Abramo and Derek Desleigh will hear of this!”',
+        choices: [{ label: 'We found the cellar trapdoor beside the inn!' }],
+      },
+      bluffed: {
+        id: 'bluffed',
+        text: 'Bertram’s eyes widen in reverent relief. “Forgive me, brethren! I didn’t know High Cleric Abramo sent reinforcements from Hookhill! The cellar trapdoor right beside my east wall leads straight down to Snigrot’s tunnels—and remember the palm-to-forehead sign if you meet the Temple’s undead guards!”',
+        choices: [{ label: 'Nod silently and inspect the cellar trapdoor.' }],
+      },
+      exposed: {
+        id: 'exposed',
+        text: 'Bertram glares from the shuttered doorway of the Golden Grain. The cellar trapdoor beside his east wall sits ready if you wish to descend into Snigrot & Derek Desleigh’s ambush tunnels.',
+        choices: [{ label: 'We’ll settle this below.' }],
+      },
+      freed: {
+        id: 'freed',
+        text: 'With Explictica Defilus dead, the Golden Grain stands shuttered under Mayor Ormond’s guard—never again will travelers be drugged and abducted from its beds.',
+        choices: [{ label: 'Good riddance.' }],
+      },
+    },
+  },
+
+  n1_constable_grover: {
+    id: 'n1_constable_grover',
+    name: 'Constable Grover Ruskadal',
+    title: 'Village Constable (#2 Quarters)',
+    sprite: 'fighter',
+    attitude: 'Wary',
+    townId: 'orlane',
+    buildingId: 'watch',
+    entryRules: [
+      { condition: { questStatus: { questId: 'quest_n1_reptile_god', status: 'claimed' } }, nodeId: 'freed' },
+    ],
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'Constable Grover Ruskadal sits beside two stony-faced visitors—Donavan Allard and Hulbar Onfre. As you enter, Allard briefly touches his right palm to his forehead. Grover scowls. “Orlane has no need of armed busybodies poking around farms and temples. Take your coin, sleep at the Golden Grain, and move on by dawn.”',
+        choices: [
+          {
+            label: 'Ask why villagers keep vanishing in the night.',
+            nextNodeId: 'deflect',
+          },
+          { label: 'We’ll keep the peace, Constable.' },
+        ],
+      },
+      deflect: {
+        id: 'deflect',
+        text: '“Wild rumors from drunken millers and cowardly widows!” Grover snaps too quickly, his eyes strangely glassy. “Nothing is wrong in Orlane. Leave High Cleric Abramo and the Temple of Merikka in peace—or spend the night in my cells.”',
+        choices: [{ label: 'Clearly the Constable is compromised.' }],
+      },
+      freed: {
+        id: 'freed',
+        text: 'Grover holds his throbbing head in his hands, pale with shame. “By the gods… that serpent’s eyes held my mind like iron chains! Thank you for breaking her spell—I owe Orlane a lifetime of penance.”',
+        choices: [{ label: 'You’re free now, Constable.' }],
+      },
+    },
+  },
+
+  n1_kilian_gade: {
+    id: 'n1_kilian_gade',
+    name: 'Kilian Gade',
+    title: 'Liveryman (#8 Livery Stable)',
+    sprite: 'fighter',
+    attitude: 'Friendly',
+    townId: 'orlane',
+    buildingId: 'stables',
+    entryRules: [
+      { condition: { questStatus: { questId: 'quest_n1_reptile_god', status: 'claimed' } }, nodeId: 'freed' },
+    ],
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'Affable liveryman Kilian Gade brushes down a chestnut mare while keeping one eye on the main road. “Need a sturdy pack mule or treasure cart? I’m your man—just don’t board yourselves at the Golden Grain next door! Half the folks who lodge there leave before sunrise… without their horses!”',
+        choices: [
+          {
+            label: 'Ask what else he has noticed from the stables.',
+            nextNodeId: 'clue',
+          },
+          { label: 'Thanks for the warning, Kilian.' },
+        ],
+      },
+      clue: {
+        id: 'clue',
+        text: 'Kilian glances across the road at the Village Store (#12). “Two months back, old Finla and his whole family vanished for two full weeks. When they came back, they barely spoke—except to ask strangers nosy questions—and their daughter Cirilli hasn’t been seen since. Something awful happened to them.”',
+        choices: [{ label: 'We’ll find Cirilli and uncover the truth.' }],
+      },
+      freed: {
+        id: 'freed',
+        text: 'Kilian beams, slapping a mule’s flank. “Folks are laughing in the road again, and old Finla’s weeping tears of joy over his daughter! Best horses and carts in the Borderlands are always ready for you!”',
+        choices: [{ label: 'Glad to see Orlane smiling again.' }],
+      },
+    },
+  },
+
+  n1_storekeeper_finla: {
+    id: 'n1_storekeeper_finla',
+    name: 'Finla the Storekeeper',
+    title: 'Merchant (#12 Village Store)',
+    sprite: 'halfling',
+    attitude: 'Wary',
+    townId: 'orlane',
+    buildingId: 'outfitter',
+    entryRules: [
+      { condition: { questStatus: { questId: 'quest_n1_reptile_god', status: 'claimed' } }, nodeId: 'freed' },
+    ],
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'The hollow-eyed storekeeper presses his right palm briefly to his brow while you hear the faint click of a crossbow behind the back curtain. “Supplies, yes… torches, rope, rations. Tell me, strangers—how many are in your band, and which inn will you be sleeping at tonight?”',
+        choices: [
+          {
+            label: 'Ask casually where his daughter Cirilli is.',
+            nextNodeId: 'cirilli',
+          },
+          { label: 'Just browsing the shelves—never mind.' },
+        ],
+      },
+      cirilli: {
+        id: 'cirilli',
+        text: 'A sudden flicker of anguish cracks his vacant stare before the trance clamps shut again. “Cirilli… is learning obedience at the Temple of Merikka. Buy your gear and go.”',
+        choices: [{ label: 'She’s being held prisoner in the Temple!' }],
+      },
+      freed: {
+        id: 'freed',
+        text: 'Finla clasps your hands with trembling gratitude. “You broke the monster’s grip and saved my Cirilli! Please—take 15% off every torch, rope, and blade in my shop for as long as I live!”',
+        choices: [{ label: 'Just glad your family is whole again.' }],
+      },
+    },
+  },
+
+  n1_haskali_ull: {
+    id: 'n1_haskali_ull',
+    name: 'Haskali Ull',
+    title: 'Jeweler & Moneychanger (#7 Vault)',
+    sprite: 'dwarf',
+    attitude: 'Friendly',
+    townId: 'orlane',
+    buildingId: 'bank',
+    entryRules: [
+      { condition: { questStatus: { questId: 'quest_n1_reptile_god', status: 'claimed' } }, nodeId: 'freed' },
+    ],
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'Haskali Ull weighs silver coins behind an iron grille while his guard Erroll Rocktyn stands watch. “Your gold is safe in my vault, friends—though keep your voices down around my clerk Wylie Dunn. Ever since the vanishings started, I’ve caught Wylie sneaking toward the Golden Grain after dark.”',
+        choices: [{ label: 'We’ll keep an eye on Wylie Dunn.' }],
+      },
+      freed: {
+        id: 'freed',
+        text: '“Wylie bolted into the woods the moment the cult fell—good riddance! Your Borderland treasure is safer than ever in Orlane’s vault.”',
+        choices: [{ label: 'Thank you, Haskali.' }],
+      },
+    },
+  },
+
+  n1_vilma_merridie: {
+    id: 'n1_vilma_merridie',
+    name: 'Vilma Merridie',
+    title: 'Devout Widow (#20 East Bank Cottage)',
+    sprite: 'cleric',
+    attitude: 'Friendly',
+    townId: 'orlane',
+    buildingId: 'apothecary',
+    entryRules: [
+      { condition: { questStatus: { questId: 'quest_n1_reptile_god', status: 'claimed' } }, nodeId: 'freed' },
+    ],
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'Elderly Vilma Merridie tends dried willow-bark and healing herbs beside a small bronze sheaf of Merikka. “Bless you, travelers—my cottage sits right beneath the Temple hill (#21), and what I’ve seen in the moonlight makes my blood run cold.”',
+        choices: [
+          {
+            label: 'Ask what she witnessed at the Temple of Merikka.',
+            tag: 'Key Witness Clue',
+            tone: 'gold',
+            effects: [
+              {
+                type: 'log',
+                text: 'EYEWITNESS CLUE (Vilma Merridie): Crested, scaly troglodytes scale the Temple of Merikka walls at night—and Abramo & Misha Devi vanished for a week a year ago before turning wicked!',
+                tone: 'gold',
+              },
+            ],
+            nextNodeId: 'witness',
+          },
+          { label: 'Stay safe behind your shutters, Vilma.' },
+        ],
+      },
+      witness: {
+        id: 'witness',
+        text: '“A year ago, High Cleric Abramo and young Misha Devi disappeared for seven days—when they returned, they stopped preaching Merikka’s kindness! Three nights ago, I saw hunched, crested lizard-beasts scaling the Temple’s stone terrace wall in the dark! Stock up on antidotes before climbing that hill!”',
+        choices: [{ label: 'Troglodytes inside the Temple—thank you, Vilma!' }],
+      },
+      freed: {
+        id: 'freed',
+        text: 'Vilma wipes joyful tears from her eyes. “True Merikka smiles upon Orlane once more! May every herb and poultice in my garden keep your band strong.”',
+        choices: [{ label: 'Merikka’s blessings on you, Vilma.' }],
+      },
+    },
+  },
+
+  n1_alan_clayborn: {
+    id: 'n1_alan_clayborn',
+    name: 'Alan & Marieke Clayborn',
+    title: 'Retired Ranger & Fighter (#23 NW Farm)',
+    sprite: 'elf',
+    attitude: 'Friendly',
+    townId: 'orlane',
+    entryRules: [
+      { condition: { questStatus: { questId: 'quest_n1_reptile_god', status: 'claimed' } }, nodeId: 'freed' },
+      { condition: { flag: 'n1_clayborn_helped' }, nodeId: 'helped' },
+    ],
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'A broad-shouldered retired ranger and his steel-eyed wife Marieke lean on their split-rail fence along the North Farm Road. “Easy there, travelers—my family hasn’t slept easy since our neighbors north of the pond (#22) vanished for ten days and came back staring straight through us.”',
+        choices: [
+          {
+            label: 'Tell Alan you’re here to root out the Reptile Cult.',
+            tag: '+2 Rations · Intel',
+            tone: 'gold',
+            effects: [
+              { type: 'set_flag', key: 'n1_clayborn_helped', value: true },
+              { type: 'give_rations', amount: 2 },
+              {
+                type: 'log',
+                text: 'Alan & Marieke Clayborn share trail rations (+2 Rations) and report scaly reptile tracks leading east toward the Rushmoors!',
+                tone: 'good',
+              },
+            ],
+            nextNodeId: 'helped',
+          },
+          { label: 'Keep your swords close—we’re investigating.' },
+        ],
+      },
+      helped: {
+        id: 'helped',
+        text: 'Alan nods grimly. “Take these salt-pork rations for the marsh. I tracked heavy scaly prints east of the village straight into the Rushmoors dike—watch for crocodiles and troglodyte ambushers! And ignore the Mayor’s suspicion of old Ramne (#27)—that wizard’s on our side.”',
+        choices: [{ label: 'We’ll put your scouting to good use, Alan.' }],
+      },
+      freed: {
+        id: 'freed',
+        text: 'Alan and Marieke salute you with bright grins. “Fine work—reminds us of our own adventuring days! Orlane’s fields can finally grow in peace.”',
+        choices: [{ label: 'Well met, fellow rangers!' }],
+      },
+    },
+  },
+
+  n1_dorian_llywillan: {
+    id: 'n1_dorian_llywillan',
+    name: 'Dorian & Llywillan',
+    title: 'Elven Scouts (#9 Cottage)',
+    sprite: 'elf',
+    attitude: 'Friendly',
+    townId: 'orlane',
+    entryRules: [
+      { condition: { questStatus: { questId: 'quest_n1_reptile_god', status: 'claimed' } }, nodeId: 'freed' },
+    ],
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'Two sharp-eyed elves in forest-green cloaks keep watch between their small cottage and Mayor Ormond’s manor. Dorian whispers: “Mayor Zakarias brought us in quietly to trace the disappearances. Are you truly hunting the cult—or working for Abramo?”',
+        choices: [
+          {
+            label: 'Share what you’ve uncovered and ask for their full suspect list.',
+            tag: 'Cult Dossier',
+            tone: 'gold',
+            effects: [
+              {
+                type: 'log',
+                text: 'ELVEN INTEL (Dorian & Llywillan): Confirmed cult strongholds in Orlane are #2 Constable’s Quarters, #6 Golden Grain Inn, #12 Village Store, #15 Blacksmith, and #21 Temple of Merikka!',
+                tone: 'gold',
+              },
+            ],
+            nextNodeId: 'dossier',
+          },
+          { label: 'Keep watching the Mayor’s back—we’ll handle the rest.' },
+        ],
+      },
+      dossier: {
+        id: 'dossier',
+        text: 'Llywillan ticks off fingers grimly. “Our night-watches confirmed five compromised locations: Constable Grover (#2), the Golden Grain Inn (#6), Finla’s Village Store (#12), the raging Blacksmith (#15), and above all the Temple of Merikka (#21). Hit the Golden Grain cellar or the Temple sanctum—and watch the boarded-up Foaming Mug (#16) east of the bridge!”',
+        choices: [{ label: 'Every piece of the puzzle fits together.' }],
+      },
+      freed: {
+        id: 'freed',
+        text: 'Dorian bows gracefully. “Our contract with Mayor Ormond ends in triumph thanks to your steel. Safe roads to you, champions of Orlane!”',
+        choices: [{ label: 'May your trails stay clear.' }],
+      },
+    },
+  },
+
+  n1_kenton_miller: {
+    id: 'n1_kenton_miller',
+    name: 'Kenton Miller',
+    title: 'Village Miller (#26 Pond Dam)',
+    sprite: 'dwarf',
+    attitude: 'Friendly',
+    townId: 'orlane',
+    entryRules: [
+      { condition: { questStatus: { questId: 'quest_n1_reptile_god', status: 'claimed' } }, nodeId: 'freed' },
+    ],
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'Flour-dusted Kenton Miller leans by his creaking waterwheel overlooking the Central Mill Pond. “Keep your boots away from the Golden Grain (#6), friends. Twice this week I’ve seen hooded lanterns bobbing behind Bertram’s back door past midnight—and heard muffled cries carried east toward the swamp!”',
+        choices: [{ label: 'We’ll check behind the Golden Grain.' }],
+      },
+      freed: {
+        id: 'freed',
+        text: '“The millwheel turns easy now—no more hooded lanterns creeping along my pond bank at midnight! Bless your company!”',
+        choices: [{ label: 'Happy grinding, Kenton.' }],
+      },
+    },
+  },
+
+  n1_galen_weaver: {
+    id: 'n1_galen_weaver',
+    name: 'Galen Weaver',
+    title: 'Friendly Newlywed (#5 West Crossroads)',
+    sprite: 'halfling',
+    attitude: 'Friendly',
+    townId: 'orlane',
+    entryRules: [
+      { condition: { questStatus: { questId: 'quest_n1_reptile_god', status: 'claimed' } }, nodeId: 'freed' },
+    ],
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'A young weaver steps quickly from his loom-cottage at the West Crossroads and tugs your sleeve. “Psst! New in Orlane? Whatever you do, cross the West Bridge north to the Slumbering Serpent (#25)—do NOT drink or sleep at the Golden Grain Inn (#6) right across this lane! Folks who check in there don’t come back the same!”',
+        choices: [{ label: 'Good warning—we’ll head north over the bridge.' }],
+      },
+      freed: {
+        id: 'freed',
+        text: '“My wife and I finally unbarred our shutters last night! Thank you for saving our home!”',
+        choices: [{ label: 'Wishing you both a peaceful life.' }],
+      },
+    },
+  },
+
+  n1_blacksmith_charmed: {
+    id: 'n1_blacksmith_charmed',
+    name: 'Orlane Giant Smith',
+    title: 'Blacksmith (#15 East Bridge)',
+    sprite: 'dwarf',
+    attitude: 'Wary',
+    townId: 'orlane',
+    buildingId: 'blacksmith',
+    entryRules: [
+      { condition: { questStatus: { questId: 'quest_n1_reptile_god', status: 'claimed' } }, nodeId: 'freed' },
+    ],
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'A towering, soot-streaked blacksmith hammers a red-hot bar with terrifying, twitching fury, veins bulging at his temples. “WHAT DO YOU WANT?! State your coin for forging or GET OUT OF MY SHOP before I lose my temper!” (His hand jerks toward his forehead in the cult’s telltale sign.)',
+        choices: [{ label: 'Leave the unhinged smith to his anvil.' }],
+      },
+      freed: {
+        id: 'freed',
+        text: 'The giant smith sets down his hammer with genuine warmth, his unnatural rage completely gone. “Forgive how I barked at you earlier—that foul serpent’s magic felt like hot irons behind my eyes. Bring me your dullest blades and I’ll temper them proud!”',
+        choices: [{ label: 'Glad you’re yourself again, friend.' }],
+      },
+    },
+  },
+
+  n1_carpenter_charmed: {
+    id: 'n1_carpenter_charmed',
+    name: 'Orlane Carpenter',
+    title: 'Woodworker (#14 East Crossroads)',
+    sprite: 'fighter',
+    attitude: 'Wary',
+    townId: 'orlane',
+    buildingId: 'carpenter',
+    entryRules: [
+      { condition: { questStatus: { questId: 'quest_n1_reptile_god', status: 'claimed' } }, nodeId: 'freed' },
+    ],
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'Surrounded by oddly crooked, shoddy new stools—a stark contrast to his older masterwork shelves—the dazed carpenter stares blankly at his saw. “Everything is fine… my children are safe with the Great One in the marsh… please leave.”',
+        choices: [{ label: 'Another fresh victim of the Naga’s charm…' }],
+      },
+      freed: {
+        id: 'freed',
+        text: '“My children are back from the Rushmoors cells! I’ll rebuild every splintered shutter in Orlane with steady hands again—thank you!”',
+        choices: [{ label: 'Be well, carpenter.' }],
+      },
+    },
+  },
+
+  n1_foaming_mug_tracks: {
+    id: 'n1_foaming_mug_tracks',
+    name: 'Boarded-Up Foaming Mug Inn (#16)',
+    title: 'Abandoned Ruin (East Crossroads)',
+    sprite: 'thief',
+    attitude: 'Neutral',
+    townId: 'orlane',
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'Nailed planks seal the shattered windows of the old Foaming Mug Inn. Peering between loose cellar boards reveals muddy, webbed three-toed tracks and a sharp, sickening reptilian stench—troglodyte abductors have been using this abandoned cellar as a midnight staging ground!',
+        choices: [
+          {
+            label: 'Log the troglodyte staging tracks.',
+            tag: 'Clue',
+            tone: 'gold',
+            effects: [
+              {
+                type: 'log',
+                text: 'CLUE (#16 Foaming Mug Ruin): Webbed troglodyte tracks lead from the abandoned cellar straight east toward the Rushmoors swamp!',
+                tone: 'gold',
+              },
+            ],
+          },
+          { label: 'Step back onto the road.' },
+        ],
       },
     },
   },

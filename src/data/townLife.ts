@@ -17,6 +17,28 @@ export function getTownStreetBarks(
   const eco = getTownEconomy(town.id);
   const leader = state.party.find((m) => m.alive && m.kind === 'hero');
 
+  // 0. Orlane (N1) Reactive Village Atmosphere: Paranoid Cult Infiltration vs. Post-Liberation Joy!
+  if (town.id === 'orlane') {
+    const nagaDefeated =
+      state.world.dungeons.reptile_god_cult?.bossDefeated ||
+      state.world.quests.quest_n1_reptile_god?.status === 'claimed' ||
+      state.world.quests.quest_n1_reptile_god?.status === 'completed';
+    if (!nagaDefeated) {
+      barks.push('Psst — stay at the Slumbering Serpent, NOT the Golden Grain!');
+      barks.push('Did you see him touch his right palm to his forehead...?');
+      barks.push('Stray crocodiles spotted near the Rushmoors road again...');
+      barks.push('Bar the shutters after sundown — folks vanish in the dark.');
+      if (tod === 'night' || tod === 'dusk') {
+        barks.push('Wolves howling up on the Temple of Merikka hill...');
+      }
+      return barks;
+    } else {
+      barks.push('The Naga’s trance is broken — Orlane is free!');
+      barks.push('Orlane Special wine on the house at the Slumbering Serpent!');
+      barks.push('Merikka’s true light shines on the hill again!');
+    }
+  }
+
   // 1. Hero Epithet & Fame reactions
   if (leader?.epithet) {
     barks.push(`Hail ${leader.name} ${leader.epithet}!`);

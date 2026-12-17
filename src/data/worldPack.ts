@@ -72,6 +72,10 @@ export const REGIONAL_MAGE_ARCHIVES: Record<string, { title: string; spells: Spe
     title: 'Sylvan Elven Star-Archive',
     spells: ['sleep', 'light', 'charm-person', 'invisibility', 'mirror-image', 'haste', 'prot-normal-missiles', 'dispel-magic'],
   },
+  orlane: {
+    title: 'Ramne’s Elm-Grove Grimoire',
+    spells: ['sleep', 'detect-magic', 'light', 'protection-from-evil', 'invisibility', 'web', 'dispel-magic'],
+  },
 };
 
 export function getTownMageArchive(townId: string): { title: string; spells: SpellId[] } {
@@ -128,6 +132,12 @@ export const TOWN_ECONOMY_META: Record<string, TownEconomyMeta> = {
     desc: 'Elven canopy enclave — -20% Apothecary potions & -15% Mage’s Tower transcription.',
     apothecaryMult: 0.8,
     arcaneMult: 0.85,
+  },
+  orlane: {
+    specialty: 'Orlane Special Winery & Livery',
+    badge: '-15% Supplies · -15% Stables',
+    desc: 'Fertile frontier farm-village bordering the Rushmoors — -15% Outfitter supplies & sturdy livery provisions.',
+    outfitterMult: 0.85,
   },
 };
 
@@ -617,7 +627,7 @@ export function buildBorderlandsWorld(worldSeed: number): WorldState {
     style: 'keep',
     mapX: 0.62,
     mapY: 0.44,
-    connectedTownIds: ['oakhaven', 'borderlands_keep', 'specularum', 'kota_hutan'],
+    connectedTownIds: ['oakhaven', 'borderlands_keep', 'specularum', 'kota_hutan', 'orlane'],
     connectedDungeonIds: ['sunken_barrow', 'pit_of_palimdybis', 'palace_of_silver_princess', 'lost_city_cynidicea', 'castle_caldwell', 'queens_harvest', 'nights_dark_terror'],
     buildings: makeTownBuildings('The Iron Flagon', 'Keep Quartermaster', 'Sanctuary of Law', 2, 2, 1, 1, 0, 1, 0, 1, 1, 0, [1, 0, 0, 0], { stables: 1, walls: 2 }),
     tavernRecruits: rollTavernRecruits(hashSeed(worldSeed, 'tavern:ironford:d1'), 6, 2),
@@ -633,8 +643,8 @@ export function buildBorderlandsWorld(worldSeed: number): WorldState {
     style: 'keep',
     mapX: 0.82,
     mapY: 0.56,
-    connectedTownIds: ['ironford_keep'],
-    connectedDungeonIds: ['borderlands_wilds', 'caverns_of_chaos', 'reptile_god_cult'],
+    connectedTownIds: ['ironford_keep', 'orlane'],
+    connectedDungeonIds: ['borderlands_wilds', 'caverns_of_chaos'],
     buildings: makeTownBuildings('The Keep Tavern', 'Keep Provisioner & Smithy', 'Keep Chapel', 2, 2, 2, 2, 1, 1, 1, 1, 1, 1, [1, 1, 0, 0], { stables: 1, walls: 2 }),
     tavernRecruits: rollTavernRecruits(hashSeed(worldSeed, 'tavern:borderlands_keep:d1'), 6, 2),
     emporiumStock: rollTownEmporiumStock(worldSeed, 'borderlands_keep'),
@@ -686,6 +696,53 @@ export function buildBorderlandsWorld(worldSeed: number): WorldState {
     buildings: makeTownBuildings('Silverleaf Pavilion', 'Sylvan Bowyer & Outfitter', 'Shrine of the Quiet Way', 1, 1, 1, 0, 1, 0, 1, 0),
     tavernRecruits: rollTavernRecruits(hashSeed(worldSeed, 'tavern:kota_hutan:d1'), 6, 2),
     emporiumStock: rollTownEmporiumStock(worldSeed, 'kota_hutan'),
+    houseStash: [],
+    houseRoster: [],
+  };
+
+  const orlaneBuildings = makeTownBuildings(
+    'Inn of the Slumbering Serpent',
+    'Finla’s Village Store',
+    'Temple of Merikka',
+    1, // tavernLv (#25 Slumbering Serpent)
+    1, // outfitterLv (#12 Village Store)
+    1, // templeLv (#21 Temple of Merikka)
+    1, // watchLv (#2 Constable's Quarters)
+    1, // apothecaryLv (#20 Vilma Merridie's Cottage)
+    0, // emporiumLv
+    1, // carpenterLv (#14 Carpenter's Shop)
+    0, // masonLv
+    1, // blacksmithLv (#15 Blacksmith's Shop)
+    0, // bakeryLv (N1 has no separate bakery)
+    [1, 1, 1, 1], // #23 Clayborn Farm, #26 Kenton's Millhouse, #9 Dorian & Llywillan, #6 Golden Grain Inn
+    { stables: 1, walls: 0 } // #8 Kilian's Livery Stable
+  );
+  orlaneBuildings.bank.name = 'Haskali’s Jeweler & Moneychanger';
+  orlaneBuildings.watch.name = 'Constable Grover’s Quarters';
+  orlaneBuildings.apothecary.name = 'Vilma Merridie’s Cottage';
+  orlaneBuildings.carpenter.name = 'Orlane Carpenter’s Shop';
+  orlaneBuildings.blacksmith.name = 'Orlane Blacksmith';
+  orlaneBuildings.stables.name = 'Kilian’s Livery Stable';
+  orlaneBuildings.house.name = 'Mayor Ormond’s Residence';
+  orlaneBuildings.house.level = 1;
+  orlaneBuildings.house.unlocked = true;
+  orlaneBuildings.cottage_1.name = 'Alan & Marieke Clayborn’s Farm';
+  orlaneBuildings.cottage_2.name = 'Kenton’s Millhouse & Dam';
+  orlaneBuildings.cottage_3.name = 'Dorian & Llywillan’s Cottage';
+  orlaneBuildings.cottage_4.name = 'The Golden Grain Inn';
+
+  const orlane: TownState = {
+    id: 'orlane',
+    name: 'Orlane',
+    description: 'A quiet, paranoid farming village wedged between the Dim Forest and the Rushmoors — split between honest citizens at the Slumbering Serpent and secret cultists at the Golden Grain & Temple of Merikka.',
+    style: 'village',
+    mapX: 0.78,
+    mapY: 0.44,
+    connectedTownIds: ['ironford_keep', 'borderlands_keep'],
+    connectedDungeonIds: ['reptile_god_cult'],
+    buildings: orlaneBuildings,
+    tavernRecruits: rollTavernRecruits(hashSeed(worldSeed, 'tavern:orlane:d1'), 6, 1),
+    emporiumStock: rollTownEmporiumStock(worldSeed, 'orlane'),
     houseStash: [],
     houseRoster: [],
   };
@@ -1092,7 +1149,7 @@ export function buildBorderlandsWorld(worldSeed: number): WorldState {
     difficulty: 2,
     seed: hashSeed(worldSeed, 'dungeon:reptile_god_cult'),
     maxDepth: 3,
-    connectedTownId: 'borderlands_keep',
+    connectedTownId: 'orlane',
     mapX: 0.86,
     mapY: 0.36,
     floorSpecs: {
@@ -1856,7 +1913,7 @@ export function buildBorderlandsWorld(worldSeed: number): WorldState {
       title: 'Unmask the Orlane Cult',
       giverName: 'Mayor Zakarias Ormond',
       giverTitle: 'Mayor of Orlane',
-      townId: 'borderlands_keep',
+      townId: 'orlane',
       dungeonId: 'reptile_god_cult',
       description: 'Investigate the Golden Grain Inn cellars and corrupted Temple of Merikka in Orlane (Floor 1), rescue Cirilli Finla, and defeat Mad High Cleric Abramo!',
       objectiveType: 'slay_boss',
@@ -1873,7 +1930,7 @@ export function buildBorderlandsWorld(worldSeed: number): WorldState {
       title: 'Slay Explictica Defilus, The Reptile God',
       giverName: 'Mayor Zakarias Ormond',
       giverTitle: 'Mayor of Orlane',
-      townId: 'borderlands_keep',
+      townId: 'orlane',
       dungeonId: 'reptile_god_cult',
       description: 'Descend into the Rushmoors Dike and Sunken Lair (Floors 2–3), free the Cells of the Doomed captives, and destroy Spirit Naga Explictica Defilus to lift the charm over Orlane!',
       objectiveType: 'slay_boss',
@@ -1969,6 +2026,7 @@ export function buildBorderlandsWorld(worldSeed: number): WorldState {
       [guidosFort.id]: guidosFort,
       [specularum.id]: specularum,
       [kotaHutan.id]: kotaHutan,
+      [orlane.id]: orlane,
     },
     dungeons: {
       [rustyTorchCellar.id]: rustyTorchCellar,
