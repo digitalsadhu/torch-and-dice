@@ -1,0 +1,67 @@
+import type { CampaignState, TimeOfDay, TownState, WeatherId } from '../engine/types';
+import { getCalendarDate } from './calendar';
+import { getTownEconomy } from './worldPack';
+
+/**
+ * Generates contextual, reactive 1-line street barks & Town Crier calls
+ * reacting to hero epithets, weather, time of day, faction renown, festivals & town specialty!
+ */
+export function getTownStreetBarks(
+  state: CampaignState,
+  town: TownState,
+  tod: TimeOfDay,
+  weather: WeatherId
+): string[] {
+  const barks: string[] = [];
+  const cal = getCalendarDate(state.world.day);
+  const eco = getTownEconomy(town.id);
+  const leader = state.party.find((m) => m.alive && m.kind === 'hero');
+
+  // 1. Hero Epithet & Fame reactions
+  if (leader?.epithet) {
+    barks.push(`Hail ${leader.name} ${leader.epithet}!`);
+    barks.push(`Look — ${leader.epithet} walks our square!`);
+  }
+
+  // 2. Boss Victory / Pacified Dungeon reactions
+  const pacified = Object.values(state.world.dungeons).filter((d) => d.bossDefeated);
+  if (pacified.length > 0) {
+    const recent = pacified[pacified.length - 1];
+    barks.push(`Hear ye! ${recent.name} stands cleared!`);
+  }
+
+  // 3. Festival reactions
+  if (cal.activeFestival) {
+    barks.push(`${cal.activeFestival.icon} Happy ${cal.activeFestival.name}!`);
+    barks.push(`Tourney wagers open in the square!`);
+  }
+
+  // 4. Weather reactions
+  if (weather === 'rain') barks.push(`Miserable rain — tavern fire’s warm!`);
+  else if (weather === 'blizzard') barks.push(`Bitter frost! Double wool cloaks today!`);
+  else if (weather === 'fog' || weather === 'eerie_mist') barks.push(`Strange mist off the hills...`);
+  else if (weather === 'heatwave') barks.push(`Scorching sun — cool ale inside!`);
+
+  // 5. Time of day schedule flavor
+  if (tod === 'dawn') {
+    barks.push(`Dawn bells! Fresh loaves out of the oven!`);
+    barks.push(`Sweep the cobbles — shutters up!`);
+  } else if (tod === 'day') {
+    barks.push(`${eco.specialty} — ${eco.badge}!`);
+    barks.push(`Good steel and fair scales at ${town.name}!`);
+  } else if (tod === 'dusk') {
+    barks.push(`Dusk falls — first pint at the Tavern!`);
+    barks.push(`Light the street-lamps, lads!`);
+  } else {
+    barks.push(`Watch patrol! All’s quiet on the square.`);
+    barks.push(`Keep to the lantern-light, traveler.`);
+  }
+
+  // 6. Faction renown reactions
+  const rep = state.world.reputation ?? {};
+  if ((rep.crown ?? 0) >= 50) barks.push(`Duke Stefan’s court praises your banner!`);
+  if ((rep.merchants ?? 0) >= 50) barks.push(`Guild discounts for friends of the road!`);
+  if ((rep.dawn_church ?? 0) >= 50) barks.push(`Dawn’s light walk with you, champions!`);
+
+  return barks;
+}

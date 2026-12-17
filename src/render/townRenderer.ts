@@ -1,4 +1,5 @@
 import { GameController } from '../engine/gameController';
+import { getTownStreetBarks } from '../data/townLife';
 import { getCurrentTown } from '../engine/world';
 import {
   BuildingId,
@@ -403,8 +404,8 @@ export class TownRenderer {
       ctx.strokeRect(hsx + 2, hsy + 2, TILE_PX - 4, TILE_PX - 4);
     }
 
-    // 7b. Ambient Strolling Townsfolk (scales with Town Population — villagers rest indoors at night!)
-    this.drawAmbientTownsfolk(ctx, layout, town, camX, camY, now, tod, lightPoints);
+    // 7b. Ambient Strolling Townsfolk, Stray Town Critters & Reactive Street Speech Bubbles!
+    this.drawAmbientTownsfolk(ctx, layout, town, controller, camX, camY, now, tod, lightPoints);
 
     // 8. Street NPCs
     const streetNpcs = getActiveTownStreetNpcs(layout, town, controller.state.world.flags);
@@ -685,6 +686,7 @@ export class TownRenderer {
     ctx: CanvasRenderingContext2D,
     layout: TownMapLayout,
     town: TownState,
+    controller: GameController,
     camX: number,
     camY: number,
     now: number,
@@ -695,8 +697,15 @@ export class TownRenderer {
     if (segs.length === 0) return;
 
     const pop = computeTownPopulation(town);
-    // At night, citizens shelter indoors except 1 night watchman carrying a lantern
-    const count = tod === 'night' ? 1 : Math.min(10, Math.max(2, Math.floor(pop / 22)));
+    // Schedules: Dawn (early risers), Day (full market), Dusk (tavern-bound), Night (2 lantern watch patrols!)
+    const count =
+      tod === 'night'
+        ? 2
+        : tod === 'dawn'
+          ? Math.min(6, Math.max(2, Math.floor(pop / 32)))
+          : tod === 'dusk'
+            ? Math.min(8, Math.max(3, Math.floor(pop / 26)))
+            : Math.min(11, Math.max(3, Math.floor(pop / 20)));
     const atlas = getSpriteAtlas();
     const citizenSprites: SpriteKey[] = [
       'porter',
@@ -711,9 +720,14 @@ export class TownRenderer {
       'torchbearer',
     ];
 
+    const barks = getTownStreetBarks(controller.state, town, tod, controller.getWeather());
+    const barkSlot = Math.floor(now / 6500);
+    const barkPhase = (now % 6500) / 6500;
+    const activeSpeakerIdx = barkSlot % Math.max(1, count);
+    let speakerScreenPos: { x: number; y: number; text: string } | null = null;
+
     ctx.save();
     for (let i = 0; i < count; i++) {
-      // Spread citizens across distinct promenade segments deterministically
       const seg = segs[(i * 7 + 3) % segs.length];
       const len = Math.max(1, Math.abs(seg.x2 - seg.x1) + Math.abs(seg.y2 - seg.y1));
       const speed = (0.00018 + (i % 4) * 0.00004) / Math.max(1, len / 6);
@@ -729,27 +743,95 @@ export class TownRenderer {
       }
 
       const stepHop = -Math.abs(Math.sin(now * 0.009 + i * 1.7)) * 2.5;
-      const spKey: SpriteKey = tod === 'night' ? 'torchbearer' : citizenSprites[i % citizenSprites.length];
+      const spKey: SpriteKey =
+        tod === 'night' || (tod === 'dusk' && i === 0)
+          ? 'torchbearer'
+          : citizenSprites[i % citizenSprites.length];
 
-      // Subtle ground shadow
       ctx.globalAlpha = 0.36;
       ctx.fillStyle = '#000000';
       ctx.beginPath();
       ctx.ellipse(sx + TILE_PX / 2, sy + TILE_PX - 8, 10, 4, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Citizen sprite (slightly smaller than heroes/story NPCs so it reads cleanly as ambient bustle)
-      ctx.globalAlpha = tod === 'night' ? 0.92 : 0.88;
+      ctx.globalAlpha = tod === 'night' ? 0.94 : 0.88;
       ctx.drawImage(atlas.canvases[spKey], 0, 0, 16, 16, sx + 6, sy + 5 + stepHop, TILE_PX - 12, TILE_PX - 12);
 
-      if (tod === 'night') {
+      if (tod === 'night' || (tod === 'dusk' && i === 0)) {
         lightPoints.push({
           x: sx + TILE_PX / 2,
           y: sy + TILE_PX / 2,
-          r: 115,
+          r: tod === 'night' ? 120 : 88,
           rgb: '255, 198, 102',
         });
       }
+
+      if (i === activeSpeakerIdx && barks.length > 0 && barkPhase < 0.78) {
+        speakerScreenPos = {
+          x: sx + TILE_PX / 2,
+          y: sy - 2,
+          text: barks[barkSlot % barks.length],
+        };
+      }
+    }
+
+    // Ambient Stray Town Critters (cats, hounds & pecking chickens during Dawn/Day/Dusk!)
+    if (tod !== 'night') {
+      const critterCount = Math.min(4, Math.max(2, segs.length));
+      for (let c = 0; c < critterCount; c++) {
+        const seg = segs[(c * 5 + 1) % segs.length];
+        const speed = 0.00013 + (c % 3) * 0.00005;
+        const cycle = (now * speed + c * 0.43) % 2;
+        const t = cycle <= 1 ? cycle : 2 - cycle;
+        const wx = seg.x1 + (seg.x2 - seg.x1) * t + (c % 2 === 0 ? 0.28 : -0.28);
+        const wy = seg.y1 + (seg.y2 - seg.y1) * t + 0.22;
+        const cx = wx * TILE_PX - camX + TILE_PX / 2;
+        const cy = wy * TILE_PX - camY + TILE_PX / 2;
+        if (cx < -20 || cy < -20 || cx > this.lastViewW + 20 || cy > this.lastViewH + 20) continue;
+        const hop = -Math.abs(Math.sin(now * 0.012 + c * 2.3)) * 2;
+        ctx.globalAlpha = 0.9;
+        const kind = c % 3;
+        ctx.fillStyle = kind === 0 ? '#d88c4a' : kind === 1 ? '#f3efe2' : '#7b6352';
+        ctx.fillRect(Math.round(cx - 5), Math.round(cy + hop - 3), 10, 6);
+        ctx.fillRect(Math.round(cx + (cycle <= 1 ? 3 : -7)), Math.round(cy + hop - 6), 4, 4);
+        if (kind === 1) {
+          ctx.fillStyle = '#e04a3a';
+          ctx.fillRect(Math.round(cx + (cycle <= 1 ? 5 : -7)), Math.round(cy + hop - 8), 2, 2);
+        } else {
+          const tailWag = Math.round(Math.sin(now * 0.018 + c) * 2);
+          ctx.fillRect(Math.round(cx + (cycle <= 1 ? -7 : 5)), Math.round(cy + hop - 4 + tailWag), 2, 3);
+        }
+      }
+    }
+
+    // Floating Overhead Street Speech Bubble (reactive to hero epithets, weather, festivals, factions!)
+    if (speakerScreenPos) {
+      const fade =
+        barkPhase < 0.08 ? barkPhase / 0.08 : barkPhase > 0.68 ? Math.max(0, (0.78 - barkPhase) / 0.1) : 1;
+      ctx.globalAlpha = 0.92 * fade;
+      ctx.font = 'bold 10px monospace';
+      const padX = 7;
+      const tw = ctx.measureText(speakerScreenPos.text).width;
+      const bw = Math.min(260, tw + padX * 2);
+      const bh = 18;
+      const bx = Math.round(speakerScreenPos.x - bw / 2);
+      const by = Math.round(speakerScreenPos.y - bh - 4);
+      ctx.fillStyle = 'rgba(17, 23, 36, 0.92)';
+      ctx.fillRect(bx, by, bw, bh);
+      ctx.strokeStyle = '#d4b362';
+      ctx.lineWidth = 1.2;
+      ctx.strokeRect(bx, by, bw, bh);
+      ctx.fillStyle = 'rgba(17, 23, 36, 0.92)';
+      ctx.beginPath();
+      ctx.moveTo(speakerScreenPos.x - 4, by + bh);
+      ctx.lineTo(speakerScreenPos.x + 4, by + bh);
+      ctx.lineTo(speakerScreenPos.x, by + bh + 5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#f8ecd0';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(speakerScreenPos.text, speakerScreenPos.x, by + bh / 2 + 0.5, bw - 8);
     }
     ctx.restore();
   }
