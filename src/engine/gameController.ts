@@ -5,6 +5,7 @@ import {
   BuildingId,
   BuildingState,
   CampaignState,
+  ChronicleEntry,
   CombatActionMode,
   DialogueChoice,
   DialogueCondition,
@@ -677,6 +678,69 @@ export class GameController {
     return (this.state.world.events ?? []).some(
       (e) => e.effect === effect && (!e.townId || !scopeTownId || e.townId === scopeTownId)
     );
+  }
+
+  public recordChronicle(
+    category: ChronicleEntry['category'],
+    headline: string,
+    body: string
+  ): void {
+    if (!this.state.world.chronicle) this.state.world.chronicle = [];
+    const day = this.state.world.day;
+    if (this.state.world.chronicle.some((c) => c.day === day && c.headline === headline)) return;
+    const cal = getCalendarDate(day);
+    this.state.world.chronicle.unshift({
+      id: makeId('chron'),
+      day,
+      dateLabel: cal.formattedDate,
+      category,
+      headline,
+      body,
+    });
+    if (this.state.world.chronicle.length > 60) {
+      this.state.world.chronicle.length = 60;
+    }
+  }
+
+  public getPartyFameTitle(): { title: string; subtitle: string; score: number } {
+    const bossesCleared = Object.values(this.state.world.dungeons).filter((d) => d.bossDefeated).length;
+    const questsClaimed = Object.values(this.state.world.quests).filter((q) => q.status === 'claimed').length;
+    const maxLv = Math.max(1, ...this.getLivingHeroes().map((h) => h.level));
+    const repTotal = Object.values(this.state.world.reputation ?? {}).reduce((s, v) => s + Math.max(0, v ?? 0), 0);
+    const score = bossesCleared * 25 + questsClaimed * 10 + maxLv * 8 + Math.floor(repTotal / 10);
+    if (score >= 160) {
+      return {
+        title: 'Living Legends of Karameikos',
+        subtitle: 'Bards from Specularum to Kota-Hutan sing of your banner.',
+        score,
+      };
+    }
+    if (score >= 100) {
+      return {
+        title: 'Champions of the Borderlands',
+        subtitle: 'Duke Stefan’s heralds and guildmasters know your company by name.',
+        score,
+      };
+    }
+    if (score >= 55) {
+      return {
+        title: 'Wardens of the Frontier',
+        subtitle: 'Seasoned monster-hunters respected across the border keeps.',
+        score,
+      };
+    }
+    if (score >= 22) {
+      return {
+        title: 'Borderland Delvers',
+        subtitle: 'Torch-bearing adventurers beginning to make a name in the wilds.',
+        score,
+      };
+    }
+    return {
+      title: 'Unknown Wayfarers',
+      subtitle: 'Fresh sell-swords seeking fortune beneath the Borderland stones.',
+      score,
+    };
   }
 
   public getReputation(factionId: WorldFactionId): number {
@@ -1770,6 +1834,15 @@ export class GameController {
     if (isDungeonLord) {
       this.adjustReputation('crown', 14);
       this.adjustReputation('rangers', 10);
+      if (conqueredDungeon) {
+        const lead = this.getLivingHeroes()[0];
+        const heroTag = lead ? `${lead.name}${lead.epithet ? ` ${lead.epithet}` : ''}’s company` : 'Bold adventurers';
+        this.recordChronicle(
+          'victory',
+          `${conqueredDungeon.name} Pacified!`,
+          `${heroTag} broke the dark hold over ${conqueredDungeon.name}, sending shockwaves of relief across the Borderlands.`
+        );
+      }
       if (did === 'rahasia_temple' || did === 'forbidden_city' || did === 'silver_princess') {
         this.adjustReputation('sylvan_elves', 14);
       }
@@ -2693,6 +2766,11 @@ export class GameController {
             );
             this.adjustReputation('merchants', 10, 'Trade road secured');
             this.adjustReputation('crown', 8);
+            this.recordChronicle(
+              'world',
+              `Raider War-Band Crushed: ${rm.name}`,
+              `The ${rm.name} was intercepted on the open road before reaching settlement walls, earning a +${pay} GP militia bounty.`
+            );
           } else {
             this.addLog(`BOUNTY CLAIMED! ${rm.name} slain — Watch pays +${pay} GP trophy reward!`, 'gold');
             this.adjustReputation('rangers', 10, 'Monster bounty hunted');
@@ -2999,6 +3077,11 @@ export class GameController {
       `RETAINER PROMOTED!! Loyal veteran ${promoted.name} ${promoted.epithet} takes up arms as a Level 1 ${CLASS_META[heroClass].label} (HP ${promoted.maxHp}, Morale ${promoted.morale})!`,
       'gold'
     );
+    this.recordChronicle(
+      'hero',
+      `Retainer ${promoted.name} Elevated to Hero`,
+      `After surviving ${promoted.delvesSurvived ?? 3} deadly delves, ${promoted.name} ${promoted.epithet} swore the adventurer’s oath as a ${CLASS_META[heroClass].label}.`
+    );
     this.emit();
   }
 
@@ -3120,6 +3203,11 @@ export class GameController {
       'gold'
     );
     this.adjustReputation('merchants', 8, 'Commissioned Specularum Sloop');
+    this.recordChronicle(
+      'world',
+      'Coastal Sloop Launches from Specularum Harbor',
+      'A newly rigged sloop weighed anchor into the Sea of Dread, opening the uncharted southern islands to exploration.'
+    );
     this.emit();
   }
 
@@ -5649,6 +5737,11 @@ export class GameController {
       );
       this.adjustReputation('crown', 8);
       this.adjustReputation('merchants', 5);
+      this.recordChronicle(
+        'hero',
+        `${champ.name} Crowned Festival Champion at ${town.name}`,
+        `Cheering crowds hailed ${champ.name} after a triumphant ${mode === 'archery' ? 'Grand Archery' : 'Borderland Melee'} tourney victory.`
+      );
     } else {
       const consolationGp = 35;
       const consolationXp = 45;
@@ -15276,6 +15369,11 @@ export class GameController {
       causeOfDeath: sourceName,
       day: this.state.world.day,
     });
+    this.recordChronicle(
+      'fallen',
+      `In Memoriam: ${member.name}${member.epithet ? ` ${member.epithet}` : ''}`,
+      `${member.name} (${getRoleLabel(member)} Lv ${member.level}) fell bravely to ${sourceName} on Floor ${floor?.depth ?? 1} of ${dungeon?.name ?? 'the Borderlands'}.`
+    );
 
     // Surviving party members recover the fallen hero's gear into the shared Expedition Pack!
     if (member.kind === 'hero' && this.getLivingHeroes().length > 0) {

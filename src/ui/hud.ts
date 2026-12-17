@@ -136,6 +136,7 @@ export class HudController {
   private dialogueEl = document.getElementById('dialogue-dialog') as HTMLDialogElement;
   private levelUpEl = document.getElementById('levelup-dialog') as HTMLDialogElement;
   private lootEl = document.getElementById('loot-dialog') as HTMLDialogElement;
+  private chronicleEl = document.getElementById('chronicle-dialog') as HTMLDialogElement;
 
   private townView: TownPanelView = { kind: 'overview' };
   private selectedOutfitterHeroId: string | null = null;
@@ -576,6 +577,81 @@ export class HudController {
         </div>
       </div>
     `;
+  }
+
+  public openChronicleDialog(): void {
+    const state = this.controller.state;
+    const cal = getCalendarDate(state.world.day);
+    const fame = this.controller.getPartyFameTitle();
+    const entries = state.world.chronicle ?? [];
+    const bossesCleared = Object.values(state.world.dungeons).filter((d) => d.bossDefeated).length;
+    const totalDungeons = Object.keys(state.world.dungeons).length;
+    const fallen = state.fallen ?? [];
+
+    const catBadge: Record<string, { icon: string; color: string }> = {
+      victory: { icon: '🏆', color: '#ffd859' },
+      fallen: { icon: '🕯️', color: '#ff8585' },
+      town: { icon: '🏛️', color: '#7ce2ff' },
+      world: { icon: '🗺️', color: '#8cf2cc' },
+      hero: { icon: '⚔️', color: '#d8b4ff' },
+    };
+
+    const entriesHtml =
+      entries.length > 0
+        ? entries
+            .map((e) => {
+              const b = catBadge[e.category] ?? { icon: '📰', color: '#d4c39a' };
+              return `
+                <div class="town-row" style="background:#141a26;border-left:3px solid ${b.color};">
+                  <div class="town-row-info">
+                    <span class="town-row-title" style="color:${b.color};">${b.icon} ${esc(e.headline)} <span class="pill-badge">${esc(e.dateLabel)}</span></span>
+                    <span class="town-row-sub">${esc(e.body)}</span>
+                  </div>
+                </div>`;
+            })
+            .join('')
+        : `<div class="town-row"><div class="town-row-info"><span class="town-row-title">First Edition Pending</span><span class="town-row-sub">Clear a dungeon boss, crush a raider war-band, win a festival tourney, or explore the Sea of Dread to make front-page news!</span></div></div>`;
+
+    const fallenHtml =
+      fallen.length > 0
+        ? fallen
+            .map(
+              (f) => `
+                <div class="town-row" style="background:#1a1317;border-color:#5a2f36;">
+                  <div class="town-row-info">
+                    <span class="town-row-title" style="color:#ff9e9e;">🕯️ ${esc(f.name)} — ${esc(f.roleLabel)} Lv ${f.level}</span>
+                    <span class="town-row-sub">Slain by ${esc(f.causeOfDeath)} · ${esc(f.dungeonName)} (Floor ${f.floorDepth}) · Day ${f.day}</span>
+                  </div>
+                </div>`
+            )
+            .join('')
+        : `<div class="town-row-sub" style="padding:4px 2px;">No comrades lost yet — may your torches burn long.</div>`;
+
+    this.chronicleEl.innerHTML = `
+      <div class="dialog-shell" style="max-inline-size:660px;">
+        <div class="panel-header">
+          <span>📰 THE KARAMEIKAN HERALD &amp; MEMORIAL LEDGER</span>
+          <button type="button" class="btn btn-sm" data-action="close-chronicle">Close [Esc]</button>
+        </div>
+        <div class="dialog-body" style="display:flex;flex-direction:column;gap:8px;max-block-size:74vh;overflow-y:auto;">
+          <div class="town-row" style="background:linear-gradient(90deg,#241d11,#171e2e);border-color:#d4b362;">
+            <div class="town-row-info">
+              <span class="town-row-title" style="color:#ffd859;font-size:13px;">${esc(fame.title)} <span class="pill-badge">Fame ${fame.score}</span></span>
+              <span class="town-row-sub">${esc(fame.subtitle)}</span>
+              <span class="town-row-sub" style="color:#a9c5e0;">Edition: ${esc(cal.formattedDate)} · Dungeons Pacified: ${bossesCleared}/${totalDungeons} · Fallen Comrades: ${fallen.length}</span>
+            </div>
+          </div>
+          <div class="section-title">Front-Page Dispatches (${entries.length})</div>
+          ${entriesHtml}
+          <div class="section-title" style="color:#ff9e9e;">Hall of the Fallen — Memorial Ledger (${fallen.length})</div>
+          ${fallenHtml}
+        </div>
+        <div class="lu-footer">
+          <button type="button" class="btn btn-gold" data-action="close-chronicle">Close Herald</button>
+        </div>
+      </div>
+    `;
+    if (!this.chronicleEl.open) this.chronicleEl.showModal();
   }
 
   public showLootModal(info: LootAcquiredInfo): void {
@@ -2337,6 +2413,7 @@ export class HudController {
 
     const tierInfo = getSettlementTierInfo(town);
     const townEco = getTownEconomy(town.id);
+    const fameInfo = this.controller.getPartyFameTitle();
     const owTown = state.world.overworld;
     const sloopSquareCost = this.controller.getEffectivePrice(450);
     const tierPct = tierInfo.nextPopNeeded
@@ -2345,7 +2422,11 @@ export class HudController {
     const settlementCard = `
       <div class="town-row" style="background:#141d2e;border-color:#3a567a;margin-bottom:6px;padding:7px 9px;">
         <div class="town-row-info" style="width:100%;">
-          <span class="town-row-title" style="color:var(--accent-gold);">${esc(town.name)} — ${esc(tierInfo.label)} <span class="pill-badge">POP ${tierInfo.population}</span>${tierInfo.weeklyIncomeGp > 0 ? ` <span class="pill-badge">+${tierInfo.weeklyIncomeGp} GP/wk</span>` : ''}</span>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
+            <span class="town-row-title" style="color:var(--accent-gold);">${esc(town.name)} — ${esc(tierInfo.label)} <span class="pill-badge">POP ${tierInfo.population}</span>${tierInfo.weeklyIncomeGp > 0 ? ` <span class="pill-badge">+${tierInfo.weeklyIncomeGp} GP/wk</span>` : ''}</span>
+            <button type="button" class="btn btn-sm" data-action="open-chronicle" title="${esc(fameInfo.title)}">📰 Herald</button>
+          </div>
+          <span class="town-row-sub" style="color:#d4b362;">★ Company Renown: <strong>${esc(fameInfo.title)}</strong></span>
           <span class="town-row-sub" style="color:#8cf2cc;">🏷️ <strong>${esc(townEco.specialty)}</strong> (${esc(townEco.badge)}) — ${esc(townEco.desc)}</span>
           <span class="town-row-sub">${
             tierInfo.nextTierLabel && tierInfo.nextPopNeeded
@@ -5373,6 +5454,12 @@ export class HudController {
         case 'loot-close':
           if (this.lootEl.open) this.lootEl.close();
           this.activeLootInfo = null;
+          break;
+        case 'open-chronicle':
+          this.openChronicleDialog();
+          break;
+        case 'close-chronicle':
+          if (this.chronicleEl.open) this.chronicleEl.close();
           break;
         case 'loot-open-pack':
           if (this.lootEl.open) this.lootEl.close();

@@ -1331,6 +1331,15 @@ export type WorldFactionId =
   | 'rangers'
   | 'sylvan_elves';
 
+export interface ChronicleEntry {
+  id: string;
+  day: number;
+  dateLabel: string;
+  category: 'victory' | 'fallen' | 'town' | 'world' | 'hero';
+  headline: string;
+  body: string;
+}
+
 export interface WorldState {
   seed: number;
   regionName: string;
@@ -1340,6 +1349,8 @@ export interface WorldState {
   lastCarouseDay?: number;
   /** Persistent standing (-50..100) with the 6 regional Borderland factions. */
   reputation?: Partial<Record<WorldFactionId, number>>;
+  /** Living world history broadsheet ("The Karameikan Herald"). */
+  chronicle?: ChronicleEntry[];
   towns: Record<string, TownState>;
   dungeons: Record<string, DungeonState>;
   quests: Record<string, QuestState>;
