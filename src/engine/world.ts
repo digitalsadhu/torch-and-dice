@@ -20,7 +20,7 @@ import {
   makeId,
   SPELLS,
 } from './bxRules';
-import { generateDungeonFloor } from './dungeonGen';
+import { generateDungeonFloor, generateExteriorClearingFloor } from './dungeonGen';
 import { compileBlueprintFloor } from '../data/blueprints';
 import { rollInitialWanderingPool } from '../data/wanderingTables';
 import { buildBorderlandsWorld } from '../data/worldPack';
@@ -196,6 +196,12 @@ export function getOrGenerateFloor(dungeon: DungeonState, depth: number): Dungeo
     return existing;
   }
 
+  if (depth === 0) {
+    const clearing = generateExteriorClearingFloor(dungeon);
+    dungeon.floors[0] = clearing;
+    return clearing;
+  }
+
   const spec = dungeon.floorSpecs?.[depth];
   let generated: DungeonFloor | null = null;
   if (spec?.kind === 'blueprint') {
@@ -344,6 +350,14 @@ export function migrateCampaignState(parsed: CampaignState): CampaignState | nul
     if (typeof parsed.supplies.waterproofPitchCharges !== 'number') parsed.supplies.waterproofPitchCharges = 0;
     if (typeof parsed.supplies.campfireAleCharges !== 'number') parsed.supplies.campfireAleCharges = 0;
     if (typeof parsed.supplies.hasPackMule !== 'boolean') parsed.supplies.hasPackMule = false;
+    if (parsed.cart === undefined) parsed.cart = null;
+    if (parsed.cart) {
+      parsed.cart.items ??= [];
+      parsed.cart.supplies ??= { torches: 0, rations: 0, oilFlasks: 0, ironSpikes: 0 };
+      if (typeof parsed.cart.haulGp !== 'number') parsed.cart.haulGp = 0;
+      if (typeof parsed.cart.goldGp !== 'number') parsed.cart.goldGp = 0;
+      if (typeof parsed.cart.unguardedTurns !== 'number') parsed.cart.unguardedTurns = 0;
+    }
 
     // Ensure new towns & dungeons from the world pack exist while preserving already-explored floors!
     for (const [tid, town] of Object.entries(freshWorld.towns)) {

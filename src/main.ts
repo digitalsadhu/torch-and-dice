@@ -359,7 +359,10 @@ async function bootstrap(): Promise<void> {
       else if (key === 'l') controller.listenAtAdjacentDoor();
       else if (key === 'r') controller.disarmAdjacentTrap();
       else if (key === 'k') controller.spikeAdjacentDoor();
-      else if (key === 'c') controller.makeFieldCamp();
+      else if (key === 'c') {
+        if (loc.depth === 0) controller.campAtStagingClearing();
+        else controller.makeFieldCamp();
+      }
       else if (key === 't') controller.lightFreshTorch();
       else if (key === 'x') controller.toggleThiefStealth();
       else if (key === 'v') controller.attemptPickPocket();

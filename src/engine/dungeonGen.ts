@@ -3,11 +3,13 @@ import {
   BrazierEntity,
   ChestEntity,
   DungeonFloor,
+  DungeonState,
   MonsterEntity,
   MonsterKind,
   PropEntity,
   RoomRect,
   TileKind,
+  TilesetId,
   TrapEntity,
 } from './types';
 import { hashSeed, SeededRng } from './rng';
@@ -592,5 +594,95 @@ export function generateDungeonFloor(
     props,
     monsters,
     turnClock: 0,
+  };
+}
+
+/**
+ * Generates Floor 0: the sunlit Outdoor Staging Clearing right outside an overland dungeon entrance.
+ * Players arrive here from the Overworld, park & load their Expedition Cart/Wagon, assign a Guard,
+ * camp by the trailhead fire, or step through the northern archway into Floor 1!
+ */
+export function generateExteriorClearingFloor(dungeon: DungeonState): DungeonFloor {
+  const width = 15;
+  const height = 11;
+  const floorSeed = hashSeed(dungeon.seed, 'floor:0:exterior_clearing');
+
+  const tiles: TileKind[][] = Array.from({ length: height }, (_, y) =>
+    Array.from({ length: width }, (_, x) => {
+      if (y === 0 || y === height - 1 || x === 0 || x === width - 1) return 'wall';
+      return 'floor';
+    })
+  );
+
+  // Organic wooded/rocky corners so the clearing feels natural & framed
+  const cornerWalls: Array<[number, number]> = [
+    [1, 1], [2, 1], [3, 1], [1, 2], [2, 2], [1, 3],
+    [13, 1], [12, 1], [11, 1], [13, 2], [12, 2], [13, 3],
+    [1, 9], [2, 9], [3, 9], [1, 8], [2, 8],
+    [13, 9], [12, 9], [11, 9], [13, 8], [12, 8],
+    [4, 1], [5, 1], [9, 1], [10, 1],
+  ];
+  for (const [wx, wy] of cornerWalls) {
+    if (tiles[wy]?.[wx]) tiles[wy][wx] = 'wall';
+  }
+
+  // North entrance archway down into Floor 1; South road trailhead up/out to the Overworld Hex
+  const stairsDown = { x: 7, y: 1 };
+  const stairsUp = { x: 7, y: 9 };
+  tiles[stairsDown.y][stairsDown.x] = 'stairs_down';
+  tiles[stairsUp.y][stairsUp.x] = 'stairs_up';
+
+  const explored: boolean[][] = Array.from({ length: height }, () =>
+    Array.from({ length: width }, () => true)
+  );
+
+  const braziers: BrazierEntity[] = [
+    { x: 5, y: 2 },
+    { x: 9, y: 2 },
+    { x: 4, y: 6 },
+  ];
+
+  const isDesert = dungeon.theme === 'lost_city';
+  const tileset: TilesetId = isDesert ? 'desert_sandstone' : 'wilderness_forest';
+
+  const props: PropEntity[] = [
+    {
+      id: makeId('prop'),
+      x: 5,
+      y: 8,
+      kind: 'note',
+      name: 'Expedition Trail Marker',
+      text: `${dungeon.name} — Staging Camp. North archway descends into Floor 1; South trail returns to the Borderlands Overworld. Park & load your Expedition Cart at the eastern hitching post (or buy a Mule Cart at any Town Stables!).`,
+      used: false,
+    },
+  ];
+
+  return {
+    depth: 0,
+    seed: floorSeed,
+    width,
+    height,
+    tiles,
+    explored,
+    rooms: [{ x: 2, y: 2, w: 11, h: 7, cx: 7, cy: 5 }],
+    stairsUp,
+    stairsDown,
+    traps: [],
+    chests: [],
+    braziers,
+    props,
+    portals: [],
+    triggers: [],
+    npcs: [],
+    monsters: [],
+    wanderingPool: [],
+    wanderingPoolMax: 0,
+    blueprintId: 'exterior_clearing',
+    tileset,
+    openSky: true,
+    isExteriorClearing: true,
+    cartPad: { x: 10, y: 5 },
+    turnClock: 0,
+    handcrafted: true,
   };
 }

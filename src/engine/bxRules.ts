@@ -2,6 +2,8 @@ import {
   AbilityScores,
   ArmorDef,
   CampaignState,
+  CartTier,
+  ExpeditionCartState,
   HeroClass,
   HirelingRole,
   InventoryItem,
@@ -758,6 +760,97 @@ export interface EncumbranceSummary {
   acPenalty: number;
   initPenalty: number;
   torchMult: number;
+}
+
+export interface CartTierMeta {
+  tier: CartTier;
+  name: string;
+  shortName: string;
+  costGp: number;
+  minStablesLevel: number;
+  capacityCn: number;
+  maxSupplyUnits: number;
+  shelterBonus: boolean;
+  lockboxProtection: boolean;
+  description: string;
+}
+
+export const CART_TIER_META: Record<CartTier, CartTierMeta> = {
+  mule_cart: {
+    tier: 'mule_cart',
+    name: 'Two-Wheeled Mule Cart',
+    shortName: 'Mule Cart',
+    costGp: 150,
+    minStablesLevel: 1,
+    capacityCn: 2500,
+    maxSupplyUnits: 16,
+    shelterBonus: false,
+    lockboxProtection: false,
+    description:
+      'Parks at every Dungeon Entrance Clearing. Holds 2,500 cn of treasure & bulky loot + 16 reserve supplies. Assign a Hireling or Warhound to guard it while delving!',
+  },
+  ironbound_wagon: {
+    tier: 'ironbound_wagon',
+    name: 'Ironbound Expedition Wagon',
+    shortName: 'Expedition Wagon',
+    costGp: 600,
+    minStablesLevel: 2,
+    capacityCn: 6000,
+    maxSupplyUnits: 32,
+    shelterBonus: true,
+    lockboxProtection: true,
+    description:
+      'Reinforced covered wagon (6,000 cn hold + 32 reserve supplies). Ironbound lockbox strongly resists bandit raids, and canvas shelter shields overland camps from storms & halves night ambushes!',
+  },
+};
+
+export function computeCartCargoCn(cart: ExpeditionCartState): {
+  loadCn: number;
+  capacityCn: number;
+  supplyUnits: number;
+  maxSupplyUnits: number;
+  itemsCn: number;
+  goldCn: number;
+  suppliesCn: number;
+} {
+  const meta = CART_TIER_META[cart.tier];
+  let itemsCn = 0;
+  for (const it of cart.items) itemsCn += it.weightCn;
+  const goldCn = Math.max(0, cart.haulGp) + Math.max(0, cart.goldGp);
+  const s = cart.supplies;
+  const supplyUnits = s.torches + s.rations + s.oilFlasks + s.ironSpikes;
+  const suppliesCn = s.torches * 30 + s.oilFlasks * 10 + s.ironSpikes * 5 + s.rations * 5;
+  const loadCn = itemsCn + goldCn + suppliesCn;
+  return {
+    loadCn,
+    capacityCn: meta.capacityCn,
+    supplyUnits,
+    maxSupplyUnits: meta.maxSupplyUnits,
+    itemsCn,
+    goldCn,
+    suppliesCn,
+  };
+}
+
+export function createInitialCart(tier: CartTier): ExpeditionCartState {
+  return {
+    tier,
+    attached: true,
+    parkedHex: null,
+    parkedTownId: null,
+    haulGp: 0,
+    goldGp: 0,
+    items: [],
+    supplies: {
+      torches: 0,
+      rations: 0,
+      oilFlasks: 0,
+      ironSpikes: 0,
+    },
+    guardMemberId: null,
+    unguardedTurns: 0,
+    lastRaidNotice: null,
+  };
 }
 
 export function getMaxTorchCapacity(state: CampaignState): number {

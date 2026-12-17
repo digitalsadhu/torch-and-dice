@@ -547,7 +547,34 @@ export class OverworldRenderer {
       );
     }
 
-    // 7. Party Token (with Boat/Sloop hull, animated water wake ripples, or Caravan flag!)
+    // 6b. Parked Expedition Cart / Wagon Marker (when unhitched on a hex or shore)
+    const expCart = controller.state.cart;
+    if (expCart && !expCart.attached && expCart.parkedHex) {
+      const { x: cx, y: cy } = this.hexToPixel(expCart.parkedHex.q, expCart.parkedHex.r, r, ox, oy);
+      ctx.save();
+      ctx.fillStyle = 'rgba(18, 24, 38, 0.92)';
+      ctx.beginPath();
+      ctx.arc(cx + r * 0.42, cy + r * 0.25, 10, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#ffae42';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.fillStyle = expCart.tier === 'ironbound_wagon' ? '#f0e6ce' : '#c9883a';
+      ctx.fillRect(cx + r * 0.42 - 5, cy + r * 0.25 - 4, 10, 6);
+      ctx.fillStyle = '#5a3618';
+      ctx.fillRect(cx + r * 0.42 - 4, cy + r * 0.25 + 2, 3, 3);
+      ctx.fillRect(cx + r * 0.42 + 1, cy + r * 0.25 + 2, 3, 3);
+      this.drawPill(
+        ctx,
+        cx + r * 0.42,
+        cy + r * 0.25 + 16,
+        expCart.tier === 'ironbound_wagon' ? 'PARKED WAGON' : 'PARKED CART',
+        '#ffae42'
+      );
+      ctx.restore();
+    }
+
+    // 7. Party Token (with Boat/Sloop hull, animated water wake ripples, Cart badge, or Caravan flag!)
     const { x: px, y: py } = this.hexToPixel(ow.partyHex.q, ow.partyHex.r, r, ox, oy);
     const partyTerrain = getHexTerrain(ow.partyHex.q, ow.partyHex.r);
     const onWater = partyTerrain === 'river' || partyTerrain === 'coast' || partyTerrain === 'deep_sea';
@@ -609,6 +636,28 @@ export class OverworldRenderer {
       spriteSize,
       spriteSize
     );
+
+    if (expCart?.attached && !onWater) {
+      // Crisp trailing 8-bit Cart / Wagon badge beside the party medallion!
+      const tx = px + r * 0.56;
+      const ty = py + r * 0.28;
+      ctx.fillStyle = 'rgba(12, 18, 30, 0.92)';
+      ctx.beginPath();
+      ctx.arc(tx, ty, 9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = expCart.haulGp > 0 ? '#ffd859' : '#c99a3b';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+      ctx.fillStyle = expCart.tier === 'ironbound_wagon' ? '#f0e6ce' : '#b87a38';
+      ctx.fillRect(tx - 5, ty - 4, 10, 5);
+      if (expCart.haulGp > 0) {
+        ctx.fillStyle = '#ffd859';
+        ctx.fillRect(tx - 3, ty - 6, 6, 2);
+      }
+      ctx.fillStyle = '#5a3618';
+      ctx.fillRect(tx - 4, ty + 1, 3, 3);
+      ctx.fillRect(tx + 1, ty + 1, 3, 3);
+    }
 
     if (ow.activeCaravan) {
       this.drawPill(ctx, px, py - r * 0.82, 'CARAVAN ESCORT', '#7dffb2');

@@ -4,7 +4,9 @@ import {
   ARCANE_SPELLS,
   ARMORS,
   canLevelUp,
+  CART_TIER_META,
   CLASS_META,
+  computeCartCargoCn,
   computePartyEncumbrance,
   DIVINE_SPELLS,
   formatMod,
@@ -31,7 +33,7 @@ import {
   WEAPONS,
 } from '../engine/bxRules';
 import { getCurrentDungeon, getCurrentFloor, getCurrentTown } from '../engine/world';
-import { ArtisanId, BuildingId, BuildingState, CombatActionMode, InteriorStationId, PartyMember, SpellId } from '../engine/types';
+import { ArtisanId, BuildingId, BuildingState, CartTier, CombatActionMode, InteriorStationId, PartyMember, SpellId } from '../engine/types';
 import { getBuildingInterior } from '../data/buildingInteriors';
 import { NAMED_ITEMS } from '../data/items';
 import { getFloorEnvironment } from '../data/biomes';
@@ -179,6 +181,7 @@ export class HudController {
     this.controller.onBossDefeated = (info) => this.playBossDefeatBanner(info);
     this.controller.onLootAcquired = (info) => this.showLootModal(info);
     this.controller.onTacticalTip = (tip) => this.showTacticalTipToast(tip);
+    this.controller.onOpenCartManifest = () => this.openCartDialog();
     this.levelUpEl.addEventListener('close', () => {
       if (this.pendingLevelUp) {
         this.finalizeLevelUpDialog();
@@ -381,6 +384,161 @@ export class HudController {
         <div class="lu-footer" style="justify-content:space-between;">
           <button type="button" class="btn" data-action="open-title">🏠 Return to Title Screen</button>
           <button type="button" class="btn btn-gold" data-action="close-chronicle">Back to Game</button>
+        </div>
+      </div>
+    `;
+    if (!this.chronicleEl.open) this.chronicleEl.showModal();
+  }
+
+  public openCartDialog(): void {
+    const state = this.controller.state;
+    const cart = state.cart;
+    if (!cart) {
+      this.controller.addLog('You do not own an Expedition Cart yet — buy a Mule Cart (150 GP) at any Town Stables!', 'warn');
+      return;
+    }
+    const meta = CART_TIER_META[cart.tier];
+    const cargo = computeCartCargoCn(cart);
+    const accessible = this.controller.isCartAccessibleHere();
+    const guard = this.controller.getCartGuard();
+    const hirelings = state.party.filter((m) => m.alive && m.kind === 'hireling');
+    const totalCartGp = cart.haulGp + cart.goldGp;
+    const pct = Math.min(100, Math.round((cargo.loadCn / cargo.capacityCn) * 100));
+
+    const raidRiskHtml = guard
+      ? `<span style="color:#69e38a;">🛡️ GUARDED by ${esc(guard.name)} (${esc(getRoleLabel(guard))}) — 0% Raid Risk while delving!</span>`
+      : meta.lockboxProtection
+        ? `<span style="color:#ffd859;">🔒 Ironbound Lockbox (Low 5% raid risk unguarded — assign a Hireling/Warhound for 0% risk!)</span>`
+        : `<span style="color:#ff8e5c;">⚠️ UNGUARDED (18% bandit raid risk per 20 underground turns if loaded — assign a Hireling/Warhound!)</span>`;
+
+    const guardBtns = `
+      <button type="button" class="btn btn-sm ${!guard ? 'btn-gold active' : ''}" data-action="cart-set-guard" data-member-id="">None (Bring Everyone)</button>
+      ${hirelings
+        .map(
+          (h) =>
+            `<button type="button" class="btn btn-sm ${guard?.id === h.id ? 'btn-gold active' : ''}" data-action="cart-set-guard" data-member-id="${h.id}">🛡️ ${esc(h.name)} (${esc(getRoleShortLabel(h))})</button>`
+        )
+        .join('')}
+    `;
+
+    const supplyDefs: Array<{
+      key: 'torches' | 'rations' | 'oilFlasks' | 'ironSpikes';
+      label: string;
+      wt: number;
+    }> = [
+      { key: 'torches', label: '🔥 Torches', wt: 30 },
+      { key: 'rations', label: '🍖 Iron Rations', wt: 5 },
+      { key: 'oilFlasks', label: '🫙 Oil Flasks', wt: 10 },
+      { key: 'ironSpikes', label: '📌 Iron Spikes', wt: 5 },
+    ];
+
+    const supplyRows = supplyDefs
+      .map((sd) => {
+        const partyHave = state.supplies[sd.key] ?? 0;
+        const cartHave = cart.supplies[sd.key] ?? 0;
+        return `
+          <div class="town-row" style="padding:5px 8px;">
+            <div class="town-row-info">
+              <span class="town-row-title" style="font-size:11.5px;">${sd.label} <span style="color:#9aa7bd;">(${sd.wt} cn ea)</span></span>
+              <span class="town-row-sub">Party: <strong>${partyHave}</strong> · In Cart: <strong style="color:#ffd859;">${cartHave}</strong></span>
+            </div>
+            <div style="display:flex;gap:4px;">
+              <button type="button" class="btn btn-sm" data-action="cart-supply" data-kind="${sd.key}" data-delta="1" ${!accessible || partyHave <= 0 ? 'disabled' : ''}>Stash &rarr;</button>
+              <button type="button" class="btn btn-sm btn-gold" data-action="cart-supply" data-kind="${sd.key}" data-delta="-1" ${!accessible || cartHave <= 0 ? 'disabled' : ''}>&larr; Take</button>
+            </div>
+          </div>`;
+      })
+      .join('');
+
+    const packRows =
+      state.pack.length > 0
+        ? state.pack
+            .map(
+              (it) => `
+                <div class="town-row" style="padding:4px 7px;">
+                  <div class="town-row-info">
+                    <span class="town-row-title" style="font-size:11px;">${esc(it.name)}</span>
+                    <span class="town-row-sub">${it.weightCn} cn · ${it.valueGp} GP</span>
+                  </div>
+                  <button type="button" class="btn btn-sm" data-action="cart-item-in" data-item-id="${it.id}" ${!accessible ? 'disabled' : ''}>Stash &rarr;</button>
+                </div>`
+            )
+            .join('')
+        : '<div style="font-size:11px;color:#8ea2bc;padding:6px;">Party pack is empty.</div>';
+
+    const cartItemRows =
+      cart.items.length > 0
+        ? cart.items
+            .map(
+              (it) => `
+                <div class="town-row" style="padding:4px 7px;border-color:#5b4b25;">
+                  <div class="town-row-info">
+                    <span class="town-row-title" style="font-size:11px;color:#ffd859;">${esc(it.name)}</span>
+                    <span class="town-row-sub">${it.weightCn} cn · ${it.valueGp} GP</span>
+                  </div>
+                  <button type="button" class="btn btn-sm btn-gold" data-action="cart-item-out" data-item-id="${it.id}" ${!accessible ? 'disabled' : ''}>&larr; Take</button>
+                </div>`
+            )
+            .join('')
+        : '<div style="font-size:11px;color:#8ea2bc;padding:6px;">No items stashed in cart bed.</div>';
+
+    this.chronicleEl.innerHTML = `
+      <div class="dialog-shell" style="max-inline-size:690px;">
+        <div class="dialog-header">
+          <span>🛒 ${esc(meta.name.toUpperCase())} — CARGO MANIFEST</span>
+          <button type="button" class="btn btn-sm" data-action="close-chronicle">Close [Esc]</button>
+        </div>
+        <div class="dialog-body" style="display:flex;flex-direction:column;gap:10px;max-block-size:74vh;overflow-y:auto;">
+          <div style="padding:8px 10px;background:#131b2b;border:1px solid #c99a3b;display:flex;flex-direction:column;gap:6px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;">
+              <span>Cargo Load: <strong style="color:#ffd859;">${cargo.loadCn.toLocaleString()} / ${cargo.capacityCn.toLocaleString()} cn (${pct}%)</strong></span>
+              <span>Reserve Rack: <strong style="color:#7ce2ff;">${cargo.supplyUnits} / ${cargo.maxSupplyUnits}</strong> · ${cart.attached ? 'Hitched to Party' : `Parked at (${cart.parkedHex?.q ?? '?'},${cart.parkedHex?.r ?? '?'})`}</span>
+            </div>
+            <div style="block-size:7px;background:#0a0e16;border:1px solid #3d4b66;">
+              <div style="inline-size:${pct}%;block-size:100%;background:${pct > 85 ? '#ff8e3c' : '#ffd859'};"></div>
+            </div>
+            <div style="font-size:11.5px;">${raidRiskHtml}</div>
+          </div>
+
+          ${
+            !accessible
+              ? `<div class="title-notice" style="border-color:#ff8e3c;color:#ffd0a6;">Your ${esc(meta.shortName)} is not currently beside you — step back to the Floor 0 Staging Clearing, march to its parked hex, or summon it from any Town Stables!</div>`
+              : ''
+          }
+
+          <div class="town-row" style="border-color:#ffd859;background:#1d1a10;">
+            <div class="town-row-info">
+              <span class="town-row-title" style="color:#ffd859;">Treasure Chest Hold: ${totalCartGp.toLocaleString()} GP (${cart.haulGp.toLocaleString()} Haul GP → 1:1 XP in Town!)</span>
+              <span class="town-row-sub">Party currently carrying <strong>${state.carriedGp.toLocaleString()} Haul GP</strong>${state.world.currentLocation.kind !== 'town' ? ` + <strong>${state.treasuryGp.toLocaleString()} Purse GP</strong>` : ''}. Offloading coins drops your combat encumbrance immediately!</span>
+            </div>
+            <div style="display:flex;gap:5px;flex-wrap:wrap;">
+              <button type="button" class="btn btn-sm btn-gold" data-action="cart-stash-gp" ${!accessible || (state.carriedGp <= 0 && (state.world.currentLocation.kind === 'town' || state.treasuryGp <= 0)) ? 'disabled' : ''}>⬇ Stash All GP</button>
+              <button type="button" class="btn btn-sm" data-action="cart-retrieve-gp" ${!accessible || totalCartGp <= 0 ? 'disabled' : ''}>⬆ Take GP</button>
+            </div>
+          </div>
+
+          <div class="section-title">Cart Guard (Stays Outside on Watch While You Delve Underground)</div>
+          <div style="display:flex;gap:5px;flex-wrap:wrap;">
+            ${hirelings.length > 0 ? guardBtns : '<span style="font-size:11px;color:#9aa7bd;">Hire a Man-at-Arms, Porter, Torchbearer, or Trained Warhound at any Tavern to guard your parked cart!</span>'}
+          </div>
+
+          <div class="section-title">Reserve Supplies Rack (${cargo.supplyUnits}/${cargo.maxSupplyUnits} units)</div>
+          <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;">${supplyRows}</div>
+
+          <div class="section-title">Bulky Gear &amp; Treasure Transfers</div>
+          <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;">
+            <div>
+              <div style="font-size:11px;color:#9ec2e6;margin-bottom:4px;font-weight:700;">Party Pack (${state.pack.length})</div>
+              <div style="display:flex;flex-direction:column;gap:4px;max-block-size:160px;overflow-y:auto;">${packRows}</div>
+            </div>
+            <div>
+              <div style="font-size:11px;color:#ffd859;margin-bottom:4px;font-weight:700;">In ${esc(meta.shortName)} (${cart.items.length})</div>
+              <div style="display:flex;flex-direction:column;gap:4px;max-block-size:160px;overflow-y:auto;">${cartItemRows}</div>
+            </div>
+          </div>
+        </div>
+        <div class="lu-footer">
+          <button type="button" class="btn btn-gold" data-action="close-chronicle">Done</button>
         </div>
       </div>
     `;
@@ -1600,13 +1758,20 @@ export class HudController {
                 <span class="label">(${state.supplies.torches}${heroTorchCarrier ? ` · ${esc(heroTorchCarrier.name)}` : ''})</span>
               </span>`;
 
+    const cartObj = state.cart;
+    const cartTopBtn =
+      cartObj?.attached && floor?.isExteriorClearing
+        ? `<button type="button" class="btn btn-sm btn-gold" data-action="open-cart" title="Load/Unload Expedition Cart (${(cartObj.haulGp + cartObj.goldGp).toLocaleString()} GP · ${cartObj.items.length} items)">🛒 Cart (${(cartObj.haulGp + cartObj.goldGp).toLocaleString()}g)</button>`
+        : '';
+
     this.topBarEl.innerHTML = `
       <div class="top-group">
-        <span class="top-stat" title="${esc(floorEnv.biomeRuleLabel)}"><span class="val-gold">${esc(dungeon?.name ?? 'DUNGEON')} — FL ${floor?.depth ?? 1}</span></span>
+        <span class="top-stat" title="${esc(floorEnv.biomeRuleLabel)}"><span class="val-gold">${esc(dungeon?.name ?? 'DUNGEON')} — ${floor?.isExteriorClearing ? 'OUTSIDE STAGING CAMP' : `FL ${floor?.depth ?? 1}`}</span></span>
         ${lightStatHtml}
-        <span class="top-stat" title="Delve Momentum: Clear rooms, open chests & descend deeper in one run to boost XP tally, chest gold & rare loot odds!"><span class="label">STREAK</span> <span class="${momClass}">${mom.label}</span></span>
+        ${floor?.isExteriorClearing ? '' : `<span class="top-stat" title="Delve Momentum: Clear rooms, open chests & descend deeper in one run to boost XP tally, chest gold & rare loot odds!"><span class="label">STREAK</span> <span class="${momClass}">${mom.label}</span></span>`}
       </div>
       <div class="top-group top-actions">
+        ${cartTopBtn}
         <span class="top-stat"><span class="label">HAUL</span> <span class="val-gold">${state.carriedGp} GP</span></span>
         <span class="top-stat" title="${encTip}${state.supplies.floatingDiscActive ? ' · Floating Disc (+500 cn) active!' : ''}"><span class="label">LOAD</span> <span class="${encClass}">${enc.loadCn}/${enc.capacityCn}${encLabel}${state.supplies.floatingDiscActive ? ' [DISC]' : ''}</span></span>
         ${keyCount > 0 ? `<span class="top-stat" title="Carried Dungeon Keys (unlock locked doors silently): ${esc(keyNames)}"><span class="label">KEYS</span> <span class="val-gold">${keyCount}</span></span>` : ''}
@@ -1963,6 +2128,11 @@ export class HudController {
       .join(' ');
 
     const statusTags: string[] = [];
+    if (this.controller.isMemberGuardingCartUnderground(m)) {
+      statusTags.push('GUARDING CART');
+    } else if (state.cart?.guardMemberId === m.id) {
+      statusTags.push('CART GUARD');
+    }
     if (holdingTorch) statusTags.push('TORCH');
     if (m.poisoned) statusTags.push('PSN');
     if (m.diseased) statusTags.push('FEVER');
@@ -2063,6 +2233,31 @@ export class HudController {
     if (!state.combat.active) {
       const floor = getCurrentFloor(state);
       const leader = this.controller.getLeader();
+      if (floor?.isExteriorClearing) {
+        const dungeon = getCurrentDungeon(state);
+        const cart = state.cart;
+        const onTile = leader ? floor.tiles[leader.y]?.[leader.x] : null;
+        const heroCount = this.controller.getLivingHeroes().length;
+        const canCamp = (state.supplies.rations + (state.supplies.heartyRations ?? 0)) >= heroCount && heroCount > 0;
+        const primaryClearingBtn =
+          onTile === 'stairs_down'
+            ? `<button type="button" class="btn btn-gold btn-primary-span" data-action="use-stairs">[E] Descend into ${esc(dungeon?.name ?? 'Dungeon')} — Floor 1</button>`
+            : onTile === 'stairs_up'
+              ? `<button type="button" class="btn btn-gold btn-primary-span" data-action="use-stairs">[E] Leave to Borderlands Overworld</button>`
+              : `<button type="button" class="btn btn-gold btn-primary-span" data-action="clearing-descend">▼ Descend into Floor 1</button>`;
+        const cartBtnHtml = cart?.attached
+          ? `<button type="button" class="btn btn-gold" data-action="open-cart">🛒 Manage ${esc(CART_TIER_META[cart.tier].shortName)} (${(cart.haulGp + cart.goldGp).toLocaleString()}g)</button>
+             ${state.carriedGp > 0 ? `<button type="button" class="btn" data-action="cart-stash-gp">⬇ Stash ${state.carriedGp} GP</button>` : ''}`
+          : '';
+        this.actionBarEl.innerHTML = `
+          ${primaryClearingBtn}
+          ${cartBtnHtml}
+          <button type="button" class="btn" data-action="clearing-camp" ${canCamp ? '' : 'disabled'} title="Rest at the Staging Clearing campfire (-1 ration/hero, +1 Day, restores HP & spells)">🔥 Camp at Clearing</button>
+          <button type="button" class="btn" data-action="clearing-leave">← Exit to Overworld</button>
+          <button type="button" class="btn" data-action="open-sheet">[I] Pack (${state.pack.length})</button>
+        `;
+        return;
+      }
       const onStairs =
         floor && leader
           ? floor.tiles[leader.y][leader.x] === 'stairs_up' ||
@@ -2612,6 +2807,32 @@ export class HudController {
         `
         : '';
 
+    let cartBanner = '';
+    if (state.cart) {
+      const cMeta = CART_TIER_META[state.cart.tier];
+      const cargo = computeCartCargoCn(state.cart);
+      const guard = this.controller.getCartGuard();
+      const canHitchHere =
+        !state.cart.attached &&
+        Boolean(state.cart.parkedHex && state.cart.parkedHex.q === q && state.cart.parkedHex.r === r);
+      const locNote = state.cart.attached
+        ? `Rolling with party · ${cargo.loadCn.toLocaleString()}/${cargo.capacityCn.toLocaleString()} cn · ${(state.cart.haulGp + state.cart.goldGp).toLocaleString()} GP${guard ? ` · 🛡️ ${esc(guard.name)}` : ''}`
+        : `Parked at (${state.cart.parkedHex?.q ?? '?'},${state.cart.parkedHex?.r ?? '?'}) · ${(state.cart.haulGp + state.cart.goldGp).toLocaleString()} GP inside`;
+      cartBanner = `
+        <div class="town-row" style="border-color:${state.cart.attached ? '#ffd859' : '#ff8e3c'};background:#1a1912;margin-bottom:6px;">
+          <div class="town-row-info">
+            <span class="town-row-title" style="color:#ffd859;">🛒 ${esc(cMeta.shortName)} ${state.cart.attached ? '<span class="pill-badge">HITCHED</span>' : '<span class="pill-badge danger">PARKED</span>'}</span>
+            <span class="town-row-sub">${locNote}</span>
+          </div>
+          <div style="display:flex;gap:4px;flex-wrap:wrap;">
+            ${state.cart.attached || canHitchHere ? `<button type="button" class="btn btn-sm btn-gold" data-action="open-cart">Cargo</button>` : ''}
+            ${state.cart.attached || canHitchHere ? `<button type="button" class="btn btn-sm" data-action="cart-toggle-park">${state.cart.attached ? 'Park' : 'Hitch'}</button>` : ''}
+            ${!state.cart.attached && !canHitchHere && state.cart.parkedHex ? `<button type="button" class="btn btn-sm" data-action="ow-march-to" data-q="${state.cart.parkedHex.q}" data-r="${state.cart.parkedHex.r}">March</button>` : ''}
+          </div>
+        </div>
+      `;
+    }
+
     this.sidePanelEl.innerHTML = `
       <div class="scroll-region" style="padding:10px;">
         <div class="town-row" style="background:#141d2e;border-color:#3a567a;margin-bottom:6px;">
@@ -2622,6 +2843,7 @@ export class HudController {
           </div>
         </div>
         ${caravanBanner}
+        ${cartBanner}
         ${townServicesHtml}
         ${currentFeatureHtml}
         ${treasureMapsHtml}
@@ -4685,6 +4907,10 @@ export class HudController {
     const availGp = this.controller.getAvailableTownGp();
     const muleCost = this.controller.getStablesPackMulePrice();
     const hasMule = Boolean(state.supplies.hasPackMule);
+    const cart = state.cart;
+    const muleCartCost = this.controller.getStablesCartPrice('mule_cart');
+    const wagonCost = this.controller.getStablesCartPrice('ironbound_wagon');
+    const summonCost = this.controller.getEffectivePrice(25);
     const coachCost = this.controller.getEffectivePrice(15);
     const otherTowns = Object.values(state.world.towns).filter((t) => t.id !== town.id);
 
@@ -4714,6 +4940,41 @@ export class HudController {
           <span class="town-row-sub">Permanent <strong>+350 cn</strong> carrying capacity &amp; <strong>+2 torch carry cap</strong> across all delves!</span>
         </div>
         <button type="button" class="btn btn-sm btn-gold" data-action="stables-pack-mule" ${hasMule || availGp < muleCost ? 'disabled' : ''}>${hasMule ? 'Owned' : `${muleCost} GP`}</button>
+      </div>
+      <div class="section-title">Expedition Carts &amp; Wagons (Park at Dungeon Clearings!)</div>
+      ${
+        cart
+          ? `
+            <div class="town-row" style="border-color:#ffd859;background:#1a1912;">
+              <div class="town-row-info">
+                <span class="town-row-title" style="color:#ffd859;">🛒 ${esc(CART_TIER_META[cart.tier].name)} <span class="pill-badge">${cart.attached ? 'HITCHED' : 'PARKED'}</span></span>
+                <span class="town-row-sub">${computeCartCargoCn(cart).loadCn.toLocaleString()}/${CART_TIER_META[cart.tier].capacityCn.toLocaleString()} cn · ${cart.items.length} items · ${(cart.haulGp + cart.goldGp).toLocaleString()} GP</span>
+              </div>
+              <div style="display:flex;gap:5px;flex-wrap:wrap;">
+                <button type="button" class="btn btn-sm btn-gold" data-action="open-cart">Cargo</button>
+                ${
+                  !cart.attached
+                    ? `<button type="button" class="btn btn-sm" data-action="stables-summon-cart" ${availGp < summonCost ? 'disabled' : ''}>Summon (${summonCost} GP)</button>`
+                    : `<button type="button" class="btn btn-sm" data-action="cart-toggle-park">Stable Here</button>`
+                }
+              </div>
+            </div>
+          `
+          : ''
+      }
+      <div class="town-row">
+        <div class="town-row-info">
+          <span class="town-row-title">Two-Wheeled Mule Cart ${cart?.tier === 'mule_cart' ? '<span class="pill-badge">OWNED</span>' : ''}</span>
+          <span class="town-row-sub"><strong>2,500 cn</strong> treasure hold + <strong>16 reserve supplies</strong>. Parks outside every dungeon entrance clearing — assign a Guard to stop bandit raids!</span>
+        </div>
+        <button type="button" class="btn btn-sm btn-gold" data-action="stables-buy-cart" data-tier="mule_cart" ${cart || availGp < muleCartCost ? 'disabled' : ''}>${cart ? 'Owned' : `${muleCartCost} GP`}</button>
+      </div>
+      <div class="town-row">
+        <div class="town-row-info">
+          <span class="town-row-title">Ironbound Expedition Wagon ${cart?.tier === 'ironbound_wagon' ? '<span class="pill-badge">OWNED</span>' : '<span class="pill-badge">LV 2</span>'}</span>
+          <span class="town-row-sub"><strong>6,000 cn</strong> hold + <strong>32 reserve supplies</strong> + ironbound lockbox (resists raids!) + covered camp shelter (-50% night ambushes)!</span>
+        </div>
+        <button type="button" class="btn btn-sm btn-gold" data-action="stables-buy-cart" data-tier="ironbound_wagon" ${cart?.tier === 'ironbound_wagon' || stables.level < 2 || availGp < wagonCost ? 'disabled' : ''}>${cart?.tier === 'ironbound_wagon' ? 'Owned' : cart?.tier === 'mule_cart' ? `Upgrade ${wagonCost} GP` : `${wagonCost} GP`}</button>
       </div>
       <div class="town-row">
         <div class="town-row-info">
@@ -6387,6 +6648,72 @@ export class HudController {
         }
         case 'stables-pack-mule':
           this.controller.stablesBuyPackMule();
+          break;
+        case 'stables-buy-cart': {
+          const tier = target.dataset.tier as CartTier | undefined;
+          if (tier) this.controller.stablesBuyCart(tier);
+          break;
+        }
+        case 'stables-summon-cart':
+          this.controller.stablesSummonParkedCart();
+          break;
+        case 'open-cart':
+          this.openCartDialog();
+          break;
+        case 'cart-toggle-park':
+          this.controller.toggleParkCartHere();
+          break;
+        case 'cart-stash-gp':
+          this.controller.stashAllHaulToCart();
+          if (this.chronicleEl.open) this.openCartDialog();
+          break;
+        case 'cart-retrieve-gp':
+          this.controller.retrieveGpFromCart();
+          if (this.chronicleEl.open) this.openCartDialog();
+          break;
+        case 'cart-item-in': {
+          const itemId = target.dataset.itemId;
+          if (itemId) {
+            this.controller.transferItemToCart(itemId);
+            if (this.chronicleEl.open) this.openCartDialog();
+          }
+          break;
+        }
+        case 'cart-item-out': {
+          const itemId = target.dataset.itemId;
+          if (itemId) {
+            this.controller.transferItemFromCart(itemId);
+            if (this.chronicleEl.open) this.openCartDialog();
+          }
+          break;
+        }
+        case 'cart-supply': {
+          const kind = target.dataset.kind as 'torches' | 'rations' | 'oilFlasks' | 'ironSpikes' | undefined;
+          const delta = Number(target.dataset.delta);
+          if (kind && !Number.isNaN(delta)) {
+            this.controller.transferSupplyToCart(kind, delta);
+            if (this.chronicleEl.open) this.openCartDialog();
+          }
+          break;
+        }
+        case 'cart-set-guard': {
+          const memberId = target.dataset.memberId || null;
+          this.controller.setCartGuard(memberId);
+          if (this.chronicleEl.open) this.openCartDialog();
+          break;
+        }
+        case 'clearing-descend': {
+          const d = getCurrentDungeon(this.controller.state);
+          if (d) this.controller.descendToDungeon(d.id, 1);
+          break;
+        }
+        case 'clearing-leave': {
+          const d = getCurrentDungeon(this.controller.state);
+          if (d) this.controller.exitDungeonToOverworld(d.id);
+          break;
+        }
+        case 'clearing-camp':
+          this.controller.campAtStagingClearing();
           break;
         case 'fast-travel': {
           const townId = target.dataset.townId;

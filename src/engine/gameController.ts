@@ -5,6 +5,7 @@ import {
   BuildingId,
   BuildingState,
   CampaignState,
+  CartTier,
   ChronicleEntry,
   CombatActionMode,
   DialogueChoice,
@@ -114,10 +115,13 @@ import {
   areFactionsRival,
   ARMORS,
   canLevelUp,
+  CART_TIER_META,
   CLASS_META,
+  computeCartCargoCn,
   computePartyEncumbrance,
   createHero,
   createHireling,
+  createInitialCart,
   createLootItem,
   getClassTitle,
   getDefaultFactionForKind,
@@ -266,6 +270,7 @@ export class GameController {
   public onBossDefeated?: (info: BossDefeatBannerInfo) => void;
   public onLootAcquired?: (info: LootAcquiredInfo) => void;
   public onTacticalTip?: (tip: OnboardingTipDef) => void;
+  public onOpenCartManifest?: () => void;
   public activeDiceGame: {
     wagerGp: number;
     playerScore: number;
@@ -481,8 +486,46 @@ export class GameController {
   // Party & Saving Throw Helpers
   // ---------------------------------------------------------------------------
 
+  public getCartGuard(): PartyMember | null {
+    const cart = this.state.cart;
+    if (!cart || !cart.guardMemberId) return null;
+    const guard = this.state.party.find(
+      (m) => m.id === cart.guardMemberId && m.alive && m.kind === 'hireling'
+    );
+    return guard ?? null;
+  }
+
+  /** True when a hireling/warhound is stationed outside watching the Cart while the party delves underground. */
+  public isMemberGuardingCartUnderground(member: PartyMember): boolean {
+    const cart = this.state.cart;
+    const loc = this.state.world.currentLocation;
+    if (!cart || !cart.attached || !cart.guardMemberId) return false;
+    if (loc.kind !== 'dungeon' || loc.depth < 1) return false;
+    return member.id === cart.guardMemberId && member.alive && member.kind === 'hireling';
+  }
+
+  /** True when the party currently has physical access to their Expedition Cart (to load/unload cargo). */
+  public isCartAccessibleHere(): boolean {
+    const cart = this.state.cart;
+    if (!cart) return false;
+    const loc = this.state.world.currentLocation;
+    if (loc.kind === 'town') {
+      return cart.attached || cart.parkedTownId === loc.townId;
+    }
+    if (loc.kind === 'overworld') {
+      return (
+        cart.attached ||
+        Boolean(cart.parkedHex && cart.parkedHex.q === loc.q && cart.parkedHex.r === loc.r)
+      );
+    }
+    if (loc.kind === 'dungeon') {
+      return loc.depth === 0 && cart.attached;
+    }
+    return false;
+  }
+
   public getLivingParty(): PartyMember[] {
-    return this.state.party.filter((m) => m.alive);
+    return this.state.party.filter((m) => m.alive && !this.isMemberGuardingCartUnderground(m));
   }
 
   public getLivingHeroes(): PartyMember[] {
@@ -2444,9 +2487,36 @@ export class GameController {
         'good'
       );
     }
-    if (this.state.carriedGp > 0 || this.state.delveMonsterXp > 0) {
+    // Auto-reattach cart if parked at this Town; fold attached Cart Haul GP into Town Expedition Tally!
+    const cartHere = this.state.cart;
+    if (cartHere && !cartHere.attached && cartHere.parkedTownId === tid) {
+      cartHere.attached = true;
+      cartHere.parkedTownId = null;
+      cartHere.parkedHex = null;
+      this.addLog(
+        `Re-hitched your ${CART_TIER_META[cartHere.tier].shortName} from the ${this.state.world.towns[tid].name} Stables.`,
+        'good'
+      );
+    }
+    const cartHaulGp = cartHere && cartHere.attached ? Math.max(0, cartHere.haulGp) : 0;
+    const cartPurseGp = cartHere && cartHere.attached ? Math.max(0, cartHere.goldGp) : 0;
+    if (cartHere && cartHere.attached) {
+      cartHere.unguardedTurns = 0;
+      if (cartPurseGp > 0) {
+        this.state.treasuryGp += cartPurseGp;
+        cartHere.goldGp = 0;
+        this.addLog(
+          `Unloaded ${cartPurseGp} GP from your ${CART_TIER_META[cartHere.tier].shortName} into the party purse.`,
+          'gold'
+        );
+      }
+    }
+    if (this.state.carriedGp > 0 || cartHaulGp > 0 || this.state.delveMonsterXp > 0) {
       const livingHeroes = this.getLivingHeroes();
-      const goldBanked = this.state.carriedGp;
+      const goldBanked = this.state.carriedGp + cartHaulGp;
+      if (cartHere && cartHere.attached && cartHaulGp > 0) {
+        cartHere.haulGp = 0;
+      }
       const monsterXpBanked = this.state.delveMonsterXp;
       for (const m of this.state.party) {
         if (!m.alive) continue;
@@ -2576,7 +2646,7 @@ export class GameController {
     if (!ow.discoveredDungeons.includes(dId)) {
       ow.discoveredDungeons.push(dId);
     }
-    this.descendToDungeon(dId, 1);
+    this.descendToDungeon(dId, 0);
   }
 
   public setOverworldAutoPath(goalQ: number, goalR: number): void {
@@ -2758,10 +2828,39 @@ export class GameController {
       }
     }
 
+    const prevHex = { q: ow.partyHex.q, r: ow.partyHex.r };
     const finalTerrain = getHexTerrain(destQ, destR);
     const meta = TERRAIN_META[finalTerrain];
     ow.partyHex = { q: destQ, r: destR };
     this.state.world.currentLocation = { kind: 'overworld', q: destQ, r: destR };
+
+    // Expedition Cart water parking & auto-hitching on land return
+    const cart = this.state.cart;
+    const isWaterHex = finalTerrain === 'river' || finalTerrain === 'coast' || finalTerrain === 'deep_sea';
+    if (cart && cart.attached && isWaterHex) {
+      cart.attached = false;
+      cart.parkedHex = prevHex;
+      cart.parkedTownId = findTownAtHex(prevHex.q, prevHex.r) ?? null;
+      this.addLog(
+        `Parked your ${CART_TIER_META[cart.tier].shortName} safely on shore at (${prevHex.q},${prevHex.r}) before taking to the water.`,
+        'warn'
+      );
+    } else if (
+      cart &&
+      !cart.attached &&
+      !isWaterHex &&
+      cart.parkedHex &&
+      cart.parkedHex.q === destQ &&
+      cart.parkedHex.r === destR
+    ) {
+      cart.attached = true;
+      cart.parkedHex = null;
+      cart.parkedTownId = null;
+      this.addLog(
+        `Re-hitched your parked ${CART_TIER_META[cart.tier].shortName} at (${destQ},${destR})!`,
+        'good'
+      );
+    }
 
     const baseSight =
       finalTerrain === 'hills' || finalTerrain === 'mountain' || hasThief || hasElfOrHalfling ? 2 : 1;
@@ -2771,6 +2870,13 @@ export class GameController {
     let dayCost = meta.baseDays * weatherMeta.travelDaysMult;
     if (this.state.supplies.hasPackMule && finalTerrain !== 'river' && finalTerrain !== 'coast') {
       dayCost *= 0.88;
+    }
+    if (cart && cart.attached) {
+      if (finalTerrain === 'forest' || finalTerrain === 'hills') {
+        dayCost *= 1.12;
+      } else if (finalTerrain === 'swamp' || finalTerrain === 'mountain') {
+        dayCost *= 1.3;
+      }
     }
     if (calNow.season === 'winter' && finalTerrain !== 'road' && finalTerrain !== 'river' && finalTerrain !== 'coast') {
       dayCost *= 1.25;
@@ -3477,8 +3583,12 @@ export class GameController {
     const watchHero = living.find((h) => h.id === watchMemberId) ?? living[0];
     const watchCls = watchHero?.heroClass;
 
+    const hasWagonShelter = Boolean(
+      this.state.cart?.attached && CART_TIER_META[this.state.cart.tier].shelterBonus
+    );
     for (const m of this.getLivingParty()) {
       let heal = meal === 'stew' ? rollDie(6) + 2 : meal === 'ale_feast' ? rollDie(6) + 1 : rollDie(4);
+      if (hasWagonShelter) heal += 1;
       if (watchCls === 'cleric') {
         heal += 2;
         m.poisoned = false;
@@ -3541,6 +3651,13 @@ export class GameController {
     const t = getHexTerrain(ow.partyHex.q, ow.partyHex.r);
     let campAmbushChance = scoutOnWatch ? 0.06 : 0.16;
     if (hasHound) campAmbushChance *= 0.5;
+    if (hasWagonShelter) {
+      campAmbushChance *= 0.5;
+      this.addLog(
+        'IRONBOUND WAGON SHELTER: Canvas roof shields the band from the elements (+1 extra HP & 50% lower ambush risk)!',
+        'good'
+      );
+    }
     if (!findTownAtHex(ow.partyHex.q, ow.partyHex.r) && Math.random() < campAmbushChance) {
       const avgLv = living.reduce((s, h) => s + h.level, 0) / Math.max(1, living.length);
       ow.pendingEncounter = rollWildernessEncounter(
@@ -5386,6 +5503,335 @@ export class GameController {
       `Outfitted a sturdy Borderland Pack Mule (${cost} GP) — permanent +350 cn carrying capacity & +2 torch carry cap!`,
       'gold'
     );
+    this.emit();
+  }
+
+  public getStablesCartPrice(tier: CartTier): number {
+    const meta = CART_TIER_META[tier];
+    const base =
+      tier === 'ironbound_wagon' && this.state.cart?.tier === 'mule_cart'
+        ? Math.max(100, meta.costGp - CART_TIER_META.mule_cart.costGp)
+        : meta.costGp;
+    return this.getEffectivePrice(base);
+  }
+
+  public stablesBuyCart(tier: CartTier): void {
+    const town = getCurrentTown(this.state);
+    const meta = CART_TIER_META[tier];
+    if (!town || (town.buildings.stables?.level ?? 0) < meta.minStablesLevel) {
+      this.addLog(
+        `Requires Stables Lv ${meta.minStablesLevel} to purchase a ${meta.name}!`,
+        'warn'
+      );
+      this.emit();
+      return;
+    }
+    if (this.state.cart?.tier === tier) {
+      this.addLog(`Your band already owns a ${meta.name}!`, 'warn');
+      this.emit();
+      return;
+    }
+    if (this.state.cart?.tier === 'ironbound_wagon' && tier === 'mule_cart') {
+      this.addLog('You already own the superior Ironbound Expedition Wagon!', 'warn');
+      this.emit();
+      return;
+    }
+    const cost = this.getStablesCartPrice(tier);
+    if (!this.spendTownGold(cost)) {
+      this.addLog(`Need ${cost} GP to purchase the ${meta.name}.`, 'warn');
+      this.emit();
+      return;
+    }
+    const prev = this.state.cart;
+    if (prev && tier === 'ironbound_wagon') {
+      prev.tier = 'ironbound_wagon';
+      prev.attached = true;
+      prev.parkedHex = null;
+      prev.parkedTownId = null;
+      this.addLog(
+        `UPGRADED TO IRONBOUND EXPEDITION WAGON (${cost} GP trade-in)! 6,000 cn hold, lockbox raid protection & covered camp shelter!`,
+        'gold'
+      );
+    } else {
+      this.state.cart = createInitialCart(tier);
+      this.addLog(
+        `OUTFITTED ${meta.name.toUpperCase()} (${cost} GP)! Parks outside every overland dungeon clearing — load up to ${meta.capacityCn.toLocaleString()} cn of treasure!`,
+        'gold'
+      );
+    }
+    sfx.play('quest');
+    this.emit();
+  }
+
+  public stablesSummonParkedCart(): void {
+    const town = getCurrentTown(this.state);
+    const cart = this.state.cart;
+    if (!town || !cart || cart.attached) return;
+    const fee = this.getEffectivePrice(25);
+    if (!this.spendTownGold(fee)) {
+      this.addLog(`Need ${fee} GP for Stables teamsters to haul your parked cart back to ${town.name}.`, 'warn');
+      this.emit();
+      return;
+    }
+    cart.attached = true;
+    cart.parkedHex = null;
+    cart.parkedTownId = null;
+    sfx.play('quest');
+    this.addLog(
+      `Stables teamsters fetched your ${CART_TIER_META[cart.tier].shortName} back to ${town.name} (${fee} GP)!`,
+      'good'
+    );
+    this.emit();
+  }
+
+  public toggleParkCartHere(): void {
+    const cart = this.state.cart;
+    if (!cart) return;
+    const loc = this.state.world.currentLocation;
+    if (loc.kind === 'overworld') {
+      const ow = this.getOverworldState();
+      if (cart.attached) {
+        cart.attached = false;
+        cart.parkedHex = { q: ow.partyHex.q, r: ow.partyHex.r };
+        cart.parkedTownId = findTownAtHex(ow.partyHex.q, ow.partyHex.r) ?? null;
+        this.addLog(
+          `Unhitched and parked your ${CART_TIER_META[cart.tier].shortName} at (${ow.partyHex.q},${ow.partyHex.r}).`,
+          'normal'
+        );
+      } else if (cart.parkedHex && cart.parkedHex.q === ow.partyHex.q && cart.parkedHex.r === ow.partyHex.r) {
+        cart.attached = true;
+        cart.parkedHex = null;
+        cart.parkedTownId = null;
+        this.addLog(`Re-hitched your ${CART_TIER_META[cart.tier].shortName}!`, 'good');
+      } else {
+        this.addLog(
+          `Your ${CART_TIER_META[cart.tier].shortName} is parked elsewhere — march back to its marker or summon it from a Town Stables.`,
+          'warn'
+        );
+      }
+      this.emit();
+    } else if (loc.kind === 'town') {
+      if (cart.attached) {
+        cart.attached = false;
+        cart.parkedTownId = loc.townId;
+        cart.parkedHex = TOWN_HEXES[loc.townId] ? { ...TOWN_HEXES[loc.townId] } : null;
+        this.addLog(
+          `Left your ${CART_TIER_META[cart.tier].shortName} safely stabled in ${this.state.world.towns[loc.townId]?.name ?? 'Town'}.`,
+          'normal'
+        );
+      } else if (cart.parkedTownId === loc.townId) {
+        cart.attached = true;
+        cart.parkedTownId = null;
+        cart.parkedHex = null;
+        this.addLog(`Hitched your ${CART_TIER_META[cart.tier].shortName} for the road!`, 'good');
+      }
+      this.emit();
+    }
+  }
+
+  public stashAllHaulToCart(): void {
+    const cart = this.state.cart;
+    if (!cart || !this.isCartAccessibleHere()) {
+      this.addLog('Your Expedition Cart must be right beside you to transfer treasure!', 'warn');
+      this.emit();
+      return;
+    }
+    const cargo = computeCartCargoCn(cart);
+    const freeCn = Math.max(0, cargo.capacityCn - cargo.loadCn);
+    if (freeCn <= 0) {
+      this.addLog(`Your ${CART_TIER_META[cart.tier].shortName} is completely full (${cargo.loadCn}/${cargo.capacityCn} cn)!`, 'warn');
+      this.emit();
+      return;
+    }
+    let movedHaul = 0;
+    let movedPurse = 0;
+    if (this.state.carriedGp > 0) {
+      movedHaul = Math.min(this.state.carriedGp, freeCn);
+      this.state.carriedGp -= movedHaul;
+      cart.haulGp += movedHaul;
+    }
+    const remCn = freeCn - movedHaul;
+    if (remCn > 0 && this.state.treasuryGp > 0 && this.state.world.currentLocation.kind !== 'town') {
+      movedPurse = Math.min(this.state.treasuryGp, remCn);
+      this.state.treasuryGp -= movedPurse;
+      cart.goldGp += movedPurse;
+    }
+    const totalMoved = movedHaul + movedPurse;
+    if (totalMoved <= 0) {
+      this.addLog('No carried treasure coins to stash in the cart.', 'normal');
+      this.emit();
+      return;
+    }
+    sfx.play('chest');
+    this.addLog(
+      `Loaded ${totalMoved.toLocaleString()} GP into your ${CART_TIER_META[cart.tier].shortName} (${computeCartCargoCn(cart).loadCn}/${cargo.capacityCn} cn)!`,
+      'gold'
+    );
+    this.emit();
+  }
+
+  public retrieveGpFromCart(): void {
+    const cart = this.state.cart;
+    if (!cart || !this.isCartAccessibleHere()) return;
+    const total = cart.haulGp + cart.goldGp;
+    if (total <= 0) return;
+    if (cart.haulGp > 0) {
+      this.state.carriedGp += cart.haulGp;
+      cart.haulGp = 0;
+    }
+    if (cart.goldGp > 0) {
+      this.state.treasuryGp += cart.goldGp;
+      cart.goldGp = 0;
+    }
+    sfx.play('chest');
+    this.addLog(`Retrieved ${total.toLocaleString()} GP back into party packs.`, 'normal');
+    this.emit();
+  }
+
+  public transferItemToCart(itemId: string): void {
+    const cart = this.state.cart;
+    if (!cart || !this.isCartAccessibleHere()) return;
+    const idx = this.state.pack.findIndex((i) => i.id === itemId);
+    if (idx === -1) return;
+    const item = this.state.pack[idx];
+    const cargo = computeCartCargoCn(cart);
+    if (cargo.loadCn + item.weightCn > cargo.capacityCn) {
+      this.addLog(
+        `Not enough room in your ${CART_TIER_META[cart.tier].shortName} for ${item.name} (${item.weightCn} cn)!`,
+        'warn'
+      );
+      this.emit();
+      return;
+    }
+    this.state.pack.splice(idx, 1);
+    cart.items.push(item);
+    sfx.play('step');
+    this.addLog(`Stashed ${item.name} (${item.weightCn} cn) in the ${CART_TIER_META[cart.tier].shortName}.`, 'good');
+    this.emit();
+  }
+
+  public transferItemFromCart(itemId: string): void {
+    const cart = this.state.cart;
+    if (!cart || !this.isCartAccessibleHere()) return;
+    const idx = cart.items.findIndex((i) => i.id === itemId);
+    if (idx === -1) return;
+    const [item] = cart.items.splice(idx, 1);
+    this.state.pack.push(item);
+    sfx.play('step');
+    this.addLog(`Retrieved ${item.name} from the ${CART_TIER_META[cart.tier].shortName} into your Pack.`, 'good');
+    this.emit();
+  }
+
+  public transferSupplyToCart(
+    kind: 'torches' | 'rations' | 'oilFlasks' | 'ironSpikes',
+    delta: number
+  ): void {
+    const cart = this.state.cart;
+    if (!cart || !this.isCartAccessibleHere() || delta === 0) return;
+    const cargo = computeCartCargoCn(cart);
+    const weightEach = kind === 'torches' ? 30 : kind === 'oilFlasks' ? 10 : 5;
+    if (delta > 0) {
+      // Party -> Cart
+      const have = this.state.supplies[kind] ?? 0;
+      const unitsRoom = Math.max(0, cargo.maxSupplyUnits - cargo.supplyUnits);
+      const weightRoom = Math.floor(Math.max(0, cargo.capacityCn - cargo.loadCn) / weightEach);
+      const amt = Math.min(delta, have, unitsRoom, weightRoom);
+      if (amt <= 0) {
+        this.addLog('Cannot stash more of that supply (either none carried or cart supply rack full).', 'warn');
+        this.emit();
+        return;
+      }
+      this.state.supplies[kind] -= amt;
+      cart.supplies[kind] += amt;
+    } else {
+      // Cart -> Party
+      const want = Math.abs(delta);
+      const inCart = cart.supplies[kind] ?? 0;
+      let maxTake = inCart;
+      if (kind === 'torches') {
+        const cap = getMaxTorchCapacity(this.state);
+        maxTake = Math.min(inCart, Math.max(0, cap - this.state.supplies.torches));
+      }
+      const amt = Math.min(want, maxTake);
+      if (amt <= 0) {
+        this.addLog(
+          kind === 'torches'
+            ? 'Party torch belts are already full!'
+            : 'No reserve units of that supply left in the cart.',
+          'warn'
+        );
+        this.emit();
+        return;
+      }
+      cart.supplies[kind] -= amt;
+      this.state.supplies[kind] += amt;
+    }
+    sfx.play('step');
+    this.emit();
+  }
+
+  public setCartGuard(memberId: string | null): void {
+    const cart = this.state.cart;
+    if (!cart) return;
+    if (!memberId) {
+      cart.guardMemberId = null;
+      this.addLog('Recalled your Cart Guard back into the main delving party.', 'normal');
+      this.emit();
+      return;
+    }
+    const candidate = this.state.party.find(
+      (m) => m.id === memberId && m.alive && m.kind === 'hireling'
+    );
+    if (!candidate) return;
+    cart.guardMemberId = candidate.id;
+    cart.unguardedTurns = 0;
+    sfx.play('door');
+    this.addLog(
+      `Assigned ${candidate.name} (${getRoleLabel(candidate)}) to stand watch over your ${CART_TIER_META[cart.tier].shortName} outside dungeons (0% raid risk while delving)!`,
+      'good'
+    );
+    this.emit();
+  }
+
+  public campAtStagingClearing(): void {
+    const floor = getCurrentFloor(this.state);
+    if (!floor || !floor.isExteriorClearing) return;
+    const living = this.getLivingHeroes();
+    const need = living.length;
+    if (need === 0) return;
+
+    const heartyHave = this.state.supplies.heartyRations ?? 0;
+    const usingHearty = heartyHave >= need;
+    if (!usingHearty && this.state.supplies.rations < need) {
+      this.addLog(`Need ${need} Iron Rations to camp at the Clearing (check your Cart reserves or Town!).`, 'warn');
+      this.emit();
+      return;
+    }
+    if (usingHearty) this.state.supplies.heartyRations = heartyHave - need;
+    else this.state.supplies.rations -= need;
+
+    this.advanceWorldDay();
+    const hasWagonShelter = Boolean(
+      this.state.cart?.attached && CART_TIER_META[this.state.cart.tier].shelterBonus
+    );
+    for (const m of this.state.party) {
+      if (!m.alive) continue;
+      const heal = (usingHearty ? rollDie(6) + 1 : rollDie(4) + 1) + (hasWagonShelter ? 1 : 0);
+      m.hp = Math.min(m.maxHp, m.hp + heal);
+      m.spellsRemaining = [...m.spellsMemorized];
+      if (usingHearty) m.poisoned = false;
+    }
+    sfx.play('heal');
+    this.addLog(
+      `STAGING CLEARING CAMP (+1 Day): Rested by the trailhead fire${hasWagonShelter ? ' under Ironbound Wagon shelter' : ''} — HP & memorized spells restored!`,
+      'good'
+    );
+    const banter = generateCampfireBanter(this.state.party, {
+      weather: this.getWeather(),
+      lastFallenName: this.state.fallen[0]?.name,
+      isCamp: true,
+    });
+    if (banter) this.addLog(banter, 'normal');
     this.emit();
   }
 
@@ -8483,13 +8929,14 @@ export class GameController {
       }
     }
 
-    const clampedDepth = Math.max(1, Math.min(dungeon.maxDepth, targetDepth));
+    const minDepth = DUNGEON_HEXES[dungeonId] ? 0 : 1;
+    const clampedDepth = Math.max(minDepth, Math.min(dungeon.maxDepth, targetDepth));
     this.state.lastReturnSummary = null;
     this.state.delveStreak = 0;
     this.state.world.currentLocation = { kind: 'dungeon', dungeonId, depth: clampedDepth };
     const floor = getOrGenerateFloor(dungeon, clampedDepth);
 
-    if (this.state.supplies.torchTurnsLeft <= 0 && this.state.supplies.torches > 0) {
+    if (!floor.isExteriorClearing && this.state.supplies.torchTurnsLeft <= 0 && this.state.supplies.torches > 0) {
       this.state.supplies.torches -= 1;
       this.state.supplies.torchTurnsLeft = 60;
     }
@@ -8497,6 +8944,20 @@ export class GameController {
     this.deployPartyNear(floor, floor.stairsUp.x, floor.stairsUp.y);
     this.resetCombatState();
     this.recomputeVisibility();
+
+    if (floor.isExteriorClearing) {
+      const cart = this.state.cart;
+      const cartNote = cart?.attached
+        ? ` Your ${CART_TIER_META[cart.tier].shortName} is parked at the eastern hitching pad — bump it or click Manage Cart to stash treasure & assign a Guard.`
+        : ' Step through the northern archway to descend into Floor 1, or take the southern trail back to the Overworld.';
+      this.addLog(`Arrived at the Staging Clearing outside ${dungeon.name}.${cartNote}`, 'gold');
+      if (cart?.lastRaidNotice) {
+        this.addLog(cart.lastRaidNotice, 'warn');
+        cart.lastRaidNotice = null;
+      }
+      this.emit();
+      return;
+    }
 
     this.addLog(`Descended into ${dungeon.name} — Floor ${clampedDepth}. Watch for traps & locked vaults.`, 'gold');
     const eco = runDungeonEcologyOnEntry(dungeon, floor, this.state.world.day);
@@ -8600,9 +9061,11 @@ export class GameController {
       }
       const isB6SurfaceExit =
         floor.blueprintId === 'b6_streets_f2' || floor.blueprintId === 'b6_chambers_f3';
-      if (floor.depth === 1 || floor.scriptState?.collapseActive || isB6SurfaceExit) {
+      if (floor.depth === 0) {
+        this.exitDungeonToOverworld(dungeon.id);
+      } else if (floor.depth === 1 || floor.scriptState?.collapseActive || isB6SurfaceExit) {
         if (DUNGEON_HEXES[dungeon.id]) {
-          this.exitDungeonToOverworld(dungeon.id);
+          this.emergeToStagingClearing(dungeon, true);
         } else {
           this.returnToTown();
         }
@@ -8657,9 +9120,11 @@ export class GameController {
       }
       const isB6DirectTownExit =
         floor.blueprintId === 'b6_streets_f2' || floor.blueprintId === 'b6_chambers_f3';
-      if (!forcePrevFloor && (floor.depth === 1 || floor.scriptState?.collapseActive || isB6DirectTownExit)) {
+      if (floor.depth === 0) {
+        this.exitDungeonToOverworld(dungeon.id);
+      } else if (!forcePrevFloor && (floor.depth === 1 || floor.scriptState?.collapseActive || isB6DirectTownExit)) {
         if (DUNGEON_HEXES[dungeon.id]) {
-          this.exitDungeonToOverworld(dungeon.id);
+          this.emergeToStagingClearing(dungeon, false);
         } else {
           this.returnToTown();
         }
@@ -8687,29 +9152,99 @@ export class GameController {
 
     if (tile === 'stairs_down' && floor.depth < dungeon.maxDepth) {
       const nextDepth = floor.depth + 1;
+      const fromClearing = Boolean(floor.isExteriorClearing);
       this.state.world.currentLocation = {
         kind: 'dungeon',
         dungeonId: dungeon.id,
         depth: nextDepth,
       };
       const nextFloor = getOrGenerateFloor(dungeon, nextDepth);
+      if (fromClearing && !this.isFloorSunlit(nextFloor) && this.state.supplies.torchTurnsLeft <= 0 && this.state.supplies.torches > 0) {
+        this.state.supplies.torches -= 1;
+        this.state.supplies.torchTurnsLeft = 60;
+      }
       this.deployPartyNear(nextFloor, nextFloor.stairsUp.x, nextFloor.stairsUp.y);
-      this.state.delveStreak = (this.state.delveStreak ?? 0) + 2;
-      const mom = getDelveMomentum(this.state.delveStreak);
+      if (!fromClearing) {
+        this.state.delveStreak = (this.state.delveStreak ?? 0) + 2;
+      }
+      const mom = getDelveMomentum(this.state.delveStreak ?? 0);
       this.recomputeVisibility();
-      this.addLog(
-        floor.blueprintId === 'b6_cellars_f1'
-          ? `Climbed the cellar stairs UP into ${dungeon.name} — Act II: Streets of Specularum! Delve Momentum rises to ${mom.label}!`
-          : `Descended into ${dungeon.name} — Floor ${nextDepth}! Delve Momentum rises to ${mom.label}!`,
-        'gold'
-      );
+      if (fromClearing) {
+        const cart = this.state.cart;
+        const guard = this.getCartGuard();
+        if (cart?.attached && guard) {
+          this.addLog(
+            `${guard.name} stays on watch beside your ${CART_TIER_META[cart.tier].shortName} outside while the band descends into ${dungeon.name} — Floor 1!`,
+            'gold'
+          );
+        } else if (cart?.attached && (cart.haulGp + cart.goldGp > 0 || cart.items.length > 0)) {
+          this.addLog(
+            `Descended into ${dungeon.name} — Floor 1! (Warning: your loaded ${CART_TIER_META[cart.tier].shortName} sits unguarded outside — assign a Hireling or Warhound to prevent bandit raids!)`,
+            'warn'
+          );
+        } else {
+          this.addLog(`Descended through the entrance into ${dungeon.name} — Floor 1. Watch for traps & locked vaults.`, 'gold');
+        }
+      } else {
+        this.addLog(
+          floor.blueprintId === 'b6_cellars_f1'
+            ? `Climbed the cellar stairs UP into ${dungeon.name} — Act II: Streets of Specularum! Delve Momentum rises to ${mom.label}!`
+            : `Descended into ${dungeon.name} — Floor ${nextDepth}! Delve Momentum rises to ${mom.label}!`,
+          'gold'
+        );
+      }
       const ecoNext = runDungeonEcologyOnEntry(dungeon, nextFloor, this.state.world.day);
       for (const l of ecoNext.logs) this.addLog(l.text, l.tone);
       this.emit();
       return;
     }
 
+    // Pressing [E] next to your parked Cart on the Staging Clearing opens the Cart Manifest!
+    if (
+      floor.isExteriorClearing &&
+      floor.cartPad &&
+      this.state.cart?.attached &&
+      Math.abs(leader.x - floor.cartPad.x) + Math.abs(leader.y - floor.cartPad.y) <= 1
+    ) {
+      this.onOpenCartManifest?.();
+      return;
+    }
+
     this.addLog('Move your party leader onto stairs or a portal to travel.', 'normal');
+    this.emit();
+  }
+
+  /** Surface from Floor 1 of an overland dungeon back onto the sunlit Floor 0 Exterior Staging Clearing. */
+  public emergeToStagingClearing(dungeon: DungeonState, fledCombat = false): void {
+    this.dungeonAutoPath = [];
+    this.resetCombatState();
+    this.state.supplies.floatingDiscActive = false;
+    this.state.world.currentLocation = {
+      kind: 'dungeon',
+      dungeonId: dungeon.id,
+      depth: 0,
+    };
+    const clearing = getOrGenerateFloor(dungeon, 0);
+    const anchor = clearing.stairsDown ?? clearing.stairsUp;
+    this.deployPartyNear(clearing, anchor.x, anchor.y);
+    this.recomputeVisibility();
+
+    const cart = this.state.cart;
+    if (cart?.attached) {
+      cart.unguardedTurns = 0;
+    }
+    const guard = this.getCartGuard();
+    sfx.play('door');
+    this.addLog(
+      fledCombat
+        ? `Bolted out into the sunlit Staging Clearing outside ${dungeon.name}!${guard ? ` ${guard.name} greets you beside the cart!` : ''}`
+        : `Emerged into the Staging Clearing outside ${dungeon.name}.${cart?.attached ? ` Offload your haul (${this.state.carriedGp} GP) into your ${CART_TIER_META[cart.tier].shortName}, camp, or take the southern trail back to the Overworld.` : ' Take the southern trail back to the Borderlands Overworld.'}`,
+      'gold'
+    );
+    if (cart?.lastRaidNotice) {
+      this.addLog(cart.lastRaidNotice, 'danger');
+      cart.lastRaidNotice = null;
+    }
     this.emit();
   }
 
@@ -8877,6 +9412,25 @@ export class GameController {
     if (afterWipe) {
       this.state.carriedGp = 0;
       this.state.delveMonsterXp = 0;
+      const wipeCart = this.state.cart;
+      if (wipeCart?.attached && dungeon && DUNGEON_HEXES[dungeon.id]) {
+        const guard = this.getCartGuard();
+        if (guard) {
+          this.addLog(
+            `${guard.name} drove your ${CART_TIER_META[wipeCart.tier].shortName} safely back to ${this.state.world.towns[townId]?.name ?? 'Town'} after the expedition failed!`,
+            'gold'
+          );
+          wipeCart.unguardedTurns = 0;
+        } else {
+          wipeCart.attached = false;
+          wipeCart.parkedHex = { ...DUNGEON_HEXES[dungeon.id] };
+          wipeCart.parkedTownId = null;
+          this.addLog(
+            `Your ${CART_TIER_META[wipeCart.tier].shortName} remains parked outside ${dungeon.name} — reclaim it on the Overworld or summon it at the Stables (25 GP)!`,
+            'warn'
+          );
+        }
+      }
       if (this.getLivingHeroes().some((h) => canLevelUp(h))) {
         this.triggerOnboardingTip('first_level_ready');
       }
@@ -8887,7 +9441,17 @@ export class GameController {
       this.addLog('No heroes returned from the dark. Recruit a fresh band at The Rusty Torch.', 'danger');
     } else {
       const livingHeroes = this.getLivingHeroes();
-      const goldBanked = this.state.carriedGp;
+      const retCart = this.state.cart;
+      const cartHaul = retCart?.attached ? Math.max(0, retCart.haulGp) : 0;
+      if (retCart?.attached) {
+        retCart.unguardedTurns = 0;
+        if (retCart.haulGp > 0) retCart.haulGp = 0;
+        if (retCart.goldGp > 0) {
+          this.state.treasuryGp += retCart.goldGp;
+          retCart.goldGp = 0;
+        }
+      }
+      const goldBanked = this.state.carriedGp + cartHaul;
       const monsterXpBanked = this.state.delveMonsterXp;
       if (goldBanked > 0 || monsterXpBanked > 0) {
         delveSpentDay = true;
@@ -9330,6 +9894,18 @@ export class GameController {
       this.recomputeVisibility();
       this.checkForCombatTrigger();
       this.emit();
+      return;
+    }
+
+    // Bumping your parked Expedition Cart on the Floor 0 Staging Clearing opens the Cart Manifest!
+    if (
+      floor.isExteriorClearing &&
+      floor.cartPad &&
+      this.state.cart?.attached &&
+      nx === floor.cartPad.x &&
+      ny === floor.cartPad.y
+    ) {
+      this.onOpenCartManifest?.();
       return;
     }
 
@@ -11813,8 +12389,15 @@ export class GameController {
   }
 
   private advanceExplorationTurn(floor: DungeonFloor): void {
+    // Sunlit Floor 0 Staging Clearing has no torch burn, poison ticks, or wandering monsters!
+    if (floor.isExteriorClearing) {
+      return;
+    }
     const enc = computePartyEncumbrance(this.state);
     const turnStep = enc.torchMult; // Overloaded trudging burns 2x torch fuel & clock!
+
+    // 0. Classic B/X Unattended Cart Watch (while delving underground beneath an overland entrance)
+    this.tickParkedCartWatch(floor);
 
     // 1. Torch & magical Light spell fuel (Open-Sky sunlit floors burn 0 torch fuel!)
     const isSunlit = this.isFloorSunlit(floor);
@@ -11913,6 +12496,65 @@ export class GameController {
           );
           this.damagePartyMember(target, dmg, 'Collapsing Pit Cave-In');
         }
+      }
+    }
+  }
+
+  /** Classic B/X Risk: Loaded Expedition Carts left unguarded outside a dungeon risk bandit raids! */
+  private tickParkedCartWatch(floor: DungeonFloor): void {
+    const dungeon = getCurrentDungeon(this.state);
+    const cart = this.state.cart;
+    if (!dungeon || !DUNGEON_HEXES[dungeon.id] || !cart || !cart.attached || floor.depth < 1) return;
+    const totalGp = cart.haulGp + cart.goldGp;
+    const hasLoot = totalGp > 0 || cart.items.length > 0;
+    if (!hasLoot) return;
+
+    const guard = this.getCartGuard();
+    if (guard) {
+      cart.unguardedTurns = 0;
+      if (rollDie(60) === 1 && !cart.lastRaidNotice) {
+        cart.lastRaidNotice = `${guard.name} chased off goblin scavengers lurking around your ${CART_TIER_META[cart.tier].shortName} — every coin is safe!`;
+      }
+      return;
+    }
+
+    cart.unguardedTurns = (cart.unguardedTurns ?? 0) + 1;
+    if (cart.unguardedTurns < 20) return;
+    cart.unguardedTurns = 0;
+
+    const isWagon = CART_TIER_META[cart.tier].lockboxProtection;
+    const raidChance = isWagon ? 0.05 : 0.18;
+    if (Math.random() >= raidChance) return;
+
+    if (totalGp > 0) {
+      const pct = isWagon ? 0.05 + Math.random() * 0.07 : 0.15 + Math.random() * 0.15;
+      const maxLoss = isWagon ? 120 : 600;
+      const stolen = Math.min(totalGp, Math.max(12, Math.min(maxLoss, Math.round(totalGp * pct))));
+      let rem = stolen;
+      const fromHaul = Math.min(cart.haulGp, rem);
+      cart.haulGp -= fromHaul;
+      rem -= fromHaul;
+      if (rem > 0) {
+        cart.goldGp = Math.max(0, cart.goldGp - rem);
+      }
+      cart.lastRaidNotice = isWagon
+        ? `CART RAID ATTEMPT! Scavengers pried at your unguarded Ironbound Wagon — the iron lockbox held mostly firm, limiting the loss to ${stolen} GP. Assign a Hireling or Warhound to guard it!`
+        : `UNGUARDED CART RAIDED! Bandits rifled your unguarded Mule Cart outside the entrance and made off with ${stolen} GP! Assign a Hireling or Warhound to guard the cart while delving!`;
+      this.addLog(
+        isWagon
+          ? 'Far above, a faint metallic clatter echoes down the entry shaft near your unguarded wagon...'
+          : 'Distant shouts echo down the entry shaft — someone may be rifling your unguarded Mule Cart outside!',
+        'warn'
+      );
+    } else if (cart.items.length > 0) {
+      const nonQuestIdx = cart.items.findIndex((i) => !i.questId);
+      if (nonQuestIdx !== -1 && !isWagon) {
+        const [stolenItem] = cart.items.splice(nonQuestIdx, 1);
+        cart.lastRaidNotice = `UNGUARDED CART RAIDED! Goblin scavengers looted ${stolenItem.name} from your unguarded Mule Cart outside! Assign a Guard next delve!`;
+        this.addLog(
+          'Distant footsteps echo near the dungeon entrance — your unguarded Mule Cart may have been pilfered!',
+          'warn'
+        );
       }
     }
   }
@@ -13772,6 +14414,17 @@ export class GameController {
     if (!this.state.combat.active) {
       const leader = this.getLeader();
       if (!leader) return;
+      // Clicking directly on your parked Expedition Cart on the Floor 0 Staging Clearing opens the Cart Manifest!
+      if (
+        floor.isExteriorClearing &&
+        floor.cartPad &&
+        this.state.cart?.attached &&
+        tx === floor.cartPad.x &&
+        ty === floor.cartPad.y
+      ) {
+        this.onOpenCartManifest?.();
+        return;
+      }
       // Clicking directly on an adjacent Portal / Tentacle Elevator activates it!
       const clickedPortal = (floor.portals ?? []).find(
         (p) => p.x === tx && p.y === ty && Math.abs(p.x - leader.x) + Math.abs(p.y - leader.y) <= 1

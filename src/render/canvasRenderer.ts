@@ -728,6 +728,148 @@ export class CanvasRenderer {
       ctx.drawImage(atlas.canvases[sp], 0, 0, 16, 16, sx, sy, TILE_PX, TILE_PX);
     }
 
+    // Floor 0 Exterior Staging Clearing: Hitching Pad, Parked 8-Bit Mule Cart / Ironbound Wagon & Trail Signs
+    if (floor.isExteriorClearing && floor.cartPad) {
+      const px = floor.cartPad.x * TILE_PX - camX;
+      const py = floor.cartPad.y * TILE_PX - camY;
+      const cart = this.controller.state.cart;
+
+      ctx.save();
+      // Packed-dirt staging pad + wooden hitching rail
+      ctx.fillStyle = 'rgba(138, 102, 58, 0.34)';
+      ctx.fillRect(px - 6, py - 4, TILE_PX + 12, TILE_PX + 8);
+      ctx.strokeStyle = 'rgba(204, 162, 92, 0.55)';
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([4, 3]);
+      ctx.strokeRect(px - 6, py - 4, TILE_PX + 12, TILE_PX + 8);
+      ctx.setLineDash([]);
+
+      // Hitching post
+      ctx.fillStyle = '#6f4824';
+      ctx.fillRect(px + TILE_PX - 6, py + 4, 4, 18);
+      ctx.fillStyle = '#996838';
+      ctx.fillRect(px + TILE_PX - 12, py + 8, 14, 3);
+
+      if (cart?.attached) {
+        const isWagon = cart.tier === 'ironbound_wagon';
+        const totalGp = cart.haulGp + cart.goldGp;
+        const guard = this.controller.getCartGuard();
+        // Ground shadow
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
+        ctx.fillRect(px + 2, py + TILE_PX - 8, TILE_PX - 4, 6);
+
+        // Wooden spoked wheels
+        ctx.fillStyle = '#5a3618';
+        ctx.beginPath();
+        ctx.arc(px + 12, py + TILE_PX - 10, 7, 0, Math.PI * 2);
+        ctx.arc(px + TILE_PX - 12, py + TILE_PX - 10, 7, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = isWagon ? '#a8b6cc' : '#9c6c3b';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        // Timber cart bed
+        ctx.fillStyle = isWagon ? '#5c3b20' : '#8a592b';
+        ctx.fillRect(px + 5, py + 18, TILE_PX - 10, 14);
+        ctx.strokeStyle = isWagon ? '#9cb0c9' : '#4a2c12';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(px + 5, py + 18, TILE_PX - 10, 14);
+
+        if (isWagon) {
+          // Ribbed covered canvas arch + iron trim
+          ctx.fillStyle = '#efe5cd';
+          ctx.beginPath();
+          ctx.arc(px + TILE_PX / 2, py + 19, 17, Math.PI, 0);
+          ctx.closePath();
+          ctx.fill();
+          ctx.strokeStyle = '#73859e';
+          ctx.lineWidth = 2;
+          ctx.stroke();
+          // Iron bands across wagon cover
+          ctx.fillStyle = '#73859e';
+          ctx.fillRect(px + 15, py + 5, 2, 14);
+          ctx.fillRect(px + 29, py + 5, 2, 14);
+          // Gold lockbox glint
+          ctx.fillStyle = '#ffd859';
+          ctx.fillRect(px + 21, py + 23, 6, 5);
+        } else if (totalGp > 0 || cart.items.length > 0) {
+          // Piled treasure sacks & gleaming coins in open Mule Cart bed!
+          ctx.fillStyle = '#c49b4f';
+          ctx.fillRect(px + 9, py + 12, 12, 8);
+          ctx.fillStyle = '#ffd859';
+          ctx.fillRect(px + 22, py + 13, 12, 7);
+          ctx.fillStyle = '#fff5b8';
+          ctx.fillRect(px + 25, py + 14, 3, 2);
+          ctx.fillRect(px + 30, py + 16, 2, 2);
+        } else {
+          // Empty wooden side rails
+          ctx.fillStyle = '#b07b42';
+          ctx.fillRect(px + 7, py + 14, TILE_PX - 14, 3);
+        }
+
+        // Floating status pill above parked Cart / Wagon
+        const label =
+          totalGp > 0
+            ? `${isWagon ? 'WAGON' : 'CART'}: ${totalGp.toLocaleString()} GP`
+            : isWagon
+              ? 'EXPEDITION WAGON'
+              : 'MULE CART';
+        ctx.font = 'bold 10px monospace';
+        const tw = ctx.measureText(label).width + 10;
+        const lx = Math.round(px + TILE_PX / 2 - tw / 2);
+        const ly = py - 15;
+        ctx.fillStyle = 'rgba(10, 15, 24, 0.9)';
+        ctx.fillRect(lx, ly, tw, 14);
+        ctx.strokeStyle = guard ? '#67dcff' : totalGp > 0 ? '#ffd859' : '#9aa7bd';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(lx + 0.5, ly + 0.5, tw - 1, 13);
+        ctx.fillStyle = guard ? '#88e7ff' : '#ffd859';
+        ctx.fillText(label, lx + 5, ly + 10);
+
+        if (guard) {
+          const gLabel = `🛡 ${guard.name.split(' ')[0]}`;
+          const gw = ctx.measureText(gLabel).width + 8;
+          ctx.fillStyle = 'rgba(14, 28, 42, 0.92)';
+          ctx.fillRect(Math.round(px + TILE_PX / 2 - gw / 2), py + TILE_PX + 2, gw, 13);
+          ctx.fillStyle = '#7ce2ff';
+          ctx.fillText(gLabel, Math.round(px + TILE_PX / 2 - gw / 2) + 4, py + TILE_PX + 12);
+        }
+      } else {
+        ctx.font = 'bold 9px monospace';
+        const emptyLbl = 'CART PAD';
+        const ew = ctx.measureText(emptyLbl).width + 8;
+        ctx.fillStyle = 'rgba(12, 18, 28, 0.78)';
+        ctx.fillRect(Math.round(px + TILE_PX / 2 - ew / 2), py + TILE_PX - 12, ew, 13);
+        ctx.fillStyle = '#c9b48a';
+        ctx.fillText(emptyLbl, Math.round(px + TILE_PX / 2 - ew / 2) + 4, py + TILE_PX - 2);
+      }
+
+      // Crisp directional labels for North Entrance Archway & South Overworld Trail
+      if (floor.stairsDown) {
+        const dx = floor.stairsDown.x * TILE_PX - camX;
+        const dy = floor.stairsDown.y * TILE_PX - camY;
+        const txt = '▼ DUNGEON ENTRANCE (FL 1)';
+        ctx.font = 'bold 10px monospace';
+        const w = ctx.measureText(txt).width + 10;
+        ctx.fillStyle = 'rgba(16, 12, 12, 0.88)';
+        ctx.fillRect(Math.round(dx + TILE_PX / 2 - w / 2), dy - 16, w, 14);
+        ctx.fillStyle = '#ff9d5c';
+        ctx.fillText(txt, Math.round(dx + TILE_PX / 2 - w / 2) + 5, dy - 6);
+      }
+      if (floor.stairsUp) {
+        const ux = floor.stairsUp.x * TILE_PX - camX;
+        const uy = floor.stairsUp.y * TILE_PX - camY;
+        const txt = '▲ OVERWORLD TRAIL';
+        ctx.font = 'bold 10px monospace';
+        const w = ctx.measureText(txt).width + 10;
+        ctx.fillStyle = 'rgba(12, 20, 14, 0.88)';
+        ctx.fillRect(Math.round(ux + TILE_PX / 2 - w / 2), uy + TILE_PX + 2, w, 14);
+        ctx.fillStyle = '#7dffb2';
+        ctx.fillText(txt, Math.round(ux + TILE_PX / 2 - w / 2) + 5, uy + TILE_PX + 12);
+      }
+      ctx.restore();
+    }
+
     for (const chest of floor.chests) {
       if (!floor.explored[chest.y][chest.x]) continue;
       const sx = chest.x * TILE_PX - camX;
@@ -1856,6 +1998,13 @@ export class CanvasRenderer {
       }
     }
 
+    if (!text && floor.isExteriorClearing && floor.cartPad && x === floor.cartPad.x && y === floor.cartPad.y) {
+      const cart = this.controller.state.cart;
+      text = cart?.attached
+        ? `Parked ${cart.tier === 'ironbound_wagon' ? 'Ironbound Expedition Wagon' : 'Mule Cart'} (${(cart.haulGp + cart.goldGp).toLocaleString()} GP · ${cart.items.length} items) — Click or Bump to Load/Unload & Assign Guard!`
+        : 'Expedition Hitching Pad — Buy a Mule Cart (150 GP) or Ironbound Wagon (600 GP) at any Town Stables!';
+    }
+
     if (!text) {
       const tile = floor.tiles[y][x];
       if (tile === 'door_locked') text = 'Locked Iron-Bound Door (Iron Key, Thief Pick, or STR Force — [L] Listen)';
@@ -1867,15 +2016,17 @@ export class CanvasRenderer {
       else if (tile === 'gate_open') text = 'Raised Shortcut Portcullis (Open)';
       else if (tile === 'door_secret_open') text = 'Secret Passage (Hidden Door Revealed)';
       else if (tile === 'stairs_up')
-        text =
-          floor.depth === 1 || floor.scriptState?.collapseActive
-            ? 'Exit / Sunlit Escape Shaft to Town ([E])'
+        text = floor.isExteriorClearing
+          ? 'Wilderness Trailhead — Exit to Borderlands Overworld ([E])'
+          : floor.depth === 1 || floor.scriptState?.collapseActive
+            ? 'Exit / Sunlit Escape Shaft ([E])'
             : floor.blueprintId === 'b6_streets_f2'
               ? 'Cellar Hatch Down — Return to Specularum Cellars (Act I) ([E])'
               : `Stairs Up to Floor ${floor.depth - 1}`;
       else if (tile === 'stairs_down')
-        text =
-          floor.blueprintId === 'b6_cellars_f1'
+        text = floor.isExteriorClearing
+          ? 'Dungeon Entrance Archway — Descend into Floor 1 ([E])'
+          : floor.blueprintId === 'b6_cellars_f1'
             ? 'Cellar Stairs Up — Climb out to Specularum Street Level (Act II) ([E])'
             : `Stairs Down to Floor ${floor.depth + 1}`;
       else if (tile === 'chasm') text = 'Misty Bottomless Chasm of Palimdybis (Impassable Void)';

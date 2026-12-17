@@ -837,6 +837,10 @@ export interface DungeonFloor {
   tileset?: TilesetId;
   /** Open-sky outdoor floor (uses Day/Night sunlight instead of underground darkness!). */
   openSky?: boolean;
+  /** True for Floor 0 Exterior Staging Clearing outside an overland dungeon entrance (where Carts park!). */
+  isExteriorClearing?: boolean;
+  /** Dedicated Cart / Wagon parking tile on the Floor 0 Exterior Staging Clearing. */
+  cartPad?: { x: number; y: number };
   /** Looping Maze progress trail (visited white marble coordinates in current run). */
   mazeVisited?: string[];
   mazeSolved?: boolean;
@@ -1610,6 +1614,35 @@ export interface VisualEffect {
   durationMs: number;
 }
 
+export type CartTier = 'mule_cart' | 'ironbound_wagon';
+
+export interface ExpeditionCartState {
+  tier: CartTier;
+  /** True when hitched/traveling with the party; false when parked on an Overworld hex or in a Town. */
+  attached: boolean;
+  parkedHex?: { q: number; r: number } | null;
+  parkedTownId?: string | null;
+  /** Dungeon treasure haul stashed in the cart (converts 1:1 to GP + Party XP when rolled into Town!). */
+  haulGp: number;
+  /** Already-banked/town purse GP stored in the cart. */
+  goldGp: number;
+  /** Bulky loot items stashed in the cart bed. */
+  items: InventoryItem[];
+  /** Reserve expedition supplies stored in the cart bed. */
+  supplies: {
+    torches: number;
+    rations: number;
+    oilFlasks: number;
+    ironSpikes: number;
+  };
+  /** Optional Hireling or Warhound ID assigned to stand watch outside at the parked cart while delving! */
+  guardMemberId?: string | null;
+  /** Underground exploration turns elapsed while cart sat loaded & unguarded outside a dungeon. */
+  unguardedTurns?: number;
+  /** Last raid or ward-off report surfaced when emerging onto the clearing. */
+  lastRaidNotice?: string | null;
+}
+
 export interface CampaignState {
   version: number;
   world: WorldState;
@@ -1624,6 +1657,8 @@ export interface CampaignState {
   /** Push-your-luck streak counter within the current delve (rooms/chests/floors) */
   delveStreak?: number;
   supplies: PartySupplies;
+  /** Optional Expedition Mule Cart or Ironbound Wagon for hauling dungeon treasure & reserve supplies! */
+  cart?: ExpeditionCartState | null;
   /** Optional preferred hero ID to hold the offhand torch when no Torchbearer hireling is present */
   torchCarrierId?: string;
   /** Named dungeon keys carried on the party's keyring (0 cn, unlocks matching/locked doors silently) */
