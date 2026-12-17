@@ -27,6 +27,7 @@ import {
   PartyMember,
   PortalEntity,
   PropEntity,
+  QuestState,
   SaveCategory,
   SpellId,
   TimeOfDay,
@@ -301,6 +302,7 @@ export class GameController {
       }
     }
     this.refreshThreatWorldEvents();
+    this.syncAllActiveQuests();
     this.ensureTownPartyPositions(false);
     this.recomputeVisibility();
     if (this.state.combat.active) {
@@ -5923,6 +5925,90 @@ export class GameController {
     this.emit();
   }
 
+  /** Retroactively checks whether an active quest's objective was already fulfilled (e.g. boss slain before accepting). */
+  private syncRetroactiveQuestCompletion(q: QuestState): boolean {
+    if (q.status !== 'active') return false;
+    const dungeon = this.state.world.dungeons[q.dungeonId];
+
+    if (q.objectiveType === 'retrieve_relic') {
+      if (this.state.pack.some((i) => i.templateId === q.targetId || i.namedId === q.targetId || i.questId === q.id)) {
+        q.progress = q.targetCount;
+        q.status = 'completed';
+        return true;
+      }
+      return false;
+    }
+
+    if (q.objectiveType === 'slay_boss') {
+      let bossAlreadyDead = false;
+      if (dungeon) {
+        // Check generated floors for the exact dead/captured boss entity
+        for (const fl of Object.values(dungeon.floors ?? {})) {
+          if (fl.monsters.some((m) => m.bossId === q.targetId && (!m.alive || m.captured))) {
+            bossAlreadyDead = true;
+            break;
+          }
+        }
+        // Fallback: dungeon bossDefeated flag when targetId is one of this dungeon's configured bosses
+        if (
+          !bossAlreadyDead &&
+          dungeon.bossDefeated &&
+          Object.values(dungeon.floorSpecs ?? {}).some((spec) => spec.bossId === q.targetId)
+        ) {
+          bossAlreadyDead = true;
+        }
+      }
+      if (bossAlreadyDead) {
+        q.progress = q.targetCount;
+        q.status = 'completed';
+        return true;
+      }
+      return false;
+    }
+
+    if (q.objectiveType === 'slay_kind' && dungeon) {
+      let slainCount = 0;
+      for (const fl of Object.values(dungeon.floors ?? {})) {
+        for (const m of fl.monsters) {
+          if (
+            (!m.alive || m.captured) &&
+            (m.kind === q.targetId || (q.targetId === 'goblin' && m.kind === 'goblin_archer'))
+          ) {
+            slainCount += 1;
+          }
+        }
+      }
+      if (slainCount > q.progress) {
+        q.progress = Math.min(q.targetCount, slainCount);
+      }
+      if (q.progress >= q.targetCount) {
+        q.status = 'completed';
+        return true;
+      }
+      return false;
+    }
+
+    if (q.objectiveType === 'reach_depth' && dungeon) {
+      const targetDepth = Number(q.targetId) || q.targetCount;
+      const reached = Object.keys(dungeon.floors ?? {}).some((d) => Number(d) >= targetDepth);
+      if (reached) {
+        q.progress = q.targetCount;
+        q.status = 'completed';
+        return true;
+      }
+    }
+
+    return false;
+  }
+
+  private syncAllActiveQuests(): void {
+    for (const q of Object.values(this.state.world.quests)) {
+      if (q.status === 'active') {
+        this.syncRetroactiveQuestCompletion(q);
+      }
+    }
+  }
+
   public acceptQuest(questId: string): void {
     const q = this.state.world.quests[questId];
     if (!q || q.status !== 'available') return;
@@ -5948,14 +6034,17 @@ export class GameController {
         ow.exploredHexes.push(key);
       }
     }
-    // If player already holds the target relic, mark complete immediately!
-    if (q.objectiveType === 'retrieve_relic') {
-      if (this.state.pack.some((i) => i.templateId === q.targetId || i.questId === q.id)) {
-        q.progress = q.targetCount;
-        q.status = 'completed';
-      }
+    // Retroactively complete immediately if the boss, monsters, relic, or depth was ALREADY accomplished!
+    const alreadyDone = this.syncRetroactiveQuestCompletion(q);
+    if (alreadyDone) {
+      sfx.play('quest');
+      this.addLog(
+        `Accepted Quest: "${q.title}" — already accomplished! You can Claim your reward immediately!`,
+        'gold'
+      );
+    } else {
+      this.addLog(`Accepted Quest: "${q.title}" from ${q.giverName}.`, 'gold');
     }
-    this.addLog(`Accepted Quest: "${q.title}" from ${q.giverName}.`, 'gold');
     this.emit();
   }
 
