@@ -242,6 +242,15 @@ export interface LootAcquiredInfo {
   questCompletedTitles?: string[];
 }
 
+export interface DiscoveryModalInfo {
+  icon: string;
+  eyebrow: string;
+  title: string;
+  body: string;
+  effects: string[];
+  tone?: 'gold' | 'good' | 'magic' | 'warn';
+}
+
 export type TownPanelAction =
   | { kind: 'building'; buildingId: BuildingId; stationId?: InteriorStationId | null }
   | { kind: 'station'; buildingId: BuildingId; stationId: InteriorStationId | null }
@@ -269,6 +278,7 @@ export class GameController {
   public onSleepTransition?: (info: SleepTransitionInfo) => void;
   public onBossDefeated?: (info: BossDefeatBannerInfo) => void;
   public onLootAcquired?: (info: LootAcquiredInfo) => void;
+  public onDiscoveryModal?: (info: DiscoveryModalInfo) => void;
   public onTacticalTip?: (tip: OnboardingTipDef) => void;
   public onOpenCartManifest?: () => void;
   public activeDiceGame: {
@@ -3400,13 +3410,32 @@ export class GameController {
 
     ow.visitedPois.push(poi.id);
     if (poi.kind === 'wayfarer_shrine') {
-      this.spendDungeonGold(10);
+      const paidOffering = this.spendDungeonGold(10);
+      let totalHealed = 0;
+      let purgedCount = 0;
       for (const m of this.getLivingParty()) {
+        totalHealed += Math.max(0, m.maxHp - m.hp);
         m.hp = m.maxHp;
-        m.poisoned = false;
+        if (m.poisoned) {
+          m.poisoned = false;
+          purgedCount += 1;
+        }
       }
       sfx.play('heal');
       this.addLog(`${poi.name}: Gentle shrine light fully heals wounds & purges poison!`, 'good');
+      const effects: string[] = [
+        totalHealed > 0 ? `Restored +${totalHealed} total HP (Party at Full Health)` : 'All party members blessed at Full Health',
+        purgedCount > 0 ? `Purged Poison from ${purgedCount} adventurer(s)` : 'Wards against poison & fatigue',
+      ];
+      if (paidOffering) effects.push('Left a 10 GP wayfarer’s offering');
+      this.onDiscoveryModal?.({
+        icon: '⛩️',
+        eyebrow: 'WILDERNESS LANDMARK INVESTIGATED',
+        title: poi.name,
+        body: `${poi.description} Warm golden light washes over your band from the moss-draped altar, knitting wounds and lifting every trace of venom.`,
+        effects,
+        tone: 'good',
+      });
     } else if (poi.kind === 'abandoned_wagon' || poi.kind === 'river_ferry' || poi.kind === 'sunken_wreck') {
       const gp = poi.kind === 'sunken_wreck' ? 140 : poi.kind === 'river_ferry' ? 65 : 55;
       this.state.treasuryGp += gp;
@@ -3429,6 +3458,16 @@ export class GameController {
         `${poi.name}: Salvaged +${gp} GP, +3 Rations & +1 Oil Flask${poi.kind === 'sunken_wreck' ? ' + Potion of Healing' : ''}!`,
         'gold'
       );
+      const effects = [`+${gp} GP salvaged`, '+3 Iron Rations', '+1 Oil Flask'];
+      if (poi.kind === 'sunken_wreck') effects.push('+1 Potion of Healing (added to Pack)');
+      this.onDiscoveryModal?.({
+        icon: poi.kind === 'sunken_wreck' ? '⚓' : '📦',
+        eyebrow: 'WILDERNESS SALVAGE DISCOVERED',
+        title: poi.name,
+        body: `${poi.description} Picking carefully through the weathered planks and crates turns up intact coin pouches and usable expedition supplies.`,
+        effects,
+        tone: 'gold',
+      });
     } else if (poi.kind === 'hermit_hut' || poi.kind === 'ruined_watchtower') {
       const found = this.revealAroundHex(poi.q, poi.r, 3);
       if (poi.relatedDungeonId && !ow.discoveredDungeons.includes(poi.relatedDungeonId)) {
@@ -3438,16 +3477,44 @@ export class GameController {
         found.push(poi.relatedDungeonId);
       }
       sfx.play('quest');
+      const foundNames = [...new Set(found)].map((id) => this.state.world.dungeons[id]?.name ?? id);
       this.addLog(
-        `${poi.name}: Charted a sweeping 3-hex horizon!${found.length > 0 ? ` Marked ${found.length} hidden ruin(s) on your atlas!` : ''}`,
+        `${poi.name}: Charted a sweeping 3-hex horizon!${foundNames.length > 0 ? ` Marked ${foundNames.join(', ')} on your atlas!` : ''}`,
         'gold'
       );
+      const effects = ['Charted a sweeping 3-hex radius on your Overworld Atlas'];
+      if (foundNames.length > 0) {
+        effects.push(`Revealed Ruins: ${foundNames.join(', ')}`);
+      }
+      this.onDiscoveryModal?.({
+        icon: poi.kind === 'ruined_watchtower' ? '🗼' : '🧭',
+        eyebrow: 'OVERWORLD SCOUTING REPORT',
+        title: poi.name,
+        body: `${poi.description} From this vantage point—and with rough charcoal sketches of the surrounding ridges—your company charts the nearby Borderlands.`,
+        effects,
+        tone: 'gold',
+      });
     } else if (poi.kind === 'standing_stones') {
+      let restoredSlots = 0;
       for (const m of this.getLivingHeroes()) {
+        const missing = Math.max(0, m.spellsMemorized.length - m.spellsRemaining.length);
+        restoredSlots += missing;
         m.spellsRemaining = [...m.spellsMemorized];
       }
       sfx.play('magic');
       this.addLog(`${poi.name}: Ancient ley energy restores all expended spell slots!`, 'magic');
+      this.onDiscoveryModal?.({
+        icon: '🗿',
+        eyebrow: 'ANCIENT LEY-LINE NEXUS',
+        title: poi.name,
+        body: `${poi.description} Silver-blue ley energy hums through the weathered monoliths, refilling your spellcasters’ minds with crisp arcane and divine power.`,
+        effects: [
+          restoredSlots > 0
+            ? `Restored ${restoredSlots} expended spell slot(s) across the party`
+            : 'All memorized spell slots are fully charged',
+        ],
+        tone: 'magic',
+      });
     } else if (poi.kind === 'sea_wyrm_wreck') {
       this.state.treasuryGp += 320;
       const scale = instantiateNamedItem('trophy_dragon_scale');
@@ -3467,6 +3534,18 @@ export class GameController {
         'WRECK OF THE "SEA-WYRM" SALVAGED!! Hauls up +320 GP, a Wyrmscale Plate Trophy (forge Dragonscale gear!) & Scroll of Lightning Bolt!',
         'gold'
       );
+      this.onDiscoveryModal?.({
+        icon: '🏴‍☠️',
+        eyebrow: 'SEA OF DREAD SHIPWRECK SALVAGED',
+        title: poi.name,
+        body: `${poi.description} Grappling hooks haul a waterlogged captain’s coffer and gleaming wyrmscale relics out of the shattered hull!`,
+        effects: [
+          '+320 GP recovered',
+          'Wyrmscale Plate Trophy (forge Dragonscale gear at the Smithy!)',
+          'Sea-Wyrm Scroll of Lightning Bolt',
+        ],
+        tone: 'gold',
+      });
     } else if (poi.kind === 'sea_storm_beacon') {
       for (let q = 0; q < 22; q++) {
         for (let r = 13; r <= 15; r++) {
@@ -3482,19 +3561,43 @@ export class GameController {
       );
       this.adjustReputation('merchants', 15, 'Relit Storm-Beacon Lighthouse');
       this.adjustReputation('crown', 10);
+      this.onDiscoveryModal?.({
+        icon: '🚨',
+        eyebrow: 'SEA OF DREAD BEACON RELIT',
+        title: poi.name,
+        body: `${poi.description} Your company kindles the great oil brazier atop the stone tower, sweeping golden light across every shoal and hidden isle of the southern sea!`,
+        effects: [
+          'Charted the entire southern coast & Sea of Dread',
+          '+150 GP Harbor Guild reward',
+          '+15 Merchant Guild & +10 Crown Reputation',
+        ],
+        tone: 'gold',
+      });
     } else if (poi.kind === 'desert_oasis' || poi.kind === 'elven_glade' || poi.kind === 'hot_springs') {
       for (const m of this.getLivingParty()) {
         m.hp = m.maxHp;
         m.poisoned = false;
       }
       this.state.supplies.rations += 4;
+      let revealedName = '';
       if (poi.relatedDungeonId && !ow.discoveredDungeons.includes(poi.relatedDungeonId)) {
         ow.discoveredDungeons.push(poi.relatedDungeonId);
         const pos = DUNGEON_HEXES[poi.relatedDungeonId];
         if (pos) this.revealAroundHex(pos.q, pos.r, 0);
+        revealedName = this.state.world.dungeons[poi.relatedDungeonId]?.name ?? poi.relatedDungeonId;
       }
       sfx.play('heal');
       this.addLog(`${poi.name}: Restored full HP & gathered +4 fresh Rations!`, 'good');
+      const effects = ['Party restored to Full HP & Poison purged', '+4 Fresh Rations gathered'];
+      if (revealedName) effects.push(`Discovered nearby Ruin: ${revealedName}`);
+      this.onDiscoveryModal?.({
+        icon: poi.kind === 'desert_oasis' ? '🌴' : poi.kind === 'hot_springs' ? '♨️' : '🌿',
+        eyebrow: 'WILDERNESS SANCTUARY',
+        title: poi.name,
+        body: `${poi.description} Your band pauses to drink deeply, bind every wound, and pack fresh provisions for the trail ahead.`,
+        effects,
+        tone: 'good',
+      });
     }
     this.emit();
   }
@@ -7549,6 +7652,17 @@ export class GameController {
       `Unearthed ${mapHere.title}`,
       `Following a weathered treasure map, your company dug up a forgotten Borderland cache worth ${mapHere.rewardGp} GP${itemName}.`
     );
+    const cacheEffects = [`+${mapHere.rewardGp} GP`, `+${xpEach} XP per hero`];
+    if (mapHere.bonusOil) cacheEffects.push(`+${mapHere.bonusOil} Oil Flask(s)`);
+    if (itemName) cacheEffects.push(`Acquired ${itemName.replace(/^ & /, '')}`);
+    this.onDiscoveryModal?.({
+      icon: '⛏️',
+      eyebrow: 'BURIED TREASURE CACHE UNEARTHED',
+      title: mapHere.title,
+      body: `Shovels bite into iron-bound wood beneath the roots! Following the map’s cryptic clue ("${mapHere.clue}"), your band pries open a long-forgotten Borderland hoard.`,
+      effects: cacheEffects,
+      tone: 'gold',
+    });
     this.emit();
   }
 
@@ -11325,7 +11439,16 @@ export class GameController {
       prop.used = true;
       sfx.play('quest');
       this.spawnFloat(prop.x, prop.y, 'CLUE!', '#ffd859');
-      this.addLog(`${prop.name}: "${prop.text ?? 'Watch the stones ahead.'}"`, 'gold');
+      const noteBody = prop.text ?? 'Watch the stones ahead.';
+      this.addLog(`${prop.name}: "${noteBody}"`, 'gold');
+      this.onDiscoveryModal?.({
+        icon: '📜',
+        eyebrow: 'INSCRIPTION & CLUE EXAMINED',
+        title: prop.name,
+        body: `“${noteBody}”`,
+        effects: ['Recorded in your Dungeon Log'],
+        tone: 'gold',
+      });
       this.emit();
       return;
     }
@@ -11496,6 +11619,14 @@ export class GameController {
         }
         this.spawnFloat(prop.x, prop.y, `RESTORED +${heal}`, '#58c96b');
         this.addLog(`${prop.name} shimmers with warm grace — party recovers +${heal} HP & poison is purged!`, 'good');
+        this.onDiscoveryModal?.({
+          icon: '⛩️',
+          eyebrow: 'DUNGEON SHRINE ACTIVATED',
+          title: prop.name,
+          body: 'A soft glow blooms across the carved stone basin, mending cuts and cleansing venom from every member of your band.',
+          effects: [`+${heal} HP restored to every party member`, 'All Poison purged'],
+          tone: 'good',
+        });
       } else if (eff === 'bless') {
         sfx.play('magic');
         for (const h of this.getLivingHeroes()) {
@@ -11504,6 +11635,14 @@ export class GameController {
         this.vfx.spawnHolyWave(prop.x, prop.y);
         this.spawnFloat(prop.x, prop.y, 'BLESSED!', '#ffe98a');
         this.addLog(`${prop.name} blesses your band (+1 ATK & +1 Saving Throws for the rest of this delve)!`, 'magic');
+        this.onDiscoveryModal?.({
+          icon: '✨',
+          eyebrow: 'DUNGEON SHRINE BLESSING',
+          title: prop.name,
+          body: 'An ancient ward settles over your blades and armor, steadying every hero’s aim and resolve against the dark.',
+          effects: ['+1 Attack Rolls for the rest of this delve', '+1 Saving Throws for the rest of this delve'],
+          tone: 'magic',
+        });
       } else if (eff === 'torch') {
         sfx.play('fire');
         this.state.supplies.torchTurnsLeft = 60;
@@ -11511,6 +11650,14 @@ export class GameController {
         this.spawnFloat(prop.x, prop.y, 'BRIGHT FLAME!', '#ffae38');
         this.addLog(`${prop.name}'s eternal ember kindles your flames (60T Light + 1 spare Torch)!`, 'gold');
         this.recomputeVisibility();
+        this.onDiscoveryModal?.({
+          icon: '🔥',
+          eyebrow: 'ETERNAL EMBER SHRINE',
+          title: prop.name,
+          body: 'Undying orange coals flare warmly as you dip your pitch-wrapped wood into the basin, banishing the creeping dark.',
+          effects: ['Active torch restored to full 60 Turns', '+1 spare Torch added to supplies'],
+          tone: 'gold',
+        });
       } else {
         sfx.play('trap');
         if (leader.hp > 1) leader.hp -= 1;
@@ -11526,6 +11673,19 @@ export class GameController {
           `${prop.name} sends an icy jolt through ${leader.name} (-1 HP), flashing visions of ${revealed > 0 ? `${revealed} hidden trap(s) ahead!` : 'the dark corridors beyond!'}`,
           'magic'
         );
+        this.onDiscoveryModal?.({
+          icon: '👁️',
+          eyebrow: 'EERIE OMEN SHRINE',
+          title: prop.name,
+          body: `An icy jolt arcs through ${leader.name}’s fingertips as ghostly visions of the stone corridors flash behind their eyes!`,
+          effects: [
+            `${leader.name} suffers -1 HP from the chill`,
+            revealed > 0
+              ? `Revealed ${revealed} hidden trap(s) within 8 tiles!`
+              : 'No hidden traps detected within 8 tiles',
+          ],
+          tone: 'warn',
+        });
       }
       this.advanceExplorationTurn(floor);
       this.emit();

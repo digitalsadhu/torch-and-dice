@@ -1,4 +1,4 @@
-import { BossDefeatBannerInfo, GameController, LevelUpReport, LootAcquiredInfo, SleepTransitionInfo } from '../engine/gameController';
+import { BossDefeatBannerInfo, DiscoveryModalInfo, GameController, LevelUpReport, LootAcquiredInfo, SleepTransitionInfo } from '../engine/gameController';
 import {
   abilityMod,
   ARCANE_SPELLS,
@@ -180,6 +180,7 @@ export class HudController {
     this.controller.onSleepTransition = (info) => this.playSleepTransition(info);
     this.controller.onBossDefeated = (info) => this.playBossDefeatBanner(info);
     this.controller.onLootAcquired = (info) => this.showLootModal(info);
+    this.controller.onDiscoveryModal = (info) => this.showDiscoveryModal(info);
     this.controller.onTacticalTip = (tip) => this.showTacticalTipToast(tip);
     this.controller.onOpenCartManifest = () => this.openCartDialog();
     this.levelUpEl.addEventListener('close', () => {
@@ -1258,6 +1259,58 @@ export class HudController {
   public showLootModal(info: LootAcquiredInfo): void {
     this.activeLootInfo = info;
     this.renderLootModal();
+    if (!this.lootEl.open) {
+      this.lootEl.showModal();
+    }
+  }
+
+  public showDiscoveryModal(info: DiscoveryModalInfo): void {
+    this.activeLootInfo = null;
+    const themeClass = info.tone === 'magic' ? 'loot-theme-magic' : 'loot-theme-gold';
+    const accentColor =
+      info.tone === 'good'
+        ? '#69e38a'
+        : info.tone === 'magic'
+          ? '#c89bff'
+          : info.tone === 'warn'
+            ? '#ff9d5c'
+            : '#ffd859';
+    const effectsHtml =
+      info.effects.length > 0
+        ? `
+          <div style="display:flex;flex-direction:column;gap:5px;margin-top:4px;">
+            ${info.effects
+              .map(
+                (eff) =>
+                  `<div style="padding:6px 9px;background:rgba(16,25,40,0.92);border-left:3px solid ${accentColor};font-size:12px;color:#e8f2ff;">✦ ${esc(eff)}</div>`
+              )
+              .join('')}
+          </div>
+        `
+        : '';
+
+    this.lootEl.className = `retro-dialog loot-dialog ${themeClass}`;
+    this.lootEl.innerHTML = `
+      <div class="dialog-shell" style="max-inline-size:520px;">
+        <div class="panel-header loot-header">
+          <span>${esc(info.eyebrow)}</span>
+          <button type="button" class="btn btn-sm" data-action="loot-close">[Esc]</button>
+        </div>
+        <div class="loot-body" style="display:flex;flex-direction:column;gap:10px;">
+          <div class="loot-banner-row" style="align-items:center;">
+            <div style="inline-size:44px;block-size:44px;display:flex;align-items:center;justify-content:center;font-size:26px;background:#121a2b;border:1px solid ${accentColor};flex-shrink:0;">${info.icon}</div>
+            <div class="loot-banner-text">
+              <div class="loot-title" style="color:${accentColor};">${esc(info.title)}</div>
+            </div>
+          </div>
+          <p style="margin:0;font-size:12.5px;line-height:1.5;color:#dbe6f7;">${esc(info.body)}</p>
+          ${effectsHtml}
+        </div>
+        <div class="lu-footer" style="justify-content:flex-end;">
+          <button type="button" class="btn btn-gold" data-action="loot-close">Continue [Space]</button>
+        </div>
+      </div>
+    `;
     if (!this.lootEl.open) {
       this.lootEl.showModal();
     }
