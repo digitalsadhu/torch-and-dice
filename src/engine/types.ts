@@ -257,6 +257,8 @@ export interface PartyMember {
   bossKills?: number;
   /** Optional short backstory bio for named Borderland Tavern Adventurers. */
   bio?: string;
+  /** Forgiving Learning Mode: collapsed at 0 HP (Death's Door) — survives if party returns to Town alive! */
+  unconscious?: boolean;
 }
 
 export interface FallenRecord {
@@ -1376,6 +1378,8 @@ export interface WorldState {
   chronicle?: ChronicleEntry[];
   /** Classic BECMI Name-Level Domain Stronghold (Lv 5+ or Castle Caldwell cleared). */
   stronghold?: StrongholdState;
+  /** Optional Learning / Adventurer Mode: 0 HP heroes fall Unconscious (Death's Door) unless whole party wipes! */
+  forgivingMode?: boolean;
   towns: Record<string, TownState>;
   dungeons: Record<string, DungeonState>;
   quests: Record<string, QuestState>;

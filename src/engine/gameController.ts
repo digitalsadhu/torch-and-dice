@@ -54,6 +54,7 @@ import { generateCampfireBanter, pickBossEpithet, rollBattleScar } from '../data
 import { runDungeonEcologyOnEntry } from '../data/dungeonEcology';
 import { OVERWORLD_TREASURE_MAPS } from '../data/treasureMaps';
 import { getCelestialAlignment, getSentientBladeWhisper } from '../data/livingMagic';
+import { ONBOARDING_TIPS, OnboardingTipDef, OnboardingTipId } from '../data/onboardingTips';
 import { getFloorEnvironment } from '../data/biomes';
 import { getQuestRecommendedLevel, getSettlementTierInfo, getTownEconomy, getTownMageArchive } from '../data/worldPack';
 import {
@@ -261,6 +262,7 @@ export class GameController {
   public onSleepTransition?: (info: SleepTransitionInfo) => void;
   public onBossDefeated?: (info: BossDefeatBannerInfo) => void;
   public onLootAcquired?: (info: LootAcquiredInfo) => void;
+  public onTacticalTip?: (tip: OnboardingTipDef) => void;
   public activeDiceGame: {
     wagerGp: number;
     playerScore: number;
@@ -801,6 +803,27 @@ export class GameController {
   // Roleplay Dialogue Engine & World Memory Flags
   // ---------------------------------------------------------------------------
 
+  public toggleForgivingMode(): boolean {
+    const next = !Boolean(this.state.world.forgivingMode);
+    this.state.world.forgivingMode = next;
+    this.addLog(
+      next
+        ? 'DIFFICULTY: Learning Mode (Death’s Door) ON — heroes at 0 HP fall unconscious and recover if the band returns safely to Town!'
+        : 'DIFFICULTY: Classic 1981 B/X Ironman ON — 0 HP is permanent death!',
+      'gold'
+    );
+    this.emit();
+    return next;
+  }
+
+  public triggerOnboardingTip(tipId: OnboardingTipId): void {
+    const key = `tip_seen_${tipId}`;
+    if (this.getWorldFlag(key)) return;
+    this.setWorldFlag(key, true);
+    const tip = ONBOARDING_TIPS[tipId];
+    if (tip) this.onTacticalTip?.(tip);
+  }
+
   public getWorldFlag(key: string): boolean | number | string | undefined {
     return this.state.world.flags?.[key];
   }
@@ -944,6 +967,66 @@ export class GameController {
         : (npc.fallbackBuildingId ?? npc.buildingId);
       return effectiveBuilding === buildingId;
     });
+  }
+
+  public getAttackPreview(
+    actor: PartyMember,
+    target: MonsterEntity
+  ): { needRoll: number; pct: number; dmgText: string; tags: string[] } | null {
+    const floor = getCurrentFloor(this.state);
+    if (!floor || !actor.alive || !target.alive) return null;
+    const weapon = getMemberWeapon(actor);
+    const dist = Math.hypot(target.x - actor.x, target.y - actor.y);
+    const isMelee = Math.abs(target.x - actor.x) <= 1 && Math.abs(target.y - actor.y) <= 1;
+    if (!isMelee && (!weapon.range || dist > weapon.range)) return null;
+
+    const tags: string[] = [];
+    let atk = getMemberAttackBonus(actor, isMelee, this.isMemberHoldingOffhandTorch(actor));
+    if (this.isPartyInDarkness()) {
+      atk -= 4;
+      tags.push('-4 Dark');
+    }
+    if (isMelee) {
+      const flankAllies = this.getLivingParty().filter(
+        (p) => p.id !== actor.id && Math.abs(p.x - target.x) <= 1 && Math.abs(p.y - target.y) <= 1
+      ).length;
+      if (flankAllies > 0) {
+        atk += flankAllies;
+        tags.push(`+${flankAllies} Flank`);
+      }
+      if (target.facing) {
+        const dx = actor.x - target.x;
+        const dy = actor.y - target.y;
+        const isBehind =
+          (target.facing === 'N' && dy > 0) ||
+          (target.facing === 'S' && dy < 0) ||
+          (target.facing === 'E' && dx < 0) ||
+          (target.facing === 'W' && dx > 0);
+        if (isBehind) {
+          atk += 2;
+          tags.push('+2 Behind');
+        }
+      }
+    }
+    if (actor.stealthed && isMelee) {
+      atk += 4;
+      tags.push('+4 Backstab');
+    }
+    if (target.asleep || (target.heldRounds ?? 0) > 0) {
+      tags.push('AUTO-HIT!');
+      return {
+        needRoll: 1,
+        pct: 100,
+        dmgText: `${weapon.damageDice}d${weapon.damageSides}`,
+        tags,
+      };
+    }
+
+    const needRoll = Math.max(2, Math.min(20, target.ac - atk));
+    const pct = Math.max(5, Math.min(95, (21 - needRoll) * 5));
+    const dmgMod = (actor.weaponMagicBonus ?? 0) + (isMelee ? abilityMod(actor.abilities.str) : 0);
+    const dmgText = `${weapon.damageDice}d${weapon.damageSides}${dmgMod > 0 ? `+${dmgMod}` : dmgMod < 0 ? `${dmgMod}` : ''}`;
+    return { needRoll, pct, dmgText, tags };
   }
 
   public getPartyMaxLevel(): number {
@@ -2222,6 +2305,7 @@ export class GameController {
       r: ow.partyHex.r,
     };
     this.revealAroundHex(ow.partyHex.q, ow.partyHex.r, 1);
+    this.triggerOnboardingTip('first_overworld');
     this.emit();
   }
 
@@ -5112,6 +5196,12 @@ export class GameController {
       const owCoach = this.getOverworldState();
       if (TOWN_HEXES[destTown.id]) {
         owCoach.partyHex = { q: TOWN_HEXES[destTown.id].q, r: TOWN_HEXES[destTown.id].r };
+      }
+      if (this.getLivingHeroes().some((h) => canLevelUp(h))) {
+        this.triggerOnboardingTip('first_level_ready');
+      }
+      if (this.state.pack.some((i) => !i.identified)) {
+        this.triggerOnboardingTip('first_unidentified');
       }
       this.state.lastReturnSummary = null;
       this.ensureTownPartyPositions(true);
@@ -8422,6 +8512,23 @@ export class GameController {
     }
     this.ensureTownPartyPositions(true, arrivalPos);
 
+    if (!afterWipe) {
+      const revived: string[] = [];
+      for (const m of this.state.party) {
+        if (!m.alive && m.unconscious) {
+          m.alive = true;
+          m.unconscious = false;
+          m.hp = 1;
+          revived.push(m.name);
+        }
+      }
+      if (revived.length > 0) {
+        this.addLog(
+          `RECOVERED FROM DEATH’S DOOR! Town healers stabilize ${revived.join(', ')} at 1 HP — rest at the Inn!`,
+          'good'
+        );
+      }
+    }
     this.state.party = this.state.party.filter((m) => m.alive);
     this.state.partyDisguise = null;
     for (const m of this.state.party) {
@@ -8450,6 +8557,12 @@ export class GameController {
     if (afterWipe) {
       this.state.carriedGp = 0;
       this.state.delveMonsterXp = 0;
+      if (this.getLivingHeroes().some((h) => canLevelUp(h))) {
+        this.triggerOnboardingTip('first_level_ready');
+      }
+      if (this.state.pack.some((i) => !i.identified)) {
+        this.triggerOnboardingTip('first_unidentified');
+      }
       this.state.lastReturnSummary = null;
       this.addLog('No heroes returned from the dark. Recruit a fresh band at The Rusty Torch.', 'danger');
     } else {
@@ -8486,6 +8599,12 @@ export class GameController {
         }
       }
 
+      if (this.getLivingHeroes().some((h) => canLevelUp(h))) {
+        this.triggerOnboardingTip('first_level_ready');
+      }
+      if (this.state.pack.some((i) => !i.identified)) {
+        this.triggerOnboardingTip('first_unidentified');
+      }
       this.state.lastReturnSummary =
         totalXpPool > 0
           ? {
@@ -11370,6 +11489,7 @@ export class GameController {
       const prevTorch = this.state.supplies.torchTurnsLeft;
       this.state.supplies.torchTurnsLeft = Math.max(0, prevTorch - turnStep);
       if (prevTorch > 10 && this.state.supplies.torchTurnsLeft <= 10 && this.state.supplies.torchTurnsLeft > 0) {
+        this.triggerOnboardingTip('first_low_torch');
         this.addLog('Your torch sputters low (10 turns remaining)!', 'warn');
       } else if (this.state.supplies.torchTurnsLeft === 0) {
         if (this.state.supplies.torches > 0) {
@@ -12366,6 +12486,7 @@ export class GameController {
     if (engaged.length === 0) return;
 
     this.state.combat.active = true;
+    this.triggerOnboardingTip('first_combat');
     this.state.combat.round = 0;
     this.state.combat.firstMonsterKilledThisCombat = false;
     this.state.combat.initialMonsterCount = engaged.length;
@@ -15894,6 +16015,24 @@ export class GameController {
           );
         }
       }
+      return true;
+    }
+
+    // Forgiving Learning Mode (Death's Door): if enabled and another hero still stands, hero falls Unconscious instead of permanent death!
+    const otherHeroStands = this.state.party.some(
+      (h) => h.id !== member.id && h.alive && h.kind === 'hero'
+    );
+    if (this.state.world.forgivingMode && member.kind === 'hero' && otherHeroStands) {
+      member.hp = 0;
+      member.alive = false;
+      member.unconscious = true;
+      sfx.play('alarm');
+      this.vfx.triggerShake(6, 220);
+      this.spawnFloat(member.x, member.y, 'DEATH’S DOOR!', '#ffb347');
+      this.addLog(
+        `DEATH’S DOOR! ${member.name} collapses unconscious from ${sourceName} — finish the fight or retreat to Town to save them!`,
+        'warn'
+      );
       return true;
     }
 

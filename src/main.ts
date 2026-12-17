@@ -245,6 +245,12 @@ function bootstrap(): void {
       return;
     }
 
+    if (e.key === '?') {
+      e.preventDefault();
+      hud.openFieldManual('controls');
+      return;
+    }
+
     const loc = controller.state.world.currentLocation;
     const dirVec = dirKeys[key];
     if (dirVec) {

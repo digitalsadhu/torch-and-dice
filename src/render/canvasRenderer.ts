@@ -1774,7 +1774,17 @@ export class CanvasRenderer {
       if (mon.asleep) traits.push('ASLEEP');
       if ((mon.heldRounds ?? 0) > 0) traits.push('HELD');
       if (mon.fleeing) traits.push('FLEEING');
-      text = `${mon.name} | HP ${mon.hp}/${mon.maxHp} | AC ${mon.ac}${traits.length ? ` | ${traits.join(', ')}` : ''}`;
+      let previewSuffix = '';
+      if (this.controller.state.combat.active && this.controller.state.combat.phase === 'party') {
+        const activeHero = this.controller.getActiveCombatMember();
+        if (activeHero) {
+          const prev = this.controller.getAttackPreview(activeHero, mon);
+          if (prev) {
+            previewSuffix = ` | 🎯 Hit ${prev.needRoll}+ (${prev.pct}%) · Dmg ${prev.dmgText}${prev.tags.length ? ` [${prev.tags.join(', ')}]` : ''}`;
+          }
+        }
+      }
+      text = `${mon.name} | HP ${mon.hp}/${mon.maxHp} | AC ${mon.ac}${previewSuffix}${traits.length ? ` | ${traits.join(', ')}` : ''}`;
     }
 
     if (!text) {

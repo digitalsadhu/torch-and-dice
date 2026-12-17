@@ -39,6 +39,7 @@ import { getCalendarDate, SEASON_META } from '../data/calendar';
 import { WEATHER_META } from '../data/weather';
 import { getCompassBearing, OVERWORLD_TREASURE_MAPS } from '../data/treasureMaps';
 import { getCelestialAlignment } from '../data/livingMagic';
+import { OnboardingTipDef } from '../data/onboardingTips';
 import {
   getActiveFactionPerkText,
   getFactionStanding,
@@ -154,6 +155,8 @@ export class HudController {
   } | null = null;
   private sleepTimer: number | null = null;
   private bossBannerTimer: number | null = null;
+  private tipTimer: number | null = null;
+  private manualTab: 'controls' | 'combat' | 'survival' | 'classes' = 'controls';
 
   constructor(
     private controller: GameController,
@@ -166,12 +169,106 @@ export class HudController {
     this.controller.onSleepTransition = (info) => this.playSleepTransition(info);
     this.controller.onBossDefeated = (info) => this.playBossDefeatBanner(info);
     this.controller.onLootAcquired = (info) => this.showLootModal(info);
+    this.controller.onTacticalTip = (tip) => this.showTacticalTipToast(tip);
     this.levelUpEl.addEventListener('close', () => {
       if (this.pendingLevelUp) {
         this.finalizeLevelUpDialog();
       }
     });
     this.bindDelegatedEvents();
+  }
+
+  private showTacticalTipToast(tip: OnboardingTipDef): void {
+    const existing = document.getElementById('onboarding-tip-toast');
+    if (existing) existing.remove();
+    if (this.tipTimer !== null) {
+      window.clearTimeout(this.tipTimer);
+      this.tipTimer = null;
+    }
+    const toast = document.createElement('div');
+    toast.id = 'onboarding-tip-toast';
+    toast.style.cssText =
+      'position:fixed;right:18px;bottom:84px;z-index:85;max-width:360px;background:rgba(15,23,38,0.96);border:2px solid #62e5ff;box-shadow:0 6px 24px rgba(0,0,0,0.65);padding:10px 12px;color:#e8f2ff;font-size:12px;line-height:1.45;';
+    toast.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;">
+        <strong style="color:#ffd859;font-size:12.5px;">${esc(tip.title)}</strong>
+        <button type="button" class="btn btn-sm" style="padding:1px 6px;" data-action="dismiss-tip">✕</button>
+      </div>
+      <div>${esc(tip.body)}</div>
+      <div style="margin-top:5px;text-align:right;"><button type="button" class="btn btn-sm" data-action="open-manual">📖 Open Field Manual [?]</button></div>
+    `;
+    document.body.appendChild(toast);
+    this.tipTimer = window.setTimeout(() => {
+      toast.remove();
+      this.tipTimer = null;
+    }, 13000);
+  }
+
+  public openFieldManual(tab: 'controls' | 'combat' | 'survival' | 'classes' = this.manualTab): void {
+    this.manualTab = tab;
+    const tabs: Array<{ id: 'controls' | 'combat' | 'survival' | 'classes'; label: string }> = [
+      { id: 'controls', label: '⌨️ Controls' },
+      { id: 'combat', label: '⚔️ Combat & Tactics' },
+      { id: 'survival', label: '🔥 Survival & Gold=XP' },
+      { id: 'classes', label: '🛡️ Classes & Roles' },
+    ];
+    const tabBtns = tabs
+      .map(
+        (t) =>
+          `<button type="button" class="btn btn-sm ${tab === t.id ? 'btn-gold active' : ''}" data-action="manual-tab" data-tab="${t.id}">${t.label}</button>`
+      )
+      .join('');
+
+    let body = '';
+    if (tab === 'controls') {
+      body = `
+        <div class="town-row"><div class="town-row-info"><span class="town-row-title">Movement &amp; Exploration</span><span class="town-row-sub"><strong>WASD / Arrow Keys</strong> or <strong>Click any tile</strong> to walk in Town, Dungeons, or the Overworld Hex Atlas.</span></div></div>
+        <div class="town-row"><div class="town-row-info"><span class="town-row-title">Key Dungeon Actions</span><span class="town-row-sub"><strong>[E]</strong> Interact / Open Chest / Use Stairs · <strong>[S]</strong> Search for Secret Doors &amp; Traps · <strong>[L]</strong> Listen at Closed Doors · <strong>[K]</strong> Spike Door Shut · <strong>[C]</strong> Make Camp · <strong>[I]</strong> Character Sheet, Pack &amp; Spells.</span></div></div>
+        <div class="town-row"><div class="town-row-info"><span class="town-row-title">Combat Hotkeys</span><span class="town-row-sub">Click adjacent foes to Melee, click distant foes with Bows/Spells, click <strong>[Space]</strong> to End a Hero’s Turn, or click <strong>[R]</strong> to Retreat toward the Stairs!</span></div></div>`;
+    } else if (tab === 'combat') {
+      body = `
+        <div class="town-row"><div class="town-row-info"><span class="town-row-title">Ascending AC &amp; Attack Rolls</span><span class="town-row-sub">Roll <strong>1d20 + ATK</strong> vs target’s <strong>AC</strong> (higher AC is harder to hit!). Hover over any enemy in combat to preview your exact Hit % and bonuses.</span></div></div>
+        <div class="town-row"><div class="town-row-info"><span class="town-row-title">Flanking, Backstab &amp; Charge</span><span class="town-row-sub"><strong>+1 ATK</strong> per extra ally adjacent to the same foe · <strong>+2 ATK</strong> attacking from behind · <strong>Charge</strong> (straight line, 2+ tiles): +2 ATK &amp; +2 DMG (-2 AC for 1 round).</span></div></div>
+        <div class="town-row"><div class="town-row-info"><span class="town-row-title">Cleave, Taunt &amp; Shield Splinter</span><span class="town-row-sub">Sharp weapons <strong>Cleave</strong> leftover damage onto adjacent foes on a kill! Fighters/Dwarves/Elves can <strong>Taunt</strong> foes off squishy casters. Carrying a <strong>Shield</strong> automatically shatters to cancel a lethal killing blow!</span></div></div>
+        <div class="town-row"><div class="town-row-info"><span class="town-row-title">Monster Morale &amp; Surrender</span><span class="town-row-sub">Outnumbered or leaderless foes check <strong>2d6 Morale</strong> — they may flee for the exit or <strong>Surrender</strong> when surrounded (granting full XP!).</span></div></div>`;
+    } else if (tab === 'survival') {
+      body = `
+        <div class="town-row"><div class="town-row-info"><span class="town-row-title">1981 B/X Core Rule: Gold = XP</span><span class="town-row-sub">Every <strong>1 GP</strong> carried safely back to Town converts into <strong>1 XP</strong> split among living heroes! Retreat early while your haul is heavy — greed kills delvers.</span></div></div>
+        <div class="town-row"><div class="town-row-info"><span class="town-row-title">Encumbrance (cn) &amp; The Bank</span><span class="town-row-sub">10 coins = 10 cn weight! Deposit spare gold at the <strong>Town Bank</strong> (0 weight + interest) so heavy purses don’t slow your combat speed (MV). Hire a <strong>Porter (+800 cn)</strong> for big hauls!</span></div></div>
+        <div class="town-row"><div class="town-row-info"><span class="town-row-title">Torches &amp; Infravision</span><span class="town-row-sub">Each Torch lasts 60 turns. Pitch darkness inflicts <strong>-4 ATK &amp; -2 AC</strong> (Dwarves &amp; Elves see thermal blue/red Infravision, but undead stay invisible to heat!).</span></div></div>
+        <div class="town-row"><div class="town-row-info"><span class="town-row-title">Unidentified Magic &amp; Spellbooks</span><span class="town-row-sub">Have the <strong>Chapel Sage</strong> identify mystery relics before equipping or selling. Magic-Users learn new spells by copying looted <strong>Scrolls</strong>, raiding <strong>Dungeon Libraries</strong>, or visiting <strong>Mage’s Towers</strong>!</span></div></div>`;
+    } else {
+      body = `
+        <div class="town-row"><div class="town-row-info"><span class="town-row-title">⚔️ Fighter &amp; 🪓 Dwarf</span><span class="town-row-sub">Frontline tanks (high HP, Plate + Shield, Taunt). Dwarves sense stonework traps and never get lost in hills/mountains!</span></div></div>
+        <div class="town-row"><div class="town-row-info"><span class="town-row-title">☀️ Cleric</span><span class="town-row-sub">Armored healer &amp; Undead-Turner! Memorizes Cure Light Wounds from Level 2+ and turns Skeletons, Ghouls &amp; Wights with 2d6 Turn Undead.</span></div></div>
+        <div class="town-row"><div class="town-row-info"><span class="town-row-title">🔮 Magic-User &amp; 🌿 Elf</span><span class="town-row-sub">Fragile arcane masters! <strong>Sleep</strong> ends tough Level 1 fights instantly; Fireball &amp; Haste dominate deeper floors. Elves combine Fighter steel + Arcane spells!</span></div></div>
+        <div class="town-row"><div class="town-row-info"><span class="town-row-title">🗡️ Thief, 🏹 Halfling &amp; 🐺 Warhound</span><span class="town-row-sub">Put a <strong>Thief on Point</strong> (top of party order) for passive trap/secret-door detection, Lockpicking, and massive Backstabs! Hire a <strong>Warhound</strong> at the Tavern to halve camp ambushes.</span></div></div>`;
+    }
+
+    const forgiving = Boolean(this.controller.state.world.forgivingMode);
+    this.chronicleEl.innerHTML = `
+      <div class="dialog-shell" style="max-inline-size:640px;">
+        <div class="panel-header">
+          <span>📖 ADVENTURER’S FIELD MANUAL (1981 B/X QUICK GUIDE)</span>
+          <button type="button" class="btn btn-sm" data-action="close-chronicle">Close [Esc]</button>
+        </div>
+        <div class="dialog-body" style="display:flex;flex-direction:column;gap:8px;max-block-size:74vh;overflow-y:auto;">
+          <div class="town-row" style="background:#151d2e;border-color:${forgiving ? '#62e5ff' : '#d4b362'};padding:6px 9px;">
+            <div class="town-row-info">
+              <span class="town-row-title" style="font-size:12px;">Rules Mode: <strong style="color:${forgiving ? '#7ce2ff' : '#ffd859'};">${forgiving ? 'Learning Mode (Death’s Door)' : 'Classic 1981 B/X (Permadeath)'}</strong></span>
+              <span class="town-row-sub">${forgiving ? 'Heroes at 0 HP fall Unconscious and survive if the party reaches Town alive.' : 'True 1981 B/X rules — 0 HP is permanent death (unless a Shield Splinters!).'}</span>
+            </div>
+            <button type="button" class="btn btn-sm" data-action="toggle-forgiving-mode">${forgiving ? 'Switch to Classic B/X' : 'Enable Learning Mode'}</button>
+          </div>
+          <div style="display:flex;gap:5px;flex-wrap:wrap;">${tabBtns}</div>
+          ${body}
+        </div>
+        <div class="lu-footer">
+          <button type="button" class="btn btn-gold" data-action="close-chronicle">Got It — Back to Adventure</button>
+        </div>
+      </div>
+    `;
+    if (!this.chronicleEl.open) this.chronicleEl.showModal();
   }
 
   public playSleepTransition(info: SleepTransitionInfo): void {
@@ -262,6 +359,7 @@ export class HudController {
   }
 
   public openCharacterSheet(memberId?: string): void {
+    this.controller.setWorldFlag('onboarding_opened_sheet', true);
     const living = this.controller.getLivingParty();
     this.sheetHeroId = memberId ?? this.sheetHeroId ?? living[0]?.id ?? null;
     this.sheetNotice = null;
@@ -1196,6 +1294,7 @@ export class HudController {
           <button type="button" class="btn btn-sm ${!music.muted ? 'active' : ''}" data-action="toggle-bgm" title="8-Bit Chiptune Music (${music.muted ? 'OFF' : 'ON'} · ${esc(music.getCurrentTrackLabel())})">BGM</button>
           <button type="button" class="btn btn-sm ${!sfx.muted ? 'active' : ''}" data-action="toggle-sfx" title="Sound Effects (${sfx.muted ? 'OFF' : 'ON'})">SFX</button>
           <button type="button" class="btn btn-sm ${this.isCrtEnabled?.() ? 'active' : ''}" data-action="toggle-crt">CRT</button>
+          <button type="button" class="btn btn-sm" data-action="open-manual" title="Adventurer's Field Manual & Hotkeys [?]">?</button>
           <button type="button" class="btn btn-sm" data-action="export-save">Save</button>
           <button type="button" class="btn btn-sm" data-action="import-save">Load</button>
         </div>
@@ -1262,6 +1361,7 @@ export class HudController {
           <button type="button" class="btn btn-sm ${!sfx.muted ? 'active' : ''}" data-action="toggle-sfx" title="Sound Effects (${sfx.muted ? 'OFF' : 'ON'})">SFX</button>
           <button type="button" class="btn btn-sm ${this.isShaderFxEnabled?.() ? 'active' : ''}" data-action="toggle-glsl" title="Toggle WebGL2 GLSL Shaders (Mist, Heat Shimmer, Bloom, Bayer Dither)">GLSL</button>
           <button type="button" class="btn btn-sm ${this.isCrtEnabled?.() ? 'active' : ''}" data-action="toggle-crt">CRT</button>
+          <button type="button" class="btn btn-sm" data-action="open-manual" title="Adventurer's Field Manual & Hotkeys [?]">?</button>
           <button type="button" class="btn btn-sm" data-action="export-save" title="Download campaign JSON backup">Save</button>
           <button type="button" class="btn btn-sm" data-action="import-save" title="Import campaign JSON backup">Load</button>
           <button type="button" class="btn btn-sm" data-action="new-campaign">New</button>
@@ -1398,6 +1498,7 @@ export class HudController {
         <button type="button" class="btn btn-sm ${!sfx.muted ? 'active' : ''}" data-action="toggle-sfx" title="Sound Effects (${sfx.muted ? 'OFF' : 'ON'})">SFX</button>
         <button type="button" class="btn btn-sm ${this.isShaderFxEnabled?.() ? 'active' : ''}" data-action="toggle-glsl" title="Toggle WebGL2 GLSL Shaders (Mist, Heat Shimmer, Bloom, Bayer Dither)">GLSL</button>
         <button type="button" class="btn btn-sm ${this.isCrtEnabled?.() ? 'active' : ''}" data-action="toggle-crt">CRT</button>
+        <button type="button" class="btn btn-sm" data-action="open-manual" title="Adventurer's Field Manual & Hotkeys [?]">?</button>
       </div>
     `;
   }
@@ -1773,7 +1874,7 @@ export class HudController {
         <img class="portrait" src="${this.portraitFor(m)}" alt="${esc(m.name)}" />
         <div class="member-info">
           <div class="member-top">
-            <span class="member-name">${esc(m.name)}${m.epithet ? ` <span style="color:#ffd859;font-size:10px;font-weight:600;">${esc(m.epithet)}</span>` : ''}${!m.alive ? ' [DEAD]' : ''}${pointBadge}</span>
+            <span class="member-name">${esc(m.name)}${m.epithet ? ` <span style="color:#ffd859;font-size:10px;font-weight:600;">${esc(m.epithet)}</span>` : ''}${!m.alive ? (m.unconscious ? ' [KO]' : ' [DEAD]') : ''}${pointBadge}</span>
             <span class="member-class">${getRoleShortLabel(m)} ${m.kind === 'hero' ? `Lv${m.level}` : ''}</span>
           </div>
           <div class="hp-bar"><div class="hp-fill ${hpClass}" style="inline-size:${hpPct}%"></div></div>
@@ -2273,20 +2374,29 @@ export class HudController {
       })
       .join('');
 
+    const partyLvOw = this.controller.getPartyMaxLevel();
     const dungeonRouteRows = ow.discoveredDungeons
       .map((did) => {
         const d = state.world.dungeons[did];
         const pos = DUNGEON_HEXES[did];
         if (!d || !pos) return '';
         const dist = hexDistance(q, r, pos.q, pos.r);
-        const badge = d.bossDefeated
+        const recLv = Math.max(1, d.difficulty);
+        const dangerTag = d.bossDefeated
           ? '<span class="pill-badge" style="color:var(--accent-green);">PACIFIED</span>'
-          : `<span class="pill-badge ${(d.threat ?? 0) >= 60 ? 'danger' : ''}">THREAT ${d.threat ?? 0}%</span>`;
+          : recLv >= partyLvOw + 2
+            ? `<span class="pill-badge danger">DEADLY · Lv ${recLv}+</span>`
+            : recLv === partyLvOw + 1
+              ? `<span class="pill-badge" style="color:var(--accent-orange);border-color:var(--accent-orange);">RISKY · Lv ${recLv}</span>`
+              : `<span class="pill-badge" style="color:#8cf2cc;border-color:#8cf2cc;">Lv ${recLv}</span>`;
+        const threatTag = !d.bossDefeated && (d.threat ?? 0) > 0
+          ? `<span class="pill-badge ${(d.threat ?? 0) >= 60 ? 'danger' : ''}">THREAT ${d.threat ?? 0}%</span>`
+          : '';
         return `
           <div class="town-row">
             <div class="town-row-info">
-              <span class="town-row-title">${esc(d.name)} ${badge}</span>
-              <span class="town-row-sub">${dist === 0 ? 'At Entrance' : `${dist} hexes away`} · ${'*'.repeat(d.difficulty)}</span>
+              <span class="town-row-title">${esc(d.name)} ${dangerTag} ${threatTag}</span>
+              <span class="town-row-sub">${dist === 0 ? 'At Entrance' : `${dist} hexes away`}</span>
             </div>
             <button type="button" class="btn btn-sm ${dist === 0 ? 'btn-gold' : ''}" data-action="${dist === 0 ? 'ow-descend' : 'ow-march-to'}" data-q="${pos.q}" data-r="${pos.r}">${dist === 0 ? 'Delve' : 'March'}</button>
           </div>
@@ -2650,15 +2760,22 @@ export class HudController {
     ];
     const layout = getTownMapLayout(town.id);
     const plottedIds = new Set(layout.buildings.map((p) => p.buildingId));
-    const fastWalkButtons = fastWalkOrder
+    const builtFastWalkButtons = fastWalkOrder
       .map(({ id, label }) => {
         const b = town.buildings[id];
-        if (!b) return '';
-        if (b.level === 0 && !plottedIds.has(id)) return '';
-        const unbuilt = b.level === 0;
-        const badge = unbuilt ? ' (Plot)' : b.maxLevel > 1 ? ` L${b.level}` : '';
-        return `<button type="button" class="btn btn-sm ${unbuilt ? '' : 'btn-gold'}" style="${unbuilt ? 'opacity:0.75;' : ''}" data-action="open-building" data-building-id="${id}">${label}${badge}</button>`;
+        if (!b || b.level === 0) return '';
+        const badge = b.maxLevel > 1 ? ` L${b.level}` : '';
+        return `<button type="button" class="btn btn-sm btn-gold" data-action="open-building" data-building-id="${id}">${label}${badge}</button>`;
       })
+      .filter(Boolean)
+      .join('');
+    const unbuiltFastWalkButtons = fastWalkOrder
+      .map(({ id, label }) => {
+        const b = town.buildings[id];
+        if (!b || b.level > 0 || !plottedIds.has(id)) return '';
+        return `<button type="button" class="btn btn-sm" style="opacity:0.75;" data-action="open-building" data-building-id="${id}">${label} (Plot)</button>`;
+      })
+      .filter(Boolean)
       .join('');
 
     const residentialButtons = RESIDENTIAL_BUILDING_IDS
@@ -2690,13 +2807,17 @@ export class HudController {
     const tierPct = tierInfo.nextPopNeeded
       ? Math.min(100, Math.max(8, Math.round((tierInfo.population / tierInfo.nextPopNeeded) * 100)))
       : 100;
+    const showStrongholdBtn =
+      Boolean(state.world.stronghold?.claimed) ||
+      this.controller.getPartyMaxLevel() >= 4 ||
+      Boolean(state.world.dungeons.castle_caldwell?.bossDefeated);
     const settlementCard = `
       <div class="town-row" style="background:#141d2e;border-color:#3a567a;margin-bottom:6px;padding:7px 9px;">
         <div class="town-row-info" style="width:100%;">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
             <span class="town-row-title" style="color:var(--accent-gold);">${esc(town.name)} — ${esc(tierInfo.label)} <span class="pill-badge">POP ${tierInfo.population}</span>${tierInfo.weeklyIncomeGp > 0 ? ` <span class="pill-badge">+${tierInfo.weeklyIncomeGp} GP/wk</span>` : ''}</span>
             <div style="display:flex;gap:4px;">
-              <button type="button" class="btn btn-sm" data-action="open-stronghold" title="BECMI Name-Level Stronghold, Trophy Hall & Patrols">🏰 Stronghold</button>
+              ${showStrongholdBtn ? `<button type="button" class="btn btn-sm" data-action="open-stronghold" title="BECMI Name-Level Stronghold, Trophy Hall & Patrols">🏰 Stronghold</button>` : ''}
               <button type="button" class="btn btn-sm" data-action="open-chronicle" title="${esc(fameInfo.title)}">📰 Herald</button>
             </div>
           </div>
@@ -2769,7 +2890,51 @@ export class HudController {
       </div>`
       : '';
 
+    // Guided First-Delve Tracker (appears cleanly for new players in Oakhaven until finished or dismissed!)
+    const cellarQ = state.world.quests.quest_oakhaven_cellar;
+    const cellarDungeon = state.world.dungeons.rusty_torch_cellar;
+    const obStep1 = cellarQ ? cellarQ.status !== 'available' : true;
+    const obStep2 = Boolean(state.world.flags?.onboarding_opened_sheet);
+    const obStep3 = Object.keys(cellarDungeon?.floors ?? {}).length > 0;
+    const obStep4 = Boolean(cellarDungeon?.bossDefeated);
+    const obAllDone = obStep1 && obStep2 && obStep3 && obStep4;
+    const showOnboarding =
+      town.id === 'oakhaven' &&
+      !state.world.flags?.onboarding_dismissed &&
+      !obAllDone &&
+      this.controller.getPartyMaxLevel() <= 2;
+
+    const onboardingCardHtml = showOnboarding
+      ? `
+      <div class="town-row" style="background:linear-gradient(135deg,#172536,#1b2234);border-color:#62e5ff;margin-bottom:8px;padding:8px 10px;">
+        <div class="town-row-info" style="width:100%;gap:4px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+            <span class="town-row-title" style="color:#7ce2ff;">🧭 First Delve Guide (Starter Steps)</span>
+            <button type="button" class="btn btn-sm" data-action="dismiss-onboarding" title="Hide starter guide">Hide</button>
+          </div>
+          <div class="town-row-sub" style="display:flex;justify-content:space-between;align-items:center;gap:6px;${obStep1 ? 'opacity:0.6;text-decoration:line-through;' : ''}">
+            <span>${obStep1 ? '✅' : '1.'} Accept <strong>Rats in the Rusty Torch Cellar</strong></span>
+            ${!obStep1 ? `<button type="button" class="btn btn-sm btn-gold" data-action="town-tab" data-tab="quests">Quests</button>` : ''}
+          </div>
+          <div class="town-row-sub" style="display:flex;justify-content:space-between;align-items:center;gap:6px;${obStep2 ? 'opacity:0.6;text-decoration:line-through;' : ''}">
+            <span>${obStep2 ? '✅' : '2.'} Inspect your band’s weapons &amp; spells <strong>[I]</strong></span>
+            ${!obStep2 ? `<button type="button" class="btn btn-sm" data-action="open-sheet">Open [I]</button>` : ''}
+          </div>
+          <div class="town-row-sub" style="display:flex;justify-content:space-between;align-items:center;gap:6px;${obStep3 ? 'opacity:0.6;text-decoration:line-through;' : ''}">
+            <span>${obStep3 ? '✅' : '3.'} Drop into the <strong>Tavern Cellar Trapdoor</strong></span>
+            ${!obStep3 ? `<button type="button" class="btn btn-sm btn-gold" data-action="enter-starter-cellar">Enter Cellar</button>` : ''}
+          </div>
+          <div class="town-row-sub" style="${obStep4 ? 'opacity:0.6;text-decoration:line-through;' : ''}">
+            <span>${obStep4 ? '✅' : '4.'} Slay <strong>Griswold the Rat-King</strong> &amp; carry loot back for XP!</span>
+          </div>
+        </div>
+      </div>`
+      : '';
+
+    const hasAnyRep = WORLD_FACTION_ORDER.some((fid) => this.controller.getReputation(fid) !== 0);
+
     return `
+      ${onboardingCardHtml}
       ${settlementCard}
       ${festivalBanner}
       ${returnBanner}
@@ -2778,35 +2943,42 @@ export class HudController {
       ${constructionHtml}
       <div class="section-title">${esc(town.name)} Square — Active Party (${heroCount}/4 Heroes, ${hireCount}/2 Hirelings)</div>
       ${partyCards || '<div class="town-row-sub">No active adventurers. Walk to the Tavern to recruit!</div>'}
-      <div class="section-title">Fast-Walk Shortcuts</div>
+      <div class="section-title">Open Buildings (Fast-Walk)</div>
       <div style="display:flex;flex-wrap:wrap;gap:5px;margin-bottom:8px;">
-        ${fastWalkButtons}
+        ${builtFastWalkButtons}
       </div>
       ${
-        residentialButtons
-          ? `<div class="section-title">Residential Quarter (Housing &amp; Civic Rent)</div>
-             <div style="display:flex;flex-wrap:wrap;gap:5px;margin-bottom:8px;">${residentialButtons}</div>`
+        unbuiltFastWalkButtons || residentialButtons
+          ? `<details style="margin-bottom:8px;">
+               <summary class="section-title" style="cursor:pointer;user-select:none;">▸ Town Expansion Plots &amp; Residential Quarter</summary>
+               ${unbuiltFastWalkButtons ? `<div style="display:flex;flex-wrap:wrap;gap:5px;margin:6px 0;">${unbuiltFastWalkButtons}</div>` : ''}
+               ${residentialButtons ? `<div style="display:flex;flex-wrap:wrap;gap:5px;margin:6px 0;">${residentialButtons}</div>` : ''}
+             </details>`
           : ''
       }
-      <div class="section-title">Borderland Factions &amp; Renown</div>
-      ${WORLD_FACTION_ORDER.map((fid) => {
-        const def = WORLD_FACTIONS[fid];
-        const score = this.controller.getReputation(fid);
-        const st = getFactionStanding(score);
-        const pct = Math.max(0, Math.min(100, score));
-        const perkText = getActiveFactionPerkText(fid, score);
-        return `
-          <div class="town-row" style="padding:5px 8px;margin-bottom:4px;background:#111826;">
-            <div class="town-row-info" style="width:100%;">
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
-                <span class="town-row-title" style="font-size:11.5px;">${def.icon} ${esc(def.name)}</span>
-                <span class="pill-badge" style="color:${st.color};border-color:${st.color};">${esc(st.tier)} (${score})</span>
-              </div>
-              <div class="build-progress-track" style="height:4px;margin:3px 0;"><div class="build-progress-fill" style="width:${pct}%;background:${st.color};"></div></div>
-              <span class="town-row-sub" style="font-size:10px;">${esc(perkText)}</span>
-            </div>
-          </div>`;
-      }).join('')}
+      <details style="margin-bottom:8px;" ${hasAnyRep ? '' : ''}>
+        <summary class="section-title" style="cursor:pointer;user-select:none;">▸ Borderland Factions &amp; Renown (${WORLD_FACTION_ORDER.filter((fid) => this.controller.getReputation(fid) >= 25).length}/6 Known+)</summary>
+        <div style="margin-top:5px;">
+          ${WORLD_FACTION_ORDER.map((fid) => {
+            const def = WORLD_FACTIONS[fid];
+            const score = this.controller.getReputation(fid);
+            const st = getFactionStanding(score);
+            const pct = Math.max(0, Math.min(100, score));
+            const perkText = getActiveFactionPerkText(fid, score);
+            return `
+              <div class="town-row" style="padding:5px 8px;margin-bottom:4px;background:#111826;">
+                <div class="town-row-info" style="width:100%;">
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+                    <span class="town-row-title" style="font-size:11.5px;">${def.icon} ${esc(def.name)}</span>
+                    <span class="pill-badge" style="color:${st.color};border-color:${st.color};">${esc(st.tier)} (${score})</span>
+                  </div>
+                  <div class="build-progress-track" style="height:4px;margin:3px 0;"><div class="build-progress-fill" style="width:${pct}%;background:${st.color};"></div></div>
+                  <span class="town-row-sub" style="font-size:10px;">${esc(perkText)}</span>
+                </div>
+              </div>`;
+          }).join('')}
+        </div>
+      </details>
       <div class="town-row" style="background:#131a29;border-style:dashed">
         <div class="town-row-info">
           <span class="town-row-title" style="color:var(--accent-cyan)">Walk ${esc(town.name)}</span>
@@ -5843,6 +6015,30 @@ export class HudController {
           break;
         case 'close-chronicle':
           if (this.chronicleEl.open) this.chronicleEl.close();
+          break;
+        case 'dismiss-onboarding':
+          this.controller.setWorldFlag('onboarding_dismissed', true);
+          this.render();
+          break;
+        case 'enter-starter-cellar':
+          this.controller.descendToDungeon('rusty_torch_cellar', 1);
+          break;
+        case 'dismiss-tip': {
+          const el = document.getElementById('onboarding-tip-toast');
+          if (el) el.remove();
+          break;
+        }
+        case 'open-manual':
+          this.openFieldManual('controls');
+          break;
+        case 'manual-tab': {
+          const t = target.dataset.tab as 'controls' | 'combat' | 'survival' | 'classes' | undefined;
+          if (t) this.openFieldManual(t);
+          break;
+        }
+        case 'toggle-forgiving-mode':
+          this.controller.toggleForgivingMode();
+          this.openFieldManual(this.manualTab);
           break;
         case 'loot-open-pack':
           if (this.lootEl.open) this.lootEl.close();
