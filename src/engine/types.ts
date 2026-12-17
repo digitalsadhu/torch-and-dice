@@ -247,6 +247,14 @@ export interface PartyMember {
   morale: number;
   fleeing?: boolean;
   wageGp?: number;
+  /** Earned Borderland epithet (e.g. "the Dragonslayer", "Barrow-Breaker"). */
+  epithet?: string;
+  /** Gritty battle scars earned from surviving lethal-range blows at 1–2 HP. */
+  scars?: string[];
+  /** Number of delves safely survived (hirelings unlock Promotion to Lv 1 Hero at 3!). */
+  delvesSurvived?: number;
+  /** Number of bosses / Dungeon Lords felled while in the vanguard. */
+  bossKills?: number;
 }
 
 export interface FallenRecord {

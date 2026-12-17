@@ -1453,7 +1453,7 @@ export class HudController {
         <img class="portrait" src="${this.portraitFor(m)}" alt="${esc(m.name)}" />
         <div class="member-info">
           <div class="member-top">
-            <span class="member-name">${esc(m.name)}${!m.alive ? ' [DEAD]' : ''}${pointBadge}</span>
+            <span class="member-name">${esc(m.name)}${m.epithet ? ` <span style="color:#ffd859;font-size:10px;font-weight:600;">${esc(m.epithet)}</span>` : ''}${!m.alive ? ' [DEAD]' : ''}${pointBadge}</span>
             <span class="member-class">${getRoleShortLabel(m)} ${m.kind === 'hero' ? `Lv${m.level}` : ''}</span>
           </div>
           <div class="hp-bar"><div class="hp-fill ${hpClass}" style="inline-size:${hpPct}%"></div></div>
@@ -2793,6 +2793,36 @@ export class HudController {
         </div>
         <button type="button" class="btn btn-sm" data-action="hire-hireling" data-role="porter" ${hireCount >= 2 || this.controller.getAvailableTownGp() < porterWage ? 'disabled' : ''}>${porterWage} GP</button>
       </div>
+      ${state.party
+        .filter((m) => m.alive && m.kind === 'hireling')
+        .map((ret) => {
+          const delves = ret.delvesSurvived ?? 0;
+          const canPromote = delves >= 3 && heroCount < 4;
+          return `
+            <div class="town-row" style="${canPromote ? 'border-color:#ffd859;background:#221c10;' : 'background:#121926;'}">
+              <div class="town-row-info">
+                <span class="town-row-title">🛡️ Retainer ${esc(ret.name)} <span class="pill-badge">${delves}/3 Delves</span></span>
+                <span class="town-row-sub">${
+                  canPromote
+                    ? 'Veteran Retainer ready! Promote into a full Level 1 Hero (keeps name, Morale & epithet):'
+                    : delves >= 3
+                      ? 'Veteran Retainer ready — free a Hero slot (max 4) to promote!'
+                      : `Survive ${3 - delves} more delve${3 - delves === 1 ? '' : 's'} to unlock Classic B/X Hero Promotion.`
+                }</span>
+                ${
+                  canPromote
+                    ? `<div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:4px;">
+                         <button type="button" class="btn btn-sm btn-gold" data-action="promote-hireling" data-member-id="${ret.id}" data-hero-class="fighter">Fighter</button>
+                         <button type="button" class="btn btn-sm btn-gold" data-action="promote-hireling" data-member-id="${ret.id}" data-hero-class="cleric">Cleric</button>
+                         <button type="button" class="btn btn-sm btn-gold" data-action="promote-hireling" data-member-id="${ret.id}" data-hero-class="thief">Thief</button>
+                         <button type="button" class="btn btn-sm btn-gold" data-action="promote-hireling" data-member-id="${ret.id}" data-hero-class="magic-user">Magic-User</button>
+                       </div>`
+                    : ''
+                }
+              </div>
+            </div>`;
+        })
+        .join('')}
     `
       : '';
 
@@ -4653,9 +4683,10 @@ export class HudController {
               <div style="display:flex;gap:10px;align-items:center;">
                 <img class="portrait" src="${this.portraitFor(member)}" alt="${esc(member.name)}" />
                 <div class="town-row-info">
-                  <span class="town-row-title">${esc(member.name)} — ${esc(getClassTitle(member))} (Lv ${member.level}) ${member.blessedDelve ? '<span class="pill-badge">BLESSED</span>' : ''}</span>
+                  <span class="town-row-title">${esc(member.name)}${member.epithet ? ` <span style="color:#ffd859;">${esc(member.epithet)}</span>` : ''} — ${esc(getClassTitle(member))} (Lv ${member.level}) ${member.blessedDelve ? '<span class="pill-badge">BLESSED</span>' : ''}</span>
                   <span class="town-row-sub">HP ${member.hp}/${member.maxHp} · AC ${getMemberAc(member, false, 0, holdingTorch)} · ATK ${formatMod(getMemberAttackBonus(member, false, holdingTorch))} · MV ${member.maxMoves}</span>
                   ${member.heroClass ? `<span class="town-row-sub">${esc(CLASS_META[member.heroClass].signatureSummary)}</span>` : ''}
+                  <span class="town-row-sub" style="color:#b8d4f0;">Delves Survived: ${member.delvesSurvived ?? 0}${member.bossKills ? ` · Bosses Felled: ${member.bossKills}` : ''}${member.scars && member.scars.length > 0 ? ` · Scars: ${esc(member.scars.join(', '))}` : ''}</span>
                 </div>
               </div>
             </div>
@@ -5264,6 +5295,12 @@ export class HudController {
             this.controller.hireHireling(target.dataset.role);
           }
           break;
+        case 'promote-hireling': {
+          const mid = target.dataset.memberId;
+          const cls = target.dataset.heroClass as 'fighter' | 'cleric' | 'thief' | 'magic-user' | undefined;
+          if (mid && cls) this.controller.promoteHirelingToHero(mid, cls);
+          break;
+        }
         case 'level-up':
           e.stopPropagation();
           if (target.dataset.memberId) {

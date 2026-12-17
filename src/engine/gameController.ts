@@ -49,6 +49,7 @@ import {
   WORLD_FACTIONS,
 } from '../data/factions';
 import { TROPHY_DROP_RULES, TROPHY_RECIPES } from '../data/trophyCrafting';
+import { generateCampfireBanter, pickBossEpithet, rollBattleScar } from '../data/personality';
 import { getFloorEnvironment } from '../data/biomes';
 import { getSettlementTierInfo, getTownMageArchive } from '../data/worldPack';
 import {
@@ -2863,6 +2864,39 @@ export class GameController {
     this.emit();
   }
 
+  public promoteHirelingToHero(memberId: string, heroClass: HeroClass): void {
+    if (this.state.world.currentLocation.kind !== 'town') return;
+    if (this.getLivingHeroes().length >= 4) {
+      this.addLog('Your band already has 4 living Heroes — dismiss or lose a hero slot before promoting a retainer!', 'warn');
+      this.emit();
+      return;
+    }
+    const idx = this.state.party.findIndex((m) => m.id === memberId && m.alive && m.kind === 'hireling');
+    if (idx === -1) return;
+    const retainer = this.state.party[idx];
+    if ((retainer.delvesSurvived ?? 0) < 3) {
+      this.addLog(`${retainer.name} needs 3 survived delves (${retainer.delvesSurvived ?? 0}/3) before earning Hero status!`, 'warn');
+      this.emit();
+      return;
+    }
+    const rng = new SeededRng(hashSeed(this.state.world.seed, `promote:${retainer.id}:${heroClass}:${this.state.world.day}`));
+    const promoted = createHero(heroClass, rng, retainer.name, true);
+    promoted.id = retainer.id;
+    promoted.x = retainer.x;
+    promoted.y = retainer.y;
+    promoted.epithet = retainer.epithet ?? 'the Steadfast';
+    promoted.scars = retainer.scars ? [...retainer.scars] : [];
+    promoted.delvesSurvived = retainer.delvesSurvived;
+    promoted.morale = Math.min(12, Math.max(10, retainer.morale + 1));
+    this.state.party[idx] = promoted;
+    sfx.play('levelup');
+    this.addLog(
+      `RETAINER PROMOTED!! Loyal veteran ${promoted.name} ${promoted.epithet} takes up arms as a Level 1 ${CLASS_META[heroClass].label} (HP ${promoted.maxHp}, Morale ${promoted.morale})!`,
+      'gold'
+    );
+    this.emit();
+  }
+
   public overworldCamp(): void {
     const ow = this.getOverworldState();
     const living = this.getLivingHeroes();
@@ -2887,6 +2921,12 @@ export class GameController {
       `Camped beneath the stars (-${need} ${usingHearty ? 'Hearty ' : ''}Rations, +1 Day): healed ${usingHearty ? '1d6+1' : '1d4'} HP each & re-memorized spells!`,
       usingHearty ? 'gold' : 'good'
     );
+    const banter = generateCampfireBanter(this.state.party, {
+      weather: this.getWeather(),
+      lastFallenName: this.state.fallen[0]?.name,
+      isCamp: true,
+    });
+    if (banter) this.addLog(banter, 'normal');
     const hasThief = living.some((h) => h.heroClass === 'thief');
     const t = getHexTerrain(ow.partyHex.q, ow.partyHex.r);
     if (!findTownAtHex(ow.partyHex.q, ow.partyHex.r) && Math.random() < (hasThief ? 0.08 : 0.18)) {
@@ -5260,6 +5300,13 @@ export class GameController {
         : `Rested free of charge at ${town.buildings.tavern.name}. HP healed, spells memorized & new travelers arrived.`) + festNote,
       festPerks.length > 0 ? 'gold' : 'good'
     );
+    const tavernBanter = generateCampfireBanter(this.state.party, {
+      weather: this.getWeather(),
+      townName: town.name,
+      lastFallenName: this.state.fallen[0]?.name,
+      isCamp: false,
+    });
+    if (tavernBanter) this.addLog(tavernBanter, 'normal');
     this.emit();
   }
 
@@ -7633,6 +7680,18 @@ export class GameController {
       const monsterXpBanked = this.state.delveMonsterXp;
       if (goldBanked > 0 || monsterXpBanked > 0) {
         delveSpentDay = true;
+        // Increment survived delve count for every returning survivor; flag newly Veteran Retainers!
+        for (const m of this.state.party) {
+          if (!m.alive) continue;
+          const prevDelves = m.delvesSurvived ?? 0;
+          m.delvesSurvived = prevDelves + 1;
+          if (m.kind === 'hireling' && prevDelves < 3 && m.delvesSurvived >= 3) {
+            this.addLog(
+              `VETERAN RETAINER!! ${m.name} has survived 3 delves beside your band — visit the Tavern to promote them into a full Level 1 Hero!`,
+              'gold'
+            );
+          }
+        }
       }
       const momentum = getDelveMomentum(this.state.delveStreak ?? 0);
       const rawXpPool = goldBanked + monsterXpBanked;
@@ -10495,6 +10554,13 @@ export class GameController {
         : `Made a quiet Field Camp (-${mealLabel}, -10T Light): bound wounds (${healLabel}). Streak preserved!`,
       usingHearty ? 'gold' : 'good'
     );
+    const campBanter = generateCampfireBanter(this.state.party, {
+      weather: this.getWeather(),
+      dungeonName: dungeonForCamp?.name,
+      lastFallenName: this.state.fallen[0]?.name,
+      isCamp: true,
+    });
+    if (campBanter) this.addLog(campBanter, 'normal');
     this.emit();
   }
 
@@ -14715,6 +14781,25 @@ export class GameController {
     // Slaying a Dungeon Boss pacifies that dungeon's Threat & triggers a local Festival in the nearby town!
     const currDungeon = getCurrentDungeon(this.state);
     const currFloor = getCurrentFloor(this.state);
+    if (causedByParty && (monster.boss || monster.bossId)) {
+      const champ = this.getLivingHeroes()[0];
+      if (champ) {
+        champ.bossKills = (champ.bossKills ?? 0) + 1;
+        const newTitle = pickBossEpithet(monster.name, monster.kind, currDungeon?.id);
+        const shouldUpgrade =
+          !champ.epithet ||
+          newTitle === 'the Dragonslayer' ||
+          newTitle === 'Bane of Zargon' ||
+          Boolean(monster.boss);
+        if (shouldUpgrade && champ.epithet !== newTitle) {
+          champ.epithet = newTitle;
+          this.addLog(
+            `EPITHET EARNED!! For felling ${monster.name}, ${champ.name} is henceforth hailed across the Borderlands as "${champ.name} ${newTitle}"!`,
+            'gold'
+          );
+        }
+      }
+    }
     let bossBannerSubtitle: string | undefined;
     if (monster.boss && currDungeon && !currDungeon.bossDefeated) {
       this.state.delveStreak = (this.state.delveStreak ?? 0) + 2;
@@ -14997,7 +15082,28 @@ export class GameController {
     }
 
     member.hp -= dmg;
-    if (member.hp > 0) return true;
+    if (member.hp > 0) {
+      // Gritty OSR Battle Scar: surviving a heavy lethal-range blow at 1–2 HP leaves a permanent mark!
+      if (
+        member.kind === 'hero' &&
+        member.hp <= 2 &&
+        dmg >= 4 &&
+        (member.scars?.length ?? 0) < 3 &&
+        Math.random() < 0.45
+      ) {
+        const scar = rollBattleScar(sourceName, member.scars ?? []);
+        if (scar) {
+          if (!member.scars) member.scars = [];
+          member.scars.push(scar);
+          this.spawnFloat(member.x, member.y, 'SCARRED!', '#ffb366');
+          this.addLog(
+            `BATTLE SCAR! ${member.name} barely survives ${sourceName}’s crushing blow (${member.hp} HP left) — forever bearing a ${scar}!`,
+            'warn'
+          );
+        }
+      }
+      return true;
+    }
 
     // 0 HP = PERMANENT DEATH
     member.hp = 0;

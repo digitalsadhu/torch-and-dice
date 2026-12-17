@@ -1,0 +1,141 @@
+import type { MonsterKind, PartyMember, WeatherId } from '../engine/types';
+
+export function pickBossEpithet(monsterName: string, monsterKind: MonsterKind, dungeonId?: string): string {
+  const low = monsterName.toLowerCase();
+  if (
+    monsterKind === 'red_dragon' ||
+    monsterKind === 'green_dragon' ||
+    monsterKind === 'black_dragon' ||
+    low.includes('dragon')
+  ) {
+    return 'the Dragonslayer';
+  }
+  if (monsterKind === 'zargon' || low.includes('zargon')) return 'Bane of Zargon';
+  if (low.includes('lich') || monsterKind === 'wight' || monsterKind === 'mummy' || dungeonId === 'crypt') {
+    return 'Barrow-Breaker';
+  }
+  if (dungeonId === 'veiled_society' || low.includes('flaviare') || low.includes('veiled')) {
+    return 'Veil-Shatterer';
+  }
+  if (dungeonId === 'reptile_god' || dungeonId === 'forbidden_city' || low.includes('naga') || low.includes('serpent')) {
+    return 'Serpent-Bane';
+  }
+  if (dungeonId === 'castle_amber' || low.includes('amber')) return 'the Mist-Walker';
+  if (dungeonId === 'caves_of_chaos' || monsterKind === 'minotaur' || monsterKind === 'ogre') {
+    return 'Chaos-Breaker';
+  }
+  if (dungeonId === 'rahasia_temple' || low.includes('rahib') || low.includes('witch')) {
+    return 'Shadow-Banisher';
+  }
+  if (monsterKind === 'goblin' || monsterKind === 'hobgoblin' || monsterKind === 'orc') {
+    return 'Goblin-Scourge';
+  }
+  return 'the Borderland Stalwart';
+}
+
+export function rollBattleScar(sourceName: string, existing: string[] = []): string | null {
+  const low = sourceName.toLowerCase();
+  let pool: string[];
+  if (low.includes('dragon') || low.includes('fire') || low.includes('flame') || low.includes('lava')) {
+    pool = ['Dragon-Scorched Brow', 'Cinder-Marked Jaw', 'Fire-Blistered Forearm'];
+  } else if (low.includes('spider') || low.includes('cobra') || low.includes('viper') || low.includes('poison')) {
+    pool = ['Fang-Marked Forearm', 'Venom-Veined Wrist', 'Widow-Bite Scar'];
+  } else if (low.includes('wight') || low.includes('ghoul') || low.includes('mummy') || low.includes('ghost') || low.includes('banshee')) {
+    pool = ['Grave-Chilled Knuckles', 'Wight-Touched Temple', 'Silver-White Lock of Hair'];
+  } else if (low.includes('troll') || low.includes('ogre') || low.includes('bear') || low.includes('wolf') || low.includes('gargoyle')) {
+    pool = ['Claw-Raked Cheek', 'Tusk-Scarred Ribs', 'Crushed-Pauldron Shoulder'];
+  } else {
+    pool = [
+      'Blade-Notched Brow',
+      'Split-Shield Shoulder',
+      'Iron-Stitched Ribs',
+      'Soot-Marked Cheek',
+      'Arrow-Nicked Ear',
+    ];
+  }
+  const available = pool.filter((s) => !existing.includes(s));
+  if (available.length === 0) return null;
+  return available[Math.floor(Math.random() * available.length)];
+}
+
+export function generateCampfireBanter(
+  party: PartyMember[],
+  ctx: {
+    weather: WeatherId;
+    townName?: string;
+    dungeonName?: string;
+    lastFallenName?: string;
+    isCamp: boolean;
+  }
+): string | null {
+  const living = party.filter((m) => m.alive);
+  if (living.length === 0) return null;
+  const speaker = living[Math.floor(Math.random() * living.length)];
+  const other = living.find((m) => m.id !== speaker.id);
+  const fullName = speaker.epithet ? `${speaker.name} ${speaker.epithet}` : speaker.name;
+
+  const lines: string[] = [];
+
+  if (ctx.lastFallenName && Math.random() < 0.35) {
+    lines.push(
+      `Campfire Banter — ${fullName} raises a tin cup quietly: "To ${ctx.lastFallenName}. May their torch never go out."`
+    );
+  }
+  if (speaker.scars && speaker.scars.length > 0 && Math.random() < 0.45) {
+    const scar = speaker.scars[speaker.scars.length - 1];
+    lines.push(
+      `Campfire Banter — ${fullName} rubs their ${scar}: "Still aches when evil’s close. Keep steel within arm’s reach."`
+    );
+  }
+  if (ctx.weather === 'rain' || ctx.weather === 'blizzard') {
+    lines.push(
+      `Campfire Banter — ${fullName} wrings out a cloak by the embers: "Cursed ${ctx.weather === 'blizzard' ? 'frost' : 'rain'}... at least the fire still catches."`
+    );
+  } else if (ctx.weather === 'eerie_mist' || ctx.weather === 'fog') {
+    lines.push(
+      `Campfire Banter — ${fullName} peers into the mist: "Something watched us from the treeline an hour back. Double watch tonight."`
+    );
+  }
+
+  if (speaker.heroClass === 'dwarf') {
+    lines.push(
+      `Campfire Banter — ${fullName} whets their blade: "Good stonework tells you who built a hall. Bad stonework tells you who died there."`
+    );
+  } else if (speaker.heroClass === 'elf') {
+    lines.push(
+      `Campfire Banter — ${fullName} hums a quiet Sylvan air: "Even beneath stone, the old roots remember the stars."`
+    );
+  } else if (speaker.heroClass === 'thief') {
+    lines.push(
+      `Campfire Banter — ${fullName} flicks a copper coin across their knuckles: "Never trust an unlocked chest or a smiling innkeeper."`
+    );
+  } else if (speaker.heroClass === 'magic-user') {
+    lines.push(
+      `Campfire Banter — ${fullName} checks their spellbook by firelight: "One smudged rune and a Fireball becomes a very brief autobiography."`
+    );
+  } else if (speaker.heroClass === 'cleric') {
+    lines.push(
+      `Campfire Banter — ${fullName} polishes their holy symbol: "The Dawn watches over fools and heroes alike — mostly fools."`
+    );
+  } else if (speaker.kind === 'hireling') {
+    lines.push(
+      `Campfire Banter — ${fullName} checks the torch bundle: "Say the word, boss — I’ll hold the light steady even if a wyrm breathes down my neck."`
+    );
+  }
+
+  if (other && ctx.dungeonName) {
+    lines.push(
+      `Campfire Banter — ${fullName} nods to ${other.name}: "Once we clear ${ctx.dungeonName}, the next round at the tavern’s on the treasury."`
+    );
+  } else if (other && ctx.townName) {
+    lines.push(
+      `Campfire Banter — ${fullName} stretches out at ${ctx.townName}: "Soft beds make soft knees, ${other.name} — best check our packs at dawn."`
+    );
+  }
+
+  if (lines.length === 0) {
+    lines.push(`Campfire Banter — ${fullName} stirs the embers: "Still breathing, still paid. Tomorrow we push deeper."`);
+  }
+
+  return lines[Math.floor(Math.random() * lines.length)];
+}
