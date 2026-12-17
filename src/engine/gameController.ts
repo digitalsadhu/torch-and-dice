@@ -155,9 +155,11 @@ import {
   getCurrentTown,
   getOrGenerateFloor,
   loadCampaign,
+  migrateCampaignState,
+  NewCampaignOptions,
   rollTavernRecruits,
-  saveCampaign,
 } from './world';
+import { SaveSlotId, saveStore } from './saveStore';
 
 export interface LevelUpReport {
   memberId: string;
@@ -329,8 +331,12 @@ export class GameController {
   }
 
   private emit(): void {
-    saveCampaign(this.state);
+    void saveStore.saveToSlot(saveStore.getActiveSlot(), this.state);
     for (const fn of this.listeners) fn();
+  }
+
+  public snapshotSafeTownBackup(): void {
+    void saveStore.saveTownBackup(saveStore.getActiveSlot(), this.state);
   }
 
   public addLog(text: string, tone: LogTone = 'normal'): void {
@@ -384,37 +390,91 @@ export class GameController {
   }
 
   public exportCampaignJson(): string {
+    saveStore.markExported(this.state.world.day);
     return JSON.stringify(this.state, null, 2);
   }
 
-  public importCampaignJson(raw: string): boolean {
+  public applyLoadedCampaign(loaded: CampaignState, slot?: SaveSlotId, notice?: string): void {
+    if (this.monsterTurnTimer !== null) {
+      window.clearTimeout(this.monsterTurnTimer);
+      this.monsterTurnTimer = null;
+    }
+    if (slot) saveStore.setActiveSlot(slot);
+    this.state = loaded;
+    this.activeDialogue = null;
+    this.dungeonAutoPath = [];
+    this.townAutoPath = [];
+    this.overworldAutoPath = [];
+    this.floatingTexts = [];
+    this.effects = [];
+    for (const d of Object.values(this.state.world.dungeons)) {
+      if (!this.isDungeonThreatActive(d) && (d.threat ?? 0) > 0) d.threat = 0;
+    }
+    this.refreshThreatWorldEvents();
+    this.syncAllActiveQuests();
+    this.ensureTownPartyPositions(false);
+    this.recomputeVisibility();
+    if (notice) this.addLog(notice, 'gold');
+    this.emit();
+  }
+
+  public async loadFromSlot(slot: SaveSlotId): Promise<boolean> {
+    const loaded = await saveStore.loadFromSlot(slot);
+    if (!loaded) return false;
+    this.applyLoadedCampaign(loaded, slot, `Loaded Campaign Slot ${slot} (Day ${loaded.world.day}).`);
+    return true;
+  }
+
+  public async restoreSafeTownBackup(slot: SaveSlotId): Promise<boolean> {
+    const bak = await saveStore.loadTownBackup(slot);
+    if (!bak) return false;
+    this.applyLoadedCampaign(
+      bak,
+      slot,
+      `RESTORED SAFE-TOWN BACKUP for Slot ${slot} (Day ${bak.world.day})!`
+    );
+    return true;
+  }
+
+  public importCampaignJson(raw: string, targetSlot?: SaveSlotId): boolean {
     try {
-      const parsed = JSON.parse(raw) as CampaignState;
-      if (!parsed || !parsed.world || !parsed.party || !Array.isArray(parsed.party)) {
-        return false;
-      }
-      this.state = parsed;
-      this.recomputeVisibility();
-      this.addLog('Imported saved Borderlands campaign!', 'gold');
-      this.emit();
+      const parsed = migrateCampaignState(JSON.parse(raw) as CampaignState);
+      if (!parsed) return false;
+      this.applyLoadedCampaign(
+        parsed,
+        targetSlot ?? saveStore.getActiveSlot(),
+        `Imported Borderlands campaign into Slot ${targetSlot ?? saveStore.getActiveSlot()}!`
+      );
+      this.snapshotSafeTownBackup();
       return true;
     } catch {
       return false;
     }
   }
 
-  public startNewCampaign(): void {
+  public startNewCampaign(
+    targetSlot?: SaveSlotId,
+    customSeed?: number,
+    options?: NewCampaignOptions
+  ): void {
     if (this.monsterTurnTimer !== null) {
       window.clearTimeout(this.monsterTurnTimer);
       this.monsterTurnTimer = null;
     }
-    clearSavedCampaign();
-    this.state = createNewCampaign();
+    const slot = targetSlot ?? saveStore.getActiveSlot();
+    saveStore.setActiveSlot(slot);
+    if (slot === 1) clearSavedCampaign();
+    this.state = createNewCampaign(customSeed, options);
+    this.activeDialogue = null;
+    this.dungeonAutoPath = [];
+    this.townAutoPath = [];
+    this.overworldAutoPath = [];
     this.floatingTexts = [];
     this.effects = [];
     this.ensureTownPartyPositions(true);
     this.recomputeVisibility();
     this.emit();
+    this.snapshotSafeTownBackup();
   }
 
   // ---------------------------------------------------------------------------
@@ -2447,6 +2507,7 @@ export class GameController {
       );
     }
     this.emit();
+    this.snapshotSafeTownBackup();
   }
 
   /** Exit an overland dungeon onto its exact Overworld Hex (haul & XP stay carried until you march safely into Town!). */
@@ -6187,6 +6248,7 @@ export class GameController {
     });
     if (tavernBanter) this.addLog(tavernBanter, 'normal');
     this.emit();
+    this.snapshotSafeTownBackup();
   }
 
   public trainWeaponMastery(memberId: string, weaponId: string): void {
@@ -8929,6 +8991,7 @@ export class GameController {
       return;
     }
     this.emit();
+    if (!afterWipe) this.snapshotSafeTownBackup();
   }
 
   private deployPartyNear(floor: DungeonFloor, anchorX: number, anchorY: number): void {

@@ -62,6 +62,14 @@ import {
 import { getSpriteAtlas } from '../render/sprites';
 import { sfx } from '../audio/sfx';
 import { music } from '../audio/music';
+import {
+  buildBackupFilename,
+  decodeSaveCode,
+  encodeSaveCode,
+  SAVE_SLOT_IDS,
+  SaveSlotId,
+  saveStore,
+} from '../engine/saveStore';
 
 export type TownPanelView =
   | { kind: 'overview' }
@@ -164,7 +172,8 @@ export class HudController {
     private onToggleCrt?: () => boolean,
     private isCrtEnabled?: () => boolean,
     private onToggleShaderFx?: () => boolean,
-    private isShaderFxEnabled?: () => boolean
+    private isShaderFxEnabled?: () => boolean,
+    private onOpenTitleScreen?: () => void
   ) {
     this.controller.onSleepTransition = (info) => this.playSleepTransition(info);
     this.controller.onBossDefeated = (info) => this.playBossDefeatBanner(info);
@@ -265,6 +274,113 @@ export class HudController {
         </div>
         <div class="lu-footer">
           <button type="button" class="btn btn-gold" data-action="close-chronicle">Got It — Back to Adventure</button>
+        </div>
+      </div>
+    `;
+    if (!this.chronicleEl.open) this.chronicleEl.showModal();
+  }
+
+  public async openSaveManagerDialog(notice?: string, generatedCode?: string): Promise<void> {
+    const slots = await saveStore.listSlots();
+    const activeSlot = saveStore.getActiveSlot();
+    const day = this.controller.state.world.day;
+    const lastExportDay = saveStore.getLastExportDay();
+    const daysSinceExport = day - lastExportDay;
+    const backupDue = day >= 10 && daysSinceExport >= 10;
+
+    const persistStatus =
+      saveStore.persistentGranted === true
+        ? '<span style="color:#69e38a;">🛡️ Browser Persistent Storage Granted</span>'
+        : '<span style="color:#7ce2ff;">💾 IndexedDB Multi-Slot Storage Active</span>';
+
+    const slotRows = SAVE_SLOT_IDS.map((s) => {
+      const info = slots[s];
+      const isCurrent = s === activeSlot;
+      if (!info) {
+        return `
+          <div class="town-row" style="background:#121825;">
+            <div class="town-row-info">
+              <span class="town-row-title">Slot ${s} — <span style="color:#8ea2bc;">Empty</span></span>
+              <span class="town-row-sub">Start a new campaign from the Title Screen or save your current expedition here.</span>
+            </div>
+            <button type="button" class="btn btn-sm" data-action="sm-save-here" data-slot="${s}">Save Current Here</button>
+          </div>`;
+      }
+      return `
+        <div class="town-row" style="background:${isCurrent ? '#1b263b' : '#131b2b'};border-color:${isCurrent ? '#ffd859' : '#334663'};">
+          <div class="town-row-info">
+            <span class="town-row-title" style="color:${isCurrent ? '#ffd859' : '#e8eef7'};">
+              Slot ${s}${isCurrent ? ' (ACTIVE)' : ''}: ${esc(info.locationLabel)}
+              <span class="pill-badge">Day ${info.day}</span>
+              <span class="pill-badge">${info.forgivingMode ? 'Learning' : 'Classic B/X'}</span>
+            </span>
+            <span class="town-row-sub">${esc(info.partySummary)} · <strong>${info.totalGp.toLocaleString()} GP</strong> · Dungeons ${info.bossesCleared}/${info.totalDungeons}</span>
+          </div>
+          <div style="display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end;">
+            ${
+              isCurrent
+                ? `<button type="button" class="btn btn-sm" data-action="sm-snapshot-backup" title="Create a manual Safe-Town Rollback snapshot of Slot ${s}">🛡️ Snapshot</button>`
+                : `<button type="button" class="btn btn-sm btn-gold" data-action="sm-load-slot" data-slot="${s}">Load Slot</button>`
+            }
+            ${
+              info.hasBackup
+                ? `<button type="button" class="btn btn-sm" data-action="sm-restore-backup" data-slot="${s}" title="Rollback Slot ${s} to its last Safe-Town Backup (Day ${info.backupDay ?? info.day})">↺ Rollback (Day ${info.backupDay ?? info.day})</button>`
+                : ''
+            }
+          </div>
+        </div>`;
+    }).join('');
+
+    this.chronicleEl.innerHTML = `
+      <div class="dialog-shell" style="max-inline-size:660px;">
+        <div class="dialog-header">
+          <span>💾 CAMPAIGN SAVES, BACKUPS &amp; TRANSFER CODES</span>
+          <button type="button" class="btn btn-sm" data-action="close-chronicle">Close [Esc]</button>
+        </div>
+        <div class="dialog-body" style="display:flex;flex-direction:column;gap:10px;max-block-size:74vh;overflow-y:auto;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;font-size:11.5px;padding:6px 9px;background:#121927;border:1px solid #2e405b;">
+            <div>${persistStatus} · Active: <strong style="color:#ffd859;">Slot ${activeSlot}</strong></div>
+            <div style="color:#9aa7bd;">Auto-saves every turn + Safe-Town Rollback on Town arrival</div>
+          </div>
+          ${
+            backupDue
+              ? `<div class="title-notice" style="border-color:#ffd859;background:rgba(255,216,89,0.12);color:#ffe9a8;">
+                  ✨ <strong>Backup Tip:</strong> It has been ${daysSinceExport} in-game days since your last file/code backup (Day ${day}). Download a <code>.json</code> backup or copy a Save Code below to keep your heroes safe across browsers!
+                </div>`
+              : ''
+          }
+          ${notice ? `<div class="title-notice">${esc(notice)}</div>` : ''}
+
+          <div class="section-title">1. IndexedDB Save Slots &amp; Safe-Town Rollback</div>
+          <div style="display:flex;flex-direction:column;gap:6px;">${slotRows}</div>
+
+          <div class="section-title">2. Portable File Backup (.JSON)</div>
+          <div class="town-row">
+            <div class="town-row-info">
+              <span class="town-row-title">Export / Import Campaign File</span>
+              <span class="town-row-sub">Downloads a timestamped <code>${esc(buildBackupFilename(this.controller.state, activeSlot))}</code> file, or restores any saved <code>.json</code> into Slot ${activeSlot}.</span>
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button type="button" class="btn btn-sm btn-gold" data-action="export-save">⬇ Download .JSON</button>
+              <button type="button" class="btn btn-sm" data-action="import-save">⬆ Import .JSON</button>
+            </div>
+          </div>
+
+          <div class="section-title">3. Compressed Cross-Device Save Code (TD1:...)</div>
+          <div style="display:flex;flex-direction:column;gap:6px;padding:8px 10px;background:#121927;border:1px solid #2f425e;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+              <span style="font-size:11.5px;color:#c7d7ee;">Copy a compact Save Code to move your party to another browser/computer, or paste one below:</span>
+              <button type="button" class="btn btn-sm btn-gold" data-action="sm-copy-code">📋 Copy Save Code</button>
+            </div>
+            <textarea id="sm-save-code-box" class="title-textarea" rows="3" placeholder="Click 'Copy Save Code' to generate your TD1:... code, or paste a Save Code here to load into Slot ${activeSlot}...">${generatedCode ? esc(generatedCode) : ''}</textarea>
+            <div style="display:flex;justify-content:flex-end;gap:6px;">
+              <button type="button" class="btn btn-sm" data-action="sm-apply-code">Load Pasted Code into Slot ${activeSlot}</button>
+            </div>
+          </div>
+        </div>
+        <div class="lu-footer" style="justify-content:space-between;">
+          <button type="button" class="btn" data-action="open-title">🏠 Return to Title Screen</button>
+          <button type="button" class="btn btn-gold" data-action="close-chronicle">Back to Game</button>
         </div>
       </div>
     `;
@@ -1300,8 +1416,8 @@ export class HudController {
           <button type="button" class="btn btn-sm ${!sfx.muted ? 'active' : ''}" data-action="toggle-sfx" title="Sound Effects (${sfx.muted ? 'OFF' : 'ON'})">SFX</button>
           <button type="button" class="btn btn-sm ${this.isCrtEnabled?.() ? 'active' : ''}" data-action="toggle-crt">CRT</button>
           <button type="button" class="btn btn-sm" data-action="open-manual" title="Adventurer's Field Manual & Hotkeys [?]">?</button>
-          <button type="button" class="btn btn-sm" data-action="export-save">Save</button>
-          <button type="button" class="btn btn-sm" data-action="import-save">Load</button>
+          <button type="button" class="btn btn-sm ${state.world.day >= 10 && state.world.day - saveStore.getLastExportDay() >= 10 ? 'btn-gold' : ''}" data-action="open-save-manager" title="Save Slots (Slot ${saveStore.getActiveSlot()}), Safe-Town Backups, .JSON Export &amp; Save Codes">💾 S${saveStore.getActiveSlot()}</button>
+          <button type="button" class="btn btn-sm" data-action="open-title" title="Return to Title Screen">Title</button>
         </div>
       `;
       return;
@@ -1367,9 +1483,8 @@ export class HudController {
           <button type="button" class="btn btn-sm ${this.isShaderFxEnabled?.() ? 'active' : ''}" data-action="toggle-glsl" title="Toggle WebGL2 GLSL Shaders (Mist, Heat Shimmer, Bloom, Bayer Dither)">GLSL</button>
           <button type="button" class="btn btn-sm ${this.isCrtEnabled?.() ? 'active' : ''}" data-action="toggle-crt">CRT</button>
           <button type="button" class="btn btn-sm" data-action="open-manual" title="Adventurer's Field Manual & Hotkeys [?]">?</button>
-          <button type="button" class="btn btn-sm" data-action="export-save" title="Download campaign JSON backup">Save</button>
-          <button type="button" class="btn btn-sm" data-action="import-save" title="Import campaign JSON backup">Load</button>
-          <button type="button" class="btn btn-sm" data-action="new-campaign">New</button>
+          <button type="button" class="btn btn-sm ${state.world.day >= 10 && state.world.day - saveStore.getLastExportDay() >= 10 ? 'btn-gold' : ''}" data-action="open-save-manager" title="Save Slots (Slot ${saveStore.getActiveSlot()}), Safe-Town Backups, .JSON Export &amp; Save Codes">💾 S${saveStore.getActiveSlot()}</button>
+          <button type="button" class="btn btn-sm" data-action="open-title" title="Return to Title Screen">Title</button>
         </div>
       `;
       return;
@@ -1504,6 +1619,7 @@ export class HudController {
         <button type="button" class="btn btn-sm ${this.isShaderFxEnabled?.() ? 'active' : ''}" data-action="toggle-glsl" title="Toggle WebGL2 GLSL Shaders (Mist, Heat Shimmer, Bloom, Bayer Dither)">GLSL</button>
         <button type="button" class="btn btn-sm ${this.isCrtEnabled?.() ? 'active' : ''}" data-action="toggle-crt">CRT</button>
         <button type="button" class="btn btn-sm" data-action="open-manual" title="Adventurer's Field Manual & Hotkeys [?]">?</button>
+        <button type="button" class="btn btn-sm" data-action="open-save-manager" title="Save Slots (Slot ${saveStore.getActiveSlot()}), Safe-Town Backups, .JSON Export &amp; Save Codes">💾 S${saveStore.getActiveSlot()}</button>
       </div>
     `;
   }
@@ -5558,15 +5674,118 @@ export class HudController {
           this.onToggleShaderFx?.();
           this.render();
           break;
+        case 'open-save-manager':
+          void this.openSaveManagerDialog();
+          break;
+        case 'open-title':
+          if (this.chronicleEl.open) this.chronicleEl.close();
+          if (this.dialogEl.open) this.dialogEl.close();
+          this.onOpenTitleScreen?.();
+          break;
+        case 'sm-load-slot': {
+          const slot = Number(target.dataset.slot) as SaveSlotId;
+          if (slot >= 1 && slot <= 3) {
+            void this.controller.loadFromSlot(slot).then((ok) => {
+              if (ok) {
+                if (this.chronicleEl.open) this.chronicleEl.close();
+              } else {
+                void this.openSaveManagerDialog(`Could not load Save Slot ${slot}.`);
+              }
+            });
+          }
+          break;
+        }
+        case 'sm-save-here': {
+          const slot = Number(target.dataset.slot) as SaveSlotId;
+          if (slot >= 1 && slot <= 3) {
+            saveStore.setActiveSlot(slot);
+            void saveStore.saveToSlot(slot, this.controller.state).then(() => {
+              this.controller.snapshotSafeTownBackup();
+              this.render();
+              void this.openSaveManagerDialog(`Saved current expedition to Slot ${slot} (now active)!`);
+            });
+          }
+          break;
+        }
+        case 'sm-snapshot-backup': {
+          this.controller.snapshotSafeTownBackup();
+          void this.openSaveManagerDialog(
+            `Created Safe-Town Rollback snapshot for Slot ${saveStore.getActiveSlot()} (Day ${this.controller.state.world.day}).`
+          );
+          break;
+        }
+        case 'sm-restore-backup': {
+          const slot = Number(target.dataset.slot) as SaveSlotId;
+          if (slot >= 1 && slot <= 3) {
+            if (!window.confirm(`Rollback Slot ${slot} to its last Safe-Town Backup snapshot?`)) break;
+            void this.controller.restoreSafeTownBackup(slot).then((ok) => {
+              if (ok) {
+                if (this.chronicleEl.open) this.chronicleEl.close();
+              } else {
+                void this.openSaveManagerDialog(`No Safe-Town Backup found for Slot ${slot}.`);
+              }
+            });
+          }
+          break;
+        }
+        case 'sm-copy-code': {
+          void encodeSaveCode(this.controller.state).then(async (code) => {
+            saveStore.markExported(this.controller.state.world.day);
+            let copied = false;
+            try {
+              if (navigator.clipboard?.writeText) {
+                await navigator.clipboard.writeText(code);
+                copied = true;
+              }
+            } catch {
+              copied = false;
+            }
+            const kb = (code.length / 1024).toFixed(1);
+            await this.openSaveManagerDialog(
+              copied
+                ? `Copied compressed Save Code (${kb} KB) to clipboard! Also shown below.`
+                : `Generated compressed Save Code (${kb} KB) below — select & copy it!`,
+              code
+            );
+            this.render();
+          });
+          break;
+        }
+        case 'sm-apply-code': {
+          const ta = document.getElementById('sm-save-code-box') as HTMLTextAreaElement | null;
+          const raw = ta?.value ?? '';
+          const slot = saveStore.getActiveSlot();
+          void decodeSaveCode(raw).then((decoded) => {
+            if (decoded) {
+              this.controller.applyLoadedCampaign(
+                decoded,
+                slot,
+                `Loaded campaign from Save Code into Slot ${slot}!`
+              );
+              this.controller.snapshotSafeTownBackup();
+              if (this.chronicleEl.open) this.chronicleEl.close();
+            } else {
+              void this.openSaveManagerDialog(
+                'Invalid or incomplete Save Code. Make sure the full TD1:... text was pasted.'
+              );
+            }
+          });
+          break;
+        }
         case 'export-save': {
           const json = this.controller.exportCampaignJson();
           const blob = new Blob([json], { type: 'application/json' });
           const url = URL.createObjectURL(blob);
           const a = document.createElement('a');
           a.href = url;
-          a.download = `torch-and-dice-seed-${this.controller.state.world.seed}.json`;
+          a.download = buildBackupFilename(this.controller.state, saveStore.getActiveSlot());
           a.click();
           URL.revokeObjectURL(url);
+          saveStore.markExported(this.controller.state.world.day);
+          if (this.chronicleEl.open) {
+            void this.openSaveManagerDialog(`Downloaded backup file ${a.download}!`);
+          }
+          this.render();
           break;
         }
         case 'import-save': {
@@ -5577,7 +5796,9 @@ export class HudController {
             const file = input.files?.[0];
             if (!file) return;
             file.text().then((txt) => {
-              if (!this.controller.importCampaignJson(txt)) {
+              if (this.controller.importCampaignJson(txt, saveStore.getActiveSlot())) {
+                if (this.chronicleEl.open) this.chronicleEl.close();
+              } else {
                 window.alert('Invalid campaign JSON file.');
               }
             });

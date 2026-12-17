@@ -1,7 +1,9 @@
 import './style.css';
 import { GameController } from './engine/gameController';
+import { saveStore } from './engine/saveStore';
 import { CanvasRenderer } from './render/canvasRenderer';
 import { HudController } from './ui/hud';
+import { TitleScreenController } from './ui/titleScreen';
 import { music } from './audio/music';
 import { ambience } from './audio/ambience';
 import { CombatActionMode, SpellId } from './engine/types';
@@ -57,12 +59,22 @@ function spellToMode(spell: SpellId): CombatActionMode | null {
   }
 }
 
-function bootstrap(): void {
+async function bootstrap(): Promise<void> {
   const canvas = document.getElementById('game-canvas') as HTMLCanvasElement | null;
   if (!canvas) throw new Error('Missing #game-canvas');
 
+  // Initialize IndexedDB Multi-Slot Save Store & auto-migrate legacy localStorage save into Slot 1
+  await saveStore.init();
+
   const controller = new GameController();
+  const activeSlot = saveStore.getActiveSlot();
+  const existingSlots = await saveStore.listSlots();
+  if (existingSlots[activeSlot]) {
+    await controller.loadFromSlot(activeSlot);
+  }
+
   let hudRef: HudController | null = null;
+  let titleScreenRef: TitleScreenController | null = null;
   const renderer = new CanvasRenderer(canvas, controller, (action) => {
     if (action.kind === 'building') {
       hudRef?.setTownView({ kind: 'building', buildingId: action.buildingId });
@@ -93,9 +105,19 @@ function bootstrap(): void {
     () => renderer.toggleCrt(),
     () => renderer.crtEnabled,
     () => renderer.toggleShaderFx(),
-    () => renderer.shaderFxEnabled
+    () => renderer.shaderFxEnabled,
+    () => {
+      void titleScreenRef?.show('main');
+    }
   );
   hudRef = hud;
+
+  const titleScreen = new TitleScreenController(
+    controller,
+    () => hud.openFieldManual('controls'),
+    () => hud.render()
+  );
+  titleScreenRef = titleScreen;
 
   controller.onTownPanelAction = (action) => {
     if (action.kind === 'building') {
@@ -131,6 +153,7 @@ function bootstrap(): void {
   music.syncToGameState(controller.state);
   ambience.syncToGameState(controller.state);
   renderer.start();
+  await titleScreen.show('main');
 
   // Smooth held-key directional walk loop (eliminates OS key-repeat stall while keeping 1-tile-per-press precision!)
   const dirKeys: Record<string, [number, number]> = {
@@ -170,9 +193,12 @@ function bootstrap(): void {
     }
 
     const dialog = document.getElementById('sheet-dialog') as HTMLDialogElement | null;
+    const chronicleDialog = document.getElementById('chronicle-dialog') as HTMLDialogElement | null;
     if (
       heldDirStack.length > 0 &&
+      !titleScreen.isOpen() &&
       !dialog?.open &&
+      !chronicleDialog?.open &&
       !controller.activeDialogue &&
       !controller.state.combat.active &&
       !(loc.kind === 'town' && hud.getTownView().kind === 'map')
@@ -196,9 +222,18 @@ function bootstrap(): void {
   requestAnimationFrame(holdWalkTick);
 
   window.addEventListener('keydown', (e) => {
-    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
+    if (
+      e.target instanceof HTMLInputElement ||
+      e.target instanceof HTMLTextAreaElement ||
+      e.target instanceof HTMLSelectElement
+    ) {
       return;
     }
+
+    if (titleScreen.isOpen()) return;
+
+    const chronicleDialog = document.getElementById('chronicle-dialog') as HTMLDialogElement | null;
+    if (chronicleDialog?.open) return;
 
     const dialog = document.getElementById('sheet-dialog') as HTMLDialogElement | null;
     if (dialog?.open) return;
@@ -413,4 +448,4 @@ function bootstrap(): void {
   });
 }
 
-bootstrap();
+void bootstrap();

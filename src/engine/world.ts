@@ -2,6 +2,7 @@ import {
   CampaignState,
   DungeonFloor,
   DungeonState,
+  HeroClass,
   RecruitCandidate,
   TownState,
 } from './types';
@@ -73,17 +74,32 @@ export function rollTavernRecruits(
   return recruits;
 }
 
-export function createNewCampaign(customSeed?: number): CampaignState {
+export interface NewCampaignOptions {
+  forgivingMode?: boolean;
+  partySpecs?: Array<{ heroClass: HeroClass; name?: string }>;
+}
+
+export function createNewCampaign(customSeed?: number, options?: NewCampaignOptions): CampaignState {
   const seed = customSeed ?? ((Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) >>> 0);
   const rng = new SeededRng(hashSeed(seed, 'starter_party'));
   const world = buildBorderlandsWorld(seed);
   world.overworld = buildInitialOverworldState(world);
+  if (options?.forgivingMode) {
+    world.forgivingMode = true;
+  }
+
+  const specs =
+    options?.partySpecs && options.partySpecs.length > 0
+      ? options.partySpecs.slice(0, 4)
+      : [
+          { heroClass: 'fighter' as HeroClass, name: 'Garen' },
+          { heroClass: 'cleric' as HeroClass, name: 'Elara' },
+          { heroClass: 'thief' as HeroClass, name: 'Fen' },
+          { heroClass: 'magic-user' as HeroClass, name: 'Aldric' },
+        ];
 
   const party = [
-    createHero('fighter', rng, 'Garen', true),
-    createHero('cleric', rng, 'Elara', true),
-    createHero('thief', rng, 'Fen', true),
-    createHero('magic-user', rng, 'Aldric', true),
+    ...specs.map((s) => createHero(s.heroClass, rng, s.name?.trim() || undefined, true)),
     createHireling('torchbearer', rng, 'Tom'),
   ];
 
@@ -267,6 +283,14 @@ export function loadCampaign(): CampaignState | null {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as CampaignState;
+    return migrateCampaignState(parsed);
+  } catch {
+    return null;
+  }
+}
+
+export function migrateCampaignState(parsed: CampaignState): CampaignState | null {
+  try {
     if (!parsed || !parsed.world || !parsed.party) return null;
 
     if (!Array.isArray(parsed.pack)) parsed.pack = [];
