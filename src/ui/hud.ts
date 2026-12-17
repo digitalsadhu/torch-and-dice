@@ -38,6 +38,7 @@ import { getFloorEnvironment } from '../data/biomes';
 import { getCalendarDate, SEASON_META } from '../data/calendar';
 import { WEATHER_META } from '../data/weather';
 import { getCompassBearing, OVERWORLD_TREASURE_MAPS } from '../data/treasureMaps';
+import { getCelestialAlignment } from '../data/livingMagic';
 import {
   getActiveFactionPerkText,
   getFactionStanding,
@@ -1166,6 +1167,10 @@ export class HudController {
       const ow = this.controller.getOverworldState();
       const cal = getCalendarDate(state.world.day);
       const wm = WEATHER_META[this.controller.getWeather()];
+      const cel = getCelestialAlignment(state.world.day);
+      const celPill = cel
+        ? `<span class="top-stat" title="${esc(cel.label)}: ${esc(cel.effectText)}"><span class="tod-pill" style="color:${cel.color};border-color:${cel.color};">${cel.icon} ${cel.shortLabel}</span></span>`
+        : '';
       const enc = computePartyEncumbrance(state);
       const terrain = TERRAIN_META[getHexTerrain(ow.partyHex.q, ow.partyHex.r)];
       const boatBadge = ow.hasBoat
@@ -1179,6 +1184,7 @@ export class HudController {
           <span class="top-stat"><span class="val-gold">HEXCRAWL ATLAS</span> <span class="label" style="margin-left:4px;color:var(--accent-cyan);">· ${esc(terrain.label.toUpperCase())}</span></span>
           <span class="top-stat"><span class="val-cyan">${cal.seasonIcon} ${esc(cal.formattedDate)}</span></span>
           <span class="top-stat" title="${esc(wm.label)}: ${esc(wm.flavor)}"><span class="tod-pill" style="color:${wm.color};border-color:${wm.color};">${wm.icon} ${wm.shortLabel}</span></span>
+          ${celPill}
           <span class="top-stat"><span class="label">RATIONS</span> <span class="${state.supplies.rations < 4 ? 'val-red' : 'val-gold'}">${state.supplies.rations}${(state.supplies.heartyRations ?? 0) > 0 ? `+${state.supplies.heartyRations}★` : ''}</span></span>
           <span class="top-stat"><span class="label">PURSE</span> <span class="val-gold">${state.treasuryGp} GP</span></span>
           <span class="top-stat"><span class="label">LOAD</span> <span class="${enc.tier === 'overloaded' ? 'val-red' : enc.tier === 'heavy' ? 'val-orange' : 'val-cyan'}">${enc.loadCn}/${enc.capacityCn} cn</span></span>
@@ -1220,6 +1226,10 @@ export class HudController {
       ).length;
       const cal = getCalendarDate(state.world.day);
       const wm = WEATHER_META[this.controller.getWeather()];
+      const celTown = getCelestialAlignment(state.world.day);
+      const celTownPill = celTown
+        ? `<span class="tod-pill" style="color:${celTown.color};border-color:${celTown.color};" title="${esc(celTown.label)}: ${esc(celTown.effectText)}">${celTown.icon} ${celTown.shortLabel}</span>`
+        : '';
       const seasonMeta = SEASON_META[cal.season];
       const calTip = `${cal.formattedDate} (Day ${state.world.day}) — ${cal.seasonLabel}: ${seasonMeta.flavor} Next festival: ${cal.nextFestival.festival.name} in ${cal.nextFestival.daysUntil}d.`;
       const festPill = cal.activeFestival
@@ -1236,6 +1246,7 @@ export class HudController {
             <span class="val-cyan">${cal.seasonIcon} ${esc(cal.formattedDate)}</span>
             <span class="tod-pill tod-${tod}" title="${todTip}">${todIcon} ${tod.toUpperCase()}</span>
             <span class="tod-pill" style="color:${wm.color};border-color:${wm.color};" title="${esc(wm.label)}: ${esc(wm.flavor)}">${wm.icon} ${wm.shortLabel}</span>
+            ${celTownPill}
             <button type="button" class="btn btn-sm" data-action="pass-time" title="${waitTip}">Wait</button>
           </span>
           ${festPill}

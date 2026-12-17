@@ -53,6 +53,7 @@ import { TROPHY_DROP_RULES, TROPHY_RECIPES } from '../data/trophyCrafting';
 import { generateCampfireBanter, pickBossEpithet, rollBattleScar } from '../data/personality';
 import { runDungeonEcologyOnEntry } from '../data/dungeonEcology';
 import { OVERWORLD_TREASURE_MAPS } from '../data/treasureMaps';
+import { getCelestialAlignment, getSentientBladeWhisper } from '../data/livingMagic';
 import { getFloorEnvironment } from '../data/biomes';
 import { getSettlementTierInfo, getTownEconomy, getTownMageArchive } from '../data/worldPack';
 import {
@@ -1943,6 +1944,13 @@ export class GameController {
     }
     if (nextCal.activeFestival && nextCal.activeFestival.id !== prevCal.activeFestival?.id) {
       this.addLog(`${nextCal.activeFestival.icon} ${nextCal.activeFestival.announcement}`, 'gold');
+    }
+    const celestial = getCelestialAlignment(day);
+    if (celestial) {
+      this.addLog(
+        `CELESTIAL ALIGNMENT (${nextCal.formattedDate}): ${celestial.icon} ${celestial.label} — ${celestial.effectText}`,
+        'magic'
+      );
     }
 
     // Roll daily dynamic weather weighted by season!
@@ -6951,7 +6959,8 @@ export class GameController {
       this.state.pack.splice(idx, 1);
       let msg = '';
       if (item.potionEffect === 'heal') {
-        const heal = rollDie(6) + 1;
+        const celHeal = getCelestialAlignment(this.state.world.day)?.healBonus ?? 0;
+    const heal = rollDie(6) + 1 + celHeal;
         const before = member.hp;
         member.hp = Math.min(member.maxHp, member.hp + heal);
         member.paralyzedRounds = 0;
@@ -7244,7 +7253,8 @@ export class GameController {
     if (item.category === 'scroll' && item.spellId) {
       if (item.spellId === 'cure-light-wounds') {
         this.state.pack.splice(idx, 1);
-        const heal = rollDie(6) + 1;
+        const celHeal = getCelestialAlignment(this.state.world.day)?.healBonus ?? 0;
+    const heal = rollDie(6) + 1 + celHeal;
         const before = member.hp;
         member.hp = Math.min(member.maxHp, member.hp + heal);
         member.paralyzedRounds = 0;
@@ -8064,6 +8074,18 @@ export class GameController {
     this.addLog(`Descended into ${dungeon.name} — Floor ${clampedDepth}. Watch for traps & locked vaults.`, 'gold');
     const eco = runDungeonEcologyOnEntry(dungeon, floor, this.state.world.day);
     for (const l of eco.logs) this.addLog(l.text, l.tone);
+    const floorHasSecrets = floor.tiles.some(
+      (row) => row.includes('door_secret') || row.includes('door_secret_oneway')
+    );
+    if (floorHasSecrets) {
+      for (const h of this.getLivingHeroes()) {
+        const wh = getSentientBladeWhisper(h.weaponDisplayName, 'secret');
+        if (wh) {
+          this.addLog(wh, 'magic');
+          break;
+        }
+      }
+    }
     this.emit();
   }
 
@@ -10875,7 +10897,8 @@ export class GameController {
       }
       const src = this.consumeSpellOrScroll(caster, 'cure-light-wounds');
       if (!src) return;
-      const heal = rollDie(6) + 1;
+      const celHeal = getCelestialAlignment(this.state.world.day)?.healBonus ?? 0;
+    const heal = rollDie(6) + 1 + celHeal;
       const before = wounded.hp;
       wounded.hp = Math.min(wounded.maxHp, wounded.hp + heal);
       wounded.paralyzedRounds = 0;
@@ -13782,6 +13805,10 @@ export class GameController {
       this.spawnEffect('spell_arc', actor.x, actor.y, target.x, target.y, '#e8d5a3', 240);
     }
 
+    if (rolledCrit && actor.weaponDisplayName) {
+      const wh = getSentientBladeWhisper(actor.weaponDisplayName, 'crit');
+      if (wh) this.addLog(wh, 'magic');
+    }
     if (hit) {
       const strongholdBonus = actor.kind === 'hero' ? this.getStrongholdBonuses().dmgBonus : 0;
       let dmg =
@@ -14119,7 +14146,8 @@ export class GameController {
     this.markMemberActed(actor);
     this.state.combat.actionMode = 'move_or_attack';
 
-    const heal = rollDie(6) + 1;
+    const celHeal = getCelestialAlignment(this.state.world.day)?.healBonus ?? 0;
+    const heal = rollDie(6) + 1 + celHeal;
     const before = ally.hp;
     ally.hp = Math.min(ally.maxHp, ally.hp + heal);
     ally.paralyzedRounds = 0;
@@ -14388,12 +14416,14 @@ export class GameController {
       (m) => m.alive && blastKeys.has(`${m.x},${m.y}`)
     );
 
+    const celFireMult = getCelestialAlignment(this.state.world.day)?.fireDmgMult ?? 1.0;
     let slain = 0;
     for (const m of targets) {
       const saveRoll = rollDie(20);
       const saveTarget = Math.max(6, 16 - Math.floor(m.hitDice / 2));
       const saved = saveRoll >= saveTarget;
-      const dmg = saved ? Math.max(1, Math.floor(rawDmg / 2)) : rawDmg;
+      const boostedRaw = Math.max(1, Math.round(rawDmg * celFireMult));
+      const dmg = saved ? Math.max(1, Math.floor(boostedRaw / 2)) : boostedRaw;
       m.asleep = false;
       if ((m.regenPerRound ?? 0) > 0) m.fireSuppressedRounds = 3;
       if ((m.channelingRounds ?? 0) > 0) m.channelingRounds = 0;
@@ -14456,12 +14486,14 @@ export class GameController {
       (m) => m.alive && lineKeys.has(`${m.x},${m.y}`)
     );
 
+    const celFireMult = getCelestialAlignment(this.state.world.day)?.fireDmgMult ?? 1.0;
     let slain = 0;
     for (const m of targets) {
       const saveRoll = rollDie(20);
       const saveTarget = Math.max(6, 16 - Math.floor(m.hitDice / 2));
       const saved = saveRoll >= saveTarget;
-      const dmg = saved ? Math.max(1, Math.floor(rawDmg / 2)) : rawDmg;
+      const boostedRaw = Math.max(1, Math.round(rawDmg * celFireMult));
+      const dmg = saved ? Math.max(1, Math.floor(boostedRaw / 2)) : boostedRaw;
       m.asleep = false;
       if ((m.channelingRounds ?? 0) > 0) m.channelingRounds = 0;
       this.spawnEffect('hit_flash', m.x, m.y, m.x, m.y, '#67dcff', 300);
@@ -14807,7 +14839,8 @@ export class GameController {
         continue;
       }
 
-      const succeeded = req === 'auto_turn' || req === 'auto_destroy' || roll >= req;
+      const celTurnBonus = getCelestialAlignment(this.state.world.day)?.turnUndeadBonus ?? 0;
+      const succeeded = req === 'auto_turn' || req === 'auto_destroy' || roll + celTurnBonus >= req;
       if (!succeeded) {
         resistedCount += 1;
         this.spawnFloat(u.x, u.y, `RESISTS (${req}+)`, '#9aa7b8');

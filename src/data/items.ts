@@ -1823,6 +1823,42 @@ export const NAMED_ITEMS: Record<string, NamedItemTemplate> = {
     weightCn: 340,
     valueGp: 3200,
   },
+  // =========================================================================
+  // SENTIENT 1981 B/X INTELLIGENT SWORDS (Ego, Alignment & Whispered Voice!)
+  // =========================================================================
+  sentient_dawnkeeper_2: {
+    templateId: 'sentient_dawnkeeper_2',
+    category: 'weapon',
+    baseTemplateId: 'longsword',
+    name: 'Dawnkeeper +2 (Sentient Lawful Longsword · Ego 9)',
+    unidentifiedName: 'Warm Sun-Gold Longsword',
+    magicBonus: 2,
+    trait: 'silvered',
+    weightCn: 50,
+    valueGp: 5200,
+  },
+  sentient_whisperfang_2: {
+    templateId: 'sentient_whisperfang_2',
+    category: 'weapon',
+    baseTemplateId: 'shortsword',
+    name: 'Whisperfang +2 (Sentient Neutral Shortsword · Ego 8)',
+    unidentifiedName: 'Humming Obsidian Shortsword',
+    magicBonus: 2,
+    trait: 'silent_step',
+    weightCn: 25,
+    valueGp: 4800,
+  },
+  sentient_wyrmsong_2: {
+    templateId: 'sentient_wyrmsong_2',
+    category: 'weapon',
+    baseTemplateId: 'longsword',
+    name: 'Wyrmsong +2 (Sentient Chaotic Dragonslayer · Ego 10)',
+    unidentifiedName: 'Singing Crimson Longsword',
+    magicBonus: 2,
+    trait: 'dragon_bane',
+    weightCn: 55,
+    valueGp: 5800,
+  },
 };
 
 /** Guaranteed Captured Enemy Spellbook trophy drops when slaying named arcane bosses! */
@@ -1843,7 +1879,16 @@ export const BOSS_SPELLBOOK_DROPS: Record<string, string> = {
 export const EMPORIUM_TIER_POOLS: Record<1 | 2 | 3, string[]> = {
   1: ['sunblade_1', 'shadowfang_1', 'dwarven_hammer_1', 'elven_bow_1', 'boots_of_silence'],
   2: ['lantern_revealing', 'ring_prot_1', 'chain_mail_1', 'frostbrand_2', 'aegis_shield_2'],
-  3: ['dawnbreaker_2', 'runehammer_2', 'starbow_2', 'ring_prot_2', 'dragonscale_plate_2'],
+  3: [
+    'dawnbreaker_2',
+    'runehammer_2',
+    'starbow_2',
+    'ring_prot_2',
+    'dragonscale_plate_2',
+    'sentient_dawnkeeper_2',
+    'sentient_whisperfang_2',
+    'sentient_wyrmsong_2',
+  ],
 };
 
 export function instantiateNamedItem(id: string): InventoryItem | undefined {
