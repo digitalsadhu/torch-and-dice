@@ -1278,11 +1278,14 @@ export interface ActiveWorldEvent {
 
 export type TimeOfDay = 'dawn' | 'day' | 'dusk' | 'night';
 
+export type WeatherId = 'clear' | 'rain' | 'fog' | 'blizzard' | 'heatwave' | 'eerie_mist';
+
 export interface WorldState {
   seed: number;
   regionName: string;
   day: number;
   timeOfDay?: TimeOfDay;
+  weather?: WeatherId;
   lastCarouseDay?: number;
   towns: Record<string, TownState>;
   dungeons: Record<string, DungeonState>;

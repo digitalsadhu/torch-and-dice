@@ -5,6 +5,7 @@ import { isWalkableTile } from '../engine/fov';
 import { DungeonFloor, FacingDir, MonsterEntity, PartyMember } from '../engine/types';
 import { AmbientParticleKind, getFloorEnvironment } from '../data/biomes';
 import { getCalendarDate, SEASON_META } from '../data/calendar';
+import { drawWeatherOverlay } from '../data/weather';
 import { getBiomeTilesetSprites } from './biomeTilesets';
 import { getSpriteAtlas, SpriteKey } from './sprites';
 import { WebGLPostProcessor } from './webglPost';
@@ -236,6 +237,7 @@ export class CanvasRenderer {
 
     if (loc.kind === 'overworld') {
       this.overworldRenderer.render(this.ctx, viewW, viewH, this.controller, this.mousePos);
+      drawWeatherOverlay(this.ctx, viewW, viewH, this.controller.getWeather(), now);
       if (this.glPost) {
         this.glPost.present(this.sceneCanvas, {
           timeSec: now * 0.001,
@@ -273,6 +275,9 @@ export class CanvasRenderer {
           this.mousePos,
           this.selectedTownHotspotId
         );
+        if (!this.controller.getCurrentBuildingId()) {
+          drawWeatherOverlay(this.ctx, viewW, viewH, this.controller.getWeather(), now);
+        }
       }
       if (this.glPost) {
         this.glPost.present(this.sceneCanvas, {
@@ -297,6 +302,10 @@ export class CanvasRenderer {
     if (!floor) return;
 
     this.renderDungeon(floor, now, dt, viewW, viewH);
+    const currDungForWeather = getCurrentDungeon(this.controller.state);
+    if (getFloorEnvironment(floor, currDungForWeather?.theme ?? 'crypt').openSky) {
+      drawWeatherOverlay(this.ctx, viewW, viewH, this.controller.getWeather(), now);
+    }
     this.renderVignetteAndPostFx(viewW, viewH);
     this.renderMinimap(floor, viewW);
     this.renderHoverTooltip(floor, viewH);

@@ -31,6 +31,7 @@ import {
   TimeOfDay,
   TrapEntity,
   VisualEffect,
+  WeatherId,
   WanderingGroupEntry,
   WorldEventEffect,
 } from './types';
@@ -58,6 +59,7 @@ import {
 } from '../data/overworldMap';
 import { rollInitialWanderingPool, rollSingleWanderingGroup } from '../data/wanderingTables';
 import { getCalendarDate, SEASON_META } from '../data/calendar';
+import { rollWeatherForDay, WEATHER_META } from '../data/weather';
 import { spawnNamedBoss } from '../data/bosses';
 import { BOSS_SPELLBOOK_DROPS, instantiateNamedItem, NAMED_ITEMS } from '../data/items';
 import { ALL_NPCS, NPCS } from '../data/npcs';
@@ -1789,6 +1791,15 @@ export class GameController {
       this.addLog(`${nextCal.activeFestival.icon} ${nextCal.activeFestival.announcement}`, 'gold');
     }
 
+    // Roll daily dynamic weather weighted by season!
+    const prevWeather = this.state.world.weather;
+    const nextWeather = rollWeatherForDay(this.state.world.seed, day, nextCal.season);
+    this.state.world.weather = nextWeather;
+    if (nextWeather !== prevWeather && nextWeather !== 'clear') {
+      const wm = WEATHER_META[nextWeather];
+      this.addLog(`${wm.icon} WEATHER: ${wm.label} — ${wm.flavor}`, nextWeather === 'blizzard' || nextWeather === 'eerie_mist' ? 'warn' : 'normal');
+    }
+
     this.tickTownConstruction();
     this.tickBankInterest();
     this.tickTownCivicIncome();
@@ -1852,6 +1863,18 @@ export class GameController {
 
   public getTimeOfDay(): TimeOfDay {
     return this.state.world.timeOfDay ?? 'dawn';
+  }
+
+  public getWeather(): WeatherId {
+    if (!this.state.world.weather) {
+      const cal = getCalendarDate(this.state.world.day);
+      this.state.world.weather = rollWeatherForDay(
+        this.state.world.seed,
+        this.state.world.day,
+        cal.season
+      );
+    }
+    return this.state.world.weather;
   }
 
   public passTimePhase(): void {
@@ -2203,8 +2226,12 @@ export class GameController {
     if (intendedTerrain === 'forest' && hasElfOrHalfling) lostChance *= 0.4;
     if ((intendedTerrain === 'hills' || intendedTerrain === 'mountain') && hasDwarf) lostChance = 0;
     const calNow = getCalendarDate(this.state.world.day);
+    const weatherMeta = WEATHER_META[this.getWeather()];
     if (lostChance > 0 && (calNow.season === 'winter' || calNow.season === 'autumn')) {
       lostChance = Math.min(0.45, lostChance + 0.05);
+    }
+    if (lostChance > 0 && weatherMeta.lostChanceBonus > 0) {
+      lostChance = Math.min(0.55, lostChance + weatherMeta.lostChanceBonus);
     }
     if (lostChance > 0 && !findTownAtHex(targetQ, targetR) && Math.random() < lostChance) {
       const altNeighbors = getHexNeighbors(ow.partyHex.q, ow.partyHex.r).filter(
@@ -2223,11 +2250,12 @@ export class GameController {
     ow.partyHex = { q: destQ, r: destR };
     this.state.world.currentLocation = { kind: 'overworld', q: destQ, r: destR };
 
-    const sightRadius =
+    const baseSight =
       finalTerrain === 'hills' || finalTerrain === 'mountain' || hasThief || hasElfOrHalfling ? 2 : 1;
+    const sightRadius = Math.max(1, baseSight + weatherMeta.scoutRadiusMod);
     const newlyFound = this.revealAroundHex(destQ, destR, sightRadius);
 
-    let dayCost = meta.baseDays;
+    let dayCost = meta.baseDays * weatherMeta.travelDaysMult;
     if (this.state.supplies.hasPackMule && finalTerrain !== 'river' && finalTerrain !== 'coast') {
       dayCost *= 0.88;
     }
@@ -2239,8 +2267,14 @@ export class GameController {
     while (ow.dayProgress >= 1.0) {
       ow.dayProgress -= 1.0;
       this.advanceWorldDay();
-      const extraDesert = finalTerrain === 'desert' && calNow.season === 'summer' ? 1 : 0;
-      const rationNeed = livingHeroes.length + extraDesert;
+      const curWeatherMeta = WEATHER_META[this.getWeather()];
+      const extraWeatherRation =
+        curWeatherMeta.extraRationMode === 'all' ||
+        (curWeatherMeta.extraRationMode === 'desert' && finalTerrain === 'desert') ||
+        (finalTerrain === 'desert' && calNow.season === 'summer')
+          ? 1
+          : 0;
+      const rationNeed = livingHeroes.length + extraWeatherRation;
       if (this.state.supplies.rations >= rationNeed) {
         this.state.supplies.rations -= rationNeed;
       } else if ((this.state.supplies.heartyRations ?? 0) >= rationNeed) {
