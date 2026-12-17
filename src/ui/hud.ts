@@ -2341,6 +2341,7 @@ export class HudController {
       const lowLight = this.controller.isPartyInDarkness() || state.supplies.torchTurnsLeft <= 15;
       const thief = this.controller.getLivingHeroes().find((m) => m.heroClass === 'thief');
       const nearbyTrap = this.controller.getNearbyDisarmableTrap();
+      const nearbyTrappedChest = nearbyTrap ? null : this.controller.getNearbyTrappedChest();
       const disarmChance = thief ? this.controller.getThiefDisarmChance(thief) : 0;
       const nearbyProp = this.controller.getNearbyInteractiveProp();
       const nearbyNpc = this.controller.getNearbyDungeonNpc();
@@ -2359,10 +2360,10 @@ export class HudController {
           : false;
 
       const disarmBtn =
-        thief && nearbyTrap
-          ? `<button type="button" class="btn btn-gold" data-action="disarm-trap" title="Thief Remove Traps (${disarmChance}%): disarm for Delve XP & salvaged parts!">[R] Disarm (${disarmChance}%)</button>`
+        thief && (nearbyTrap || nearbyTrappedChest)
+          ? `<button type="button" class="btn btn-gold" data-action="disarm-trap" title="Thief Remove Traps (${disarmChance}%): disarm ${nearbyTrappedChest ? 'trapped chest lock' : 'floor trap'} for Delve XP & salvaged parts!">[R] ${nearbyTrappedChest ? 'Disarm Chest' : 'Disarm'} (${disarmChance}%)</button>`
           : thief
-            ? `<button type="button" class="btn" data-action="disarm-trap" disabled title="Stand next to a detected trap to disarm it with your Thief">[R] Disarm Trap</button>`
+            ? `<button type="button" class="btn" data-action="disarm-trap" disabled title="Stand next to a detected floor trap or trapped chest to disarm it with your Thief">[R] Disarm Trap</button>`
             : '';
       const thiefSkills = thief
         ? getThiefSkills(thief, Boolean(state.supplies.hasThievesTools), leader?.id === thief.id)

@@ -6,6 +6,7 @@ import {
   BuildingState,
   CampaignState,
   CartTier,
+  ChestEntity,
   ChronicleEntry,
   CombatActionMode,
   DialogueChoice,
@@ -11240,7 +11241,25 @@ export class GameController {
         if (targetX !== undefined && targetY !== undefined && (t.x !== targetX || t.y !== targetY)) {
           return false;
         }
-        return anchors.some((a) => Math.abs(t.x - a.x) + Math.abs(t.y - a.y) <= 1);
+        return anchors.some((a) => Math.max(Math.abs(t.x - a.x), Math.abs(t.y - a.y)) <= 1);
+      }) ?? null
+    );
+  }
+
+  public getNearbyTrappedChest(targetX?: number, targetY?: number): ChestEntity | null {
+    const floor = getCurrentFloor(this.state);
+    const leader = this.getLeader();
+    if (!floor || !leader) return null;
+    const thief = this.getLivingHeroes().find((m) => m.heroClass === 'thief');
+    const anchors = thief && thief.id !== leader.id ? [leader, thief] : [leader];
+
+    return (
+      floor.chests.find((c) => {
+        if (c.opened || !c.trapped || !c.trapDetected || c.trapDisarmed) return false;
+        if (targetX !== undefined && targetY !== undefined && (c.x !== targetX || c.y !== targetY)) {
+          return false;
+        }
+        return anchors.some((a) => Math.max(Math.abs(c.x - a.x), Math.abs(c.y - a.y)) <= 1);
       }) ?? null
     );
   }
@@ -11262,11 +11281,60 @@ export class GameController {
     }
 
     const trap = this.getNearbyDisarmableTrap(targetX, targetY);
-    if (!trap) {
-      this.addLog('Stand next to a detected, armed trap to disarm it (use [F] Search or [P] 10\' Pole first).', 'normal');
+    const trappedChest = trap ? null : this.getNearbyTrappedChest(targetX, targetY);
+    if (!trap && !trappedChest) {
+      this.addLog('Stand next to a detected, armed floor trap or trapped chest to disarm it (use [F] Search or [P] 10\' Pole first).', 'normal');
       this.emit();
       return;
     }
+
+    if (trappedChest) {
+      this.advanceExplorationTurn(floor);
+      const chance = this.getThiefDisarmChance(thief);
+      const roll = rollDie(100);
+      const chestTrapLabel =
+        trappedChest.trapped === 'poison_needle'
+          ? 'Poison Needle'
+          : trappedChest.trapped === 'gas_blister'
+            ? 'Gas Blister'
+            : 'Spring Dart';
+
+      if (roll <= chance) {
+        trappedChest.trapDisarmed = true;
+        this.state.delveMonsterXp += 35;
+        this.state.carriedGp += 15;
+        sfx.play('lockpick');
+        this.vfx.spawnBurst(trappedChest.x, trappedChest.y, 12, ['#62e5ff', '#ffd859', '#ffffff'], 75, 280);
+        this.spawnFloat(trappedChest.x, trappedChest.y - 0.55, 'CHEST DISARMED!', '#58c96b');
+        this.addLog(
+          `CLICK-SNIP! ${thief.name} disarms the ${chestTrapLabel} lock trap (${roll} <= ${chance}%)! +35 Delve XP & salvaged 15 GP — safe to open!`,
+          'gold'
+        );
+        this.emit();
+        return;
+      }
+
+      if (roll > chance + 20) {
+        this.addLog(
+          `${thief.name} fumbles on the ${chestTrapLabel} lock trap (${roll} vs ${chance}%) and springs the mechanism!`,
+          'danger'
+        );
+        this.triggerChestLockTrap(trappedChest, thief);
+        this.emit();
+        return;
+      }
+
+      sfx.play('lockpick');
+      this.spawnFloat(trappedChest.x, trappedChest.y, 'JAMMED!', '#ffd859');
+      this.addLog(
+        `${thief.name}'s pick slips slightly on the ${chestTrapLabel} lock trap (${roll} vs ${chance}%) without springing it — try again!`,
+        'warn'
+      );
+      this.emit();
+      return;
+    }
+
+    if (!trap) return;
 
     this.advanceExplorationTurn(floor);
     const chance = this.getThiefDisarmChance(thief);
