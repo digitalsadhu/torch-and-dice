@@ -110,13 +110,13 @@ export const TERRAIN_META: Record<HexTerrain, HexTerrainInfo> = {
   },
   deep_sea: {
     terrain: 'deep_sea',
-    label: 'Open Sea',
-    baseDays: 99,
+    label: 'Sea of Dread (Deep Waters)',
+    baseDays: 0.5,
     lostChance: 0,
-    encounterChance: 0,
+    encounterChance: 0.16,
     requiresBoat: true,
     impassable: true,
-    flavor: 'Deep uncharted waters of the Sea of Dread.',
+    flavor: 'Uncharted Sea of Dread — commission a Coastal Sloop at Specularum Harbor to sail to the 4 outer sea islands!',
   },
 };
 
@@ -304,6 +304,39 @@ export const OVERWORLD_POIS: OverworldPoiDef[] = [
     name: 'Wreck of the "Silver Gull"',
     description: 'A half-submerged Karameikan galleon on the coastal shoals — reachable by Boat for salvageable treasure & potions!',
   },
+  // 4 Uncharted Sea of Dread Islands (Reachable by Coastal Sloop from Specularum Harbor!)
+  {
+    id: 'poi_sea_smuggler_atoll',
+    q: 5,
+    r: 15,
+    kind: 'sea_smuggler_atoll',
+    name: 'Smuggler’s Coral Atoll',
+    description: 'A crescent-shaped pirate cove in the Sea of Dread — defeat the corsair garrison on the reef for 280 GP & contraband oil & scrolls!',
+  },
+  {
+    id: 'poi_sea_wyrm_wreck',
+    q: 10,
+    r: 15,
+    kind: 'sea_wyrm_wreck',
+    name: 'Wreck of the "Sea-Wyrm"',
+    description: 'A shattered treasure-caravel pinned against sea-stacks — salvage 320 GP, a Wyrmscale Plate Trophy & a rare arcane scroll!',
+  },
+  {
+    id: 'poi_sea_storm_beacon',
+    q: 15,
+    r: 15,
+    kind: 'sea_storm_beacon',
+    name: 'Storm-Beacon Lighthouse',
+    description: 'An ancient Karameikan watch-tower dark for a century — relight its oil brazier to chart the entire Sea of Dread & earn Harbor renown!',
+  },
+  {
+    id: 'poi_sea_coral_vault',
+    q: 19,
+    r: 15,
+    kind: 'sea_coral_vault',
+    name: 'Sunken Coral Vault',
+    description: 'Barnacle-crusted sea-elf ruins guarded by reef lizard-warriors — clear the vault for 420 GP & a guaranteed enchanted relic!',
+  },
 ];
 
 export function hexKey(q: number, r: number): string {
@@ -390,28 +423,30 @@ export function findPoiAtHex(q: number, r: number): OverworldPoiDef | null {
   return OVERWORLD_POIS.find((p) => p.q === q && p.r === r) ?? null;
 }
 
-export function isHexPassable(q: number, r: number, hasBoat: boolean): boolean {
+export function isHexPassable(q: number, r: number, hasBoat: boolean, hasSloop = false): boolean {
   if (!isHexInBounds(q, r)) return false;
   const t = getHexTerrain(q, r);
   const meta = TERRAIN_META[t];
+  if (t === 'deep_sea') return hasSloop;
   if (meta.impassable) return false;
-  if (meta.requiresBoat && !hasBoat) {
+  if (meta.requiresBoat && !hasBoat && !hasSloop) {
     // Allow stepping directly onto towns situated on riverbanks (e.g. Guido's Fort, Specularum)
     return Boolean(findTownAtHex(q, r));
   }
   return true;
 }
 
-/** Weighted A* hex pathfinding — prefers Roads & Navigable Rivers/Coast (when owning a Boat)! */
+/** Weighted A* hex pathfinding — prefers Roads & Navigable Rivers/Coast/Sea (when owning a Boat or Coastal Sloop)! */
 export function findOverworldPath(
   startQ: number,
   startR: number,
   goalQ: number,
   goalR: number,
-  hasBoat: boolean
+  hasBoat: boolean,
+  hasSloop = false
 ): Array<{ q: number; r: number }> | null {
   if (startQ === goalQ && startR === goalR) return [];
-  if (!isHexPassable(goalQ, goalR, hasBoat)) return null;
+  if (!isHexPassable(goalQ, goalR, hasBoat, hasSloop)) return null;
 
   const startK = hexKey(startQ, startR);
   const goalK = hexKey(goalQ, goalR);
@@ -437,7 +472,7 @@ export function findOverworldPath(
 
     const curG = gScore.get(curK) ?? Infinity;
     for (const nb of getHexNeighbors(cur.q, cur.r)) {
-      if (!isHexPassable(nb.q, nb.r, hasBoat)) continue;
+      if (!isHexPassable(nb.q, nb.r, hasBoat, hasSloop)) continue;
       const nbK = hexKey(nb.q, nb.r);
       const t = getHexTerrain(nb.q, nb.r);
       const stepCost = TERRAIN_META[t].baseDays;

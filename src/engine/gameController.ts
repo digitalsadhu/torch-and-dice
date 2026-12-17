@@ -51,7 +51,7 @@ import {
 import { TROPHY_DROP_RULES, TROPHY_RECIPES } from '../data/trophyCrafting';
 import { generateCampfireBanter, pickBossEpithet, rollBattleScar } from '../data/personality';
 import { getFloorEnvironment } from '../data/biomes';
-import { getSettlementTierInfo, getTownMageArchive } from '../data/worldPack';
+import { getSettlementTierInfo, getTownEconomy, getTownMageArchive } from '../data/worldPack';
 import {
   buildInitialOverworldState,
   buildWildernessSkirmishFloor,
@@ -1702,12 +1702,13 @@ export class GameController {
     return Math.max(1, Math.round(baseGp * this.getShopPriceMultiplier()));
   }
 
-  /** Outfitter mundane pricing: Lv 2 gives -15%, Lv 3 gives -25% (stacks with world Shortage/Festival). */
+  /** Outfitter mundane pricing: Lv 2 gives -15%, Lv 3 gives -25% (stacks with regional specialty, Shortage/Festival & Factions). */
   public getOutfitterPrice(baseGp: number): number {
     const town = getCurrentTown(this.state);
     const outfLv = town?.buildings.outfitter?.level ?? 1;
     const outfMult = outfLv >= 3 ? 0.75 : outfLv === 2 ? 0.85 : 1.0;
-    return Math.max(1, Math.round(baseGp * outfMult * this.getShopPriceMultiplier()));
+    const ecoMult = town ? getTownEconomy(town.id).outfitterMult ?? 1.0 : 1.0;
+    return Math.max(1, Math.round(baseGp * outfMult * ecoMult * this.getShopPriceMultiplier()));
   }
 
   /** Only discovered or previously entered dungeons (with living bosses) accumulate Threat & drive world events! */
@@ -2207,7 +2208,14 @@ export class GameController {
       return;
     }
 
-    const path = findOverworldPath(ow.partyHex.q, ow.partyHex.r, goalQ, goalR, Boolean(ow.hasBoat));
+    const path = findOverworldPath(
+      ow.partyHex.q,
+      ow.partyHex.r,
+      goalQ,
+      goalR,
+      Boolean(ow.hasBoat),
+      Boolean(ow.hasSloop)
+    );
     if (!path || path.length === 0) {
       this.addLog('No passable overland route to that hex.', 'warn');
       this.emit();
@@ -2281,14 +2289,19 @@ export class GameController {
     if (dist !== 1) return false;
 
     const intendedTerrain = getHexTerrain(targetQ, targetR);
-    if (!isHexPassable(targetQ, targetR, Boolean(ow.hasBoat))) {
-      if (TERRAIN_META[intendedTerrain].requiresBoat && !ow.hasBoat) {
+    if (!isHexPassable(targetQ, targetR, Boolean(ow.hasBoat), Boolean(ow.hasSloop))) {
+      if (intendedTerrain === 'deep_sea') {
+        this.addLog(
+          'Deep waters of the Sea of Dread! Commission a Coastal Sloop (450 GP at Specularum Harbor) to sail to the uncharted outer islands!',
+          'warn'
+        );
+      } else if (TERRAIN_META[intendedTerrain].requiresBoat && !ow.hasBoat) {
         this.addLog(
           'Need a River Skiff (180 GP at Oakhaven, Guido’s Fort, or Specularum) to sail river & coastal hexes!',
           'warn'
         );
       } else {
-        this.addLog('Impassable deep sea bars the way.', 'warn');
+        this.addLog('Impassable terrain bars the way.', 'warn');
       }
       this.emit();
       return false;
@@ -2320,7 +2333,9 @@ export class GameController {
     }
     if (lostChance > 0 && !findTownAtHex(targetQ, targetR) && Math.random() < lostChance) {
       const altNeighbors = getHexNeighbors(ow.partyHex.q, ow.partyHex.r).filter(
-        (n) => (n.q !== targetQ || n.r !== targetR) && isHexPassable(n.q, n.r, Boolean(ow.hasBoat))
+        (n) =>
+          (n.q !== targetQ || n.r !== targetR) &&
+          isHexPassable(n.q, n.r, Boolean(ow.hasBoat), Boolean(ow.hasSloop))
       );
       if (altNeighbors.length > 0) {
         const veer = altNeighbors[Math.floor(Math.random() * altNeighbors.length)];
@@ -2617,13 +2632,53 @@ export class GameController {
           d.threat = Math.max(0, (d.threat ?? 0) - 15);
           this.addLog(`${poi.name} cleared! ${d.name} Threat dropped by -15%!`, 'gold');
         }
+        if (poi?.kind === 'sea_smuggler_atoll') {
+          this.state.treasuryGp += 280;
+          this.state.supplies.oilFlasks += 3;
+          this.state.supplies.rations += 2;
+          this.state.pack.push({
+            id: makeId('scroll'),
+            category: 'scroll',
+            templateId: 'scroll_fireball',
+            name: 'Corsair Scroll of Fireball',
+            identified: true,
+            weightCn: 5,
+            valueGp: 330,
+            spellId: 'fireball',
+          });
+          sfx.play('levelup');
+          this.adjustReputation('merchants', 12, 'Cleared Sea of Dread pirates');
+          this.addLog(
+            'SMUGGLER’S ATOLL CLEARED!! Plundered +280 GP, +3 Oil Flasks, +2 Rations & Corsair Scroll of Fireball!',
+            'gold'
+          );
+        } else if (poi?.kind === 'sea_coral_vault') {
+          this.state.treasuryGp += 420;
+          const relicId = this.state.pack.some((i) => i.namedId === 'ring_prot_1') ? 'frostbrand_2' : 'ring_prot_1';
+          const relic = instantiateNamedItem(relicId);
+          if (relic) {
+            relic.identified = true;
+            this.state.pack.push(relic);
+          }
+          sfx.play('levelup');
+          this.adjustReputation('sylvan_elves', 12, 'Reclaimed Sea-Elf Coral Vault');
+          this.addLog(
+            `SUNKEN CORAL VAULT CLAIMED!! Recovered +420 GP${relic ? ` & ${relic.name}` : ''}!`,
+            'gold'
+          );
+        }
       }
       if (sk.roamerId) {
         const rm = (ow.roamers ?? []).find((r) => r.id === sk.roamerId);
         if (rm && !rm.resolved) {
           rm.resolved = true;
           const rawPay = rm.rewardGp ?? sk.rewardGp ?? 150;
-          const pay = Math.round(rawPay * getCrownRewardMultiplier(this.getReputation('crown')));
+          const guidoBonus =
+            rm.targetTownId === 'guidos_fort' ||
+            hexDistance(rm.q, rm.r, TOWN_HEXES.guidos_fort.q, TOWN_HEXES.guidos_fort.r) <= 5
+              ? getTownEconomy('guidos_fort').bountyMult ?? 1.0
+              : 1.0;
+          const pay = Math.round(rawPay * getCrownRewardMultiplier(this.getReputation('crown')) * guidoBonus);
           this.state.treasuryGp += pay;
           sfx.play('levelup');
           if (rm.kind === 'raider_warband' && rm.targetTownId) {
@@ -2778,7 +2833,12 @@ export class GameController {
       return;
     }
 
-    if (poi.kind === 'bandit_toll' || poi.kind === 'orc_raider_camp') {
+    if (
+      poi.kind === 'bandit_toll' ||
+      poi.kind === 'orc_raider_camp' ||
+      poi.kind === 'sea_smuggler_atoll' ||
+      poi.kind === 'sea_coral_vault'
+    ) {
       ow.pendingEncounter = {
         id: makeId('enc'),
         title: poi.name,
@@ -2788,9 +2848,20 @@ export class GameController {
         monsters:
           poi.kind === 'bandit_toll'
             ? [{ kind: 'bandit', count: 3, name: 'Red-Sash Cutthroat' }, { kind: 'goblin_archer', count: 2, name: 'Bridge Bowman' }]
-            : [{ kind: 'orc', count: 3, name: 'Iron-Tusk Raider' }, { kind: 'ogre', count: 1, name: 'Camp Brute' }],
+            : poi.kind === 'orc_raider_camp'
+              ? [{ kind: 'orc', count: 3, name: 'Iron-Tusk Raider' }, { kind: 'ogre', count: 1, name: 'Camp Brute' }]
+              : poi.kind === 'sea_smuggler_atoll'
+                ? [{ kind: 'bandit', count: 4, name: 'Dread-Sea Corsair' }, { kind: 'berserker', count: 1, name: 'Atoll Quartermaster' }]
+                : [{ kind: 'lizard_man', count: 4, name: 'Coral Reef Warden' }, { kind: 'water_weird', count: 1, name: 'Tide-Shaper' }],
         bribeGp: poi.kind === 'bandit_toll' ? 25 : undefined,
-        rewardGp: poi.kind === 'bandit_toll' ? 95 : 150,
+        rewardGp:
+          poi.kind === 'sea_coral_vault'
+            ? 420
+            : poi.kind === 'sea_smuggler_atoll'
+              ? 280
+              : poi.kind === 'bandit_toll'
+                ? 95
+                : 150,
         poiId: poi.id,
       };
       this.emit();
@@ -2847,6 +2918,40 @@ export class GameController {
       }
       sfx.play('magic');
       this.addLog(`${poi.name}: Ancient ley energy restores all expended spell slots!`, 'magic');
+    } else if (poi.kind === 'sea_wyrm_wreck') {
+      this.state.treasuryGp += 320;
+      const scale = instantiateNamedItem('trophy_dragon_scale');
+      if (scale) this.state.pack.push(scale);
+      this.state.pack.push({
+        id: makeId('scroll'),
+        category: 'scroll',
+        templateId: 'scroll_lightning-bolt',
+        name: 'Sea-Wyrm Scroll of Lightning Bolt',
+        identified: true,
+        weightCn: 5,
+        valueGp: 330,
+        spellId: 'lightning-bolt',
+      });
+      sfx.play('levelup');
+      this.addLog(
+        'WRECK OF THE "SEA-WYRM" SALVAGED!! Hauls up +320 GP, a Wyrmscale Plate Trophy (forge Dragonscale gear!) & Scroll of Lightning Bolt!',
+        'gold'
+      );
+    } else if (poi.kind === 'sea_storm_beacon') {
+      for (let q = 0; q < 22; q++) {
+        for (let r = 13; r <= 15; r++) {
+          const k = hexKey(q, r);
+          if (!ow.exploredHexes.includes(k)) ow.exploredHexes.push(k);
+        }
+      }
+      this.state.treasuryGp += 150;
+      sfx.play('levelup');
+      this.addLog(
+        'STORM-BEACON LIGHTHOUSE RELIT!! Blazing beacon charts ALL southern coast & Sea of Dread islands — Harbor pays +150 GP!',
+        'gold'
+      );
+      this.adjustReputation('merchants', 15, 'Relit Storm-Beacon Lighthouse');
+      this.adjustReputation('crown', 10);
     } else if (poi.kind === 'desert_oasis' || poi.kind === 'elven_glade' || poi.kind === 'hot_springs') {
       for (const m of this.getLivingParty()) {
         m.hp = m.maxHp;
@@ -2987,9 +3092,34 @@ export class GameController {
     ow.hasBoat = true;
     sfx.play('levelup');
     this.addLog(
-      `Purchased a River Skiff & Coastal Sloop (${cost} GP) — sail River Shrill & Bay of Specularum hexes at 2× speed (0.5d/hex)!`,
+      `Purchased a River Skiff (${cost} GP) — sail River Shrill & Bay of Specularum coastal hexes at 2× speed (0.5d/hex)!`,
       'gold'
     );
+    this.emit();
+  }
+
+  public buyCoastalSloop(): void {
+    const ow = this.getOverworldState();
+    if (ow.hasSloop) {
+      this.addLog('Your band already commands a seaworthy Coastal Sloop!', 'normal');
+      this.emit();
+      return;
+    }
+    const cost = this.getEffectivePrice(450);
+    if (!this.spendTownGold(cost)) {
+      this.addLog(`Need ${cost} GP to commission a Coastal Sloop at Specularum Harbor!`, 'warn');
+      this.emit();
+      return;
+    }
+    ow.hasSloop = true;
+    ow.hasBoat = true;
+    this.revealAroundHex(10, 15, 3);
+    sfx.play('levelup');
+    this.addLog(
+      `COASTAL SLOOP LAUNCHED (${cost} GP)!! You may now sail into the uncharted Sea of Dread (r=15) to explore 4 hidden sea islands!`,
+      'gold'
+    );
+    this.adjustReputation('merchants', 8, 'Commissioned Specularum Sloop');
     this.emit();
   }
 
@@ -4136,10 +4266,20 @@ export class GameController {
   public getPotionBasePrice(kind: 'potion_heal' | 'antidote'): number {
     const town = getCurrentTown(this.state);
     const apothLv = town?.buildings.apothecary?.level ?? 0;
-    if (kind === 'potion_heal') {
-      return apothLv >= 2 ? 25 : apothLv === 1 ? 35 : 50;
-    }
-    return apothLv >= 2 ? 15 : apothLv === 1 ? 25 : 40;
+    const ecoMult = town ? getTownEconomy(town.id).apothecaryMult ?? 1.0 : 1.0;
+    const raw =
+      kind === 'potion_heal'
+        ? apothLv >= 2
+          ? 25
+          : apothLv === 1
+            ? 35
+            : 50
+        : apothLv >= 2
+          ? 15
+          : apothLv === 1
+            ? 25
+            : 40;
+    return Math.max(8, Math.round(raw * ecoMult));
   }
 
   public getScrollScribeCost(spellId: SpellId): number {
@@ -4148,7 +4288,8 @@ export class GameController {
     const spellLv = SPELLS[spellId]?.level ?? 1;
     const basePerLv = empLv >= 3 ? 60 : empLv === 2 ? 75 : 100;
     const arcaneMult = getArcaneDiscountMultiplier(this.getReputation('arcane_collegium'));
-    return Math.max(10, Math.round(this.getEffectivePrice(basePerLv * spellLv) * arcaneMult));
+    const ecoMult = town ? getTownEconomy(town.id).arcaneMult ?? 1.0 : 1.0;
+    return Math.max(10, Math.round(this.getEffectivePrice(basePerLv * spellLv) * arcaneMult * ecoMult));
   }
 
   private tickBankInterest(): void {
@@ -4196,12 +4337,13 @@ export class GameController {
   } {
     const town = getCurrentTown(this.state);
     const lv = town?.buildings.blacksmith?.level ?? 0;
+    const ecoMult = town ? getTownEconomy(town.id).smithMult ?? 1.0 : 1.0;
     return {
-      shieldForge: this.getEffectivePrice(lv >= 3 ? 3 : lv === 2 ? 4 : 5),
-      shieldRestore: this.getEffectivePrice(lv >= 3 ? 140 : 180),
-      silverPlate: this.getEffectivePrice(lv >= 3 ? 55 : lv === 2 ? 70 : 90),
-      masterworkWeapon: this.getEffectivePrice(lv >= 3 ? 170 : 220),
-      masterworkArmor: this.getEffectivePrice(350),
+      shieldForge: Math.max(2, Math.round(this.getEffectivePrice(lv >= 3 ? 3 : lv === 2 ? 4 : 5) * ecoMult)),
+      shieldRestore: Math.max(25, Math.round(this.getEffectivePrice(lv >= 3 ? 140 : 180) * ecoMult)),
+      silverPlate: Math.max(15, Math.round(this.getEffectivePrice(lv >= 3 ? 55 : lv === 2 ? 70 : 90) * ecoMult)),
+      masterworkWeapon: Math.max(40, Math.round(this.getEffectivePrice(lv >= 3 ? 170 : 220) * ecoMult)),
+      masterworkArmor: Math.max(60, Math.round(this.getEffectivePrice(350) * ecoMult)),
     };
   }
 
@@ -4516,7 +4658,8 @@ export class GameController {
     const town = getCurrentTown(this.state);
     const lv = town?.buildings.market_hall?.level ?? 0;
     const base = lv >= 3 ? 1.35 : lv === 2 ? 1.25 : lv === 1 ? 1.15 : 1.0;
-    return base + getMerchantSellBonus(this.getReputation('merchants'));
+    const ecoBonus = town ? getTownEconomy(town.id).sellBonus ?? 0 : 0;
+    return base + getMerchantSellBonus(this.getReputation('merchants')) + ecoBonus;
   }
 
   public getStablesPackMulePrice(): number {
@@ -4632,7 +4775,9 @@ export class GameController {
             ? 85
             : 35;
     const arcaneMult = getArcaneDiscountMultiplier(this.getReputation('arcane_collegium'));
-    return Math.max(15, Math.round(this.getEffectivePrice(base) * arcaneMult));
+    const town = getCurrentTown(this.state);
+    const ecoMult = town ? getTownEconomy(town.id).arcaneMult ?? 1.0 : 1.0;
+    return Math.max(15, Math.round(this.getEffectivePrice(base) * arcaneMult * ecoMult));
   }
 
   public mageTowerLearnSpell(memberId: string, spellId: SpellId): void {

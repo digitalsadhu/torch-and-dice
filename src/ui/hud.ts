@@ -44,7 +44,7 @@ import {
   WORLD_FACTIONS,
 } from '../data/factions';
 import { TROPHY_RECIPES } from '../data/trophyCrafting';
-import { getSettlementTierInfo, getTownMageArchive, RESIDENTIAL_BUILDING_IDS } from '../data/worldPack';
+import { getSettlementTierInfo, getTownEconomy, getTownMageArchive, RESIDENTIAL_BUILDING_IDS } from '../data/worldPack';
 import { getTownMapLayout } from '../data/townMaps';
 import {
   DUNGEON_HEXES,
@@ -1826,13 +1826,28 @@ export class HudController {
           ? `
             <div class="town-row" style="border-color:var(--accent-cyan);background:#132233;">
               <div class="town-row-info">
-                <span class="town-row-title" style="color:var(--accent-cyan);">⚓ Harbor Shipyard: River Skiff &amp; Sloop</span>
+                <span class="town-row-title" style="color:var(--accent-cyan);">⚓ Harbor Shipyard: River Skiff</span>
                 <span class="town-row-sub">Unlock 2× water speed (0.5d/hex) along River Shrill &amp; Bay of Specularum!</span>
               </div>
               <button type="button" class="btn btn-sm btn-gold" data-action="ow-buy-boat" ${availGp < boatCost ? 'disabled' : ''}>${boatCost} GP</button>
             </div>
           `
           : '';
+      const sloopCost = this.controller.getEffectivePrice(450);
+      const sloopRow =
+        townId === 'specularum' && !ow.hasSloop
+          ? `
+            <div class="town-row" style="border-color:#ffd859;background:#1d1d2d;">
+              <div class="town-row-info">
+                <span class="town-row-title" style="color:#ffd859;">⛵ Specularum Naval Shipyard: Coastal Sloop</span>
+                <span class="town-row-sub">Sail deep Sea of Dread waters (r=15) to chart 4 uncharted sea islands (includes River Skiff access)!</span>
+              </div>
+              <button type="button" class="btn btn-sm btn-gold" data-action="ow-buy-sloop" ${availGp < sloopCost ? 'disabled' : ''}>${sloopCost} GP</button>
+            </div>
+          `
+          : ow.hasSloop && townId === 'specularum'
+            ? `<div class="town-row" style="border-color:#4fb3d9;background:#101f2b;"><div class="town-row-info"><span class="town-row-title" style="color:#7ce2ff;">⛵ Coastal Sloop Moored &amp; Ready</span><span class="town-row-sub">Sail south into the Sea of Dread to discover Smuggler’s Atoll, Sea-Wyrm Wreck, Storm-Beacon &amp; Coral Vault!</span></div></div>`
+            : '';
 
       const contracts = !ow.activeCaravan ? this.controller.getCaravanContractsForTown(townId).slice(0, 3) : [];
       const caravanRows =
@@ -1892,6 +1907,7 @@ export class HudController {
           <button type="button" class="btn btn-sm btn-gold" data-action="ow-enter-town">Enter Town</button>
         </div>
         ${boatRow}
+        ${sloopRow}
         ${caravanRows}
         ${fastTravelHtml}
       `;
@@ -2320,13 +2336,17 @@ export class HudController {
       .join('');
 
     const tierInfo = getSettlementTierInfo(town);
+    const townEco = getTownEconomy(town.id);
+    const owTown = state.world.overworld;
+    const sloopSquareCost = this.controller.getEffectivePrice(450);
     const tierPct = tierInfo.nextPopNeeded
       ? Math.min(100, Math.max(8, Math.round((tierInfo.population / tierInfo.nextPopNeeded) * 100)))
       : 100;
     const settlementCard = `
       <div class="town-row" style="background:#141d2e;border-color:#3a567a;margin-bottom:6px;padding:7px 9px;">
-        <div class="town-row-info">
+        <div class="town-row-info" style="width:100%;">
           <span class="town-row-title" style="color:var(--accent-gold);">${esc(town.name)} — ${esc(tierInfo.label)} <span class="pill-badge">POP ${tierInfo.population}</span>${tierInfo.weeklyIncomeGp > 0 ? ` <span class="pill-badge">+${tierInfo.weeklyIncomeGp} GP/wk</span>` : ''}</span>
+          <span class="town-row-sub" style="color:#8cf2cc;">🏷️ <strong>${esc(townEco.specialty)}</strong> (${esc(townEco.badge)}) — ${esc(townEco.desc)}</span>
           <span class="town-row-sub">${
             tierInfo.nextTierLabel && tierInfo.nextPopNeeded
               ? `Next Tier: <strong style="color:var(--accent-cyan)">${esc(tierInfo.nextTierLabel)}</strong> at Pop ${tierInfo.nextPopNeeded} — build Cottages, Forge &amp; Bakery via the Carpenter!`
@@ -2336,6 +2356,14 @@ export class HudController {
             <div class="build-progress-track"><div class="build-progress-fill" style="width:${tierPct}%;background:var(--accent-cyan);"></div></div>
             <span class="town-row-sub" style="color:var(--accent-cyan)">${tierInfo.nextPopNeeded ? `${tierInfo.population} / ${tierInfo.nextPopNeeded}` : 'MAX TIER'}</span>
           </div>
+          ${
+            town.id === 'specularum' && !owTown?.hasSloop
+              ? `<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-top:6px;padding-top:5px;border-top:1px dashed #355072;">
+                   <span class="town-row-sub" style="color:#ffd859;">⛵ <strong>Commission Coastal Sloop</strong> — unlock the Sea of Dread &amp; 4 uncharted islands!</span>
+                   <button type="button" class="btn btn-sm btn-gold" data-action="ow-buy-sloop" ${this.controller.getAvailableTownGp() < sloopSquareCost ? 'disabled' : ''}>${sloopSquareCost} GP</button>
+                 </div>`
+              : ''
+          }
         </div>
       </div>
     `;
@@ -5126,6 +5154,9 @@ export class HudController {
         }
         case 'ow-buy-boat':
           this.controller.buyOverworldBoat();
+          break;
+        case 'ow-buy-sloop':
+          this.controller.buyCoastalSloop();
           break;
         case 'ow-accept-caravan': {
           const destId = target.dataset.townId;

@@ -354,15 +354,51 @@ export class OverworldRenderer {
       if (!exploredSet.has(hexKey(poi.q, poi.r))) continue;
       const visited = visitedPoiSet.has(poi.id);
       const { x: px, y: py } = this.hexToPixel(poi.q, poi.r, r, ox, oy);
-      ctx.save();
-      ctx.translate(px, py);
-      ctx.rotate(Math.PI / 4);
-      ctx.fillStyle = visited ? 'rgba(120, 145, 165, 0.65)' : '#62e5ff';
-      ctx.fillRect(-5, -5, 10, 10);
-      ctx.strokeStyle = '#111722';
-      ctx.lineWidth = 1.5;
-      ctx.strokeRect(-5, -5, 10, 10);
-      ctx.restore();
+      const isSeaIsland =
+        poi.kind === 'sea_smuggler_atoll' ||
+        poi.kind === 'sea_wyrm_wreck' ||
+        poi.kind === 'sea_storm_beacon' ||
+        poi.kind === 'sea_coral_vault';
+      if (isSeaIsland) {
+        // Sandy atoll / reef island silhouette rising out of the Sea of Dread!
+        ctx.save();
+        ctx.fillStyle = visited ? '#8a8268' : '#e0c67a';
+        ctx.beginPath();
+        ctx.ellipse(px, py + 2, r * 0.56, r * 0.34, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#62e5ff';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+        ctx.fillStyle = visited ? '#4f6d52' : '#4fa357';
+        ctx.beginPath();
+        ctx.arc(px - 2, py, r * 0.22, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.font = `bold ${Math.max(10, Math.floor(r * 0.48))}px sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(
+          poi.kind === 'sea_storm_beacon'
+            ? '🗼'
+            : poi.kind === 'sea_wyrm_wreck'
+              ? '⚓'
+              : poi.kind === 'sea_coral_vault'
+                ? '💎'
+                : '🏴‍☠️',
+          px,
+          py - 3
+        );
+        ctx.restore();
+      } else {
+        ctx.save();
+        ctx.translate(px, py);
+        ctx.rotate(Math.PI / 4);
+        ctx.fillStyle = visited ? 'rgba(120, 145, 165, 0.65)' : '#62e5ff';
+        ctx.fillRect(-5, -5, 10, 10);
+        ctx.strokeStyle = '#111722';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(-5, -5, 10, 10);
+        ctx.restore();
+      }
     }
 
     // 5. Discovered Dungeons

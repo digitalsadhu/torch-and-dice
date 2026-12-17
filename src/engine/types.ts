@@ -1197,7 +1197,11 @@ export type OverworldPoiKind =
   | 'ruined_watchtower'
   | 'orc_raider_camp'
   | 'elven_glade'
-  | 'hot_springs';
+  | 'hot_springs'
+  | 'sea_smuggler_atoll'
+  | 'sea_wyrm_wreck'
+  | 'sea_storm_beacon'
+  | 'sea_coral_vault';
 
 export interface OverworldPoiDef {
   id: string;

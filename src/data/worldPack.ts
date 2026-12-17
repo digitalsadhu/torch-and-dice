@@ -78,6 +78,63 @@ export function getTownMageArchive(townId: string): { title: string; spells: Spe
   return REGIONAL_MAGE_ARCHIVES[townId] ?? REGIONAL_MAGE_ARCHIVES.oakhaven;
 }
 
+export interface TownEconomyMeta {
+  specialty: string;
+  badge: string;
+  desc: string;
+  outfitterMult?: number;
+  smithMult?: number;
+  apothecaryMult?: number;
+  arcaneMult?: number;
+  sellBonus?: number;
+  bountyMult?: number;
+}
+
+export const TOWN_ECONOMY_META: Record<string, TownEconomyMeta> = {
+  oakhaven: {
+    specialty: 'Timber & Hearth Provisions',
+    badge: '-15% Supplies',
+    desc: 'Fertile mill-village — Outfitter & trail provisions cost 15% less.',
+    outfitterMult: 0.85,
+  },
+  ironford_keep: {
+    specialty: 'Dwarven Ironworks & Arms',
+    badge: '-20% Blacksmith',
+    desc: 'Hill-dwarf smelters & master anvils — Blacksmith forging & steel services cost 20% less.',
+    smithMult: 0.8,
+  },
+  borderlands_keep: {
+    specialty: 'Garrison Armory & Shields',
+    badge: '-15% Outfitter',
+    desc: 'Duke’s frontier quartermaster — Outfitter weapons, armor & shields cost 15% less.',
+    outfitterMult: 0.85,
+  },
+  guidos_fort: {
+    specialty: 'Frontier Watch & Bounty Hall',
+    badge: '+15% Bounties · -15% Brews',
+    desc: 'River-frontier garrison — +15% Monster Bounty pay & -15% Apothecary brews.',
+    bountyMult: 1.15,
+    apothecaryMult: 0.85,
+  },
+  specularum: {
+    specialty: 'Imperial Exchange & Naval Shipyard',
+    badge: '+15% Loot Sell · Coastal Sloop',
+    desc: 'Grand Dukedom capital — +15% loot sell prices & exclusive Coastal Sloop shipyard for sailing the Sea of Dread!',
+    sellBonus: 0.15,
+  },
+  kota_hutan: {
+    specialty: 'Sylvan Herbalists & Bowyers',
+    badge: '-20% Apothecary · -15% Arcane',
+    desc: 'Elven canopy enclave — -20% Apothecary potions & -15% Mage’s Tower transcription.',
+    apothecaryMult: 0.8,
+    arcaneMult: 0.85,
+  },
+};
+
+export function getTownEconomy(townId: string): TownEconomyMeta {
+  return TOWN_ECONOMY_META[townId] ?? TOWN_ECONOMY_META.oakhaven;
+}
+
 export function isResidentialBuilding(id: BuildingId): boolean {
   return id === 'cottage_1' || id === 'cottage_2' || id === 'cottage_3' || id === 'cottage_4';
 }
