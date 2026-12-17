@@ -139,19 +139,19 @@ const CHAR_TO_TERRAIN: Record<string, HexTerrain> = {
  */
 const OVERWORLD_ROWS: string[] = [
   '^^^ff^^fff^^hhh^^^hhhh', // r=0  Northern Mountain Rim & Gray Mountain
-  '^^h~fffff^h^hhh^^hhhhh', // r=1  Temple of Gray Mountain (10,1)
-  '^hh~===ff~ffhhhhh^hhhh', // r=2  Guido's Fort (3,2) on River Shrill · Kota-Hutan (8,2)
+  '^^h~fffff^h^hhh^^hhhhh', // r=1  Forbidden City (6,1) · Temple of Gray Mountain (10,1)
+  '^hh~====ff~fhhhhh^hhhh', // r=2  Guido's Fort (3,2) == North Highway == Kota-Hutan (8,2)
   '^h~~f.=ff~ffhhhhhh^hhh', // r=3  Horror on the Hill (1,3) across River Shrill
-  'hh~ff.=f~fffhhhhhh^hhh', // r=4
-  'ff~ff.==~ffhhh=hh^hhhh', // r=5  Sunken Barrow (14,5) · Pit of Palimdybis (17,5)
-  'ff~ff.=f~h====hhhhsshh', // r=6  Ravine of Chaos (9,6)
-  'hf~f=.==~====hhhsssssh', // r=7  Quasqueton (3,7) · Ironford Keep (13,7)
-  'h.f~~===~..===..=ssss^', // r=8  Journey to Rock (1,8) · Oakhaven (5,8) · Wilds (19,8)
-  'h.ff~..=~..=..==.=sss^', // r=9  Crypt (5,9) · Underkeep (11,9) · Borderlands Keep (17,9) · Caves (20,9)
+  'hh~ff.=f~fffhhhhhh^hhh', // r=4  Night's Dark Terror (16,4)
+  'ff~ff.=f~ffhhhhhh^hhhh', // r=5  Sunken Barrow (14,5) · Pit of Palimdybis (17,5)
+  'ff~ff.=f~hhhhhhhhhsshh', // r=6  King's Festival (4,6) · Ravine of Chaos (9,6) · Queen's Harvest (15,6) · Reptile God (19,6)
+  'hf~f..========hhhssssh', // r=7  Quasqueton (3,7) · East Borderland Highway == Ironford Keep (13,7)
+  'h.f~~===~..=..===ssss^', // r=8  Journey to Rock (1,8) · Oakhaven (5,8) · Ironford -> Borderlands Road · Wilds (19,8)
+  'h.ff~..=~..=....==sss^', // r=9  Crypt (5,9) · Underkeep (11,9) · Borderlands Keep (17,9) · Caves (20,9)
   'hhff~..=~..=..h.h.dddh', // r=10 Palace of Silver Princess (14,10)
-  'hhf.~..=~.=..hhhdddddh', // r=11 Cynidicean Desert frontier
-  'hh..~..==.=..h..ddddd^', // r=12 Castle Caldwell (16,12) · Lost City of Cynidicea (18,12)
-  'ccc~~===~~==.cccdcccc^', // r=13 Specularum (10,13) · Veiled Society (11,13)
+  'hhf.~..=~.=..hhhdddddh', // r=11 Castle Amber (2,11) · Cynidicean Desert frontier
+  'hh..~..====..h..ddddd^', // r=12 South Imperial Highway -> Specularum · Castle Caldwell (16,12) · Lost City (18,12)
+  'ccc~~...~~=.cccdccccc^', // r=13 Specularum (10,13) on Bay of Specularum
   'WWcccccccccccccccccccW', // r=14 Bay of Specularum & Coastal Trade Lanes
   'WWWWWWWWWWWWWWWWWWWWWW', // r=15 Sea of Dread
 ];
