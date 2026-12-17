@@ -547,10 +547,10 @@ export class OverworldRenderer {
       );
     }
 
-    // 7. Party Token (with Boat hull on water or Caravan flag when escorting!)
+    // 7. Party Token (with Boat/Sloop hull, animated water wake ripples, or Caravan flag!)
     const { x: px, y: py } = this.hexToPixel(ow.partyHex.q, ow.partyHex.r, r, ox, oy);
     const partyTerrain = getHexTerrain(ow.partyHex.q, ow.partyHex.r);
-    const onWater = partyTerrain === 'river' || partyTerrain === 'coast';
+    const onWater = partyTerrain === 'river' || partyTerrain === 'coast' || partyTerrain === 'deep_sea';
     const bob = Math.sin(now * 0.007) * 2;
     const atlas = getSpriteAtlas();
     const leader = controller.getLeader();
@@ -558,6 +558,15 @@ export class OverworldRenderer {
       leader?.kind === 'hero' && leader.heroClass ? leader.heroClass : 'fighter';
 
     ctx.save();
+    if (onWater) {
+      // Animated expanding sea-wake ripples beneath Skiff / Coastal Sloop!
+      const wakePhase = (now * 0.0014) % 1;
+      ctx.strokeStyle = `rgba(142, 232, 255, ${(0.65 * (1 - wakePhase)).toFixed(2)})`;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.ellipse(px, py + 7, r * (0.45 + wakePhase * 0.45), r * (0.2 + wakePhase * 0.2), 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
     // Pulsing golden medallion
     ctx.fillStyle = 'rgba(12, 18, 30, 0.88)';
     ctx.beginPath();
@@ -568,7 +577,7 @@ export class OverworldRenderer {
     ctx.stroke();
 
     if (onWater) {
-      // Tiny wooden boat hull beneath the party sprite
+      // Wooden boat / Coastal Sloop hull & crisp sail
       ctx.fillStyle = '#8f5d32';
       ctx.beginPath();
       ctx.moveTo(px - 11, py + 4);
@@ -577,6 +586,15 @@ export class OverworldRenderer {
       ctx.lineTo(px - 7, py + 10);
       ctx.closePath();
       ctx.fill();
+      if (ow.hasSloop) {
+        ctx.fillStyle = '#f8f0dc';
+        ctx.beginPath();
+        ctx.moveTo(px + 2, py + 3);
+        ctx.lineTo(px + 2, py - 12);
+        ctx.lineTo(px + 12, py + 1);
+        ctx.closePath();
+        ctx.fill();
+      }
     }
 
     const spriteSize = Math.max(18, Math.round(r * 0.92));
@@ -594,6 +612,34 @@ export class OverworldRenderer {
 
     if (ow.activeCaravan) {
       this.drawPill(ctx, px, py - r * 0.82, 'CARAVAN ESCORT', '#7dffb2');
+    }
+    ctx.restore();
+
+    // 7b. Ambient Seasonal Overworld Particles (Summer fireflies, Autumn leaves, Spring blossoms)
+    ctx.save();
+    const owCal = getCalendarDate(world.day);
+    if (owCal.season === 'autumn') {
+      for (let i = 0; i < 16; i++) {
+        const lx = (((i * 113 + now * 0.018 + Math.sin(now * 0.002 + i) * 24) % viewW) + viewW) % viewW;
+        const ly = (((i * 79 + now * 0.022) % viewH) + viewH) % viewH;
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(232, 146, 52, 0.55)' : 'rgba(208, 86, 48, 0.5)';
+        ctx.fillRect(Math.round(lx), Math.round(ly), 3, 2);
+      }
+    } else if (owCal.season === 'summer') {
+      for (let i = 0; i < 14; i++) {
+        const pulse = 0.25 + 0.55 * Math.abs(Math.sin(now * 0.003 + i * 1.4));
+        const fx = (((i * 137 + Math.sin(now * 0.001 + i) * 28) % viewW) + viewW) % viewW;
+        const fy = (((i * 97 + Math.cos(now * 0.0012 + i) * 20) % viewH) + viewH) % viewH;
+        ctx.fillStyle = `rgba(255, 236, 130, ${pulse.toFixed(2)})`;
+        ctx.fillRect(Math.round(fx), Math.round(fy), 2, 2);
+      }
+    } else if (owCal.season === 'spring') {
+      for (let i = 0; i < 14; i++) {
+        const bx = (((i * 127 + now * 0.014 + Math.sin(now * 0.0018 + i) * 22) % viewW) + viewW) % viewW;
+        const by = (((i * 89 + now * 0.016) % viewH) + viewH) % viewH;
+        ctx.fillStyle = 'rgba(255, 206, 226, 0.52)';
+        ctx.fillRect(Math.round(bx), Math.round(by), 2, 2);
+      }
     }
     ctx.restore();
 

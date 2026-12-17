@@ -34,9 +34,9 @@ export const OVERWORLD_TREASURE_MAPS: TreasureMapDef[] = [
   {
     id: 'map_shrill_smuggler',
     title: 'River Shrill Smuggler’s Stash',
-    q: 4,
+    q: 3,
     r: 9,
-    clue: 'West of Oakhaven along the mossy forest bend just before the River Shrill turns south.',
+    clue: 'West of Oakhaven along the mossy forest bend just beside the River Shrill.',
     rewardGp: 215,
     rewardScrollId: 'invisibility',
     bonusOil: 2,

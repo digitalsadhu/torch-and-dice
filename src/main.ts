@@ -3,6 +3,7 @@ import { GameController } from './engine/gameController';
 import { CanvasRenderer } from './render/canvasRenderer';
 import { HudController } from './ui/hud';
 import { music } from './audio/music';
+import { ambience } from './audio/ambience';
 import { CombatActionMode, SpellId } from './engine/types';
 
 function spellToMode(spell: SpellId): CombatActionMode | null {
@@ -123,10 +124,12 @@ function bootstrap(): void {
   controller.subscribe(() => {
     hud.render();
     music.syncToGameState(controller.state);
+    ambience.syncToGameState(controller.state);
   });
 
   hud.render();
   music.syncToGameState(controller.state);
+  ambience.syncToGameState(controller.state);
   renderer.start();
 
   // Smooth held-key directional walk loop (eliminates OS key-repeat stall while keeping 1-tile-per-press precision!)
