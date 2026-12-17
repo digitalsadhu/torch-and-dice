@@ -2458,12 +2458,15 @@ export class GameController {
       ow.dayProgress -= 1.0;
       this.advanceWorldDay();
       const curWeatherMeta = WEATHER_META[this.getWeather()];
+      const warmUntil = Number(this.getWorldFlag('camp_warm_until_day') ?? 0);
       const extraWeatherRation =
-        curWeatherMeta.extraRationMode === 'all' ||
-        (curWeatherMeta.extraRationMode === 'desert' && finalTerrain === 'desert') ||
-        (finalTerrain === 'desert' && calNow.season === 'summer')
-          ? 1
-          : 0;
+        this.state.world.day <= warmUntil
+          ? 0
+          : curWeatherMeta.extraRationMode === 'all' ||
+              (curWeatherMeta.extraRationMode === 'desert' && finalTerrain === 'desert') ||
+              (finalTerrain === 'desert' && calNow.season === 'summer')
+            ? 1
+            : 0;
       const rationNeed = livingHeroes.length + extraWeatherRation;
       if (this.state.supplies.rations >= rationNeed) {
         this.state.supplies.rations -= rationNeed;
@@ -3105,41 +3108,116 @@ export class GameController {
     this.emit();
   }
 
-  public overworldCamp(): void {
+  public overworldCamp(
+    meal: 'standard' | 'stew' | 'ale_feast' = 'standard',
+    watchMemberId?: string
+  ): void {
     const ow = this.getOverworldState();
     const living = this.getLivingHeroes();
     const need = living.length;
-    const usingHearty = (this.state.supplies.heartyRations ?? 0) >= need;
-    if (!usingHearty && this.state.supplies.rations < need) {
-      this.addLog(`Need ${need} Rations to camp in the wilds — Forage first!`, 'warn');
-      this.emit();
-      return;
+    if (need === 0) return;
+
+    const heartyHave = this.state.supplies.heartyRations ?? 0;
+    const aleHave = this.state.supplies.campfireAleCharges ?? 0;
+
+    if (meal === 'ale_feast') {
+      if (aleHave < 1 || (heartyHave < need && this.state.supplies.rations < need)) {
+        this.addLog(`Need 1 Campfire Ale & ${need} Rations for a Spiced Ale Feast!`, 'warn');
+        this.emit();
+        return;
+      }
+      this.state.supplies.campfireAleCharges = aleHave - 1;
+      if (heartyHave >= need) this.state.supplies.heartyRations = heartyHave - need;
+      else this.state.supplies.rations -= need;
+    } else if (meal === 'stew') {
+      if (heartyHave >= need) {
+        this.state.supplies.heartyRations = heartyHave - need;
+      } else if (this.state.supplies.rations >= need * 2) {
+        this.state.supplies.rations -= need * 2;
+      } else {
+        this.addLog(`Need ${need} Hearty Rations (or ${need * 2} Standard Rations) to cook Hearty Camp Stew!`, 'warn');
+        this.emit();
+        return;
+      }
+    } else {
+      const usingHearty = heartyHave >= need;
+      if (!usingHearty && this.state.supplies.rations < need) {
+        this.addLog(`Need ${need} Rations to camp in the wilds — Forage first!`, 'warn');
+        this.emit();
+        return;
+      }
+      if (usingHearty) this.state.supplies.heartyRations = heartyHave - need;
+      else this.state.supplies.rations -= need;
     }
-    if (usingHearty) this.state.supplies.heartyRations = (this.state.supplies.heartyRations ?? 0) - need;
-    else this.state.supplies.rations -= need;
 
     this.advanceWorldDay();
+    const watchHero = living.find((h) => h.id === watchMemberId) ?? living[0];
+    const watchCls = watchHero?.heroClass;
+
     for (const m of this.getLivingParty()) {
-      const heal = usingHearty ? rollDie(6) + 1 : rollDie(4);
+      let heal = meal === 'stew' ? rollDie(6) + 2 : meal === 'ale_feast' ? rollDie(6) + 1 : rollDie(4);
+      if (watchCls === 'cleric') {
+        heal += 2;
+        m.poisoned = false;
+        m.diseased = false;
+      } else if (watchCls === 'fighter' || watchCls === 'dwarf') {
+        heal += 1;
+      }
+      if (meal === 'stew') m.poisoned = false;
+      if (meal === 'ale_feast') {
+        if (m.kind === 'hireling') m.morale = Math.min(12, m.morale + 2);
+        if (m.kind === 'hero') m.blessedDelve = true;
+      }
       m.hp = Math.min(m.maxHp, m.hp + heal);
       m.spellsRemaining = [...m.spellsMemorized];
     }
+
+    if (meal === 'stew') {
+      this.setWorldFlag('camp_warm_until_day', this.state.world.day + 2);
+    }
+
+    let watchNote = '';
+    if (watchHero) {
+      if (watchCls === 'cleric') {
+        watchNote = ` ${watchHero.name}’s Dawn Vigil grants +2 extra HP & purges ailments!`;
+      } else if (watchCls === 'magic-user') {
+        const lv1Spells = watchHero.spellbook.filter((sp) => (SPELLS[sp]?.level ?? 2) === 1);
+        const cap = getScrollCaseCapacity(watchHero);
+        if (lv1Spells.length > 0 && watchHero.scrolls.length < cap) {
+          const picked = lv1Spells[Math.floor(Math.random() * lv1Spells.length)];
+          watchHero.scrolls.push(picked);
+          watchNote = ` ${watchHero.name} scribed a free Scroll of ${SPELLS[picked].name} by firelight!`;
+        } else {
+          watchNote = ` ${watchHero.name} studied arcane sigils by the fire.`;
+        }
+      } else if (watchCls === 'thief' || watchCls === 'elf' || watchCls === 'halfling') {
+        watchNote = ` ${watchHero.name}’s keen watch cuts ambush risk sharply!`;
+      } else {
+        watchNote = ` ${watchHero.name} patrolled the perimeter (+1 extra HP recovery).`;
+      }
+    }
+
     sfx.play('heal');
-    this.addLog(
-      `Camped beneath the stars (-${need} ${usingHearty ? 'Hearty ' : ''}Rations, +1 Day): healed ${usingHearty ? '1d6+1' : '1d4'} HP each & re-memorized spells!`,
-      usingHearty ? 'gold' : 'good'
-    );
+    const mealDesc =
+      meal === 'stew'
+        ? 'Hearty Camp Stew (1d6+2 HP, Poison cured & 2-day Weather Protection!)'
+        : meal === 'ale_feast'
+          ? 'Spiced Campfire Ale Feast (1d6+1 HP, +2 Morale & +1 ATK/Saves for next battle!)'
+          : 'Standard Trail Rations (1d4 HP & spells restored)';
+    this.addLog(`WILDERNESS CAMP (+1 Day) — ${mealDesc}.${watchNote}`, meal === 'standard' ? 'good' : 'gold');
+
     const banter = generateCampfireBanter(this.state.party, {
       weather: this.getWeather(),
       lastFallenName: this.state.fallen[0]?.name,
       isCamp: true,
     });
     if (banter) this.addLog(banter, 'normal');
-    const hasThief = living.some((h) => h.heroClass === 'thief');
+
+    const scoutOnWatch = watchCls === 'thief' || watchCls === 'elf' || watchCls === 'halfling';
     const hasHound = this.getLivingHirelings().some((h) => h.hirelingRole === 'warhound');
     const t = getHexTerrain(ow.partyHex.q, ow.partyHex.r);
-    const baseAmbush = hasThief ? 0.08 : 0.18;
-    const campAmbushChance = hasHound ? baseAmbush * 0.5 : baseAmbush;
+    let campAmbushChance = scoutOnWatch ? 0.06 : 0.16;
+    if (hasHound) campAmbushChance *= 0.5;
     if (!findTownAtHex(ow.partyHex.q, ow.partyHex.r) && Math.random() < campAmbushChance) {
       const avgLv = living.reduce((s, h) => s + h.level, 0) / Math.max(1, living.length);
       ow.pendingEncounter = rollWildernessEncounter(

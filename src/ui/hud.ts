@@ -580,6 +580,74 @@ export class HudController {
     `;
   }
 
+  private selectedCampMeal: 'standard' | 'stew' | 'ale_feast' = 'standard';
+  private selectedCampWatchId: string | null = null;
+
+  public openCampDialog(): void {
+    const state = this.controller.state;
+    const heroes = this.controller.getLivingHeroes();
+    if (heroes.length === 0) return;
+    if (!this.selectedCampWatchId || !heroes.some((h) => h.id === this.selectedCampWatchId)) {
+      this.selectedCampWatchId = heroes[0].id;
+    }
+    const need = heroes.length;
+    const rat = state.supplies.rations;
+    const hearty = state.supplies.heartyRations ?? 0;
+    const ale = state.supplies.campfireAleCharges ?? 0;
+    const canStandard = hearty >= need || rat >= need;
+    const canStew = hearty >= need || rat >= need * 2;
+    const canAle = ale >= 1 && (hearty >= need || rat >= need);
+
+    const watchPerkLabel = (cls?: string): string => {
+      if (cls === 'thief' || cls === 'elf' || cls === 'halfling') return 'Keen Scout (-60% ambush risk)';
+      if (cls === 'cleric') return 'Dawn Vigil (+2 extra HP & cure Poison/Disease)';
+      if (cls === 'magic-user') return 'Firelight Study (scribe 1 free Lv 1 Scroll!)';
+      return 'Iron Perimeter (+1 extra HP recovery)';
+    };
+
+    const watchRows = heroes
+      .map(
+        (h) => `
+          <button type="button" class="btn btn-sm ${this.selectedCampWatchId === h.id ? 'btn-gold active' : ''}" data-action="camp-pick-watch" data-member-id="${h.id}" style="text-align:left;">
+            ${esc(h.name)} (${getRoleShortLabel(h)}) — ${watchPerkLabel(h.heroClass)}
+          </button>`
+      )
+      .join('');
+
+    this.chronicleEl.innerHTML = `
+      <div class="dialog-shell" style="max-inline-size:580px;">
+        <div class="panel-header">
+          <span>🔥 WILDERNESS CAMP — COOKING &amp; NIGHT WATCH</span>
+          <button type="button" class="btn btn-sm" data-action="close-chronicle">Cancel [Esc]</button>
+        </div>
+        <div class="dialog-body" style="display:flex;flex-direction:column;gap:8px;">
+          <div class="town-row-sub" style="color:#a9c5e0;">Supplies: <strong>${rat} Rations</strong> · <strong>${hearty} Hearty Rations</strong> · <strong>${ale} Campfire Ale</strong> (${need} living heroes)</div>
+          <div class="section-title">1. Choose Campfire Meal</div>
+          <div style="display:flex;flex-direction:column;gap:5px;">
+            <button type="button" class="btn btn-sm ${this.selectedCampMeal === 'standard' ? 'btn-gold active' : ''}" data-action="camp-pick-meal" data-meal="standard" ${canStandard ? '' : 'disabled'} style="text-align:left;">
+              🍖 Standard Trail Rations (${need} Rations) — Heal 1d4 HP &amp; restore spells
+            </button>
+            <button type="button" class="btn btn-sm ${this.selectedCampMeal === 'stew' ? 'btn-gold active' : ''}" data-action="camp-pick-meal" data-meal="stew" ${canStew ? '' : 'disabled'} style="text-align:left;">
+              🍲 Hearty Camp Stew (${hearty >= need ? `${need} Hearty` : `${need * 2} Rations`}) — Heal 1d6+2 HP, cure Poison &amp; 2-Day Blizzard/Heatwave Shield!
+            </button>
+            <button type="button" class="btn btn-sm ${this.selectedCampMeal === 'ale_feast' ? 'btn-gold active' : ''}" data-action="camp-pick-meal" data-meal="ale_feast" ${canAle ? '' : 'disabled'} style="text-align:left;">
+              🍺 Spiced Ale Feast (1 Campfire Ale + ${need} Rations) — Heal 1d6+1 HP, +2 Morale &amp; +1 ATK/Saves!
+            </button>
+          </div>
+          <div class="section-title">2. Assign Night Watch</div>
+          <div style="display:flex;flex-direction:column;gap:5px;">
+            ${watchRows}
+          </div>
+        </div>
+        <div class="lu-footer">
+          <button type="button" class="btn" data-action="close-chronicle">Cancel</button>
+          <button type="button" class="btn btn-gold" data-action="camp-confirm" ${canStandard ? '' : 'disabled'}>🔥 Light Campfire &amp; Rest (+1 Day)</button>
+        </div>
+      </div>
+    `;
+    if (!this.chronicleEl.open) this.chronicleEl.showModal();
+  }
+
   public openDiceDialog(): void {
     const g = this.controller.activeDiceGame;
     const handsLeft = this.controller.getDiceHandsLeftToday();
@@ -5419,7 +5487,25 @@ export class HudController {
           this.controller.interactOverworldRoamer(target.dataset.roamerId);
           break;
         case 'ow-camp':
-          this.controller.overworldCamp();
+          this.openCampDialog();
+          break;
+        case 'camp-pick-meal': {
+          const meal = target.dataset.meal as 'standard' | 'stew' | 'ale_feast' | undefined;
+          if (meal) {
+            this.selectedCampMeal = meal;
+            this.openCampDialog();
+          }
+          break;
+        }
+        case 'camp-pick-watch':
+          if (target.dataset.memberId) {
+            this.selectedCampWatchId = target.dataset.memberId;
+            this.openCampDialog();
+          }
+          break;
+        case 'camp-confirm':
+          if (this.chronicleEl.open) this.chronicleEl.close();
+          this.controller.overworldCamp(this.selectedCampMeal, this.selectedCampWatchId ?? undefined);
           break;
         case 'ow-forage':
           this.controller.overworldForage();
