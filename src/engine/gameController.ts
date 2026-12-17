@@ -447,7 +447,35 @@ export class GameController {
   }
 
   public isPartyWiped(): boolean {
-    return this.getLivingHeroes().length === 0;
+    const heroes = this.getLivingHeroes();
+    if (heroes.length === 0) return true;
+    // If every remaining living hero is permanently petrified to stone, the expedition cannot act!
+    if (heroes.every((h) => h.petrified)) return true;
+    return false;
+  }
+
+  /** Instantly rallies a fresh balanced 4-hero Lv 1 band in Town after a Party Wipe so players are never stuck! */
+  public quickRecruitFreshBand(): void {
+    const town = getCurrentTown(this.state);
+    if (!town) return;
+    if (this.getLivingHeroes().length > 0) return;
+
+    const rng = new SeededRng(hashSeed(this.state.world.seed, `rally:${town.id}:${this.state.world.day}:${Date.now()}`));
+    const classes: HeroClass[] = ['fighter', 'cleric', 'thief', 'magic-user'];
+    const freshHeroes = classes.map((cls) => createHero(cls, rng, undefined, true));
+    const hirelings = this.state.party.filter((m) => m.alive && m.kind === 'hireling');
+    this.state.party = [...freshHeroes, ...hirelings];
+    if (this.state.supplies.torches < 3) this.state.supplies.torches = 4;
+    if (this.state.supplies.torchTurnsLeft <= 0) this.state.supplies.torchTurnsLeft = 60;
+    if (this.state.supplies.rations < 4) this.state.supplies.rations = 4;
+    this.ensureTownPartyPositions(true);
+    sfx.play('levelup');
+    this.addLog(
+      `FRESH EXPEDITION RALLIED at ${town.name}! ${freshHeroes.map((h) => `${h.name} (${getRoleLabel(h)})`).join(', ')} take up the fallen band’s torch!`,
+      'gold'
+    );
+    this.emit();
+    this.onTownPanelAction?.({ kind: 'overview' });
   }
 
   private rollSavingThrow(member: PartyMember, category: SaveCategory): { passed: boolean; roll: number; target: number } {
@@ -8490,10 +8518,15 @@ export class GameController {
     const townId = dungeon?.connectedTownId ?? 'oakhaven';
     this.state.world.currentLocation = { kind: 'town', townId };
     const owRet = this.getOverworldState();
+    owRet.activeSkirmish = null;
+    owRet.pendingEncounter = null;
     if (TOWN_HEXES[townId]) {
       owRet.partyHex = { q: TOWN_HEXES[townId].q, r: TOWN_HEXES[townId].r };
     }
     this.activeDialogue = null;
+    this.dungeonAutoPath = [];
+    this.townAutoPath = [];
+    this.overworldAutoPath = [];
     this.resetCombatState();
 
     // Place the party right where they actually emerged:
@@ -8655,6 +8688,21 @@ export class GameController {
     }
 
     this.recomputeVisibility();
+    // After a Total Party Wipe, automatically open the Tavern Recruit Table with fresh adventurers so players are never stuck!
+    if (afterWipe && town) {
+      if (town.tavernRecruits.length < 4) {
+        town.tavernRecruits = rollTavernRecruits(
+          hashSeed(this.state.world.seed, `tavern_wipe:${town.id}:d${this.state.world.day}:${Date.now()}`),
+          6,
+          town.buildings.tavern.level
+        );
+      }
+      this.state.world.currentLocation = { kind: 'town', townId: town.id, buildingId: 'tavern' };
+      this.activeInteriorStationId = 'tavern_recruits';
+      this.emit();
+      this.onTownPanelAction?.({ kind: 'building', buildingId: 'tavern', stationId: 'tavern_recruits' });
+      return;
+    }
     this.emit();
   }
 
@@ -12680,6 +12728,13 @@ export class GameController {
       }
     }
 
+    if (this.isPartyWiped()) {
+      this.resetCombatState();
+      this.addLog('TOTAL PARTY WIPE! Every hero has fallen in the dark.', 'danger');
+      this.emit();
+      return;
+    }
+
     if (pInit >= mInit) {
       this.state.combat.phase = 'party';
       this.addLog(`Round ${this.state.combat.round}: Party Initiative (${pInit} vs ${mInit})!`, 'good');
@@ -16086,6 +16141,35 @@ export class GameController {
     }
 
     this.recomputeVisibility();
+    // If this blow wiped the last standing hero, immediately clear combat timers & emit so the Wipe Card appears cleanly!
+    if (this.isPartyWiped()) {
+      if (this.monsterTurnTimer !== null) {
+        window.clearTimeout(this.monsterTurnTimer);
+        this.monsterTurnTimer = null;
+      }
+      this.dungeonAutoPath = [];
+      this.overworldAutoPath = [];
+      this.activeDialogue = null;
+      for (const m of this.state.party) {
+        if (!m.alive && m.unconscious) {
+          m.unconscious = false;
+          this.state.fallen.unshift({
+            id: m.id,
+            name: m.name,
+            kind: m.kind,
+            roleLabel: getRoleLabel(m),
+            level: m.level,
+            dungeonName: dungeon?.name ?? 'The Borderlands',
+            floorDepth: floor?.depth ?? 1,
+            causeOfDeath: `Expedition Wipe (${sourceName})`,
+            day: this.state.world.day,
+          });
+        }
+      }
+      this.resetCombatState();
+      this.addLog('TOTAL PARTY WIPE! No living heroes remain — return to Town to rally a new band.', 'danger');
+      this.emit();
+    }
     return true;
   }
 
@@ -16257,6 +16341,7 @@ export class GameController {
       this.pendingBattleSpoils = null;
       this.resetCombatState();
       this.addLog('TOTAL PARTY WIPE! All adventurers have fallen in the dark.', 'danger');
+      this.emit();
       return;
     }
 

@@ -1505,6 +1505,24 @@ export class HudController {
 
   private renderViewportOverlay(): void {
     const state = this.controller.state;
+    if (this.controller.isPartyWiped() && state.world.currentLocation.kind !== 'town') {
+      const dun = getCurrentDungeon(state);
+      const homeTownId = dun?.connectedTownId ?? 'oakhaven';
+      const homeTownName = state.world.towns[homeTownId]?.name ?? 'Oakhaven';
+      this.overlayEl.className = 'viewport-overlay center';
+      this.overlayEl.innerHTML = `
+        <div class="wipe-card">
+          <h2>EXPEDITION LOST</h2>
+          <p>Every adventurer fell in the Borderlands. Their names are carved in the Hall of the Fallen — your Towns, Bank Vault, Quests &amp; explored maps remain intact!</p>
+          <div style="display:flex;flex-direction:column;gap:8px;margin-top:8px;">
+            <button type="button" class="btn btn-gold" data-action="return-after-wipe-rally">⚔️ Return to ${esc(homeTownName)} &amp; Rally Fresh 4-Hero Band</button>
+            <button type="button" class="btn" data-action="return-after-wipe">Return to ${esc(homeTownName)} Tavern (Pick Recruits)</button>
+          </div>
+        </div>
+      `;
+      return;
+    }
+
     if (state.world.currentLocation.kind === 'overworld') {
       const ow = this.controller.getOverworldState();
       const enc = ow.pendingEncounter;
@@ -2942,7 +2960,20 @@ export class HudController {
       ${festPavilionHtml}
       ${constructionHtml}
       <div class="section-title">${esc(town.name)} Square — Active Party (${heroCount}/4 Heroes, ${hireCount}/2 Hirelings)</div>
-      ${partyCards || '<div class="town-row-sub">No active adventurers. Walk to the Tavern to recruit!</div>'}
+      ${
+        heroCount === 0
+          ? `<div class="town-row" style="border-color:var(--accent-gold);background:#251d10;margin-bottom:8px;">
+               <div class="town-row-info" style="width:100%;gap:6px;">
+                 <span class="town-row-title" style="color:#ffd859;">⚔️ No Living Heroes — Assemble a New Band!</span>
+                 <span class="town-row-sub">Your world, quests, bank vault &amp; explored dungeons remain intact. Recruit individually at the Tavern or rally a fresh 4-hero expedition right now:</span>
+                 <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                   <button type="button" class="btn btn-sm btn-gold" data-action="quick-rally-band">⚔️ Quick-Rally 4-Hero Band</button>
+                   <button type="button" class="btn btn-sm" data-action="open-building" data-building-id="tavern">🍺 Open Tavern Recruits</button>
+                 </div>
+               </div>
+             </div>`
+          : partyCards
+      }
       <div class="section-title">Open Buildings (Fast-Walk)</div>
       <div style="display:flex;flex-wrap:wrap;gap:5px;margin-bottom:8px;">
         ${builtFastWalkButtons}
@@ -6261,6 +6292,13 @@ export class HudController {
           break;
         case 'return-after-wipe':
           this.controller.returnToTown(true);
+          break;
+        case 'return-after-wipe-rally':
+          this.controller.returnToTown(true);
+          this.controller.quickRecruitFreshBand();
+          break;
+        case 'quick-rally-band':
+          this.controller.quickRecruitFreshBand();
           break;
         case 'select-combat-member':
           if (target.dataset.memberId) {
