@@ -11,6 +11,7 @@ import {
   DialogueEffect,
   DungeonFloor,
   DungeonNpcEntity,
+  DungeonState,
   FacingDir,
   FloatingText,
   HeroClass,
@@ -258,6 +259,13 @@ export class GameController {
 
   constructor() {
     this.state = loadCampaign() ?? createNewCampaign();
+    // Clean up legacy phantom Threat on undiscovered, never-entered dungeons & re-sync world events!
+    for (const d of Object.values(this.state.world.dungeons)) {
+      if (!this.isDungeonThreatActive(d) && (d.threat ?? 0) > 0) {
+        d.threat = 0;
+      }
+    }
+    this.refreshThreatWorldEvents();
     this.ensureTownPartyPositions(false);
     this.recomputeVisibility();
     if (this.state.combat.active) {
@@ -1655,20 +1663,86 @@ export class GameController {
     return Math.max(1, Math.round(baseGp * outfMult * this.getShopPriceMultiplier()));
   }
 
+  /** Only discovered or previously entered dungeons (with living bosses) accumulate Threat & drive world events! */
+  private isDungeonThreatActive(d: DungeonState): boolean {
+    if (d.bossDefeated) return false;
+    const ow = this.state.world.overworld;
+    const discovered = ow ? ow.discoveredDungeons.includes(d.id) : true;
+    const entered = Object.keys(d.floors ?? {}).length > 0;
+    return discovered || entered;
+  }
+
+  /**
+   * Push back regional Threat when a Dungeon Lord or Named Sub-Boss falls so Crisis Events
+   * ("until a Dungeon Boss falls / is slain") genuinely clear as promised!
+   */
+  private applyBossThreatRelief(conqueredDungeon: DungeonState | null | undefined, isDungeonLord: boolean): void {
+    const prevCrisis = (this.state.world.events ?? []).filter(
+      (e) => e.effect === 'price_hike' || e.effect === 'blood_moon' || e.effect === 'road_danger'
+    );
+
+    if (isDungeonLord && conqueredDungeon) {
+      conqueredDungeon.bossDefeated = true;
+      conqueredDungeon.threat = 0;
+    } else if (conqueredDungeon && !conqueredDungeon.bossDefeated) {
+      conqueredDungeon.threat = Math.max(0, Math.round(((conqueredDungeon.threat ?? 0) - 20) * 10) / 10);
+    }
+
+    // Slaying a Dungeon Lord sends shockwaves across the Borderlands:
+    // slashes Threat by -40% across all active dungeons and breaks active Supply Shortage / Blood Moon crises!
+    // Slaying a Named Sub-Boss pushes regional Threat back by -15%.
+    for (const d of Object.values(this.state.world.dungeons)) {
+      if (!this.isDungeonThreatActive(d)) continue;
+      if (conqueredDungeon && d.id === conqueredDungeon.id && isDungeonLord) continue;
+      const cur = d.threat ?? 0;
+      if (isDungeonLord) {
+        d.threat = Math.min(54, Math.max(0, Math.round((cur - 40) * 10) / 10));
+      } else {
+        d.threat = Math.max(0, Math.round((cur - 15) * 10) / 10);
+      }
+    }
+
+    this.refreshThreatWorldEvents();
+
+    const nextCrisisIds = new Set(
+      (this.state.world.events ?? [])
+        .filter((e) => e.effect === 'price_hike' || e.effect === 'blood_moon' || e.effect === 'road_danger')
+        .map((e) => e.id)
+    );
+    const cleared = prevCrisis.filter((e) => !nextCrisisIds.has(e.id));
+    if (cleared.length > 0) {
+      this.addLog(
+        `CRISIS CLEARED! Word of your victory spreads — ${cleared.map((e) => e.title).join(' & ')} ended!`,
+        'good'
+      );
+    }
+  }
+
   private refreshThreatWorldEvents(): void {
     const day = this.state.world.day;
     const events: ActiveWorldEvent[] = (this.state.world.events ?? []).filter(
       (e) => e.effect === 'festival_discount' && (!e.expiresDay || day <= e.expiresDay)
     );
 
-    const activeDungeons = Object.values(this.state.world.dungeons).filter((d) => !d.bossDefeated);
-    const maxThreat = activeDungeons.reduce((acc, d) => Math.max(acc, d.threat ?? 0), 0);
+    const activeDungeons = Object.values(this.state.world.dungeons).filter((d) =>
+      this.isDungeonThreatActive(d)
+    );
+    let maxThreat = 0;
+    let topDungeon: DungeonState | null = null;
+    for (const d of activeDungeons) {
+      const t = d.threat ?? 0;
+      if (t > maxThreat) {
+        maxThreat = t;
+        topDungeon = d;
+      }
+    }
+    const sourceNote = topDungeon ? ` (Driven by ${topDungeon.name} at ${Math.round(maxThreat)}%)` : '';
 
     if (maxThreat >= 36) {
       events.push({
         id: 'evt_road_danger',
         title: 'Roadside Raiders',
-        description: 'Unchecked dungeon threats make borderland roads perilous (travel risks ambush).',
+        description: `Unchecked dungeon threats make borderland roads perilous${sourceNote} — slay a Dungeon Boss to beat back the raids!`,
         severity: 'warn',
         effect: 'road_danger',
         startedDay: day,
@@ -1678,7 +1752,7 @@ export class GameController {
       events.push({
         id: 'evt_supply_shortage',
         title: 'Supply Shortage (+25% Gear)',
-        description: 'Raided caravans drive Outfitter prices up 25% until a Dungeon Boss falls!',
+        description: `Raided caravans drive Outfitter prices up 25%${sourceNote} until a Dungeon Boss falls!`,
         severity: 'crisis',
         effect: 'price_hike',
         startedDay: day,
@@ -1688,7 +1762,7 @@ export class GameController {
       events.push({
         id: 'evt_blood_moon',
         title: 'Blood Moon Rising',
-        description: 'Dark omens empower the dead: Undead gain +1 Attack until a Boss is slain!',
+        description: `Dark omens empower the dead: Undead gain +1 Attack${sourceNote} until a Boss is slain!`,
         severity: 'crisis',
         effect: 'blood_moon',
         startedDay: day,
@@ -1720,7 +1794,7 @@ export class GameController {
     this.tickTownCivicIncome();
 
     for (const d of Object.values(this.state.world.dungeons)) {
-      if (d.bossDefeated) continue;
+      if (!this.isDungeonThreatActive(d)) continue;
       const hostTown = this.state.world.towns[d.connectedTownId];
       const watchLv = hostTown?.buildings.watch?.level ?? 0;
       const wallsLv = hostTown?.buildings.walls?.level ?? 0;
@@ -14012,10 +14086,8 @@ export class GameController {
     const currFloor = getCurrentFloor(this.state);
     let bossBannerSubtitle: string | undefined;
     if (monster.boss && currDungeon && !currDungeon.bossDefeated) {
-      currDungeon.bossDefeated = true;
-      currDungeon.threat = 0;
       this.state.delveStreak = (this.state.delveStreak ?? 0) + 2;
-      this.refreshThreatWorldEvents();
+      this.applyBossThreatRelief(currDungeon, true);
       const events = this.state.world.events ?? [];
       const festId = `fest_${currDungeon.id}`;
       const hostTownId = currDungeon.connectedTownId;
@@ -14038,6 +14110,9 @@ export class GameController {
         `BOSS VANQUISHED! ${currDungeon.name} is pacified — ${hostTownName} celebrates with a 5-day Festival (-15% local prices)!`,
         'gold'
       );
+    } else if (monster.bossId && currDungeon) {
+      // Named sub-bosses (e.g. B2 tribal chiefs, B11 Orc Chief, N1 Abramo, etc.) also push back regional Threat!
+      this.applyBossThreatRelief(currDungeon, false);
     } else if (currDungeon && !currDungeon.bossDefeated && (currDungeon.threat ?? 0) > 0) {
       // Every monster slain chips Threat down (-0.1%), and clearing an entire floor cuts Threat by -5%!
       currDungeon.threat = Math.max(0, Math.round(((currDungeon.threat ?? 0) - 0.1) * 10) / 10);
@@ -17177,8 +17252,7 @@ export class GameController {
     // Mark dungeon conquered & complete quest_b3_eye_of_arik!
     const palace = this.state.world.dungeons['palace_of_silver_princess'];
     if (palace) {
-      palace.bossDefeated = true;
-      palace.threat = 0;
+      this.applyBossThreatRelief(palace, true);
     }
     const q = this.state.world.quests['quest_b3_eye_of_arik'];
     if (q && (q.status === 'active' || q.status === 'available')) {
@@ -17227,8 +17301,7 @@ export class GameController {
 
     const lostCity = this.state.world.dungeons['lost_city_cynidicea'];
     if (lostCity) {
-      lostCity.bossDefeated = true;
-      lostCity.threat = 0;
+      this.applyBossThreatRelief(lostCity, true);
     }
     const q = this.state.world.quests['quest_b4_zargon_horn'];
     if (q && (q.status === 'active' || q.status === 'available')) {
@@ -17332,8 +17405,7 @@ export class GameController {
     }
     const hill = this.state.world.dungeons['horror_on_the_hill'];
     if (hill) {
-      hill.bossDefeated = true;
-      hill.threat = 0;
+      this.applyBossThreatRelief(hill, true);
     }
     const q = this.state.world.quests['quest_b5_red_dragon'];
     if (q && (q.status === 'active' || q.status === 'available')) {
@@ -17573,8 +17645,7 @@ export class GameController {
     const activeFloorNow = getCurrentFloor(this.state);
     let banishedBossBannerFired = false;
     if (dungeon) {
-      dungeon.bossDefeated = true;
-      dungeon.threat = 0;
+      this.applyBossThreatRelief(dungeon, true);
       for (const fl of Object.values(dungeon.floors)) {
         for (const m of fl.monsters) {
           if (m.kind === 'witch_sister') {
@@ -17907,8 +17978,7 @@ export class GameController {
       }
       const d = this.state.world.dungeons.journey_to_the_rock;
       if (d) {
-        d.bossDefeated = true;
-        d.threat = 0;
+        this.applyBossThreatRelief(d, true);
       }
       sfx.play('levelup');
       const leader = this.getLeader();
