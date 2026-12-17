@@ -1294,10 +1294,21 @@ export class HudController {
       `;
     } else if (tile === 'stairs_down') {
       const isB6CellarUp = floor.blueprintId === 'b6_cellars_f1';
+      const isB6MeadHall = floor.blueprintId === 'b6_streets_f2';
+      const downTitle = isB6CellarUp
+        ? 'Cellar Stairs Up to Specularum Streets (Act II)'
+        : isB6MeadHall
+          ? 'Blue Water Mead Hall Entrance (Act III)'
+          : `Stairs Down to Floor ${floor.depth + 1}`;
+      const downAction = isB6CellarUp
+        ? 'Climb Up to Streets'
+        : isB6MeadHall
+          ? 'Enter Mead Hall (Act III)'
+          : 'Descend Deeper';
       this.overlayEl.innerHTML = `
         <div class="stairs-prompt">
-          <span>${isB6CellarUp ? 'Cellar Stairs Up to Specularum Streets (Act II)' : `Stairs Down to Floor ${floor.depth + 1}`}</span>
-          <button type="button" class="btn btn-gold btn-sm" data-action="use-stairs">[E] ${isB6CellarUp ? 'Climb Up to Streets' : 'Descend Deeper'}</button>
+          <span>${downTitle}</span>
+          <button type="button" class="btn btn-gold btn-sm" data-action="use-stairs">[E] ${downAction}</button>
         </div>
       `;
     } else if (nearbyPortal) {

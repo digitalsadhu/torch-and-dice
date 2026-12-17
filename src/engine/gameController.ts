@@ -1566,7 +1566,7 @@ export class GameController {
       }
       case 'exit_to_town':
         if (eff.message) this.addLog(eff.message, 'gold');
-        this.returnToTown(false);
+        this.returnToTown(false, 'square');
         break;
       case 'reveal_secrets':
         if (floor) {
@@ -2025,7 +2025,7 @@ export class GameController {
     ow.partyHex = { q: TOWN_HEXES[tid].q, r: TOWN_HEXES[tid].r };
     ow.pendingEncounter = null;
     this.state.world.currentLocation = { kind: 'town', townId: tid };
-    this.ensureTownPartyPositions(true);
+    this.ensureTownPartyPositions(true, this.findTownGateArrivalTile(tid));
 
     // Complete active Caravan Escort Contract if we arrived at the destination town!
     if (ow.activeCaravan && ow.activeCaravan.toTownId === tid) {
@@ -2831,7 +2831,78 @@ export class GameController {
     this.onTownPanelAction?.({ kind: 'building', buildingId: bid, stationId });
   }
 
-  public ensureTownPartyPositions(forceSpawn = false): void {
+  private findTownGateArrivalTile(townId: string): { x: number; y: number } | undefined {
+    const town = this.state.world.towns[townId];
+    if (!town) return undefined;
+    const layout = getTownMapLayout(townId);
+    const gateSet = new Set(layout.gateTiles.map((g) => `${g.x},${g.y}`));
+    const portalSet = new Set((layout.portals ?? []).map((p) => `${p.x},${p.y}`));
+    const midGate = layout.gateTiles[Math.floor(layout.gateTiles.length / 2)] ?? layout.gateTiles[0];
+    if (!midGate) return undefined;
+    // Pick a clean walkable street tile just inside the town gate (not on a gate or portal tile!)
+    for (let dist = 1; dist <= 4; dist++) {
+      const candidates = [
+        { x: midGate.x, y: midGate.y + dist },
+        { x: midGate.x - 1, y: midGate.y + dist },
+        { x: midGate.x + 1, y: midGate.y + dist },
+        { x: midGate.x, y: midGate.y - dist },
+      ];
+      for (const c of candidates) {
+        const k = `${c.x},${c.y}`;
+        if (gateSet.has(k) || portalSet.has(k)) continue;
+        if (isTownTileWalkable(layout, town, this.state.world.flags, c.x, c.y)) {
+          return c;
+        }
+      }
+    }
+    return undefined;
+  }
+
+  private findTownPortalArrivalTile(
+    townId: string,
+    dungeonId: string,
+    depth?: number
+  ): { x: number; y: number } | undefined {
+    const town = this.state.world.towns[townId];
+    if (!town) return undefined;
+    const layout = getTownMapLayout(townId);
+    const portals = layout.portals ?? [];
+    const match =
+      portals.find((p) => p.dungeonId === dungeonId && (depth === undefined || (p.depth ?? 1) === depth)) ??
+      portals.find((p) => p.dungeonId === dungeonId);
+    if (!match) return undefined;
+
+    const gateSet = new Set(layout.gateTiles.map((g) => `${g.x},${g.y}`));
+    const portalSet = new Set(portals.map((p) => `${p.x},${p.y}`));
+    const offsets: Array<[number, number]> = [
+      [0, 1],
+      [0, -1],
+      [-1, 0],
+      [1, 0],
+      [-1, 1],
+      [1, 1],
+      [-1, -1],
+      [1, -1],
+    ];
+    for (const [ox, oy] of offsets) {
+      const nx = match.x + ox;
+      const ny = match.y + oy;
+      const k = `${nx},${ny}`;
+      if (gateSet.has(k) || portalSet.has(k)) continue;
+      if (isTownTileWalkable(layout, town, this.state.world.flags, nx, ny)) {
+        return { x: nx, y: ny };
+      }
+    }
+    if (isTownTileWalkable(layout, town, this.state.world.flags, match.x, match.y)) {
+      return { x: match.x, y: match.y };
+    }
+    return undefined;
+  }
+
+  public ensureTownPartyPositions(
+    forceSpawn = false,
+    overrideSpawn?: { x: number; y: number }
+  ): void {
     const town = getCurrentTown(this.state);
     if (!town) return;
     const walking = this.getTownWalkingParty();
@@ -2930,8 +3001,8 @@ export class GameController {
       saved.townId === town.id &&
       isTownTileWalkable(layout, town, this.state.world.flags, saved.x, saved.y);
 
-    const anchorX = canKeepSaved ? saved.x : layout.spawnX;
-    const anchorY = canKeepSaved ? saved.y : layout.spawnY;
+    const anchorX = overrideSpawn ? overrideSpawn.x : canKeepSaved ? saved.x : layout.spawnX;
+    const anchorY = overrideSpawn ? overrideSpawn.y : canKeepSaved ? saved.y : layout.spawnY;
 
     const taken = new Set<string>([`${anchorX},${anchorY}`]);
     walking[0].x = anchorX;
@@ -6972,11 +7043,13 @@ export class GameController {
     }
   }
 
-  public returnToTown(afterWipe = false): void {
+  public returnToTown(afterWipe = false, spawnMode: 'auto' | 'square' = 'auto'): void {
     if (this.monsterTurnTimer !== null) {
       window.clearTimeout(this.monsterTurnTimer);
       this.monsterTurnTimer = null;
     }
+    const prevLoc = this.state.world.currentLocation;
+    const exitDepth = prevLoc.kind === 'dungeon' ? prevLoc.depth : undefined;
     const dungeon = getCurrentDungeon(this.state);
     const townId = dungeon?.connectedTownId ?? 'oakhaven';
     this.state.world.currentLocation = { kind: 'town', townId };
@@ -6986,7 +7059,22 @@ export class GameController {
     }
     this.activeDialogue = null;
     this.resetCombatState();
-    this.ensureTownPartyPositions(true);
+
+    // Place the party right where they actually emerged:
+    // - Matching in-town portal (e.g. Specularum Cellar Trapdoor / Vinter's Lane / Mead Hall, Kota-Hutan Temple Gate)
+    // - Otherwise just inside the Town Gate when returning from an overland dungeon
+    // - Town Square on Party Wipe or explicit Plaza escape trapdoor!
+    let arrivalPos: { x: number; y: number } | undefined;
+    if (!afterWipe && spawnMode !== 'square') {
+      if (dungeon) {
+        arrivalPos =
+          this.findTownPortalArrivalTile(townId, dungeon.id, exitDepth) ??
+          this.findTownGateArrivalTile(townId);
+      } else {
+        arrivalPos = this.findTownGateArrivalTile(townId);
+      }
+    }
+    this.ensureTownPartyPositions(true, arrivalPos);
 
     this.state.party = this.state.party.filter((m) => m.alive);
     this.state.partyDisguise = null;
