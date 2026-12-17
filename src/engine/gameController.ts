@@ -2366,6 +2366,76 @@ export class GameController {
       this.addLog(`Entered ${this.state.world.towns[tid].name}.`, 'good');
     }
 
+    // If returning from an overland dungeon delve, stabilize unconscious heroes & tally carried Gold/XP haul in Town!
+    const revived: string[] = [];
+    for (const m of this.state.party) {
+      if (!m.alive && m.unconscious) {
+        m.alive = true;
+        m.unconscious = false;
+        m.hp = 1;
+        revived.push(m.name);
+      }
+    }
+    if (revived.length > 0) {
+      this.addLog(
+        `RECOVERED FROM DEATH’S DOOR! ${this.state.world.towns[tid].name} healers stabilize ${revived.join(', ')} at 1 HP — rest at the Inn!`,
+        'good'
+      );
+    }
+    if (this.state.carriedGp > 0 || this.state.delveMonsterXp > 0) {
+      const livingHeroes = this.getLivingHeroes();
+      const goldBanked = this.state.carriedGp;
+      const monsterXpBanked = this.state.delveMonsterXp;
+      for (const m of this.state.party) {
+        if (!m.alive) continue;
+        const prevDelves = m.delvesSurvived ?? 0;
+        m.delvesSurvived = prevDelves + 1;
+        if (m.kind === 'hireling' && m.hirelingRole !== 'warhound' && prevDelves < 3 && m.delvesSurvived >= 3) {
+          this.addLog(
+            `VETERAN RETAINER!! ${m.name} has survived 3 delves beside your band — visit the Tavern to promote them into a full Level 1 Hero!`,
+            'gold'
+          );
+        }
+      }
+      const momentum = getDelveMomentum(this.state.delveStreak ?? 0);
+      const totalXpPool = Math.round((goldBanked + monsterXpBanked) * momentum.xpMult);
+      this.state.treasuryGp += goldBanked;
+      let baseXpEach = 0;
+      if (livingHeroes.length > 0 && totalXpPool > 0) {
+        baseXpEach = Math.max(1, Math.floor(totalXpPool / livingHeroes.length));
+        for (const h of livingHeroes) {
+          h.xp += Math.max(1, Math.round(baseXpEach * getPrimeReqXpMultiplier(h)));
+        }
+      }
+      this.state.lastReturnSummary =
+        totalXpPool > 0
+          ? {
+              goldBanked,
+              monsterXpBanked,
+              momentumLabel: momentum.tier > 1 ? momentum.label : undefined,
+              xpPerHero: baseXpEach,
+              survivorCount: livingHeroes.length,
+            }
+          : null;
+      const parts: string[] = [];
+      if (goldBanked > 0) parts.push(`+${goldBanked} GP`);
+      if (monsterXpBanked > 0) parts.push(`+${monsterXpBanked} Kill XP`);
+      sfx.play('quest');
+      this.addLog(
+        `EXPEDITION HAUL BANKED at ${this.state.world.towns[tid].name}! ${parts.join(' & ')}${momentum.tier > 1 ? ` [${momentum.label} STREAK!]` : ''} → +${baseXpEach} XP per survivor!`,
+        'gold'
+      );
+      this.state.carriedGp = 0;
+      this.state.delveMonsterXp = 0;
+      this.state.delveStreak = 0;
+      if (this.getLivingHeroes().some((h) => canLevelUp(h))) {
+        this.triggerOnboardingTip('first_level_ready');
+      }
+      if (this.state.pack.some((i) => !i.identified)) {
+        this.triggerOnboardingTip('first_unidentified');
+      }
+    }
+
     const town = this.state.world.towns[tid];
     if (town.tavernRecruits.length < 4) {
       town.tavernRecruits = rollTavernRecruits(
@@ -2374,6 +2444,64 @@ export class GameController {
         town.buildings.tavern.level
       );
     }
+    this.emit();
+  }
+
+  /** Exit an overland dungeon onto its exact Overworld Hex (haul & XP stay carried until you march safely into Town!). */
+  public exitDungeonToOverworld(dungeonId: string): void {
+    const hex = DUNGEON_HEXES[dungeonId];
+    if (!hex) {
+      this.returnToTown(false);
+      return;
+    }
+    if (this.monsterTurnTimer !== null) {
+      window.clearTimeout(this.monsterTurnTimer);
+      this.monsterTurnTimer = null;
+    }
+    const dungeon = this.state.world.dungeons[dungeonId];
+    this.activeDialogue = null;
+    this.dungeonAutoPath = [];
+    this.resetCombatState();
+    this.state.partyDisguise = null;
+    for (const m of this.state.party) {
+      m.fleeing = false;
+      m.guarding = false;
+      m.paralyzedRounds = 0;
+      m.blindedRounds = 0;
+      m.silencedRounds = 0;
+      m.stenchedRounds = 0;
+      m.laughingRounds = 0;
+      m.snaredRounds = 0;
+      m.diminishedRounds = 0;
+      m.shieldBuffRounds = 0;
+      m.protEvilRounds = 0;
+      m.mirrorImages = 0;
+      m.invisible = false;
+      m.stealthed = false;
+      m.blessCombatRounds = 0;
+      m.fearWardRounds = 0;
+      m.blessedDelve = false;
+    }
+    this.state.supplies.floatingDiscActive = false;
+
+    const ow = this.getOverworldState();
+    ow.partyHex = { q: hex.q, r: hex.r };
+    ow.pendingEncounter = null;
+    if (!ow.discoveredDungeons.includes(dungeonId)) {
+      ow.discoveredDungeons.push(dungeonId);
+    }
+    this.revealAroundHex(hex.q, hex.r, 1);
+    this.state.world.currentLocation = { kind: 'overworld', q: hex.q, r: hex.r };
+
+    const haulNote =
+      this.state.carriedGp > 0 || this.state.delveMonsterXp > 0
+        ? ` March back to a settlement to bank your haul (${this.state.carriedGp} GP) and tally XP!`
+        : '';
+    sfx.play('door');
+    this.addLog(
+      `Emerged from ${dungeon?.name ?? 'the dungeon'} onto the Borderlands Overworld (${hex.q}, ${hex.r}).${haulNote}`,
+      'gold'
+    );
     this.emit();
   }
 
@@ -8322,7 +8450,11 @@ export class GameController {
       const isB6SurfaceExit =
         floor.blueprintId === 'b6_streets_f2' || floor.blueprintId === 'b6_chambers_f3';
       if (floor.depth === 1 || floor.scriptState?.collapseActive || isB6SurfaceExit) {
-        this.returnToTown();
+        if (DUNGEON_HEXES[dungeon.id]) {
+          this.exitDungeonToOverworld(dungeon.id);
+        } else {
+          this.returnToTown();
+        }
       } else {
         const prevDepth = floor.depth - 1;
         this.state.world.currentLocation = {
@@ -8375,7 +8507,11 @@ export class GameController {
       const isB6DirectTownExit =
         floor.blueprintId === 'b6_streets_f2' || floor.blueprintId === 'b6_chambers_f3';
       if (!forcePrevFloor && (floor.depth === 1 || floor.scriptState?.collapseActive || isB6DirectTownExit)) {
-        this.returnToTown();
+        if (DUNGEON_HEXES[dungeon.id]) {
+          this.exitDungeonToOverworld(dungeon.id);
+        } else {
+          this.returnToTown();
+        }
       } else {
         const prevDepth = floor.depth - 1;
         this.state.world.currentLocation = {

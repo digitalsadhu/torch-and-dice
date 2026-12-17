@@ -1285,6 +1285,11 @@ export class HudController {
           ${celPill}
           <span class="top-stat"><span class="label">RATIONS</span> <span class="${state.supplies.rations < 4 ? 'val-red' : 'val-gold'}">${state.supplies.rations}${(state.supplies.heartyRations ?? 0) > 0 ? `+${state.supplies.heartyRations}★` : ''}</span></span>
           <span class="top-stat"><span class="label">PURSE</span> <span class="val-gold">${state.treasuryGp} GP</span></span>
+          ${
+            state.carriedGp > 0 || state.delveMonsterXp > 0
+              ? `<span class="top-stat" style="border-color:var(--accent-gold);background:rgba(255,216,89,0.12);" title="Carried Dungeon Haul — march safely into any settlement to bank gold &amp; convert to 1:1 XP!"><span class="label">HAUL</span> <span class="val-gold">${state.carriedGp} GP</span></span>`
+              : ''
+          }
           <span class="top-stat"><span class="label">LOAD</span> <span class="${enc.tier === 'overloaded' ? 'val-red' : enc.tier === 'heavy' ? 'val-orange' : 'val-cyan'}">${enc.loadCn}/${enc.capacityCn} cn</span></span>
           ${boatBadge}
           ${carBadge}
@@ -1622,12 +1627,16 @@ export class HudController {
           state.world.currentLocation.dungeonId === '__wilderness__';
         const townName =
           state.world.towns[getCurrentDungeon(state)?.connectedTownId ?? 'oakhaven']?.name ?? 'Town';
+        const dun = getCurrentDungeon(state);
+        const isOverlandDungeon = Boolean(dun && DUNGEON_HEXES[dun.id]);
         const escapeLabel = isWildernessSkirmish
           ? 'Flee to Overworld Map'
           : heroOnCaveExit
             ? 'Flee Out to Ravine of Chaos'
             : floor.depth === 1
-              ? `Flee Up to ${townName}`
+              ? isOverlandDungeon
+                ? 'Flee Out to Overworld Map'
+                : `Flee Up to ${townName}`
               : `Flee Up to Floor ${floor.depth - 1}`;
         const spotLabel = isWildernessSkirmish
           ? 'At Trail Edge'
@@ -1709,9 +1718,13 @@ export class HudController {
         floor.blueprintId === 'caves_of_chaos_f2' ||
         floor.blueprintId === 'caves_of_chaos_f3' ||
         floor.blueprintId === 'caves_of_chaos_f4';
+      const currDun = getCurrentDungeon(state);
+      const isOverlandExit = Boolean(currDun && DUNGEON_HEXES[currDun.id]);
       const label =
         floor.depth === 1 || floor.scriptState?.collapseActive || isB6Streets || isB6Chambers
-          ? `Return to ${isB6Streets || isB6Chambers ? 'Specularum' : 'Town'} & Tally XP (+${state.carriedGp} GP)`
+          ? isOverlandExit
+            ? `Exit to Overworld Map${state.carriedGp > 0 ? ` (Haul: ${state.carriedGp} GP)` : ''}`
+            : `Return to ${isB6Streets || isB6Chambers ? 'Specularum' : 'Town'} & Tally XP (+${state.carriedGp} GP)`
           : isChaosCaveExit
             ? 'Step Out into the Ravine of Chaos'
             : `Ascend to Floor ${floor.depth - 1}`;
