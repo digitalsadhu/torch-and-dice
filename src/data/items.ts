@@ -32,6 +32,18 @@ export const NAMED_ITEMS: Record<string, NamedItemTemplate> = {
     weightCn: 50,
     valueGp: 2500,
   },
+  cellar_silver_blade_1: {
+    templateId: 'cellar_silver_blade_1',
+    category: 'weapon',
+    baseTemplateId: 'shortsword',
+    name: 'Marta’s Silver-Edged Shortsword +1',
+    unidentifiedName: 'Tarnished Cellar Shortsword',
+    identifiedByDefault: true,
+    magicBonus: 1,
+    trait: 'silvered',
+    weightCn: 25,
+    valueGp: 480,
+  },
   shadowfang_1: {
     templateId: 'shadowfang_1',
     category: 'weapon',

@@ -131,6 +131,33 @@ export interface FloorBlueprint {
 }
 
 export const FLOOR_BLUEPRINTS: Record<string, FloorBlueprint> = {
+  oakhaven_cellar_f1: {
+    id: 'oakhaven_cellar_f1',
+    name: 'The Rusty Torch Wine Cellar (Lv 1 Starter Crawl)',
+    defaultBossId: 'cellar_rat_king',
+    defaultRelicId: 'cellar_silver_blade_1',
+    notes: [
+      'Innkeeper Marta’s Chalk Note: "Bless you for coming down! Giant rats chewed through my ale casks. Tip: press [S] to Search suspicious walls, ignite Oil Barrels in combat, and put your Fighter up front!"',
+      'Scratched Keg Label: "Watch the loose flagstone drain ahead — and beware the massive white-furred Rat-King nesting in the eastern vault! My grandfather’s silvered blade is still locked down here."',
+    ],
+    rows: [
+      '                         ',
+      '  #########   #########  ',
+      '  #..K....#   #..B..*.#  ',
+      '  #.......#   #...X...#  ',
+      '  ####S####   #..e.e..#  ',
+      '  #..O..C.#   ####+####  ',
+      '  #.e...e.#      #.#     ',
+      '  ####+###########.#     ',
+      '  #.<..B..+........#     ',
+      '  #...N...########+####  ',
+      '  ####+####   #..T..O.#  ',
+      '  #..e.N..#   #.e...e.#  ',
+      '  #..C....#   #.......#  ',
+      '  #########   #########  ',
+      '                         ',
+    ],
+  },
   /**
    * Classic B2 "Caves of Chaos" inspired layout:
    * South ravine entry splits West (Goblin Lair + Secret Back Tunnel) and East (Orc Watchpost),

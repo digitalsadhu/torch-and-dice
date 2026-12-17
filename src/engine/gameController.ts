@@ -55,7 +55,7 @@ import { runDungeonEcologyOnEntry } from '../data/dungeonEcology';
 import { OVERWORLD_TREASURE_MAPS } from '../data/treasureMaps';
 import { getCelestialAlignment, getSentientBladeWhisper } from '../data/livingMagic';
 import { getFloorEnvironment } from '../data/biomes';
-import { getSettlementTierInfo, getTownEconomy, getTownMageArchive } from '../data/worldPack';
+import { getQuestRecommendedLevel, getSettlementTierInfo, getTownEconomy, getTownMageArchive } from '../data/worldPack';
 import {
   buildInitialOverworldState,
   buildWildernessSkirmishFloor,
@@ -946,13 +946,25 @@ export class GameController {
     });
   }
 
+  public getPartyMaxLevel(): number {
+    const heroes = this.getLivingHeroes();
+    if (heroes.length === 0) return 1;
+    return Math.max(1, ...heroes.map((h) => h.level));
+  }
+
+  public isQuestUnlockedForParty(q: { id: string; status: string; recommendedLevel?: number; rewardGp?: number }): boolean {
+    if (q.status !== 'available') return true;
+    return this.getPartyMaxLevel() >= getQuestRecommendedLevel(q);
+  }
+
   public getNpcQuestBadge(npc: NpcDefinition): 'claim' | 'available' | null {
     if (!npc.questIds || npc.questIds.length === 0) return null;
     for (const qId of npc.questIds) {
       if (this.state.world.quests[qId]?.status === 'completed') return 'claim';
     }
     for (const qId of npc.questIds) {
-      if (this.state.world.quests[qId]?.status === 'available') return 'available';
+      const q = this.state.world.quests[qId];
+      if (q && q.status === 'available' && this.isQuestUnlockedForParty(q)) return 'available';
     }
     return null;
   }
@@ -5668,6 +5680,15 @@ export class GameController {
   public acceptQuest(questId: string): void {
     const q = this.state.world.quests[questId];
     if (!q || q.status !== 'available') return;
+    const reqLv = getQuestRecommendedLevel(q);
+    if (this.getPartyMaxLevel() < reqLv) {
+      this.addLog(
+        `Contract "${q.title}" is too dangerous for rookie blades — reach Level ${reqLv} with a Hero to unlock it!`,
+        'warn'
+      );
+      this.emit();
+      return;
+    }
     q.status = 'active';
     // Reveal the quest's target dungeon on the Overworld Hex Map when a quest giver sends you there!
     const ow = this.state.world.overworld;
@@ -6313,6 +6334,15 @@ export class GameController {
       `${member.name} reaches Level ${res.newLevel} (${res.newTitle})! Rolled 1d${res.hitDie} (${res.hpRoll})${res.conMod >= 0 ? `+${res.conMod}` : res.conMod} CON → +${res.hpGained} Max HP (now ${member.maxHp}).`,
       'gold'
     );
+    const newlyUnlocked = Object.values(this.state.world.quests).filter(
+      (q) => q.status === 'available' && getQuestRecommendedLevel(q) === res.newLevel
+    );
+    if (newlyUnlocked.length > 0) {
+      this.addLog(
+        `NEW CONTRACTS UNLOCKED (Level ${res.newLevel})! ${newlyUnlocked.length} new Borderland quest${newlyUnlocked.length === 1 ? '' : 's'} now open on Town Quest Boards & with local patrons!`,
+        'gold'
+      );
+    }
     this.emit();
 
     return {
@@ -16648,8 +16678,11 @@ export class GameController {
 
     const enc = computePartyEncumbrance(this.state);
     const darkAcPen = this.isPartyInDarkness() ? -2 : 0;
+    const maxHeroLv = Math.max(1, ...this.getLivingHeroes().map((h) => h.level));
+    const lowTierRookieFight = maxHeroLv <= 1 && m.hitDice <= 1 && !m.boss && !m.bossId;
 
     // 3. Ranged Skirmishers & Casters: prioritize back-row casters, low-AC & wounded targets in LOS!
+    // (For Level 1 bands facing 1 HD grunts, tone down back-row sniping so frontline Fighters can screen!)
     if (archetype === 'skirmisher') {
       let best = targetPool[0];
       let bestScore = -Infinity;
@@ -16661,18 +16694,26 @@ export class GameController {
 
         let score = 0;
         if (inShot) score += 20;
-        if (p.heroClass === 'magic-user') score += 16;
-        else if (p.heroClass === 'cleric') score += 12;
-        else if (p.heroClass === 'thief' || p.heroClass === 'halfling') score += 9;
-        else if (p.kind === 'hireling') score += 8;
+        if (lowTierRookieFight) {
+          if (p.heroClass === 'magic-user') score += 4;
+          else if (p.heroClass === 'cleric') score += 3;
+          score += Math.max(0, 16 - ac) * 0.6;
+          score -= manhattan * 3.8;
+          score += Math.random() * 7;
+        } else {
+          if (p.heroClass === 'magic-user') score += 16;
+          else if (p.heroClass === 'cleric') score += 12;
+          else if (p.heroClass === 'thief' || p.heroClass === 'halfling') score += 9;
+          else if (p.kind === 'hireling') score += 8;
 
-        score += Math.max(0, 17 - ac) * 2.1;
-        const missingFrac = 1 - p.hp / Math.max(1, p.maxHp);
-        score += missingFrac * 14;
-        if (p.hp <= m.damageSides) score += 6;
-        if (p.guarding) score -= 7;
-        score -= manhattan * 1.4;
-        score += Math.random() * 5;
+          score += Math.max(0, 17 - ac) * 2.1;
+          const missingFrac = 1 - p.hp / Math.max(1, p.maxHp);
+          score += missingFrac * 14;
+          if (p.hp <= m.damageSides) score += 6;
+          if (p.guarding) score -= 7;
+          score -= manhattan * 1.4;
+          score += Math.random() * 5;
+        }
 
         if (score > bestScore) {
           bestScore = score;
@@ -16688,13 +16729,18 @@ export class GameController {
     for (const p of targetPool) {
       const manhattan = Math.abs(p.x - m.x) + Math.abs(p.y - m.y);
       const ac = getMemberAc(p, m.large, enc.acPenalty + darkAcPen, this.isMemberHoldingOffhandTorch(p));
-      let score = -manhattan * 4.5;
-      score += Math.max(0, 16 - ac) * 1.4;
-      score += (1 - p.hp / Math.max(1, p.maxHp)) * 10;
-      if (p.hp <= m.damageSides) score += 5;
-      if (p.guarding) score -= 4;
-      if (this.pickBestFlankTile(floor, m, p)) score += 4;
-      score += Math.random() * 4;
+      let score = -manhattan * (lowTierRookieFight ? 7.5 : 4.5);
+      if (lowTierRookieFight) {
+        score += Math.max(0, 15 - ac) * 0.4;
+        score += Math.random() * 6;
+      } else {
+        score += Math.max(0, 16 - ac) * 1.4;
+        score += (1 - p.hp / Math.max(1, p.maxHp)) * 10;
+        if (p.hp <= m.damageSides) score += 5;
+        if (p.guarding) score -= 4;
+        if (this.pickBestFlankTile(floor, m, p)) score += 4;
+        score += Math.random() * 4;
+      }
       if (score > bestScore) {
         bestScore = score;
         best = p;

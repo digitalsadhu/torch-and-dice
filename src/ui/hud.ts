@@ -46,7 +46,7 @@ import {
   WORLD_FACTIONS,
 } from '../data/factions';
 import { TROPHY_RECIPES } from '../data/trophyCrafting';
-import { getSettlementTierInfo, getTownEconomy, getTownMageArchive, RESIDENTIAL_BUILDING_IDS } from '../data/worldPack';
+import { getQuestRecommendedLevel, getSettlementTierInfo, getTownEconomy, getTownMageArchive, RESIDENTIAL_BUILDING_IDS } from '../data/worldPack';
 import { getTownMapLayout } from '../data/townMaps';
 import {
   DUNGEON_HEXES,
@@ -2947,8 +2947,19 @@ export class HudController {
       (q) => q.townId !== town.id && (q.status === 'active' || q.status === 'completed')
     );
 
+    const partyLv = this.controller.getPartyMaxLevel();
+    const localOpen = local
+      .filter((q) => this.controller.isQuestUnlockedForParty(q))
+      .sort((a, b) => getQuestRecommendedLevel(a) - getQuestRecommendedLevel(b));
+    const localLocked = local
+      .filter((q) => !this.controller.isQuestUnlockedForParty(q))
+      .sort((a, b) => getQuestRecommendedLevel(a) - getQuestRecommendedLevel(b));
+
     const renderCard = (q: (typeof quests)[number]) => {
+      const reqLv = getQuestRecommendedLevel(q);
+      const locked = !this.controller.isQuestUnlockedForParty(q);
       const rewardItem = q.rewardItemId ? NAMED_ITEMS[q.rewardItemId]?.name : null;
+      const lvTag = `<span class="pill-badge" style="${locked ? 'color:#ff9b7a;border-color:#ff9b7a;' : 'color:#8cf2cc;border-color:#8cf2cc;'}">Lv ${reqLv}${locked ? '+' : ''}</span>`;
       const badge =
         q.status === 'completed'
           ? '<span class="pill-badge">READY TO CLAIM!</span>'
@@ -2956,11 +2967,15 @@ export class HudController {
             ? `<span class="pill-badge magic">ACTIVE (${q.progress}/${q.targetCount})</span>`
             : q.status === 'claimed'
               ? '<span class="pill-badge">CLAIMED</span>'
-              : '<span class="pill-badge">NEW</span>';
+              : locked
+                ? '<span class="pill-badge" style="color:#ff9b7a;border-color:#ff9b7a;">🔒 LOCKED</span>'
+                : '<span class="pill-badge">NEW</span>';
 
       let actionBtn = '';
-      if (q.status === 'available') {
+      if (q.status === 'available' && !locked) {
         actionBtn = `<button type="button" class="btn btn-gold btn-sm" data-action="accept-quest" data-quest-id="${q.id}">Accept</button>`;
+      } else if (q.status === 'available' && locked) {
+        actionBtn = `<span class="town-row-sub" style="color:#ff9b7a;white-space:nowrap;">Reach Lv ${reqLv}</span>`;
       } else if (q.status === 'completed' && q.townId === town.id) {
         actionBtn = `<button type="button" class="btn btn-gold btn-sm" data-action="claim-quest" data-quest-id="${q.id}">Claim!</button>`;
       } else if (q.status === 'completed') {
@@ -2969,9 +2984,9 @@ export class HudController {
       }
 
       return `
-        <div class="town-row">
+        <div class="town-row" style="${locked ? 'opacity:0.62;background:#111520;' : ''}">
           <div class="town-row-info">
-            <span class="town-row-title">${esc(q.title)} ${badge}</span>
+            <span class="town-row-title">${esc(q.title)} ${lvTag} ${badge}</span>
             <span class="town-row-sub">${esc(q.giverName)} (${esc(q.giverTitle)}) — ${esc(q.description)}</span>
             <span class="town-row-sub" style="color:var(--accent-gold)">Reward: ${q.rewardGp} GP · +${q.rewardXpEach} XP each${rewardItem ? ` · ${esc(rewardItem)}` : ''}</span>
           </div>
@@ -2981,8 +2996,13 @@ export class HudController {
     };
 
     return `
-      <div class="section-title">${esc(town.name)} — Local Quests &amp; Bounties</div>
-      ${local.length ? local.map(renderCard).join('') : '<div class="town-row-sub">No local postings.</div>'}
+      <div class="section-title">${esc(town.name)} — Contracts for Your Band (Highest Hero: Lv ${partyLv})</div>
+      ${localOpen.length ? localOpen.map(renderCard).join('') : '<div class="town-row-sub">No unlocked local postings yet — level up or check other settlements!</div>'}
+      ${
+        localLocked.length
+          ? `<div class="section-title" style="color:#a9b8cf;">🔒 Higher-Rank Contracts (Unlock at Higher Levels)</div>${localLocked.map(renderCard).join('')}`
+          : ''
+      }
       ${
         otherActive.length
           ? `<div class="section-title">Active Quests From Other Towns</div>${otherActive.map(renderCard).join('')}`

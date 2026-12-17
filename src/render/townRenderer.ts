@@ -433,10 +433,7 @@ export class TownRenderer {
       ctx.drawImage(atlas.canvases[spKey], 0, 0, 16, 16, sx + 4, sy + 2 + bobOffset, TILE_PX - 8, TILE_PX - 8);
 
       // Quest / Story [!] Pip
-      const hasQuestPip = (def.questIds ?? []).some((qid) => {
-        const q = controller.state.world.quests[qid];
-        return q && (q.status === 'available' || q.status === 'completed');
-      });
+      const hasQuestPip = controller.getNpcQuestBadge(def) !== null;
       if (hasQuestPip) {
         const bounce = Math.round(Math.sin(now * 0.007) * 2.5);
         ctx.fillStyle = '#151923';
@@ -1734,10 +1731,7 @@ export class TownRenderer {
         TILE_PX - 8
       );
 
-      const hasQuestPip = (def.questIds ?? []).some((qid) => {
-        const q = controller.state.world.quests[qid];
-        return q && (q.status === 'available' || q.status === 'completed');
-      });
+      const hasQuestPip = controller.getNpcQuestBadge(def) !== null;
       if (hasQuestPip) {
         const bounce = Math.round(Math.sin(now * 0.007) * 2.5);
         ctx.fillStyle = '#151923';

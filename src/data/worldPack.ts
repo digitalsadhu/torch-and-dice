@@ -135,6 +135,66 @@ export function getTownEconomy(townId: string): TownEconomyMeta {
   return TOWN_ECONOMY_META[townId] ?? TOWN_ECONOMY_META.oakhaven;
 }
 
+/** Curated minimum recommended hero level for every Borderland contract so Level 1 bands aren't flooded! */
+export const QUEST_RECOMMENDED_LEVELS: Record<string, number> = {
+  // Level 1 Starter Contracts
+  quest_oakhaven_cellar: 1,
+  quest_slay_gruk: 1,
+  quest_clear_ravine: 1,
+  quest_b11_kings_festival: 1,
+  quest_b9_clear_castle: 1,
+  quest_quasqueton_journal: 1,
+  // Level 2 Journeyman Contracts
+  quest_amulet_of_dawn: 2,
+  quest_quasqueton_hoard: 2,
+  quest_slay_vex: 2,
+  quest_b2_mad_hermit: 2,
+  quest_b2_minotaur: 2,
+  quest_b5_hill_ogre: 2,
+  quest_b6_murder_beneath: 2,
+  quest_b6_simion_contract: 2,
+  quest_b8_secret_of_the_rock: 2,
+  quest_b12_queens_harvest: 2,
+  // Level 3 Veteran Contracts
+  quest_forgotten_underkeep: 3,
+  quest_b2_shrine_of_chaos: 3,
+  quest_b3_eye_of_arik: 3,
+  quest_b3_catharandamus: 3,
+  quest_b5_hobgoblin_king: 3,
+  quest_b6_siren_bloom: 3,
+  quest_b6_unmask_veil: 3,
+  quest_b7_rahasia_plea: 3,
+  quest_b7_rahasia_talisman: 3,
+  quest_b8_harpy_queen: 3,
+  quest_b9_dungeons_terror: 3,
+  quest_b9_princess_sylvia: 3,
+  quest_b9_great_escape: 3,
+  quest_n1_reptile_god: 3,
+  // Level 4–5 Heroic & Name-Level Contracts
+  quest_people_of_the_pit: 4,
+  quest_assassins_of_the_pit: 4,
+  quest_b4_darius_cult: 4,
+  quest_b4_zargon_horn: 4,
+  quest_b5_red_dragon: 4,
+  quest_b7_banish_witches: 4,
+  quest_b7_free_maidens: 4,
+  quest_b8_crone_of_chaos: 4,
+  quest_b9_elwyn_sanctuary: 4,
+  quest_b10_nights_dark_terror: 4,
+  quest_x2_castle_amber: 5,
+  quest_i1_forbidden_city: 5,
+};
+
+export function getQuestRecommendedLevel(q: { id: string; recommendedLevel?: number; rewardGp?: number }): number {
+  if (q.recommendedLevel && q.recommendedLevel >= 1) return q.recommendedLevel;
+  if (QUEST_RECOMMENDED_LEVELS[q.id]) return QUEST_RECOMMENDED_LEVELS[q.id];
+  const gp = q.rewardGp ?? 150;
+  if (gp >= 1400) return 4;
+  if (gp >= 700) return 3;
+  if (gp >= 350) return 2;
+  return 1;
+}
+
 export function isResidentialBuilding(id: BuildingId): boolean {
   return id === 'cottage_1' || id === 'cottage_2' || id === 'cottage_3' || id === 'cottage_4';
 }
@@ -542,7 +602,7 @@ export function buildBorderlandsWorld(worldSeed: number): WorldState {
     mapX: 0.25,
     mapY: 0.58,
     connectedTownIds: ['ironford_keep', 'guidos_fort', 'specularum', 'kota_hutan'],
-    connectedDungeonIds: ['crypt_of_oakhaven', 'caverns_of_quasqueton', 'ravine_of_chaos', 'forgotten_underkeep', 'journey_to_the_rock', 'kings_festival'],
+    connectedDungeonIds: ['rusty_torch_cellar', 'crypt_of_oakhaven', 'caverns_of_quasqueton', 'ravine_of_chaos', 'forgotten_underkeep', 'journey_to_the_rock', 'kings_festival'],
     buildings: makeTownBuildings('The Rusty Torch', 'Borderland Outfitter', 'Chapel of the Dawn', 1, 1, 1, 0, 0, 0, 1, 0),
     tavernRecruits: rollTavernRecruits(hashSeed(worldSeed, 'tavern:oakhaven:d1'), 6, 1),
     emporiumStock: rollTownEmporiumStock(worldSeed, 'oakhaven'),
@@ -628,6 +688,28 @@ export function buildBorderlandsWorld(worldSeed: number): WorldState {
     emporiumStock: rollTownEmporiumStock(worldSeed, 'kota_hutan'),
     houseStash: [],
     houseRoster: [],
+  };
+
+  const rustyTorchCellar: DungeonState = {
+    id: 'rusty_torch_cellar',
+    name: 'The Rusty Torch Wine Cellar',
+    subtitle: 'Lv 1 Starter Crawl — Giant rats, a smuggler’s secret pantry & Griswold the Rat-King beneath Oakhaven’s tavern!',
+    theme: 'crypt',
+    difficulty: 1,
+    seed: hashSeed(worldSeed, 'dungeon:rusty_torch_cellar'),
+    maxDepth: 1,
+    connectedTownId: 'oakhaven',
+    mapX: 0.24,
+    mapY: 0.56,
+    floorSpecs: {
+      1: {
+        kind: 'blueprint',
+        blueprintId: 'oakhaven_cellar_f1',
+        bossId: 'cellar_rat_king',
+        relicItemId: 'cellar_silver_blade_1',
+      },
+    },
+    floors: {},
   };
 
   const cryptOfOakhaven: DungeonState = {
@@ -1062,6 +1144,24 @@ export function buildBorderlandsWorld(worldSeed: number): WorldState {
   };
 
   const quests: Record<string, QuestState> = {
+    quest_oakhaven_cellar: {
+      id: 'quest_oakhaven_cellar',
+      title: 'Rats in the Rusty Torch Cellar',
+      giverName: 'Innkeeper Marta',
+      giverTitle: 'Tavern Keeper',
+      townId: 'oakhaven',
+      dungeonId: 'rusty_torch_cellar',
+      description:
+        'Giant rats have overrun the wine cellar beneath The Rusty Torch! Drop through the Tavern Cellar Trapdoor right outside the inn and slay Griswold the Rat-King.',
+      objectiveType: 'slay_boss',
+      targetId: 'cellar_rat_king',
+      targetCount: 1,
+      progress: 0,
+      status: 'available',
+      rewardGp: 120,
+      rewardXpEach: 220,
+      recommendedLevel: 1,
+    },
     quest_slay_gruk: {
       id: 'quest_slay_gruk',
       title: 'The Ogre Beneath Oakhaven',
@@ -1871,6 +1971,7 @@ export function buildBorderlandsWorld(worldSeed: number): WorldState {
       [kotaHutan.id]: kotaHutan,
     },
     dungeons: {
+      [rustyTorchCellar.id]: rustyTorchCellar,
       [cryptOfOakhaven.id]: cryptOfOakhaven,
       [cavernsOfQuasqueton.id]: cavernsOfQuasqueton,
       [ravineOfChaos.id]: ravineOfChaos,

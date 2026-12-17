@@ -30,6 +30,20 @@ export interface BossDef {
 }
 
 export const NAMED_BOSSES: Record<string, BossDef> = {
+  cellar_rat_king: {
+    id: 'cellar_rat_king',
+    kind: 'giant_rat',
+    name: 'Griswold the Rat-King',
+    hp: 12,
+    ac: 13,
+    attackBonus: 1,
+    damageSides: 4,
+    range: 1,
+    xpValue: 110,
+    morale: 9,
+    undead: false,
+    hitDice: 2,
+  },
   gruk_barrow_ogre: {
     id: 'gruk_barrow_ogre',
     kind: 'ogre',

@@ -139,12 +139,12 @@ export function createNewCampaign(customSeed?: number): CampaignState {
     log: [
       {
         id: 1,
-        text: 'Welcome to The Oakhaven Borderlands! Accept Quests, check the Region Map, or delve into nearby dungeons.',
+        text: 'Welcome to Oakhaven! Accept "Rats in the Rusty Torch Cellar" on the Quest Board, then drop through the Tavern Cellar Trapdoor right beside The Rusty Torch for your Level 1 starter crawl!',
         tone: 'gold',
       },
       {
         id: 2,
-        text: '0 HP is permanent death. All Kill XP & Gold (1 GP = 1 XP) tally on safe return to Town.',
+        text: '0 HP is permanent death. All Kill XP & Gold (1 GP = 1 XP) tally on safe return to Town — higher-rank contracts unlock as your band levels up.',
         tone: 'warn',
       },
     ],
@@ -275,7 +275,11 @@ export function loadCampaign(): CampaignState | null {
       parsed.world.quests = freshWorld.quests;
     } else {
       for (const [qid, qDef] of Object.entries(freshWorld.quests)) {
-        if (!parsed.world.quests[qid]) parsed.world.quests[qid] = qDef;
+        if (!parsed.world.quests[qid]) {
+          parsed.world.quests[qid] = qDef;
+        } else if (qDef.recommendedLevel) {
+          parsed.world.quests[qid].recommendedLevel = qDef.recommendedLevel;
+        }
       }
     }
     if (!Array.isArray(parsed.world.events)) parsed.world.events = [];

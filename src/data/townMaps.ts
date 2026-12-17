@@ -381,6 +381,16 @@ const OAKHAVEN_LAYOUT: TownMapLayout = {
     { npcId: 'captain_garrik', x: 10, y: 6, requireBuildingId: 'watch' },
     { npcId: 'bren_tavern', x: 5, y: 6, requireFlag: 'rescued_bren' },
   ],
+  portals: [
+    {
+      dungeonId: 'rusty_torch_cellar',
+      depth: 1,
+      x: 7,
+      y: 5,
+      label: 'Tavern Cellar Trapdoor (Lv 1)',
+      sublabel: 'Rats in the Rusty Torch Wine Cellar — Starter Crawl',
+    },
+  ],
 };
 
 // ============================================================================

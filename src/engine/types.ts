@@ -949,6 +949,8 @@ export interface QuestState {
   rewardGp: number;
   rewardXpEach: number;
   rewardItemId?: string;
+  /** Minimum recommended hero level before patrons offer this contract (default derived from dungeon tier). */
+  recommendedLevel?: number;
 }
 
 export type TownStyle = 'village' | 'keep' | 'city' | 'elven';
