@@ -105,7 +105,7 @@ export class TownRenderer {
 
   private memberSpriteKey(m: PartyMember): SpriteKey {
     if (m.kind === 'hero' && m.heroClass) return m.heroClass;
-    return m.hirelingRole === 'porter' ? 'porter' : 'torchbearer';
+    return m.hirelingRole === 'porter' ? 'porter' : m.hirelingRole === 'warhound' ? 'wolf' : 'torchbearer';
   }
 
   private updateCamera(
@@ -1796,7 +1796,7 @@ export class TownRenderer {
             ctx,
             sx + TILE_PX / 2,
             sy + TILE_PX + 7,
-            `${h.name} (${h.hirelingRole === 'porter' ? 'Porter' : 'Torch-Bearer'} · Resting)`,
+            `${h.name} (${h.hirelingRole === 'porter' ? 'Porter' : h.hirelingRole === 'warhound' ? 'Warhound' : 'Torch-Bearer'} · Resting)`,
             true,
             '#ffd859'
           );

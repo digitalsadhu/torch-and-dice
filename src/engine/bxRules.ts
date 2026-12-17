@@ -766,7 +766,7 @@ export function getMaxTorchCapacity(state: CampaignState): number {
   for (const m of living) {
     if (m.kind === 'hero') {
       cap += 2;
-    } else if (m.hirelingRole === 'torchbearer' || m.hirelingRole === 'porter') {
+    } else if (m.hirelingRole === 'torchbearer' || m.hirelingRole === 'porter' || m.hirelingRole === 'warhound') {
       cap += 4;
     }
   }
@@ -784,7 +784,7 @@ export function computePartyEncumbrance(state: CampaignState): EncumbranceSummar
 
   for (const m of living) {
     if (m.kind === 'hireling') {
-      capacityCn += m.hirelingRole === 'porter' ? 800 : 350;
+      capacityCn += m.hirelingRole === 'porter' ? 800 : m.hirelingRole === 'warhound' ? 100 : 350;
     } else {
       const effStr = getEffectiveStr(m);
       capacityCn += 420 + Math.max(0, abilityMod(effStr) * 60) + (m.trinketTrait === 'ogre_strength' ? 300 : 0);
@@ -1073,14 +1073,18 @@ export function getRoleShortLabel(member: PartyMember): string {
   if (member.kind === 'hero' && member.heroClass) {
     return CLASS_META[member.heroClass].shortLabel;
   }
-  return member.hirelingRole === 'porter' ? 'PRT' : 'TRC';
+  return member.hirelingRole === 'porter' ? 'PRT' : member.hirelingRole === 'warhound' ? 'HND' : 'TRC';
 }
 
 export function getRoleLabel(member: PartyMember): string {
   if (member.kind === 'hero' && member.heroClass) {
     return CLASS_META[member.heroClass].label;
   }
-  return member.hirelingRole === 'porter' ? 'Porter' : 'Torchbearer';
+  return member.hirelingRole === 'porter'
+    ? 'Porter'
+    : member.hirelingRole === 'warhound'
+      ? 'Warhound'
+      : 'Torchbearer';
 }
 
 export function getClassTitle(member: PartyMember): string {
@@ -1337,21 +1341,23 @@ export function createHireling(
     dex: rng.roll3d6(),
     cha: rng.roll3d6(),
   };
-  const maxHp = role === 'porter' ? 4 : 3;
+  const HOUND_NAMES = ['Fang', 'Bramble', 'Ash', 'Rook', 'Briar', 'Copper', 'Grim'];
+  const isHound = role === 'warhound';
+  const maxHp = isHound ? 9 : role === 'porter' ? 4 : 3;
   return {
     id: makeId('hire'),
-    name: overrideName ?? rng.pick(HIRELING_NAMES),
+    name: overrideName ?? rng.pick(isHound ? HOUND_NAMES : HIRELING_NAMES),
     kind: 'hireling',
     hirelingRole: role,
-    level: 0,
+    level: isHound ? 1 : 0,
     xp: 0,
     nextLevelXp: 99999,
-    abilities,
+    abilities: isHound ? { str: 14, int: 4, wis: 13, con: 14, dex: 14, cha: 10 } : abilities,
     hp: maxHp,
     maxHp,
-    baseAttackBonus: 0,
-    weaponId: 'club',
-    armorId: 'unarmored',
+    baseAttackBonus: isHound ? 1 : 0,
+    weaponId: isHound ? 'shortsword' : 'club',
+    armorId: isHound ? 'leather' : 'unarmored',
     hasShield: false,
     spellbook: [],
     spellsMemorized: [],
@@ -1361,12 +1367,12 @@ export function createHireling(
     x: 0,
     y: 0,
     hasMoved: false,
-    movesRemaining: 4,
-    maxMoves: 4,
+    movesRemaining: isHound ? 6 : 4,
+    maxMoves: isHound ? 6 : 4,
     hasActed: false,
     guarding: false,
-    morale: 7,
-    wageGp: role === 'porter' ? 15 : 10,
+    morale: isHound ? 10 : 7,
+    wageGp: isHound ? 35 : role === 'porter' ? 15 : 10,
   };
 }
 

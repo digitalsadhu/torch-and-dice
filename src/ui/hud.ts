@@ -1532,7 +1532,12 @@ export class HudController {
 
   private portraitFor(m: PartyMember): string {
     const atlas = getSpriteAtlas();
-    const key = m.kind === 'hero' && m.heroClass ? m.heroClass : m.hirelingRole ?? 'torchbearer';
+    const key =
+      m.kind === 'hero' && m.heroClass
+        ? m.heroClass
+        : m.hirelingRole === 'warhound'
+          ? 'wolf'
+          : m.hirelingRole ?? 'torchbearer';
     return atlas.portraitUrls[key] ?? atlas.portraitUrls.fighter;
   }
 
@@ -2904,18 +2909,21 @@ export class HudController {
     const wageDiscount = tav.level >= 2 ? 0.8 : 1.0;
     const torchWage = Math.round(10 * wageDiscount);
     const porterWage = Math.round(15 * wageDiscount);
+    const houndWage = Math.round(35 * wageDiscount);
 
     const recruitsHtml = town.tavernRecruits
       .map((rec) => {
         const m = rec.member;
         const a = m.abilities;
+        const isNamed = Boolean(m.bio);
         return `
-          <div class="town-row">
+          <div class="town-row" style="${isNamed ? 'border-color:#d4b362;background:#1c1912;' : ''}">
             <div class="town-row-info">
-              <span class="town-row-title">${esc(m.name)} — Lv${m.level} ${getRoleLabel(m)} (HP ${m.maxHp}, AC ${getMemberAc(m)})</span>
+              <span class="town-row-title">${isNamed ? '★ ' : ''}${esc(m.name)}${m.epithet ? ` <span style="color:#ffd859;">${esc(m.epithet)}</span>` : ''} — Lv${m.level} ${getRoleLabel(m)} (HP ${m.maxHp}, AC ${getMemberAc(m)})</span>
+              ${m.bio ? `<span class="town-row-sub" style="color:#e6d7b0;font-style:italic;">${esc(m.bio)}</span>` : ''}
               <span class="town-row-sub">STR ${a.str} INT ${a.int} WIS ${a.wis} CON ${a.con} DEX ${a.dex} CHA ${a.cha}</span>
             </div>
-            <button type="button" class="btn btn-sm" data-action="recruit-hero" data-candidate-id="${rec.id}" ${heroCount >= 4 ? 'disabled' : ''}>Recruit</button>
+            <button type="button" class="btn btn-sm ${isNamed ? 'btn-gold' : ''}" data-action="recruit-hero" data-candidate-id="${rec.id}" ${heroCount >= 4 ? 'disabled' : ''}>Recruit</button>
           </div>
         `;
       })
@@ -2997,8 +3005,15 @@ export class HudController {
         </div>
         <button type="button" class="btn btn-sm" data-action="hire-hireling" data-role="porter" ${hireCount >= 2 || this.controller.getAvailableTownGp() < porterWage ? 'disabled' : ''}>${porterWage} GP</button>
       </div>
+      <div class="town-row" style="border-color:#7ea8be;background:#131d29;">
+        <div class="town-row-info">
+          <span class="town-row-title">🐺 Trained Borderland Warhound (HP 9, MV 6, 1d6 Bite!)</span>
+          <span class="town-row-sub">Loyal scent-hound — halves Camp Ambush chance &amp; fights fiercely at Morale 10!</span>
+        </div>
+        <button type="button" class="btn btn-sm btn-gold" data-action="hire-hireling" data-role="warhound" ${hireCount >= 2 || this.controller.getAvailableTownGp() < houndWage ? 'disabled' : ''}>${houndWage} GP</button>
+      </div>
       ${state.party
-        .filter((m) => m.alive && m.kind === 'hireling')
+        .filter((m) => m.alive && m.kind === 'hireling' && m.hirelingRole !== 'warhound')
         .map((ret) => {
           const delves = ret.delvesSurvived ?? 0;
           const canPromote = delves >= 3 && heroCount < 4;
@@ -5498,7 +5513,11 @@ export class HudController {
           }
           break;
         case 'hire-hireling':
-          if (target.dataset.role === 'torchbearer' || target.dataset.role === 'porter') {
+          if (
+            target.dataset.role === 'torchbearer' ||
+            target.dataset.role === 'porter' ||
+            target.dataset.role === 'warhound'
+          ) {
             this.controller.hireHireling(target.dataset.role);
           }
           break;

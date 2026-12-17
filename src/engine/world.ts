@@ -24,6 +24,7 @@ import { compileBlueprintFloor } from '../data/blueprints';
 import { rollInitialWanderingPool } from '../data/wanderingTables';
 import { buildBorderlandsWorld } from '../data/worldPack';
 import { buildInitialOverworldState, DUNGEON_HEXES, hexKey, STARTER_REVEALED_DUNGEONS } from '../data/overworldMap';
+import { NAMED_BORDERLAND_ADVENTURERS } from '../data/namedAdventurers';
 import { hashSeed, SeededRng } from './rng';
 
 const STORAGE_KEY = 'torch_and_dice_bx_campaign_v1';
@@ -40,8 +41,24 @@ export function rollTavernRecruits(
     [pool[i], pool[j]] = [pool[j], pool[i]];
   }
   const recruits: RecruitCandidate[] = [];
+  // Include 1–2 hand-crafted Named Borderland Adventurers with distinct bios & epithets!
+  const namedPool = [...NAMED_BORDERLAND_ADVENTURERS];
+  const namedSlots = Math.min(tavernLevel >= 2 ? 2 : 1, namedPool.length);
+  for (let n = 0; n < namedSlots; n++) {
+    const pickIdx = rng.int(0, namedPool.length - 1);
+    const nd = namedPool.splice(pickIdx, 1)[0];
+    const hero = createHero(nd.heroClass, rng, nd.name, true);
+    hero.epithet = nd.epithet;
+    hero.bio = nd.bio;
+    if (nd.startingScar) hero.scars = [nd.startingScar];
+    if (tavernLevel >= 2) {
+      hero.xp = hero.nextLevelXp;
+      applyLevelUp(hero);
+    }
+    recruits.push({ id: makeId('rec'), member: hero });
+  }
   const total = Math.min(tavernLevel >= 3 ? 7 : count, pool.length);
-  for (let i = 0; i < total; i++) {
+  for (let i = namedSlots; i < total; i++) {
     const hero = createHero(pool[i], rng);
     // Upgraded Taverns attract seasoned Lv 2 veterans!
     if (tavernLevel >= 2 && i < (tavernLevel >= 3 ? 3 : 2)) {

@@ -7,7 +7,7 @@ export type HeroClass =
   | 'elf'
   | 'halfling';
 
-export type HirelingRole = 'torchbearer' | 'porter';
+export type HirelingRole = 'torchbearer' | 'porter' | 'warhound';
 
 export interface AbilityScores {
   str: number;
@@ -255,6 +255,8 @@ export interface PartyMember {
   delvesSurvived?: number;
   /** Number of bosses / Dungeon Lords felled while in the vanguard. */
   bossKills?: number;
+  /** Optional short backstory bio for named Borderland Tavern Adventurers. */
+  bio?: string;
 }
 
 export interface FallenRecord {

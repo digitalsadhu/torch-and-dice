@@ -375,7 +375,7 @@ export class CanvasRenderer {
 
   private memberSpriteKey(m: PartyMember): SpriteKey {
     if (m.kind === 'hero' && m.heroClass) return m.heroClass;
-    return m.hirelingRole === 'porter' ? 'porter' : 'torchbearer';
+    return m.hirelingRole === 'porter' ? 'porter' : m.hirelingRole === 'warhound' ? 'wolf' : 'torchbearer';
   }
 
   private isSolidWallLike(floor: DungeonFloor, x: number, y: number): boolean {

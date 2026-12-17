@@ -657,7 +657,7 @@ export class GameController {
       this.emit();
       return;
     }
-    const baseCost = role === 'porter' ? 15 : 10;
+    const baseCost = role === 'warhound' ? 35 : role === 'porter' ? 15 : 10;
     const cost = town.buildings.tavern.level >= 2 ? Math.floor(baseCost * 0.8) : baseCost;
     if (!this.spendTownGold(cost)) {
       this.addLog(`Need ${cost} GP to hire a ${role}.`, 'warn');
@@ -3118,8 +3118,11 @@ export class GameController {
     });
     if (banter) this.addLog(banter, 'normal');
     const hasThief = living.some((h) => h.heroClass === 'thief');
+    const hasHound = this.getLivingHirelings().some((h) => h.hirelingRole === 'warhound');
     const t = getHexTerrain(ow.partyHex.q, ow.partyHex.r);
-    if (!findTownAtHex(ow.partyHex.q, ow.partyHex.r) && Math.random() < (hasThief ? 0.08 : 0.18)) {
+    const baseAmbush = hasThief ? 0.08 : 0.18;
+    const campAmbushChance = hasHound ? baseAmbush * 0.5 : baseAmbush;
+    if (!findTownAtHex(ow.partyHex.q, ow.partyHex.r) && Math.random() < campAmbushChance) {
       const avgLv = living.reduce((s, h) => s + h.level, 0) / Math.max(1, living.length);
       ow.pendingEncounter = rollWildernessEncounter(
         t,
@@ -10889,7 +10892,8 @@ export class GameController {
       }
     }
 
-    const ambushed = !hasSpikedProtection && rollDie(6) <= 2;
+    const hasHound = this.getLivingHirelings().some((h) => h.hirelingRole === 'warhound');
+    const ambushed = !hasSpikedProtection && rollDie(6) <= (hasHound ? 1 : 2);
 
     if (ambushed) {
       const dungeon = getCurrentDungeon(this.state);
