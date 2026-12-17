@@ -6706,7 +6706,7 @@ export class GameController {
     this.emit();
   }
 
-  public useStairs(): void {
+  public useStairs(forcePrevFloor = false): void {
     const leader = this.getLeader();
     const floor = getCurrentFloor(this.state);
     const dungeon = getCurrentDungeon(this.state);
@@ -6786,7 +6786,11 @@ export class GameController {
         );
         this.addLog('Bolted out the cave mouth back into the Ravine of Chaos!', 'warn');
         this.emit();
-      } else if (floor.depth === 1 || floor.scriptState?.collapseActive) {
+        return;
+      }
+      const isB6SurfaceExit =
+        floor.blueprintId === 'b6_streets_f2' || floor.blueprintId === 'b6_chambers_f3';
+      if (floor.depth === 1 || floor.scriptState?.collapseActive || isB6SurfaceExit) {
         this.returnToTown();
       } else {
         const prevDepth = floor.depth - 1;
@@ -6837,7 +6841,9 @@ export class GameController {
         this.emit();
         return;
       }
-      if (floor.depth === 1 || floor.scriptState?.collapseActive) {
+      const isB6DirectTownExit =
+        floor.blueprintId === 'b6_streets_f2' || floor.blueprintId === 'b6_chambers_f3';
+      if (!forcePrevFloor && (floor.depth === 1 || floor.scriptState?.collapseActive || isB6DirectTownExit)) {
         this.returnToTown();
       } else {
         const prevDepth = floor.depth - 1;

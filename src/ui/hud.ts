@@ -1255,7 +1255,8 @@ export class HudController {
     }
 
     if (tile === 'stairs_up') {
-      const isB6Hatch = floor.blueprintId === 'b6_streets_f2';
+      const isB6Streets = floor.blueprintId === 'b6_streets_f2';
+      const isB6Chambers = floor.blueprintId === 'b6_chambers_f3';
       const isRavineTrailhead = floor.blueprintId === 'caves_of_chaos_ravine';
       const isChaosCaveExit =
         floor.blueprintId === 'caves_of_chaos_f1' ||
@@ -1263,26 +1264,32 @@ export class HudController {
         floor.blueprintId === 'caves_of_chaos_f3' ||
         floor.blueprintId === 'caves_of_chaos_f4';
       const label =
-        floor.depth === 1 || floor.scriptState?.collapseActive
-          ? `Return to Town & Tally XP (+${state.carriedGp} GP)`
+        floor.depth === 1 || floor.scriptState?.collapseActive || isB6Streets || isB6Chambers
+          ? `Return to ${isB6Streets || isB6Chambers ? 'Specularum' : 'Town'} & Tally XP (+${state.carriedGp} GP)`
           : isChaosCaveExit
             ? 'Step Out into the Ravine of Chaos'
-            : isB6Hatch
-              ? 'Descend to Specularum Cellars (Act I)'
-              : `Ascend to Floor ${floor.depth - 1}`;
+            : `Ascend to Floor ${floor.depth - 1}`;
       const title = floor.scriptState?.collapseActive
         ? 'Sunlit Escape Shaft (Pit Collapsing!)'
         : isRavineTrailhead
           ? 'Ravine Trailhead'
           : isChaosCaveExit
             ? 'Cave Mouth Exit'
-            : isB6Hatch
-              ? 'Cellar Hatch Down'
-              : 'Stone Stairs Up';
+            : isB6Streets
+              ? 'Vinter’s Lane Alley / Cellar Hatch'
+              : isB6Chambers
+                ? 'Blue Water Mead Hall Exit'
+                : 'Stone Stairs Up';
+      const secondaryBtn = isB6Streets
+        ? `<button type="button" class="btn btn-sm" data-action="use-stairs-prev">Descend Hatch &rarr; Cellars (F1)</button>`
+        : isB6Chambers
+          ? `<button type="button" class="btn btn-sm" data-action="use-stairs-prev">Return to Streets (F2)</button>`
+          : '';
       this.overlayEl.innerHTML = `
         <div class="stairs-prompt">
           <span>${title}</span>
           <button type="button" class="btn btn-gold btn-sm" data-action="use-stairs">[E] ${label}</button>
+          ${secondaryBtn}
         </div>
       `;
     } else if (tile === 'stairs_down') {
@@ -5339,6 +5346,9 @@ export class HudController {
           break;
         case 'use-stairs':
           this.controller.useStairs();
+          break;
+        case 'use-stairs-prev':
+          this.controller.useStairs(true);
           break;
         case 'return-after-wipe':
           this.controller.returnToTown(true);
