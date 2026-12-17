@@ -1755,15 +1755,20 @@ export class HudController {
     const townId = findTownAtHex(ow.partyHex.q, ow.partyHex.r);
     const dungeonId = findDungeonAtHex(ow.partyHex.q, ow.partyHex.r);
     const poi = findPoiAtHex(ow.partyHex.q, ow.partyHex.r);
+    const roamerHere = (ow.roamers ?? []).find(
+      (rm) => !rm.resolved && rm.q === ow.partyHex.q && rm.r === ow.partyHex.r
+    );
     const autoPath = this.controller.getOverworldAutoPath();
 
     const primaryBtn = townId
       ? `<button type="button" class="btn btn-gold btn-primary-span" data-action="ow-enter-town">[E] Enter ${esc(state.world.towns[townId]?.name ?? 'Town')}</button>`
       : dungeonId && ow.discoveredDungeons.includes(dungeonId)
         ? `<button type="button" class="btn btn-gold btn-primary-span" data-action="ow-descend">[E] Delve ${esc(state.world.dungeons[dungeonId]?.name ?? 'Dungeon')}</button>`
-        : poi && !ow.visitedPois.includes(poi.id)
-          ? `<button type="button" class="btn btn-gold btn-primary-span" data-action="ow-poi">[E] Investigate ${esc(poi.name)}</button>`
-          : `<button type="button" class="btn btn-primary-span" disabled>[E] March with WASD or Click Any Hex</button>`;
+        : roamerHere
+          ? `<button type="button" class="btn btn-gold btn-primary-span" data-action="ow-roamer" data-roamer-id="${roamerHere.id}">[E] ${roamerHere.kind === 'tinker_wagon' ? 'Trade with' : roamerHere.kind === 'rival_party' ? 'Parley with' : 'Engage'} ${esc(roamerHere.name)}</button>`
+          : poi && !ow.visitedPois.includes(poi.id)
+            ? `<button type="button" class="btn btn-gold btn-primary-span" data-action="ow-poi">[E] Investigate ${esc(poi.name)}</button>`
+            : `<button type="button" class="btn btn-primary-span" disabled>[E] March with WASD or Click Any Hex</button>`;
 
     this.actionBarEl.innerHTML = `
       ${primaryBtn}
@@ -1950,6 +1955,37 @@ export class HudController {
       .map((m, idx) => this.renderMemberCard(m, idx, true, false))
       .join('');
 
+    const activeRoamers = (ow.roamers ?? []).filter((rm) => !rm.resolved);
+    const roamersSectionHtml =
+      activeRoamers.length > 0
+        ? `
+          <div class="section-title">Living World: Bounties, Raiders &amp; Travelers</div>
+          ${activeRoamers
+            .map((rm) => {
+              const dist = hexDistance(q, r, rm.q, rm.r);
+              const daysLeft = Math.max(1, rm.expiresDay - state.world.day);
+              const tag =
+                rm.kind === 'raider_warband'
+                  ? `<span class="pill-badge danger">RAID · +${rm.rewardGp ?? 150}g</span>`
+                  : rm.kind === 'monster_bounty'
+                    ? `<span class="pill-badge" style="color:var(--accent-orange);border-color:var(--accent-orange)">BOUNTY · +${rm.rewardGp ?? 250}g</span>`
+                    : rm.kind === 'tinker_wagon'
+                      ? `<span class="pill-badge magic">TINKER · ${rm.offerSpellId ? esc(SPELLS[rm.offerSpellId]?.name ?? 'Scroll') : 'Scroll'}</span>`
+                      : `<span class="pill-badge">RIVALS</span>`;
+              return `
+                <div class="town-row">
+                  <div class="town-row-info">
+                    <span class="town-row-title">${esc(rm.name)} ${tag}</span>
+                    <span class="town-row-sub">${dist === 0 ? 'Here Now!' : `${dist} hexes away (${rm.q},${rm.r})`} · ${daysLeft}d left</span>
+                  </div>
+                  <button type="button" class="btn btn-sm ${dist === 0 ? 'btn-gold' : ''}" data-action="${dist === 0 ? 'ow-roamer' : 'ow-march-to'}" data-roamer-id="${rm.id}" data-q="${rm.q}" data-r="${rm.r}">${dist === 0 ? 'Engage' : 'Track'}</button>
+                </div>
+              `;
+            })
+            .join('')}
+        `
+        : '';
+
     this.sidePanelEl.innerHTML = `
       <div class="scroll-region" style="padding:10px;">
         <div class="town-row" style="background:#141d2e;border-color:#3a567a;margin-bottom:6px;">
@@ -1962,6 +1998,7 @@ export class HudController {
         ${caravanBanner}
         ${townServicesHtml}
         ${currentFeatureHtml}
+        ${roamersSectionHtml}
         <div class="section-title">Known Settlements (Click to Auto-March)</div>
         ${townRouteRows}
         <div class="section-title">Discovered Dungeons &amp; Ruins</div>
@@ -4920,6 +4957,9 @@ export class HudController {
           break;
         case 'ow-poi':
           this.controller.interactOverworldPoi();
+          break;
+        case 'ow-roamer':
+          this.controller.interactOverworldRoamer(target.dataset.roamerId);
           break;
         case 'ow-camp':
           this.controller.overworldCamp();

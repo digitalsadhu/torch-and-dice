@@ -406,6 +406,53 @@ export class OverworldRenderer {
       }
     }
 
+    // 5b. Living World Roamers (Wandering Tinker, Marching Raiders, Monster Bounties, Rival Bands)
+    for (const rm of ow.roamers ?? []) {
+      if (rm.resolved) continue;
+      const { x: rx, y: ry } = this.hexToPixel(rm.q, rm.r, r, ox, oy);
+      const pulse = 0.55 + 0.4 * Math.sin(now * 0.008 + rm.q);
+      const color =
+        rm.kind === 'raider_warband'
+          ? '#ff5b5b'
+          : rm.kind === 'monster_bounty'
+            ? '#ff9d47'
+            : rm.kind === 'tinker_wagon'
+              ? '#67dcff'
+              : '#c89bff';
+      const icon =
+        rm.kind === 'raider_warband'
+          ? '☠'
+          : rm.kind === 'monster_bounty'
+            ? '★'
+            : rm.kind === 'tinker_wagon'
+              ? '🛒'
+              : '⚑';
+      ctx.save();
+      ctx.strokeStyle = color;
+      ctx.globalAlpha = pulse;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(rx, ry, r * 0.56, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = 'rgba(14, 18, 28, 0.92)';
+      ctx.beginPath();
+      ctx.arc(rx, ry, r * 0.36, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.fillStyle = color;
+      ctx.font = 'bold 11px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(icon, rx, ry + 4);
+      const hovered = hoverHex?.q === rm.q && hoverHex?.r === rm.r;
+      if (hovered || (ow.partyHex.q === rm.q && ow.partyHex.r === rm.r)) {
+        this.drawPill(ctx, rx, ry - r * 0.72, rm.name, color);
+      }
+      ctx.restore();
+    }
+
     // 6. Towns & Caravan Destination Beacon
     for (const [tid, pos] of Object.entries(TOWN_HEXES)) {
       const town = world.towns[tid];

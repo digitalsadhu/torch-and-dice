@@ -60,6 +60,7 @@ import {
 import { rollInitialWanderingPool, rollSingleWanderingGroup } from '../data/wanderingTables';
 import { getCalendarDate, SEASON_META } from '../data/calendar';
 import { rollWeatherForDay, WEATHER_META } from '../data/weather';
+import { tickOverworldRoamers } from '../data/livingWorld';
 import { spawnNamedBoss } from '../data/bosses';
 import { BOSS_SPELLBOOK_DROPS, instantiateNamedItem, NAMED_ITEMS } from '../data/items';
 import { ALL_NPCS, NPCS } from '../data/npcs';
@@ -1800,6 +1801,13 @@ export class GameController {
       this.addLog(`${wm.icon} WEATHER: ${wm.label} — ${wm.flavor}`, nextWeather === 'blizzard' || nextWeather === 'eerie_mist' ? 'warn' : 'normal');
     }
 
+    // Advance living overworld roamers (marching raiders, wandering tinker wagons, dynamic monster bounties & rival bands)
+    const owLive = this.getOverworldState();
+    const roamerLogs = tickOverworldRoamers(this.state.world, owLive);
+    for (const msg of roamerLogs) {
+      this.addLog(msg, msg.startsWith('RAID ALERT') ? 'danger' : 'gold');
+    }
+
     this.tickTownConstruction();
     this.tickBankInterest();
     this.tickTownCivicIncome();
@@ -1984,6 +1992,9 @@ export class GameController {
     if (!this.state.world.overworld) {
       this.state.world.overworld = buildInitialOverworldState(this.state.world);
     }
+    if (!this.state.world.overworld.roamers || this.state.world.overworld.roamers.length === 0) {
+      tickOverworldRoamers(this.state.world, this.state.world.overworld);
+    }
     return this.state.world.overworld;
   }
 
@@ -2111,6 +2122,11 @@ export class GameController {
       const poi = findPoiAtHex(goalQ, goalR);
       if (poi && !ow.visitedPois.includes(poi.id)) {
         this.interactOverworldPoi();
+        return;
+      }
+      const roamer = (ow.roamers ?? []).find((rm) => !rm.resolved && rm.q === goalQ && rm.r === goalR);
+      if (roamer) {
+        this.interactOverworldRoamer(roamer.id);
         return;
       }
       return;
@@ -2533,6 +2549,28 @@ export class GameController {
           this.addLog(`${poi.name} cleared! ${d.name} Threat dropped by -15%!`, 'gold');
         }
       }
+      if (sk.roamerId) {
+        const rm = (ow.roamers ?? []).find((r) => r.id === sk.roamerId);
+        if (rm && !rm.resolved) {
+          rm.resolved = true;
+          const pay = rm.rewardGp ?? sk.rewardGp ?? 150;
+          this.state.treasuryGp += pay;
+          sfx.play('levelup');
+          if (rm.kind === 'raider_warband' && rm.targetTownId) {
+            const d = Object.values(this.state.world.dungeons).find(
+              (dg) => dg.connectedTownId === rm.targetTownId && !dg.bossDefeated
+            );
+            if (d) d.threat = Math.max(0, Math.round(((d.threat ?? 0) - 15) * 10) / 10);
+            this.refreshThreatWorldEvents();
+            this.addLog(
+              `WAR-BAND INTERCEPTED! ${rm.name} crushed — collected +${pay} GP Militia bounty & pushed regional Threat back!`,
+              'gold'
+            );
+          } else {
+            this.addLog(`BOUNTY CLAIMED! ${rm.name} slain — Watch pays +${pay} GP trophy reward!`, 'gold');
+          }
+        }
+      }
     } else {
       this.addLog('Broke off from the wilderness skirmish back onto the Borderlands trail.', 'warn');
     }
@@ -2540,6 +2578,119 @@ export class GameController {
     ow.partyHex = { q: sk.returnQ, r: sk.returnR };
     ow.activeSkirmish = null;
     this.state.world.currentLocation = { kind: 'overworld', q: sk.returnQ, r: sk.returnR };
+    this.emit();
+  }
+
+  public interactOverworldRoamer(roamerId?: string): void {
+    const ow = this.getOverworldState();
+    const rm = roamerId
+      ? (ow.roamers ?? []).find((r) => r.id === roamerId && !r.resolved)
+      : (ow.roamers ?? []).find((r) => !r.resolved && r.q === ow.partyHex.q && r.r === ow.partyHex.r);
+    if (!rm) return;
+    if (rm.q !== ow.partyHex.q || rm.r !== ow.partyHex.r) {
+      this.setOverworldAutoPath(rm.q, rm.r);
+      return;
+    }
+
+    if (rm.kind === 'tinker_wagon') {
+      const spId = rm.offerSpellId ?? 'web';
+      const spDef = SPELLS[spId];
+      const cost = rm.offerCostGp ?? 85;
+      const avail = this.state.treasuryGp + (this.state.bankedGp ?? 0);
+      if (spDef && avail >= cost && this.spendTownGold(cost)) {
+        const scrollItem: InventoryItem = {
+          id: makeId('scroll'),
+          category: 'scroll',
+          templateId: `scroll_${spId}`,
+          name: `Scroll of ${spDef.name}`,
+          identified: true,
+          weightCn: 5,
+          valueGp: 90 * spDef.level,
+          spellId: spId,
+        };
+        this.state.pack.push(scrollItem);
+        this.state.supplies.rations += 3;
+        rm.resolved = true;
+        sfx.play('chest');
+        this.addLog(
+          `Wandering Tinker trade (${cost} GP): Bought Scroll of ${spDef.name} (added to Pack — cast or copy to Spellbook!) + 3 bonus Rations!`,
+          'magic'
+        );
+        this.onLootAcquired?.({
+          kind: 'chest',
+          title: 'Wandering Tinker Bargain!',
+          subtitle: rm.name,
+          supplies: ['3 Bonus Trail Rations'],
+          items: [scrollItem],
+        });
+      } else {
+        this.state.supplies.rations += 2;
+        rm.resolved = true;
+        sfx.play('chest');
+        this.addLog(
+          `The Wandering Tinker couldn’t make a scroll sale (needed ${cost} GP for ${spDef?.name ?? 'Scroll'}), but shared 2 Trail Rations and road news before rolling on!`,
+          'gold'
+        );
+      }
+      this.emit();
+      return;
+    }
+
+    if (rm.kind === 'rival_party') {
+      rm.resolved = true;
+      this.state.supplies.torches += 2;
+      this.state.supplies.rations += 2;
+      // Reveal an undiscovered outdoor dungeon hex on the Overworld Atlas!
+      const hiddenId = Object.keys(DUNGEON_HEXES).find((did) => !ow.discoveredDungeons.includes(did));
+      let revealMsg = '';
+      if (hiddenId && DUNGEON_HEXES[hiddenId]) {
+        ow.discoveredDungeons.push(hiddenId);
+        const dh = DUNGEON_HEXES[hiddenId];
+        if (!ow.exploredHexes.includes(hexKey(dh.q, dh.r))) {
+          ow.exploredHexes.push(hexKey(dh.q, dh.r));
+        }
+        const dName = this.state.world.dungeons[hiddenId]?.name ?? hiddenId;
+        revealMsg = ` They marked ${dName} (${dh.q},${dh.r}) on your Atlas!`;
+      }
+      sfx.play('levelup');
+      this.addLog(
+        `Shared a trail fire with ${rm.name}: swapped dungeon lore (+2 Torches, +2 Rations)!${revealMsg}`,
+        'gold'
+      );
+      this.emit();
+      return;
+    }
+
+    // Raider War-Band or Dynamic Monster Bounty -> launch tactical wilderness skirmish!
+    const terrain = getHexTerrain(rm.q, rm.r);
+    const seed = hashSeed(this.state.world.seed, `roamer_skirmish:${rm.id}:${this.state.world.day}`);
+    const floor = buildWildernessSkirmishFloor(
+      {
+        id: makeId('enc'),
+        title: rm.name,
+        description: rm.description,
+        terrain,
+        friendly: false,
+        monsters: [{ kind: rm.monsterKind ?? 'troll', count: rm.monsterCount ?? 1, name: rm.name }],
+        rewardGp: rm.rewardGp ?? 180,
+      },
+      seed
+    );
+    ow.activeSkirmish = {
+      returnQ: rm.q,
+      returnR: rm.r,
+      title: rm.name,
+      terrain,
+      rewardGp: rm.rewardGp ?? 180,
+      roamerId: rm.id,
+      roamerKind: rm.kind,
+      floor,
+    };
+    this.state.world.currentLocation = { kind: 'dungeon', dungeonId: '__wilderness__', depth: 1 };
+    this.deployPartyNear(floor, floor.stairsUp.x, floor.stairsUp.y);
+    this.recomputeVisibility();
+    this.checkForCombatTrigger();
+    this.addLog(`ENGAGED ${rm.name.toUpperCase()}! Defeat the foes and step onto the Trail Exit [E] to claim your bounty!`, 'danger');
     this.emit();
   }
 

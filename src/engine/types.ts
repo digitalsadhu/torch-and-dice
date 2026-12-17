@@ -1227,6 +1227,29 @@ export interface OverworldEncounterState {
   isCaravanAmbush?: boolean;
 }
 
+export type OverworldRoamerKind =
+  | 'tinker_wagon'
+  | 'raider_warband'
+  | 'monster_bounty'
+  | 'rival_party';
+
+export interface OverworldRoamer {
+  id: string;
+  kind: OverworldRoamerKind;
+  name: string;
+  description: string;
+  q: number;
+  r: number;
+  expiresDay: number;
+  rewardGp?: number;
+  targetTownId?: string;
+  monsterKind?: MonsterKind;
+  monsterCount?: number;
+  offerSpellId?: SpellId;
+  offerCostGp?: number;
+  resolved?: boolean;
+}
+
 export interface WildernessSkirmishContext {
   returnQ: number;
   returnR: number;
@@ -1234,6 +1257,8 @@ export interface WildernessSkirmishContext {
   terrain: HexTerrain;
   rewardGp: number;
   poiId?: string;
+  roamerId?: string;
+  roamerKind?: OverworldRoamerKind;
   isCaravanAmbush?: boolean;
   floor: DungeonFloor;
 }
@@ -1247,10 +1272,14 @@ export interface OverworldState {
   visitedPois: string[];
   /** Owns a River Skiff / Coastal Sloop for 2x water travel along rivers & Bay of Specularum! */
   hasBoat?: boolean;
+  /** Owns a Coastal Sloop purchased at Specularum Harbor to sail Deep Sea islands! */
+  hasSloop?: boolean;
   activeCaravan?: CaravanContract | null;
   pendingEncounter?: OverworldEncounterState | null;
   /** Active tactical wilderness skirmish map when fighting an overworld ambush or POI! */
   activeSkirmish?: WildernessSkirmishContext | null;
+  /** Temporary living-world roamers on the Hexcrawl map (tinker wagons, marching raiders, monster bounties, rival bands). */
+  roamers?: OverworldRoamer[];
 }
 
 export type LocationRef =
