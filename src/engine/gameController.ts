@@ -259,6 +259,17 @@ export class GameController {
   public onSleepTransition?: (info: SleepTransitionInfo) => void;
   public onBossDefeated?: (info: BossDefeatBannerInfo) => void;
   public onLootAcquired?: (info: LootAcquiredInfo) => void;
+  public activeDiceGame: {
+    wagerGp: number;
+    playerScore: number;
+    rolls: Array<[number, number]>;
+    lastRoll: [number, number] | null;
+    houseTarget: number;
+    luckRerollAvailable: boolean;
+    doublePayout: boolean;
+    status: 'playing' | 'won' | 'lost' | 'busted';
+    message: string;
+  } | null = null;
   private pendingBattleSpoils: {
     bossNames: string[];
     xpGained: number;
@@ -5863,6 +5874,124 @@ export class GameController {
       `Caroused at ${town.buildings.tavern.name} (${cost} GP): +${baseXp} XP each! ${eventNote}`,
       'gold'
     );
+    this.emit();
+  }
+
+  public getDiceHandsLeftToday(): number {
+    const town = getCurrentTown(this.state);
+    if (!town) return 0;
+    const used = Number(this.getWorldFlag(`dice_hands_${town.id}_${this.state.world.day}`) ?? 0);
+    return Math.max(0, 3 - used);
+  }
+
+  public startDragonsBones(wagerGp: number): void {
+    const town = getCurrentTown(this.state);
+    if (!town) return;
+    if (this.getDiceHandsLeftToday() <= 0) {
+      this.addLog('The tavern dice table has closed for the night (3 hands/day). Come back tomorrow!', 'warn');
+      this.emit();
+      return;
+    }
+    if (!this.spendTownGold(wagerGp)) {
+      this.addLog(`Need ${wagerGp} GP to ante up at Dragon’s Bones.`, 'warn');
+      this.emit();
+      return;
+    }
+    const used = Number(this.getWorldFlag(`dice_hands_${town.id}_${this.state.world.day}`) ?? 0);
+    this.setWorldFlag(`dice_hands_${town.id}_${this.state.world.day}`, used + 1);
+
+    const hasLuck = this.getLivingHeroes().some((h) => h.heroClass === 'thief' || h.heroClass === 'halfling');
+    const houseTarget = rollDie(6) + rollDie(6) + 5; // 7..17 (avg 12)
+    this.activeDiceGame = {
+      wagerGp,
+      playerScore: 0,
+      rolls: [],
+      lastRoll: null,
+      houseTarget,
+      luckRerollAvailable: hasLuck,
+      doublePayout: false,
+      status: 'playing',
+      message: `Ante ${wagerGp} GP paid! Beat the House’s hidden cup (typically 10–16) without rolling a 7 or Snake Eyes!`,
+    };
+    sfx.play('chest');
+    this.emit();
+  }
+
+  public rollDragonsBones(): void {
+    const g = this.activeDiceGame;
+    if (!g || g.status !== 'playing') return;
+    const d1 = rollDie(6);
+    const d2 = rollDie(6);
+    const sum = d1 + d2;
+    g.lastRoll = [d1, d2];
+    g.rolls.push([d1, d2]);
+
+    if (d1 === 1 && d2 === 1) {
+      g.status = 'busted';
+      g.message = `SNAKE EYES (1+1)!! Dragon’s Curse claims your ${g.wagerGp} GP wager!`;
+      sfx.play('alarm');
+      this.addLog(`Dragon’s Bones: Rolled Snake Eyes (1+1) and lost ${g.wagerGp} GP!`, 'warn');
+    } else if (sum === 7) {
+      g.status = 'busted';
+      g.message = `SEVEN OUT (${d1}+${d2})! The tavern hazard busts your hand — ${g.luckRerollAvailable ? 'use Lucky Reroll or fold!' : `lost ${g.wagerGp} GP!`}`;
+      sfx.play('alarm');
+      if (!g.luckRerollAvailable) {
+        this.addLog(`Dragon’s Bones: Rolled a 7 (${d1}+${d2}) and busted for ${g.wagerGp} GP.`, 'warn');
+      }
+    } else if (d1 === 6 && d2 === 6) {
+      g.playerScore += 18;
+      g.doublePayout = true;
+      g.message = `BOXCARS (6+6)!! DRAGON’S HOARD (+18 pts, Score ${g.playerScore}) — Hold now for 3× payout!`;
+      sfx.play('levelup');
+    } else {
+      g.playerScore += sum;
+      g.message = `Rolled [${d1}]+[${d2}] = +${sum} (Total: ${g.playerScore}). Roll again or Hold?`;
+      sfx.play('turn');
+    }
+    this.emit();
+  }
+
+  public rerollDragonsBones(): void {
+    const g = this.activeDiceGame;
+    if (!g || !g.luckRerollAvailable || g.status !== 'busted') return;
+    g.luckRerollAvailable = false;
+    g.status = 'playing';
+    g.rolls.pop();
+    g.message = 'Thief/Halfling sleight-of-hand & luck saves the cup! Rolling fresh bones...';
+    this.rollDragonsBones();
+  }
+
+  public holdDragonsBones(): void {
+    const g = this.activeDiceGame;
+    if (!g || g.status !== 'playing' || g.playerScore <= 0) return;
+    if (g.playerScore >= g.houseTarget) {
+      const mult = g.doublePayout ? 3 : 2;
+      const winGp = g.wagerGp * mult;
+      this.state.treasuryGp += winGp;
+      g.status = 'won';
+      let extraNote = '';
+      if (g.wagerGp >= 50 && Math.random() < 0.35) {
+        this.state.pack.push({
+          id: makeId('item'),
+          category: 'potion',
+          templateId: 'potion_healing',
+          name: 'Potion of Healing',
+          identified: true,
+          weightCn: 10,
+          valueGp: 50,
+          potionEffect: 'heal',
+        });
+        extraNote = ' + a stunned patron tosses in a Potion of Healing!';
+      }
+      g.message = `YOU WIN!! Your ${g.playerScore} beats the House’s ${g.houseTarget} — pocketed +${winGp} GP${extraNote}`;
+      sfx.play('levelup');
+      this.addLog(`DRAGON’S BONES WIN! Scored ${g.playerScore} vs House ${g.houseTarget} — won ${winGp} GP${extraNote}`, 'gold');
+    } else {
+      g.status = 'lost';
+      g.message = `House reveals ${g.houseTarget} against your ${g.playerScore} — better luck next cup!`;
+      sfx.play('alarm');
+      this.addLog(`Dragon’s Bones: Held at ${g.playerScore}, beaten by House ${g.houseTarget} (-${g.wagerGp} GP).`, 'warn');
+    }
     this.emit();
   }
 

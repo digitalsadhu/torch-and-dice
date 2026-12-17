@@ -579,6 +579,73 @@ export class HudController {
     `;
   }
 
+  public openDiceDialog(): void {
+    const g = this.controller.activeDiceGame;
+    const handsLeft = this.controller.getDiceHandsLeftToday();
+    const availGp = this.controller.getAvailableTownGp();
+    const hasLuck = this.controller
+      .getLivingHeroes()
+      .some((h) => h.heroClass === 'thief' || h.heroClass === 'halfling');
+
+    let bodyHtml = '';
+    if (!g) {
+      bodyHtml = `
+        <div class="town-row" style="background:#1c1710;border-color:#d4b362;">
+          <div class="town-row-info">
+            <span class="town-row-title" style="color:#ffd859;">🎲 Dragon’s Bones — Push-Your-Luck Tavern Dice</span>
+            <span class="town-row-sub">Roll 2d6 to build your score and beat the House’s hidden cup (7–17). Roll a <strong>7</strong> or <strong>Snake Eyes (1+1)</strong> and you BUST! Roll <strong>Boxcars (6+6)</strong> for +18 &amp; 3× Payout!</span>
+            <span class="town-row-sub" style="color:#8cf2cc;">Hands remaining today: <strong>${handsLeft}/3</strong>${hasLuck ? ' · ★ Thief/Halfling Lucky Reroll ACTIVE!' : ' · Bring a Thief or Halfling for 1 free Bust Reroll!'}</span>
+          </div>
+        </div>
+        <div class="section-title">Choose Your Wager</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button type="button" class="btn btn-gold" data-action="dice-start" data-wager="15" ${handsLeft <= 0 || availGp < 15 ? 'disabled' : ''}>15 GP (Regular)</button>
+          <button type="button" class="btn btn-gold" data-action="dice-start" data-wager="50" ${handsLeft <= 0 || availGp < 50 ? 'disabled' : ''}>50 GP (Caravan Shark)</button>
+          <button type="button" class="btn btn-gold" data-action="dice-start" data-wager="120" ${handsLeft <= 0 || availGp < 120 ? 'disabled' : ''}>120 GP (High Roller)</button>
+        </div>`;
+    } else {
+      const diceFaces = ['⚀', '⚁', '⚂', '⚃', '⚄', '⚅'];
+      const rollBadges = g.rolls
+        .map(([a, b]) => `<span class="pill-badge" style="font-size:13px;">${diceFaces[a - 1]}${diceFaces[b - 1]} (${a + b})</span>`)
+        .join(' ');
+      bodyHtml = `
+        <div class="town-row" style="background:#1c1710;border-color:${g.status === 'won' ? '#7cf59b' : g.status === 'playing' ? '#ffd859' : '#ff7a7a'};">
+          <div class="town-row-info" style="width:100%;">
+            <span class="town-row-title" style="font-size:14px;color:#ffd859;">Wager: ${g.wagerGp} GP · Score: <strong>${g.playerScore}</strong> ${g.doublePayout ? '<span class="pill-badge" style="color:#ffd859;">3× HOARD!</span>' : ''}</span>
+            <span class="town-row-sub" style="color:#f5e6c8;margin-top:4px;">${esc(g.message)}</span>
+            ${rollBadges ? `<div style="display:flex;flex-wrap:wrap;gap:5px;margin-top:6px;">${rollBadges}</div>` : ''}
+          </div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px;">
+          ${
+            g.status === 'playing'
+              ? `<button type="button" class="btn btn-gold" data-action="dice-roll">🎲 Roll 2d6</button>
+                 <button type="button" class="btn btn-green" data-action="dice-hold" ${g.playerScore <= 0 ? 'disabled' : ''}>✋ Hold &amp; Showdown (${g.playerScore})</button>`
+              : g.status === 'busted' && g.luckRerollAvailable
+                ? `<button type="button" class="btn btn-gold" data-action="dice-reroll">🍀 Thief/Halfling Lucky Reroll!</button>
+                   <button type="button" class="btn" data-action="dice-reset">Accept Bust</button>`
+                : `<button type="button" class="btn btn-gold" data-action="dice-reset" ${handsLeft <= 0 ? 'disabled' : ''}>${handsLeft > 0 ? `Play Another Hand (${handsLeft} left)` : 'Table Closed Today'}</button>`
+          }
+        </div>`;
+    }
+
+    this.chronicleEl.innerHTML = `
+      <div class="dialog-shell" style="max-inline-size:560px;">
+        <div class="panel-header">
+          <span>🎲 DRAGON’S BONES — TAVERN DICE TABLE</span>
+          <button type="button" class="btn btn-sm" data-action="close-chronicle">Leave Table [Esc]</button>
+        </div>
+        <div class="dialog-body" style="display:flex;flex-direction:column;gap:8px;">
+          ${bodyHtml}
+        </div>
+        <div class="lu-footer">
+          <button type="button" class="btn" data-action="close-chronicle">Back to Tavern</button>
+        </div>
+      </div>
+    `;
+    if (!this.chronicleEl.open) this.chronicleEl.showModal();
+  }
+
   public openStrongholdDialog(): void {
     const sh = this.controller.state.world.stronghold;
     const eligible = this.controller.isStrongholdEligible();
@@ -2958,6 +3025,15 @@ export class HudController {
               .join('')
           : `<div class="town-row-sub" style="padding:2px 6px">No local rumors collected yet.</div>`
       }
+
+      <div class="section-title">Tavern Dice Table — Dragon’s Bones (${this.controller.getDiceHandsLeftToday()}/3 Hands Today)</div>
+      <div class="town-row" style="border-color:#b88d3a;background:#1d170f;">
+        <div class="town-row-info">
+          <span class="town-row-title" style="color:#ffd859;">🎲 Play Dragon’s Bones (15 / 50 / 120 GP)</span>
+          <span class="town-row-sub">Classic push-your-luck 2d6 wagering vs. the House — Boxcars pay 3×, Thieves &amp; Halflings get a free Bust Reroll!</span>
+        </div>
+        <button type="button" class="btn btn-sm btn-gold" data-action="open-dice" ${this.controller.getDiceHandsLeftToday() <= 0 ? 'disabled' : ''}>${this.controller.getDiceHandsLeftToday() <= 0 ? 'Done Today' : 'Roll Bones'}</button>
+      </div>
 
       <div class="section-title">Carousing &amp; Feasts (Limit 1/Day) ${this.controller.hasCarousedToday() ? '<span class="pill-badge">FEASTED TODAY</span>' : ''}</div>
       ${(() => {
@@ -5574,6 +5650,32 @@ export class HudController {
           break;
         case 'open-stronghold':
           this.openStrongholdDialog();
+          break;
+        case 'open-dice':
+          this.controller.activeDiceGame = null;
+          this.openDiceDialog();
+          break;
+        case 'dice-start': {
+          const w = Number(target.dataset.wager ?? 15);
+          this.controller.startDragonsBones(w);
+          this.openDiceDialog();
+          break;
+        }
+        case 'dice-roll':
+          this.controller.rollDragonsBones();
+          this.openDiceDialog();
+          break;
+        case 'dice-reroll':
+          this.controller.rerollDragonsBones();
+          this.openDiceDialog();
+          break;
+        case 'dice-hold':
+          this.controller.holdDragonsBones();
+          this.openDiceDialog();
+          break;
+        case 'dice-reset':
+          this.controller.activeDiceGame = null;
+          this.openDiceDialog();
           break;
         case 'sh-claim':
           this.controller.claimStronghold();
