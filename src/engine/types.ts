@@ -152,7 +152,9 @@ export interface InventoryItem {
     | 'perfume_cha'
     | 'tower_wine_superb'
     | 'tower_wine_good'
-    | 'tower_wine_sour';
+    | 'tower_wine_sour'
+    | 'troll_regen'
+    | 'venom_haste';
   charges?: number;
   questId?: string;
 }

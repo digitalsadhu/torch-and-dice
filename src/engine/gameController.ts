@@ -48,6 +48,7 @@ import {
   getSylvanTownMultiplier,
   WORLD_FACTIONS,
 } from '../data/factions';
+import { TROPHY_DROP_RULES, TROPHY_RECIPES } from '../data/trophyCrafting';
 import { getFloorEnvironment } from '../data/biomes';
 import { getSettlementTierInfo, getTownMageArchive } from '../data/worldPack';
 import {
@@ -4164,6 +4165,66 @@ export class GameController {
     };
   }
 
+  public countPackTrophy(trophyId: string): number {
+    return this.state.pack.filter((i) => i.namedId === trophyId || i.templateId === trophyId).length;
+  }
+
+  public craftTrophyRecipe(recipeId: string): void {
+    const town = getCurrentTown(this.state);
+    if (!town) return;
+    const recipe = TROPHY_RECIPES.find((r) => r.id === recipeId);
+    if (!recipe) return;
+
+    const buildingLv =
+      recipe.station === 'apothecary'
+        ? town.buildings.apothecary?.level ?? 0
+        : town.buildings.blacksmith?.level ?? 0;
+    if (buildingLv < recipe.minLevel) {
+      this.addLog(
+        `Requires ${recipe.station === 'apothecary' ? 'Apothecary' : 'Blacksmith'} Lv ${recipe.minLevel} to craft ${recipe.title}!`,
+        'warn'
+      );
+      this.emit();
+      return;
+    }
+
+    const have = this.countPackTrophy(recipe.trophyId);
+    if (have < recipe.trophyCount) {
+      this.addLog(`Need ${recipe.trophyCount}× ${recipe.trophyLabel} in Pack to craft ${recipe.title}!`, 'warn');
+      this.emit();
+      return;
+    }
+
+    const cost = this.getEffectivePrice(recipe.baseGp);
+    if (!this.spendTownGold(cost)) {
+      this.addLog(`Need ${cost} GP to commission ${recipe.title}.`, 'warn');
+      this.emit();
+      return;
+    }
+
+    let toRemove = recipe.trophyCount;
+    for (let i = this.state.pack.length - 1; i >= 0 && toRemove > 0; i--) {
+      const it = this.state.pack[i];
+      if (it.namedId === recipe.trophyId || it.templateId === recipe.trophyId) {
+        this.state.pack.splice(i, 1);
+        toRemove -= 1;
+      }
+    }
+
+    const crafted = instantiateNamedItem(recipe.resultItemId);
+    if (crafted) {
+      crafted.identified = true;
+      this.state.pack.push(crafted);
+      sfx.play('levelup');
+      this.addLog(
+        `${recipe.station === 'apothecary' ? 'ALCHEMY COMPLETE!' : 'MASTERWORK FORGED!'} Crafted ${crafted.name} from ${recipe.trophyLabel} (${cost} GP) — added to Pack!`,
+        'gold'
+      );
+      this.adjustReputation(recipe.station === 'apothecary' ? 'arcane_collegium' : 'merchants', 4);
+    }
+    this.emit();
+  }
+
   public blacksmithRepairShield(memberId: string): void {
     const town = getCurrentTown(this.state);
     const lv = town?.buildings.blacksmith?.level ?? 0;
@@ -6165,6 +6226,24 @@ export class GameController {
         this.vfx.spawnHolyWave(member.x, member.y);
         this.spawnFloat(member.x, member.y, 'TINY (+4 AC)!', '#b784ff');
         msg = `${member.name} quaffs the Potion of Diminution and shrinks to 6 inches tall (+4 AC for 8 rounds & slips free of snares)!`;
+        this.addLog(msg, 'magic');
+      } else if (item.potionEffect === 'troll_regen') {
+        member.hp = member.maxHp;
+        member.poisoned = false;
+        member.diseased = false;
+        member.paralyzedRounds = 0;
+        sfx.play('heal');
+        this.vfx.spawnHolyWave(member.x, member.y);
+        this.spawnFloat(member.x, member.y, 'FULL REGEN!', '#7cf59b');
+        msg = `${member.name} applies Troll-Blood Regeneration Salve — wounds seal instantly (FULL HP & all ailments purged)!`;
+        this.addLog(msg, 'gold');
+      } else if (item.potionEffect === 'venom_haste') {
+        member.hasteRounds = Math.max(member.hasteRounds ?? 0, 5);
+        member.hp = Math.min(member.maxHp, member.hp + 3);
+        sfx.play('magic');
+        this.vfx.spawnHolyWave(member.x, member.y);
+        this.spawnFloat(member.x, member.y, 'HASTED (5r)!', '#7ce2ff');
+        msg = `${member.name} quaffs Spider-Silk Draught — nerves surge with Haste (double attacks for 5 rounds)!`;
         this.addLog(msg, 'magic');
       } else if (item.potionEffect === 'silvery_elixir') {
         this.setWorldFlag('pit_silvery_ward', true);
@@ -14333,6 +14412,22 @@ export class GameController {
       if (gland) {
         this.state.pack.push(gland);
         this.addLog(`Harvested a glowing ${gland.name} from the slain Fire Beetle (use from Pack for 45 turns of bright light)!`, 'gold');
+      }
+    }
+
+    // Living World Monster Trophies: Harvest rare alchemical & forging components from iconic beasts!
+    if (causedByParty && !subdue) {
+      const rule = TROPHY_DROP_RULES[monster.kind];
+      if (rule && Math.random() < rule.chance) {
+        const trophy = instantiateNamedItem(rule.trophyId);
+        if (trophy) {
+          this.state.pack.push(trophy);
+          this.spawnFloat(monster.x, monster.y, `TROPHY!`, '#ffd859');
+          this.addLog(
+            `MONSTER TROPHY HARVESTED! Claimed ${trophy.name} from ${monster.name} — bring to a Blacksmith or Apothecary to craft magic gear!`,
+            'gold'
+          );
+        }
       }
     }
 

@@ -43,6 +43,7 @@ import {
   WORLD_FACTION_ORDER,
   WORLD_FACTIONS,
 } from '../data/factions';
+import { TROPHY_RECIPES } from '../data/trophyCrafting';
 import { getSettlementTierInfo, getTownMageArchive, RESIDENTIAL_BUILDING_IDS } from '../data/worldPack';
 import { getTownMapLayout } from '../data/townMaps';
 import {
@@ -3199,6 +3200,22 @@ export class HudController {
             </div>
             <button type="button" class="btn btn-sm btn-gold" data-action="buy-supply" data-supply="antidote" ${this.controller.getAvailableTownGp() < pAntidote ? 'disabled' : ''}>${pAntidote} GP</button>
           </div>
+          <div class="section-title" style="color:#b8f0ff;">🧪 Monster-Trophy Alchemy</div>
+          ${TROPHY_RECIPES.filter((r) => r.station === 'apothecary')
+            .map((r) => {
+              const have = this.controller.countPackTrophy(r.trophyId);
+              const cost = this.controller.getEffectivePrice(r.baseGp);
+              const canCraft = lv >= r.minLevel && have >= r.trophyCount && this.controller.getAvailableTownGp() >= cost;
+              return `
+                <div class="town-row" style="${have >= r.trophyCount ? 'border-color:#69d8b5;background:#112224;' : ''}">
+                  <div class="town-row-info">
+                    <span class="town-row-title">${r.icon} ${esc(r.title)} <span class="pill-badge">${have}/${r.trophyCount} ${esc(r.trophyLabel)}</span></span>
+                    <span class="town-row-sub">${esc(r.desc)}</span>
+                  </div>
+                  <button type="button" class="btn btn-sm btn-gold" data-action="craft-trophy" data-recipe-id="${r.id}" ${canCraft ? '' : 'disabled'}>${lv < r.minLevel ? `Lv ${r.minLevel}` : `${cost} GP`}</button>
+                </div>`;
+            })
+            .join('')}
         `
         : `
           <div class="section-title">Unbuilt Herb Plot</div>
@@ -3742,11 +3759,36 @@ export class HudController {
       `;
     }
 
+    const trophyForgeHtml =
+      smith.level > 0
+        ? `
+      <div class="section-title" style="color:#ffd859;">🐉 Monster-Hide &amp; Trophy Forging</div>
+      ${TROPHY_RECIPES.filter((r) => r.station === 'blacksmith')
+        .map((r) => {
+          const have = this.controller.countPackTrophy(r.trophyId);
+          const cost = this.controller.getEffectivePrice(r.baseGp);
+          const canCraft =
+            smith.level >= r.minLevel &&
+            have >= r.trophyCount &&
+            this.controller.getAvailableTownGp() >= cost;
+          return `
+            <div class="town-row" style="${have >= r.trophyCount ? 'border-color:#d4a537;background:#221b10;' : ''}">
+              <div class="town-row-info">
+                <span class="town-row-title">${r.icon} ${esc(r.title)} <span class="pill-badge">${have}/${r.trophyCount} ${esc(r.trophyLabel)}</span></span>
+                <span class="town-row-sub">${esc(r.desc)}${smith.level < r.minLevel ? ` · Requires Blacksmith Lv ${r.minLevel}` : ''}</span>
+              </div>
+              <button type="button" class="btn btn-sm btn-gold" data-action="craft-trophy" data-recipe-id="${r.id}" ${canCraft ? '' : 'disabled'}>${smith.level < r.minLevel ? `Lv ${r.minLevel}` : `${cost} GP`}</button>
+            </div>`;
+        })
+        .join('')}`
+        : '';
+
     return `
       ${this.renderBuildingHeader(smith)}
       <div class="section-title">Forge &amp; Anvil Services (Lv ${smith.level})</div>
       <div style="display:flex;flex-wrap:wrap;gap:5px;margin-bottom:8px;">${heroButtons}</div>
       ${servicesHtml}
+      ${trophyForgeHtml}
       ${this.renderBuildingUpgradeCard(smith)}
     `;
   }
@@ -5332,6 +5374,11 @@ export class HudController {
             else if (svc === 'masterwork_weapon') this.controller.blacksmithForgeMasterworkWeapon(memberId);
             else if (svc === 'masterwork_armor') this.controller.blacksmithFitMasterworkArmor(memberId);
           }
+          break;
+        }
+        case 'craft-trophy': {
+          const recipeId = target.dataset.recipeId;
+          if (recipeId) this.controller.craftTrophyRecipe(recipeId);
           break;
         }
         case 'buy-bakery': {
