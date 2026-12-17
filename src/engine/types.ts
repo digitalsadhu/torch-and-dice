@@ -860,6 +860,8 @@ export interface DungeonFloor {
   lastVisitedDay?: number;
   /** True once environmental storytelling wall-lore notes have been placed on this floor. */
   ecologySeeded?: boolean;
+  /** Room indices already narrated by the DM boxed-text narrator on this floor. */
+  visitedRooms?: number[];
 }
 
 export interface DungeonState {

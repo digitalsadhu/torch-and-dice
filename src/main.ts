@@ -358,6 +358,7 @@ async function bootstrap(): Promise<void> {
       else if (key === 'f') controller.searchArea();
       else if (key === 'l') controller.listenAtAdjacentDoor();
       else if (key === 'r') controller.disarmAdjacentTrap();
+      else if (key === 'o') controller.closeAdjacentDoor();
       else if (key === 'k') controller.spikeAdjacentDoor();
       else if (key === 'c') {
         if (loc.depth === 0) controller.campAtStagingClearing();
@@ -445,6 +446,8 @@ async function bootstrap(): Promise<void> {
       if (actor.heroClass === 'thief') {
         controller.toggleThiefStealth();
       }
+    } else if (key === 'o') {
+      controller.closeAdjacentDoor();
     } else if (key === 'q') {
       controller.swapMemberWeapon(actor.id);
     }

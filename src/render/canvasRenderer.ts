@@ -2008,13 +2008,15 @@ export class CanvasRenderer {
     if (!text) {
       const tile = floor.tiles[y][x];
       if (tile === 'door_locked') text = 'Locked Iron-Bound Door (Iron Key, Thief Pick, or STR Force — [L] Listen)';
+      else if (tile === 'door_open')
+        text = 'Open Wooden Doorway ([O] Close Door · [K] Spike Shut)';
       else if (tile === 'door_spiked') text = 'Spiked Door (Blocks Monsters — Bump to Pry Open)';
       else if (tile === 'door_closed' || tile === 'door_false') text = 'Closed Wooden Door (Bump to Open · [L] Listen)';
       else if (tile === 'water_shallow') text = 'Cold Underground Pool (Overloaded delvers risk undertow!)';
       else if (tile === 'crystal_floor') text = 'Sparkling Crystalline Floor — Faint arcane hum vibrates beneath your boots';
       else if (tile === 'gate_closed') text = 'Barred Iron Portcullis (See-Through — Find Wall Lever to Open · [L] Listen)';
       else if (tile === 'gate_open') text = 'Raised Shortcut Portcullis (Open)';
-      else if (tile === 'door_secret_open') text = 'Secret Passage (Hidden Door Revealed)';
+      else if (tile === 'door_secret_open') text = 'Secret Passage (Hidden Door Revealed · [O] Close Door)';
       else if (tile === 'stairs_up')
         text = floor.isExteriorClearing
           ? 'Wilderness Trailhead — Exit to Borderlands Overworld ([E])'

@@ -82,6 +82,7 @@ import {
 } from '../data/overworldMap';
 import { rollInitialWanderingPool, rollSingleWanderingGroup } from '../data/wanderingTables';
 import { getCalendarDate, SEASON_META } from '../data/calendar';
+import { getRoomIndexAt, getRoomNarration, RoomNarration } from '../data/roomNarrations';
 import { rollWeatherForDay, WEATHER_META } from '../data/weather';
 import { tickOverworldRoamers } from '../data/livingWorld';
 import { spawnNamedBoss } from '../data/bosses';
@@ -280,6 +281,7 @@ export class GameController {
   public onBossDefeated?: (info: BossDefeatBannerInfo) => void;
   public onLootAcquired?: (info: LootAcquiredInfo) => void;
   public onDiscoveryModal?: (info: DiscoveryModalInfo) => void;
+  public onRoomNarration?: (narration: RoomNarration) => void;
   public onTacticalTip?: (tip: OnboardingTipDef) => void;
   public onOpenCartManifest?: () => void;
   public activeDiceGame: {
@@ -9091,6 +9093,7 @@ export class GameController {
         }
       }
     }
+    this.checkRoomEntryNarration(floor);
     this.emit();
   }
 
@@ -9312,6 +9315,7 @@ export class GameController {
       }
       const ecoNext = runDungeonEcologyOnEntry(dungeon, nextFloor, this.state.world.day);
       for (const l of ecoNext.logs) this.addLog(l.text, l.tone);
+      this.checkRoomEntryNarration(nextFloor);
       this.emit();
       return;
     }
@@ -9442,6 +9446,7 @@ export class GameController {
       'magic'
     );
     if (!this.isPartyWiped()) {
+      this.checkRoomEntryNarration(destFloor);
       this.checkForCombatTrigger();
     }
   }
@@ -10251,9 +10256,40 @@ export class GameController {
     this.advanceExplorationTurn(floor);
     this.recomputeVisibility();
     if (!this.isPartyWiped()) {
+      this.checkRoomEntryNarration(floor);
       this.checkForCombatTrigger();
     }
     this.emit();
+  }
+
+  public getCurrentRoomNarration(): RoomNarration | null {
+    const dungeon = getCurrentDungeon(this.state);
+    const floor = getCurrentFloor(this.state);
+    const leader = this.getLeader();
+    if (!dungeon || !floor || !leader || dungeon.id === '__wilderness__' || floor.isExteriorClearing) {
+      return null;
+    }
+    const idx = getRoomIndexAt(floor, leader.x, leader.y);
+    if (idx === -1) return null;
+    return getRoomNarration(dungeon, floor, idx);
+  }
+
+  private checkRoomEntryNarration(floor: DungeonFloor): void {
+    const dungeon = getCurrentDungeon(this.state);
+    const leader = this.getLeader();
+    if (!dungeon || !leader || dungeon.id === '__wilderness__' || floor.isExteriorClearing) return;
+    if (this.isPartyInDarkness()) return;
+
+    const roomIdx = getRoomIndexAt(floor, leader.x, leader.y);
+    if (roomIdx === -1) return;
+    if (!Array.isArray(floor.visitedRooms)) floor.visitedRooms = [];
+    if (floor.visitedRooms.includes(roomIdx)) return;
+
+    floor.visitedRooms.push(roomIdx);
+    const narration = getRoomNarration(dungeon, floor, roomIdx);
+    if (narration) {
+      this.onRoomNarration?.(narration);
+    }
   }
 
   private checkAndTriggerPartyTrap(
@@ -12381,6 +12417,66 @@ export class GameController {
       );
       this.emit();
     }
+  }
+
+  public getAdjacentCloseableDoor(): { x: number; y: number } | null {
+    const floor = getCurrentFloor(this.state);
+    const actor = this.state.combat.active ? this.getActiveCombatMember() : this.getLeader();
+    if (!floor || !actor) return null;
+
+    for (const [dx, dy] of [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ]) {
+      const tx = actor.x + dx;
+      const ty = actor.y + dy;
+      const tile = floor.tiles[ty]?.[tx];
+      if (tile === 'door_open' || tile === 'door_secret_open') {
+        const occupied =
+          this.getLivingParty().some((m) => m.x === tx && m.y === ty) ||
+          floor.monsters.some((m) => m.alive && m.x === tx && m.y === ty);
+        if (!occupied) return { x: tx, y: ty };
+      }
+    }
+    return null;
+  }
+
+  public closeAdjacentDoor(): void {
+    const floor = getCurrentFloor(this.state);
+    const actor = this.state.combat.active ? this.getActiveCombatMember() : this.getLeader();
+    if (!floor || !actor) return;
+
+    if (this.state.combat.active) {
+      if (this.state.combat.phase !== 'party') return;
+      if (actor.hasActed) {
+        this.addLog(`${actor.name} has already used their action this round!`, 'warn');
+        this.emit();
+        return;
+      }
+    }
+
+    const door = this.getAdjacentCloseableDoor();
+    if (!door) {
+      this.addLog('Stand next to an empty open doorway to close it.', 'warn');
+      this.emit();
+      return;
+    }
+
+    floor.tiles[door.y][door.x] = 'door_closed';
+    sfx.play('door');
+    this.spawnFloat(door.x, door.y, 'CLOSED!', '#c9d6ea');
+    this.addLog(`${actor.name} swings the door shut (blocks line of sight — use [K] to spike it!).`, 'good');
+    this.recomputeVisibility();
+
+    if (this.state.combat.active) {
+      this.markMemberActed(actor);
+      this.checkCombatEndOrAdvance();
+    } else {
+      this.advanceExplorationTurn(floor);
+    }
+    this.emit();
   }
 
   public spikeAdjacentDoor(): void {

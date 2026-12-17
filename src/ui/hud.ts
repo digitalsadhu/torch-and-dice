@@ -42,6 +42,7 @@ import { WEATHER_META } from '../data/weather';
 import { getCompassBearing, OVERWORLD_TREASURE_MAPS } from '../data/treasureMaps';
 import { getCelestialAlignment } from '../data/livingMagic';
 import { OnboardingTipDef } from '../data/onboardingTips';
+import { RoomNarration } from '../data/roomNarrations';
 import {
   getActiveFactionPerkText,
   getFactionStanding,
@@ -166,6 +167,7 @@ export class HudController {
   private sleepTimer: number | null = null;
   private bossBannerTimer: number | null = null;
   private tipTimer: number | null = null;
+  private dmBannerTimer: number | null = null;
   private manualTab: 'controls' | 'combat' | 'survival' | 'classes' = 'controls';
 
   constructor(
@@ -181,6 +183,7 @@ export class HudController {
     this.controller.onBossDefeated = (info) => this.playBossDefeatBanner(info);
     this.controller.onLootAcquired = (info) => this.showLootModal(info);
     this.controller.onDiscoveryModal = (info) => this.showDiscoveryModal(info);
+    this.controller.onRoomNarration = (narr) => this.showRoomNarration(narr);
     this.controller.onTacticalTip = (tip) => this.showTacticalTipToast(tip);
     this.controller.onOpenCartManifest = () => this.openCartDialog();
     this.levelUpEl.addEventListener('close', () => {
@@ -189,6 +192,51 @@ export class HudController {
       }
     });
     this.bindDelegatedEvents();
+  }
+
+  public dismissDmBanner(): void {
+    document.getElementById('dm-narration-banner')?.remove();
+    if (this.dmBannerTimer !== null) {
+      window.clearTimeout(this.dmBannerTimer);
+      this.dmBannerTimer = null;
+    }
+  }
+
+  public showRoomNarration(narr: RoomNarration, forceBanner = false): void {
+    // Hybrid Option C: Major Set-Pieces / Boss Sanctums / Iconic Floor Entries pop a dramatic Gold-Box DM Modal!
+    if (narr.major && !forceBanner) {
+      this.dismissDmBanner();
+      this.showDiscoveryModal({
+        icon: narr.icon,
+        eyebrow: narr.eyebrow,
+        title: narr.title,
+        body: narr.text,
+        effects: [],
+        tone: 'gold',
+      });
+      return;
+    }
+
+    // Regular chambers: non-blocking TSR Parchment Boxed-Text Banner at top-center of viewport!
+    this.dismissDmBanner();
+    const viewportArea = this.overlayEl.parentElement ?? document.body;
+    const el = document.createElement('aside');
+    el.id = 'dm-narration-banner';
+    el.className = 'dm-narration-banner';
+    el.setAttribute('aria-label', 'Dungeon Master Description');
+    el.innerHTML = `
+      <div class="dm-narration-head">
+        <span class="dm-narration-eyebrow">${narr.icon} ${esc(narr.eyebrow)}</span>
+        <button type="button" class="btn btn-sm" style="padding:1px 6px;" data-action="dismiss-dm-banner" title="Dismiss description">✕</button>
+      </div>
+      <div class="dm-narration-title">${esc(narr.title)}</div>
+      <p class="dm-narration-body">“${esc(narr.text)}”</p>
+    `;
+    viewportArea.appendChild(el);
+    this.dmBannerTimer = window.setTimeout(() => {
+      el.remove();
+      this.dmBannerTimer = null;
+    }, 14000);
   }
 
   private showTacticalTipToast(tip: OnboardingTipDef): void {
@@ -236,7 +284,7 @@ export class HudController {
     if (tab === 'controls') {
       body = `
         <div class="town-row"><div class="town-row-info"><span class="town-row-title">Movement &amp; Exploration</span><span class="town-row-sub"><strong>WASD / Arrow Keys</strong> or <strong>Click any tile</strong> to walk in Town, Dungeons, or the Overworld Hex Atlas.</span></div></div>
-        <div class="town-row"><div class="town-row-info"><span class="town-row-title">Key Dungeon Actions</span><span class="town-row-sub"><strong>[E]</strong> Interact / Open Chest / Use Stairs · <strong>[S]</strong> Search for Secret Doors &amp; Traps · <strong>[L]</strong> Listen at Closed Doors · <strong>[K]</strong> Spike Door Shut · <strong>[C]</strong> Make Camp · <strong>[I]</strong> Character Sheet, Pack &amp; Spells.</span></div></div>
+        <div class="town-row"><div class="town-row-info"><span class="town-row-title">Key Dungeon Actions</span><span class="town-row-sub"><strong>[E]</strong> Interact / Open Chest / Use Stairs · <strong>[F]</strong> Search for Secret Doors &amp; Traps · <strong>[L]</strong> Listen at Closed Doors · <strong>[O]</strong> Close Open Door · <strong>[K]</strong> Spike Door Shut · <strong>[C]</strong> Make Camp · <strong>[I]</strong> Character Sheet, Pack &amp; Spells.</span></div></div>
         <div class="town-row"><div class="town-row-info"><span class="town-row-title">Combat Hotkeys</span><span class="town-row-sub">Click adjacent foes to Melee, click distant foes with Bows/Spells, click <strong>[Space]</strong> to End a Hero’s Turn, or click <strong>[R]</strong> to Retreat toward the Stairs!</span></div></div>`;
     } else if (tab === 'combat') {
       body = `
@@ -658,6 +706,9 @@ export class HudController {
     const isTown = locKind === 'town';
     const isOverworld = locKind === 'overworld';
     this.shellEl.classList.toggle('mode-town', isTown || isOverworld);
+    if (isTown || isOverworld || (state.world.currentLocation.kind === 'dungeon' && state.world.currentLocation.depth === 0)) {
+      this.dismissDmBanner();
+    }
 
     this.renderTopBar();
     this.renderViewportOverlay();
@@ -2400,13 +2451,18 @@ export class HudController {
                   : '[E] Ignite Cask'
         : '';
 
+      const canCloseDoor = Boolean(this.controller.getAdjacentCloseableDoor());
+      const currentRoomNarr = this.controller.getCurrentRoomNarration();
+
       this.actionBarEl.innerHTML = `
         <button type="button" class="btn" data-action="probe-pole" ${!state.supplies.hasTenFootPole ? 'disabled' : ''}>[P] 10' Pole</button>
         <button type="button" class="btn" data-action="search-traps">[F] Search</button>
         <button type="button" class="btn ${nearDoor ? 'btn-gold' : ''}" data-action="listen-door" ${!nearDoor ? 'disabled' : ''} title="Listen at an adjacent closed door or portcullis before opening it (Thief on Point = 4-in-6)!">[L] Listen</button>
+        <button type="button" class="btn ${canCloseDoor ? 'btn-gold' : ''}" data-action="close-door" ${!canCloseDoor ? 'disabled' : ''} title="Shut an adjacent empty open doorway to block line of sight or prepare to spike it!">[O] Close Door</button>
         <button type="button" class="btn" data-action="spike-door" ${state.supplies.ironSpikes <= 0 ? 'disabled' : ''}>[K] Spike Door</button>
         <button type="button" class="btn" data-action="field-camp" ${!canCamp ? 'disabled' : ''} title="Heal 1d3 HP each without losing Delve Streak! Costs ${heroCount} Rations + 10T Light. Spike a door first for 0% ambush risk!">[C] Camp (${state.supplies.rations}r)</button>
         <button type="button" class="btn" data-action="open-sheet">[I] Pack (${state.pack.length})</button>
+        ${currentRoomNarr ? `<button type="button" class="btn" data-action="reopen-room-narration" title="Re-read the DM’s boxed-text description for ${esc(currentRoomNarr.title)}">📖 Room</button>` : ''}
         ${
           cureCharges > 0
             ? `<button type="button" class="btn ${mostWounded ? 'btn-gold' : ''}" data-action="cast-explore-cure" ${!mostWounded ? 'disabled' : ''} title="${mostWounded ? `Cast Cure Light Wounds (1d6+1 HP) on ${esc(mostWounded.name)} (${mostWounded.hp}/${mostWounded.maxHp} HP) — or open [I] Sheet to pick target!` : 'Everyone is already at full HP'}">Cure (${cureCharges})</button>`
@@ -2560,6 +2616,10 @@ export class HudController {
           })()
         : '';
 
+    const combatCloseDoorBtn = this.controller.getAdjacentCloseableDoor()
+      ? `<button type="button" class="btn" data-action="close-door" ${acted ? 'disabled' : ''} title="Costs Action: Slam an adjacent empty open doorway shut to cut enemy line of sight!">[O] Close Door</button>`
+      : '';
+
     this.actionBarEl.innerHTML = `
       <button type="button" class="btn ${mode === 'move_or_attack' || mode === 'attack' ? 'active' : ''}" data-action="combat-mode" data-mode="attack" ${acted ? 'disabled' : ''}>[1] ${subdueOn ? 'Subdue' : 'Attack'}</button>
       ${chargeBtn}
@@ -2569,6 +2629,7 @@ export class HudController {
       ${slot2Html}
       ${slot3Html}
       <button type="button" class="btn" data-action="combat-guard" ${acted ? 'disabled' : ''}>[4] Guard (+2AC)</button>
+      ${combatCloseDoorBtn}
       ${endTurnBtn}
       <button type="button" class="btn btn-danger" data-action="combat-retreat" ${state.combat.phase !== 'party' ? 'disabled' : ''}>[R] Retreat</button>
       ${holyBtn}
@@ -6898,6 +6959,17 @@ export class HudController {
           }
           break;
         }
+        case 'close-door':
+          this.controller.closeAdjacentDoor();
+          break;
+        case 'reopen-room-narration': {
+          const narr = this.controller.getCurrentRoomNarration();
+          if (narr) this.showRoomNarration(narr, true);
+          break;
+        }
+        case 'dismiss-dm-banner':
+          this.dismissDmBanner();
+          break;
         case 'spike-door':
           this.controller.spikeAdjacentDoor();
           break;
