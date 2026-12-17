@@ -17,6 +17,7 @@ import {
   TOWN_HEXES,
 } from '../data/overworldMap';
 import { getCalendarDate } from '../data/calendar';
+import { OVERWORLD_TREASURE_MAPS } from '../data/treasureMaps';
 import { getSpriteAtlas, SpriteKey } from './sprites';
 
 const SQRT3 = Math.sqrt(3);
@@ -440,6 +441,26 @@ export class OverworldRenderer {
       if (hovered || (ow.partyHex.q === pos.q && ow.partyHex.r === pos.r)) {
         this.drawPill(ctx, dx, dy + r * 0.72, d.name, isPacified ? '#66e088' : '#ffb8a8');
       }
+    }
+
+    // 5c. Active Weathered Treasure Map "X Marks the Spot" Beacons!
+    const foundMaps = ow.foundTreasureMaps ?? [];
+    const dugMaps = ow.dugTreasureMaps ?? [];
+    for (const tm of OVERWORLD_TREASURE_MAPS) {
+      if (!foundMaps.includes(tm.id) || dugMaps.includes(tm.id)) continue;
+      const { x: tx, y: ty } = this.hexToPixel(tm.q, tm.r, r, ox, oy);
+      const pulse = 0.65 + 0.35 * Math.sin(now * 0.009 + tm.q);
+      ctx.save();
+      ctx.strokeStyle = `rgba(255, 216, 89, ${pulse.toFixed(2)})`;
+      ctx.lineWidth = 2.6;
+      const sz = r * 0.36;
+      ctx.beginPath();
+      ctx.moveTo(tx - sz, ty - sz);
+      ctx.lineTo(tx + sz, ty + sz);
+      ctx.moveTo(tx + sz, ty - sz);
+      ctx.lineTo(tx - sz, ty + sz);
+      ctx.stroke();
+      ctx.restore();
     }
 
     // 5b. Living World Roamers (Wandering Tinker, Marching Raiders, Monster Bounties, Rival Bands)

@@ -52,6 +52,7 @@ import {
 import { TROPHY_DROP_RULES, TROPHY_RECIPES } from '../data/trophyCrafting';
 import { generateCampfireBanter, pickBossEpithet, rollBattleScar } from '../data/personality';
 import { runDungeonEcologyOnEntry } from '../data/dungeonEcology';
+import { OVERWORLD_TREASURE_MAPS } from '../data/treasureMaps';
 import { getFloorEnvironment } from '../data/biomes';
 import { getSettlementTierInfo, getTownEconomy, getTownMageArchive } from '../data/worldPack';
 import {
@@ -1846,6 +1847,9 @@ export class GameController {
     if (isDungeonLord) {
       this.adjustReputation('crown', 14);
       this.adjustReputation('rangers', 10);
+      if (Math.random() < 0.45) {
+        this.grantNextTreasureMap(conqueredDungeon?.name ?? 'slain Dungeon Lord');
+      }
       if (conqueredDungeon) {
         const lead = this.getLivingHeroes()[0];
         const heroTag = lead ? `${lead.name}${lead.epithet ? ` ${lead.epithet}` : ''}’s company` : 'Bold adventurers';
@@ -2788,6 +2792,9 @@ export class GameController {
             this.addLog(`BOUNTY CLAIMED! ${rm.name} slain — Watch pays +${pay} GP trophy reward!`, 'gold');
             this.adjustReputation('rangers', 10, 'Monster bounty hunted');
             this.adjustReputation('crown', 6);
+          }
+          if (Math.random() < 0.35) {
+            this.grantNextTreasureMap(rm.name);
           }
         }
       }
@@ -6507,6 +6514,85 @@ export class GameController {
     return Boolean(town && town.lastRumorDay === this.state.world.day);
   }
 
+  public grantNextTreasureMap(sourceLabel: string): boolean {
+    const ow = this.getOverworldState();
+    if (!ow.foundTreasureMaps) ow.foundTreasureMaps = [];
+    if (!ow.dugTreasureMaps) ow.dugTreasureMaps = [];
+    const next = OVERWORLD_TREASURE_MAPS.find(
+      (m) => !ow.foundTreasureMaps!.includes(m.id) && !ow.dugTreasureMaps!.includes(m.id)
+    );
+    if (!next) return false;
+    ow.foundTreasureMaps.push(next.id);
+    sfx.play('quest');
+    this.addLog(
+      `TREASURE MAP FOUND (${sourceLabel})!! "${next.title}" — Clue: "${next.clue}" (Check Overworld Map to hunt it down!)`,
+      'gold'
+    );
+    return true;
+  }
+
+  public digTreasureCache(): void {
+    const ow = this.getOverworldState();
+    const foundIds = ow.foundTreasureMaps ?? [];
+    const dugIds = ow.dugTreasureMaps ?? [];
+    const mapHere = OVERWORLD_TREASURE_MAPS.find(
+      (m) =>
+        foundIds.includes(m.id) &&
+        !dugIds.includes(m.id) &&
+        m.q === ow.partyHex.q &&
+        m.r === ow.partyHex.r
+    );
+    if (!mapHere) return;
+    if (!ow.dugTreasureMaps) ow.dugTreasureMaps = [];
+    ow.dugTreasureMaps.push(mapHere.id);
+
+    this.state.treasuryGp += mapHere.rewardGp;
+    const heroes = this.getLivingHeroes();
+    const xpEach = heroes.length > 0 ? Math.max(25, Math.floor(mapHere.rewardGp / heroes.length)) : 0;
+    for (const h of heroes) {
+      h.xp += Math.round(xpEach * getPrimeReqXpMultiplier(h));
+    }
+    if (mapHere.bonusOil) this.state.supplies.oilFlasks += mapHere.bonusOil;
+
+    let itemName = '';
+    if (mapHere.rewardItemId) {
+      const item = instantiateNamedItem(mapHere.rewardItemId);
+      if (item) {
+        item.identified = true;
+        this.state.pack.push(item);
+        itemName = ` & ${item.name}`;
+      }
+    } else if (mapHere.rewardScrollId) {
+      const sp = SPELLS[mapHere.rewardScrollId];
+      if (sp) {
+        const scroll: InventoryItem = {
+          id: makeId('scroll'),
+          category: 'scroll',
+          templateId: `scroll_${mapHere.rewardScrollId}`,
+          name: `Buried Scroll of ${sp.name}`,
+          identified: true,
+          weightCn: 5,
+          valueGp: 120 * sp.level,
+          spellId: mapHere.rewardScrollId,
+        };
+        this.state.pack.push(scroll);
+        itemName = ` & ${scroll.name}`;
+      }
+    }
+
+    sfx.play('levelup');
+    this.addLog(
+      `BURIED CACHE UNEARTHED!! "${mapHere.title}" yields +${mapHere.rewardGp} GP, +${xpEach} XP each${itemName}!`,
+      'gold'
+    );
+    this.recordChronicle(
+      'world',
+      `Unearthed ${mapHere.title}`,
+      `Following a weathered treasure map, your company dug up a forgotten Borderland cache worth ${mapHere.rewardGp} GP${itemName}.`
+    );
+    this.emit();
+  }
+
   public buyTavernRumor(): void {
     const town = getCurrentTown(this.state);
     if (!town) return;
@@ -6671,6 +6757,9 @@ export class GameController {
 
     sfx.play('quest');
     this.addLog(`Tavern Rumor (${cost} GP): ${chosen}`, 'gold');
+    if (Math.random() < 0.3) {
+      this.grantNextTreasureMap(`${town.name} Tavern Patron`);
+    }
     this.emit();
   }
 

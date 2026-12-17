@@ -37,6 +37,7 @@ import { NAMED_ITEMS } from '../data/items';
 import { getFloorEnvironment } from '../data/biomes';
 import { getCalendarDate, SEASON_META } from '../data/calendar';
 import { WEATHER_META } from '../data/weather';
+import { getCompassBearing, OVERWORLD_TREASURE_MAPS } from '../data/treasureMaps';
 import {
   getActiveFactionPerkText,
   getFactionStanding,
@@ -2249,6 +2250,32 @@ export class HudController {
         `
         : '';
 
+    const foundMapIds = ow.foundTreasureMaps ?? [];
+    const dugMapIds = ow.dugTreasureMaps ?? [];
+    const activeMaps = OVERWORLD_TREASURE_MAPS.filter(
+      (m) => foundMapIds.includes(m.id) && !dugMapIds.includes(m.id)
+    );
+    const treasureMapsHtml =
+      activeMaps.length > 0
+        ? `
+          <div class="section-title" style="color:#ffd859;">🗺️ Weathered Treasure Maps (${activeMaps.length} Active)</div>
+          ${activeMaps
+            .map((tm) => {
+              const dist = hexDistance(q, r, tm.q, tm.r);
+              const bearing = getCompassBearing(q, r, tm.q, tm.r);
+              return `
+                <div class="town-row" style="${dist === 0 ? 'border-color:#ffd859;background:#261f10;' : 'background:#161923;'}">
+                  <div class="town-row-info">
+                    <span class="town-row-title" style="color:#ffd859;">✕ ${esc(tm.title)} <span class="pill-badge">${dist === 0 ? 'HERE!' : `${dist} hex ${bearing}`}</span></span>
+                    <span class="town-row-sub" style="font-style:italic;">"${esc(tm.clue)}"</span>
+                  </div>
+                  <button type="button" class="btn btn-sm ${dist === 0 ? 'btn-gold' : ''}" data-action="${dist === 0 ? 'ow-dig-cache' : 'ow-march-to'}" data-q="${tm.q}" data-r="${tm.r}">${dist === 0 ? '⛏️ Dig!' : 'March'}</button>
+                </div>`;
+            })
+            .join('')}
+        `
+        : '';
+
     this.sidePanelEl.innerHTML = `
       <div class="scroll-region" style="padding:10px;">
         <div class="town-row" style="background:#141d2e;border-color:#3a567a;margin-bottom:6px;">
@@ -2261,6 +2288,7 @@ export class HudController {
         ${caravanBanner}
         ${townServicesHtml}
         ${currentFeatureHtml}
+        ${treasureMapsHtml}
         ${roamersSectionHtml}
         <div class="section-title">Known Settlements (Click to Auto-March)</div>
         ${townRouteRows}
@@ -5424,6 +5452,9 @@ export class HudController {
           break;
         case 'ow-buy-sloop':
           this.controller.buyCoastalSloop();
+          break;
+        case 'ow-dig-cache':
+          this.controller.digTreasureCache();
           break;
         case 'ow-accept-caravan': {
           const destId = target.dataset.townId;

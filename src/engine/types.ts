@@ -1300,6 +1300,10 @@ export interface OverworldState {
   activeSkirmish?: WildernessSkirmishContext | null;
   /** Temporary living-world roamers on the Hexcrawl map (tinker wagons, marching raiders, monster bounties, rival bands). */
   roamers?: OverworldRoamer[];
+  /** Weathered Treasure Maps acquired from bosses, roamers, rumors & carousing. */
+  foundTreasureMaps?: string[];
+  /** Buried overworld caches already unearthed. */
+  dugTreasureMaps?: string[];
 }
 
 export type LocationRef =
