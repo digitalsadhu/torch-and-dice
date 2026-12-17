@@ -29,6 +29,7 @@ export type SpriteKey =
   | 'prop_oil_barrel'
   | 'prop_shrine'
   | 'prop_key_cache'
+  | 'prop_library'
   | 'trap_detected'
   | 'trap_triggered'
   | 'brazier_0'
@@ -551,6 +552,24 @@ const RAW_SPRITES: Record<SpriteKey, string[]> = {
     '..kllllllllllk..',
     '..kkkkkkkkkkkk..',
     '...dddddddddd...',
+    '................',
+  ],
+  prop_library: [
+    '................',
+    '..kkkkkkkkkkkk..',
+    '..kwwwwwwwwwwk..',
+    '..kwRRBBGGPPwk..',
+    '..kwRRBBGGPPwk..',
+    '..kwwwwwwwwwwk..',
+    '..kwCCRRPPBBwk..',
+    '..kwCCRRPPBBwk..',
+    '..kwwwwwwwwwwk..',
+    '..kwGGCCRRPPwk..',
+    '..kwGGCCRRPPwk..',
+    '..kwwwwwwwwwwk..',
+    '..kddddddddddk..',
+    '..kk........kk..',
+    '..kk........kk..',
     '................',
   ],
   prop_key_cache: [
@@ -2852,6 +2871,7 @@ export function getSpriteAtlas(): SpriteAtlas {
     'giant_tentacle',
     'pit_assassin',
     'prop_shrine',
+    'prop_library',
     'prop_obstacle',
     'cultist_yellow',
     'gnome',

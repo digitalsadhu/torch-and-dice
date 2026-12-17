@@ -5,6 +5,7 @@ import {
   EmporiumCurioSlot,
   QuestState,
   SettlementTier,
+  SpellId,
   TownState,
   WorldState,
 } from '../engine/types';
@@ -40,6 +41,42 @@ export const RESIDENTIAL_BUILDING_IDS: BuildingId[] = [
   'cottage_3',
   'cottage_4',
 ];
+
+/**
+ * Regional Mage's Tower Archives — each settlement's tower holds a distinct local collection
+ * of grimoires so Magic-Users & Elves must travel, explore libraries, capture enemy spellbooks,
+ * and trade with rival wizards to assemble a complete arcane library!
+ */
+export const REGIONAL_MAGE_ARCHIVES: Record<string, { title: string; spells: SpellId[] }> = {
+  oakhaven: {
+    title: 'Oakhaven Frontier Scriptorium',
+    spells: ['shield', 'light', 'floating-disc', 'protection-from-evil', 'knock', 'mirror-image', 'prot-normal-missiles'],
+  },
+  ironford_keep: {
+    title: 'Ironford Battle-Mage Vault',
+    spells: ['magic-missile', 'shield', 'detect-magic', 'web', 'knock', 'fireball', 'haste'],
+  },
+  borderlands_keep: {
+    title: 'Borderlands Warden Archive',
+    spells: ['sleep', 'charm-person', 'protection-from-evil', 'invisibility', 'web', 'lightning-bolt', 'dispel-magic'],
+  },
+  guidos_fort: {
+    title: 'River Shrill Field Library',
+    spells: ['light', 'floating-disc', 'detect-magic', 'mirror-image', 'knock', 'fireball'],
+  },
+  specularum: {
+    title: 'Grand Ducal Library of Specularum',
+    spells: ['charm-person', 'detect-magic', 'floating-disc', 'mirror-image', 'invisibility', 'web', 'fireball', 'lightning-bolt', 'dispel-magic'],
+  },
+  kota_hutan: {
+    title: 'Sylvan Elven Star-Archive',
+    spells: ['sleep', 'light', 'charm-person', 'invisibility', 'mirror-image', 'haste', 'prot-normal-missiles', 'dispel-magic'],
+  },
+};
+
+export function getTownMageArchive(townId: string): { title: string; spells: SpellId[] } {
+  return REGIONAL_MAGE_ARCHIVES[townId] ?? REGIONAL_MAGE_ARCHIVES.oakhaven;
+}
 
 export function isResidentialBuilding(id: BuildingId): boolean {
   return id === 'cottage_1' || id === 'cottage_2' || id === 'cottage_3' || id === 'cottage_4';

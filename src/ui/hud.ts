@@ -1,4 +1,4 @@
-import { BossDefeatBannerInfo, GameController, SleepTransitionInfo } from '../engine/gameController';
+import { BossDefeatBannerInfo, GameController, LevelUpReport, SleepTransitionInfo } from '../engine/gameController';
 import {
   abilityMod,
   ARCANE_SPELLS,
@@ -6,6 +6,7 @@ import {
   canLevelUp,
   CLASS_META,
   computePartyEncumbrance,
+  DIVINE_SPELLS,
   formatMod,
   getClassTitle,
   getDelveMomentum,
@@ -25,6 +26,7 @@ import {
   getSpellSlotLevels,
   getThiefSkills,
   isArcaneCaster,
+  MASTERY_RANK_NAMES,
   SPELLS,
   WEAPONS,
 } from '../engine/bxRules';
@@ -34,7 +36,7 @@ import { getBuildingInterior } from '../data/buildingInteriors';
 import { NAMED_ITEMS } from '../data/items';
 import { getFloorEnvironment } from '../data/biomes';
 import { getCalendarDate, SEASON_META } from '../data/calendar';
-import { getSettlementTierInfo, RESIDENTIAL_BUILDING_IDS } from '../data/worldPack';
+import { getSettlementTierInfo, getTownMageArchive, RESIDENTIAL_BUILDING_IDS } from '../data/worldPack';
 import { getTownMapLayout } from '../data/townMaps';
 import {
   DUNGEON_HEXES,
@@ -124,12 +126,19 @@ export class HudController {
   private actionBarEl = document.getElementById('action-bar')!;
   private dialogEl = document.getElementById('sheet-dialog') as HTMLDialogElement;
   private dialogueEl = document.getElementById('dialogue-dialog') as HTMLDialogElement;
+  private levelUpEl = document.getElementById('levelup-dialog') as HTMLDialogElement;
 
   private townView: TownPanelView = { kind: 'overview' };
   private selectedOutfitterHeroId: string | null = null;
   private selectedScribeCasterId: string | null = null;
   private sheetHeroId: string | null = null;
   private sheetNotice: { text: string; tone: 'good' | 'warn' | 'magic' } | null = null;
+  private pendingLevelUp: {
+    report: LevelUpReport;
+    selectedWeaponKey: string | 'save';
+    selectedSlotSpells: Record<number, SpellId>;
+    showAllWeapons: boolean;
+  } | null = null;
   private sleepTimer: number | null = null;
   private bossBannerTimer: number | null = null;
 
@@ -143,6 +152,11 @@ export class HudController {
   ) {
     this.controller.onSleepTransition = (info) => this.playSleepTransition(info);
     this.controller.onBossDefeated = (info) => this.playBossDefeatBanner(info);
+    this.levelUpEl.addEventListener('close', () => {
+      if (this.pendingLevelUp) {
+        this.finalizeLevelUpDialog();
+      }
+    });
     this.bindDelegatedEvents();
   }
 
@@ -271,6 +285,323 @@ export class HudController {
     this.renderDialogueDialog();
   }
 
+  private openLevelUpDialog(report: LevelUpReport): void {
+    const member = this.controller.state.party.find((m) => m.id === report.memberId);
+    if (!member || !member.heroClass) return;
+
+    const primaryKey = getMasteryWeaponKey(member.weaponId);
+    const primaryRank = getMasteryBonuses(member, primaryKey).rank;
+    let defaultWeapon: string | 'save' = primaryRank < 3 ? primaryKey : 'save';
+    if (defaultWeapon === 'save') {
+      const alt = Object.values(WEAPONS).find(
+        (w) =>
+          w.id !== 'silver_dagger' &&
+          w.id !== 'silver_mace' &&
+          w.allowedClasses.includes(member.heroClass!) &&
+          getMasteryBonuses(member, w.id).rank < 3
+      );
+      if (alt) defaultWeapon = getMasteryWeaponKey(alt.id);
+    }
+
+    const selectedSlotSpells: Record<number, SpellId> = {};
+    for (const slot of report.newSlots) {
+      if (slot.school === 'arcane') {
+        // Strict B/X Spell-Hunter: Arcane casters can ONLY prepare spells already inscribed in their Spellbook!
+        const knownEligible = member.spellbook
+          .filter((sp) => (SPELLS[sp]?.level ?? 99) <= slot.spellLevel)
+          .sort((a, b) => (SPELLS[b]?.level ?? 1) - (SPELLS[a]?.level ?? 1));
+        const preferred =
+          knownEligible.find((sp) => !member.spellsMemorized.includes(sp)) ??
+          knownEligible[0] ??
+          member.spellbook[0] ??
+          'magic-missile';
+        selectedSlotSpells[slot.slotIndex] = preferred;
+      } else {
+        const pool = DIVINE_SPELLS.filter((sp) => SPELLS[sp].level <= slot.spellLevel);
+        const preferred =
+          pool.find((sp) => SPELLS[sp].level === slot.spellLevel && !member.spellsMemorized.includes(sp)) ??
+          pool.find((sp) => SPELLS[sp].level === slot.spellLevel) ??
+          pool[0] ??
+          'cure-light-wounds';
+        selectedSlotSpells[slot.slotIndex] = preferred;
+      }
+    }
+
+    this.pendingLevelUp = {
+      report,
+      selectedWeaponKey: defaultWeapon,
+      selectedSlotSpells,
+      showAllWeapons: false,
+    };
+
+    if (this.dialogEl.open) this.dialogEl.close();
+    this.renderLevelUpDialog();
+    if (!this.levelUpEl.open) {
+      this.levelUpEl.showModal();
+    }
+  }
+
+  private renderLevelUpDialog(): void {
+    const pending = this.pendingLevelUp;
+    if (!pending) return;
+    const { report } = pending;
+    const member = this.controller.state.party.find((m) => m.id === report.memberId);
+    if (!member || !member.heroClass) return;
+
+    const meta = CLASS_META[report.heroClass];
+    const atlas = getSpriteAtlas();
+    const portrait = atlas.canvases[report.heroClass]?.toDataURL() ?? atlas.canvases.fighter.toDataURL();
+    const conStr = report.conMod === 0 ? '' : report.conMod > 0 ? ` + ${report.conMod} CON` : ` - ${Math.abs(report.conMod)} CON`;
+
+    const atkImproved = report.newAtk > report.oldAtk;
+    const savesHtml = report.saveDiffs
+      .map((s) => {
+        const imp = s.newVal < s.oldVal;
+        return `
+          <div class="lu-save-box ${imp ? 'improved' : ''}">
+            <div class="lu-save-label">${esc(s.label)}</div>
+            <div class="lu-save-val">${imp ? `<span class="lu-old">${s.oldVal}</span> &rarr; <span class="lu-new">${s.newVal}+</span>` : `${s.newVal}+`}</div>
+          </div>
+        `;
+      })
+      .join('');
+
+    // Class-specific unlock banner(s)
+    const classNotes: string[] = [];
+    if (report.thiefDiffs) {
+      const td = report.thiefDiffs;
+      classNotes.push(`
+        <div class="lu-class-card">
+          <div class="lu-section-title">Thief Skills Improved (Pure B/X)</div>
+          <div class="lu-thief-grid">
+            <div class="lu-save-box improved"><div class="lu-save-label">Open Locks</div><div class="lu-save-val"><span class="lu-old">${td.openLocks[0]}%</span> &rarr; <span class="lu-new">${td.openLocks[1]}%</span></div></div>
+            <div class="lu-save-box improved"><div class="lu-save-label">Find/Remove Traps</div><div class="lu-save-val"><span class="lu-old">${td.findTraps[0]}%</span> &rarr; <span class="lu-new">${td.findTraps[1]}%</span></div></div>
+            <div class="lu-save-box improved"><div class="lu-save-label">Hide / Move Silently</div><div class="lu-save-val"><span class="lu-old">${td.stealth[0]}%</span> &rarr; <span class="lu-new">${td.stealth[1]}%</span></div></div>
+            <div class="lu-save-box improved"><div class="lu-save-label">Pick Pockets</div><div class="lu-save-val"><span class="lu-old">${td.pickPockets[0]}%</span> &rarr; <span class="lu-new">${td.pickPockets[1]}%</span></div></div>
+            <div class="lu-save-box ${td.hearNoise[1] > td.hearNoise[0] ? 'improved' : ''}"><div class="lu-save-label">Hear Noise</div><div class="lu-save-val">${td.hearNoise[1] > td.hearNoise[0] ? `<span class="lu-old">${td.hearNoise[0]}-in-6</span> &rarr; <span class="lu-new">${td.hearNoise[1]}-in-6</span>` : `${td.hearNoise[1]}-in-6`}</div></div>
+            <div class="lu-save-box ${td.backstab[1] > td.backstab[0] ? 'improved' : ''}"><div class="lu-save-label">Backstab Multiplier</div><div class="lu-save-val">${td.backstab[1] > td.backstab[0] ? `<span class="lu-old">&times;${td.backstab[0]}</span> &rarr; <span class="lu-new">&times;${td.backstab[1]}!</span>` : `&times;${td.backstab[1]}`}</div></div>
+          </div>
+        </div>
+      `);
+    }
+    if (report.turnUndeadNote) {
+      classNotes.push(`
+        <div class="lu-class-card">
+          <div class="lu-section-title">✦ Divine Turning Power Increased</div>
+          <div class="lu-note-text">${esc(report.turnUndeadNote)}</div>
+        </div>
+      `);
+    }
+    if (report.scrollCaseDiff) {
+      classNotes.push(`
+        <div class="lu-class-card">
+          <div class="lu-section-title">✦ Arcane Scroll Case Expanded</div>
+          <div class="lu-note-text">Can now carry <strong>${report.scrollCaseDiff[1]}</strong> ready arcane scrolls (up from ${report.scrollCaseDiff[0]}).</div>
+        </div>
+      `);
+    }
+
+    // Interactive Spell Preparation for newly unlocked spell slots!
+    // Strict Spell-Hunter B/X: Arcane casters prepare ONLY spells already in their Spellbook;
+    // higher-circle spells are discovered via scrolls, enemy spellbooks, libraries, regional archives & NPC mages!
+    let spellSectionHtml = '';
+    if (report.newSlots.length > 0) {
+      const slotBlocks = report.newSlots
+        .map((slot) => {
+          const isArcane = slot.school === 'arcane';
+          const pool = isArcane
+            ? member.spellbook
+                .filter((sp) => (SPELLS[sp]?.level ?? 99) <= slot.spellLevel)
+                .sort((a, b) => (SPELLS[b]?.level ?? 1) - (SPELLS[a]?.level ?? 1))
+            : DIVINE_SPELLS.filter((sp) => SPELLS[sp].level <= slot.spellLevel);
+          const hasCircleSpell = isArcane && pool.some((sp) => SPELLS[sp]?.level === slot.spellLevel);
+          const chosen = pending.selectedSlotSpells[slot.slotIndex];
+          const cards = pool
+            .map((spId) => {
+              const sp = SPELLS[spId];
+              const isSelected = chosen === spId;
+              const tag = `<span class="pill-badge ${sp.level >= 2 ? 'magic' : ''}">Lv ${sp.level}</span>`;
+              return `
+                <button type="button" class="lu-choice-card ${isSelected ? 'selected' : ''}" data-action="lu-pick-spell" data-slot="${slot.slotIndex}" data-spell="${spId}">
+                  <div class="lu-choice-head">
+                    <span class="lu-choice-name">${esc(sp.name)}</span>
+                    ${tag}
+                  </div>
+                  <div class="lu-choice-desc">${esc(sp.description)}</div>
+                </button>
+              `;
+            })
+            .join('');
+          const huntNote =
+            isArcane && slot.spellLevel >= 2 && !hasCircleSpell
+              ? `<div class="lu-note-text" style="color:var(--accent-magic);margin-bottom:4px;">✦ You unlocked a <strong>Level ${slot.spellLevel} Arcane Slot</strong>! You do not yet have any Level ${slot.spellLevel} spells in your Spellbook — prepare a known spell below for now, and hunt dungeon scrolls, enemy wizard grimoires, ancient libraries, regional Mage’s Tower archives, or NPC mages to expand your Spellbook!</div>`
+              : '';
+          return `
+            <div class="lu-choice-block">
+              <div class="lu-section-title">
+                ${
+                  isArcane
+                    ? `✦ New Level ${slot.spellLevel} Arcane Slot — Prepare a Known Spell from Your Spellbook`
+                    : `✦ New Level ${slot.spellLevel} Divine Spell Slot — Choose Prayer to Memorize`
+                }
+              </div>
+              ${huntNote}
+              <div class="lu-choice-grid">${cards}</div>
+            </div>
+          `;
+        })
+        .join('');
+      spellSectionHtml = slotBlocks;
+    }
+
+    // Interactive Weapon Specialisation (+1 Mastery Point)
+    const equippedKeys = new Set<string>([getMasteryWeaponKey(member.weaponId)]);
+    if (member.backupWeaponId) equippedKeys.add(getMasteryWeaponKey(member.backupWeaponId));
+
+    const allEligibleWeapons = Object.values(WEAPONS).filter(
+      (w) =>
+        w.id !== 'silver_dagger' &&
+        w.id !== 'silver_mace' &&
+        w.allowedClasses.includes(member.heroClass!)
+    );
+    const visibleWeapons = pending.showAllWeapons
+      ? allEligibleWeapons
+      : allEligibleWeapons.filter(
+          (w) => equippedKeys.has(w.id) || getMasteryBonuses(member, w.id).rank > 0
+        );
+    const weaponsToShow = visibleWeapons.length > 0 ? visibleWeapons : allEligibleWeapons.slice(0, 4);
+
+    const rankBenefit = (nextRank: number): string =>
+      nextRank === 1
+        ? '+1 Hit, +1 Dmg'
+        : nextRank === 2
+          ? '+2 Hit, +2 Dmg, Crit 19–20'
+          : '+3 Hit, +3 Dmg, Crit 19–20, +1 Parry AC';
+
+    const weaponCards = weaponsToShow
+      .map((w) => {
+        const cur = getMasteryBonuses(member, w.id);
+        const maxed = cur.rank >= 3;
+        const nextRank = Math.min(3, cur.rank + 1);
+        const isSelected = pending.selectedWeaponKey === w.id;
+        const eqTag = equippedKeys.has(w.id) ? '<span class="pill-badge">Equipped</span>' : '';
+        return `
+          <button type="button" class="lu-choice-card ${isSelected ? 'selected' : ''}" data-action="lu-pick-weapon" data-weapon="${w.id}" ${maxed ? 'disabled' : ''}>
+            <div class="lu-choice-head">
+              <span class="lu-choice-name">${esc(w.name)}</span>
+              ${eqTag}
+            </div>
+            <div class="lu-choice-desc">
+              ${
+                maxed
+                  ? 'Master (MAX RANK: +3 Hit/Dmg, Crit 19–20, +1 AC)'
+                  : `<strong>${MASTERY_RANK_NAMES[cur.rank]} &rarr; ${MASTERY_RANK_NAMES[nextRank]}</strong> (${rankBenefit(nextRank)})`
+              }
+            </div>
+          </button>
+        `;
+      })
+      .join('');
+
+    const savePointSelected = pending.selectedWeaponKey === 'save';
+    const otherReadyHero = this.controller.state.party.find(
+      (m) => m.id !== member.id && canLevelUp(m)
+    );
+
+    this.levelUpEl.innerHTML = `
+      <div class="dialog-shell">
+        <div class="panel-header" style="background:linear-gradient(90deg,#2d2412,#1c2436);">
+          <span>★ LEVEL UP CEREMONY — ${esc(report.name.toUpperCase())}</span>
+          <button type="button" class="btn btn-sm" data-action="lu-confirm">Done</button>
+        </div>
+        <div class="lu-body">
+          <div class="lu-hero-banner">
+            <img class="portrait" style="inline-size:52px;block-size:52px;" src="${portrait}" alt="${esc(report.name)}" />
+            <div class="lu-hero-info">
+              <div class="lu-hero-name">${esc(report.name)} <span class="lu-level-jump">LEVEL ${report.oldLevel} &rarr; LEVEL ${report.newLevel}</span></div>
+              <div class="lu-hero-title">${esc(meta.label)}: <span class="lu-old">${esc(report.oldTitle)}</span> &rarr; <strong style="color:var(--accent-gold);">${esc(report.newTitle)}</strong></div>
+              <div class="lu-hero-sub">Next Level at ${member.nextLevelXp.toLocaleString()} XP · Pure 1981 B/X Progression</div>
+            </div>
+            <div class="lu-hp-badge">
+              <div class="lu-hp-gain">+${report.hpGained} MAX HP</div>
+              <div class="lu-hp-detail">1d${report.hitDie} (${report.hpRoll})${conStr}</div>
+              <div class="lu-hp-total">${report.oldMaxHp} &rarr; <strong>${report.newMaxHp} HP</strong> (Full!)</div>
+            </div>
+          </div>
+
+          <div class="lu-stats-row">
+            <div class="lu-save-box ${atkImproved ? 'improved' : ''}" style="min-inline-size:138px;">
+              <div class="lu-save-label">Base Attack Bonus</div>
+              <div class="lu-save-val">${atkImproved ? `<span class="lu-old">+${report.oldAtk}</span> &rarr; <span class="lu-new">+${report.newAtk}</span>` : `+${report.newAtk}`}</div>
+            </div>
+            ${savesHtml}
+          </div>
+
+          ${classNotes.join('')}
+          ${spellSectionHtml}
+
+          <div class="lu-choice-block">
+            <div class="lu-section-header">
+              <div class="lu-section-title">⚔ Weapon Specialisation (+1 Mastery Point · ${member.masteryPoints ?? 0} Available)</div>
+              <button type="button" class="btn btn-sm" data-action="lu-toggle-weapons">
+                ${pending.showAllWeapons ? 'Equipped Only' : `All ${meta.label} Weapons (${allEligibleWeapons.length})`}
+              </button>
+            </div>
+            <div class="lu-choice-grid">
+              ${weaponCards}
+              <button type="button" class="lu-choice-card ${savePointSelected ? 'selected' : ''}" data-action="lu-pick-weapon" data-weapon="save">
+                <div class="lu-choice-head">
+                  <span class="lu-choice-name">Save Mastery Point for Later</span>
+                  <span class="pill-badge">Hold</span>
+                </div>
+                <div class="lu-choice-desc">Keep your unspent point in the [I] Character Sheet until you find a new magic weapon.</div>
+              </button>
+            </div>
+          </div>
+        </div>
+        <div class="lu-footer">
+          <button type="button" class="btn btn-gold" data-action="lu-confirm">Confirm &amp; Complete Level Up</button>
+          ${otherReadyHero ? `<button type="button" class="btn" data-action="lu-confirm-next" data-next-id="${otherReadyHero.id}">Confirm &amp; Level Up ${esc(otherReadyHero.name)} &rarr;</button>` : ''}
+        </div>
+      </div>
+    `;
+  }
+
+  private finalizeLevelUpDialog(nextMemberId?: string): void {
+    const pending = this.pendingLevelUp;
+    if (pending) {
+      const slotChoices = pending.report.newSlots
+        .map((slot) => {
+          const sp = pending.selectedSlotSpells[slot.slotIndex];
+          return sp
+            ? {
+                slotIndex: slot.slotIndex,
+                spellId: sp,
+              }
+            : null;
+        })
+        .filter((x): x is { slotIndex: number; spellId: SpellId; learnToBook: boolean } => Boolean(x));
+
+      this.controller.applyLevelUpChoices(pending.report.memberId, {
+        weaponKey: pending.selectedWeaponKey,
+        slotChoices,
+      });
+      this.pendingLevelUp = null;
+    }
+
+    if (nextMemberId) {
+      const nextReport = this.controller.levelUpHero(nextMemberId);
+      if (nextReport) {
+        this.openLevelUpDialog(nextReport);
+        return;
+      }
+    }
+
+    if (this.levelUpEl.open) {
+      this.levelUpEl.close();
+    }
+  }
+
   private renderDialogueDialog(): void {
     const view = this.controller.getActiveDialogueView();
     if (!view) {
@@ -369,10 +700,10 @@ export class HudController {
           ${boatBadge}
           ${carBadge}
         </div>
-        <div class="top-group">
+        <div class="top-group top-actions">
           <button type="button" class="btn btn-sm" data-action="open-sheet">Pack (${state.pack.length})</button>
-          <button type="button" class="btn btn-sm" data-action="toggle-bgm">${music.muted ? 'BGM: OFF' : 'BGM: ON'}</button>
-          <button type="button" class="btn btn-sm" data-action="toggle-sfx">${sfx.muted ? 'SFX: OFF' : 'SFX: ON'}</button>
+          <button type="button" class="btn btn-sm ${!music.muted ? 'active' : ''}" data-action="toggle-bgm" title="8-Bit Chiptune Music (${music.muted ? 'OFF' : 'ON'} · ${esc(music.getCurrentTrackLabel())})">BGM</button>
+          <button type="button" class="btn btn-sm ${!sfx.muted ? 'active' : ''}" data-action="toggle-sfx" title="Sound Effects (${sfx.muted ? 'OFF' : 'ON'})">SFX</button>
           <button type="button" class="btn btn-sm ${this.isCrtEnabled?.() ? 'active' : ''}" data-action="toggle-crt">CRT</button>
           <button type="button" class="btn btn-sm" data-action="export-save">Save</button>
           <button type="button" class="btn btn-sm" data-action="import-save">Load</button>
@@ -414,24 +745,23 @@ export class HudController {
         : '';
       this.topBarEl.innerHTML = `
         <div class="top-group">
-          <span class="top-stat"><span class="val-gold">${esc(town?.name ?? 'OAKHAVEN')}</span>${tierInfo ? ` <span class="label" title="${esc(tierTip)}" style="margin-left:4px;color:var(--accent-cyan);">· ${esc(tierInfo.label.toUpperCase())} (${tierInfo.population})</span>` : ''}</span>
+          <span class="top-stat"><span class="val-gold">${esc(town?.name ?? 'OAKHAVEN')}</span>${tierInfo ? ` <span class="label" title="${esc(tierTip)}" style="color:var(--accent-cyan);">· ${esc(tierInfo.label.toUpperCase())} (${tierInfo.population})</span>` : ''}</span>
           <span class="top-stat" title="${esc(calTip)}">
             <span class="val-cyan">${cal.seasonIcon} ${esc(cal.formattedDate)}</span>
-            <span class="label">(${cal.seasonLabel})</span>
             <span class="tod-pill tod-${tod}" title="${todTip}">${todIcon} ${tod.toUpperCase()}</span>
             <button type="button" class="btn btn-sm" data-action="pass-time" title="${waitTip}">Wait</button>
           </span>
           ${festPill}
-          <span class="top-stat" title="Unbanked Purse coins weigh 1 cn per GP! Deposit at the Bank to drop weight to 0 cn."><span class="label">PURSE</span> <span class="val-gold">${state.treasuryGp} GP</span></span>
-          <span class="top-stat" title="Bank Vault reserves (0 cn weight — spent automatically by town shops if Purse is empty)"><span class="label">BANK</span> <span class="val-cyan">${(state.bankedGp ?? 0).toLocaleString()} GP</span></span>
-          <span class="top-stat" title="Equipped ${enc.equippedCn} + Pack ${enc.packCn} + Supplies ${enc.suppliesCn} + Unbanked Coins ${enc.goldCn} cn (Deposit Purse at Bank to cut coin weight!)"><span class="label">LOAD</span> <span class="${enc.tier === 'overloaded' ? 'val-red' : enc.tier === 'heavy' ? 'val-orange' : 'val-cyan'}">${enc.loadCn}/${enc.capacityCn} cn</span></span>
-          <span class="top-stat"><span class="label">QUESTS</span> <span class="val-cyan">${activeQuests}</span></span>
+          <span class="top-stat" title="Unbanked Purse coins weigh 1 cn per GP! Deposit at the Bank to drop weight to 0 cn."><span class="label">GP</span> <span class="val-gold">${state.treasuryGp}</span></span>
+          <span class="top-stat" title="Bank Vault reserves (0 cn weight — spent automatically by town shops if Purse is empty)"><span class="label">BANK</span> <span class="val-cyan">${(state.bankedGp ?? 0).toLocaleString()}</span></span>
+          <span class="top-stat" title="Equipped ${enc.equippedCn} + Pack ${enc.packCn} + Supplies ${enc.suppliesCn} + Unbanked Coins ${enc.goldCn} cn (Deposit Purse at Bank to cut coin weight!)"><span class="label">LOAD</span> <span class="${enc.tier === 'overloaded' ? 'val-red' : enc.tier === 'heavy' ? 'val-orange' : 'val-cyan'}">${enc.loadCn}/${enc.capacityCn}</span></span>
+          <span class="top-stat" title="${activeQuests} Active / Ready Quests"><span class="label">Q</span> <span class="val-cyan">${activeQuests}</span></span>
         </div>
-        <div class="top-group">
+        <div class="top-group top-actions">
           <button type="button" class="btn btn-sm ${this.townView.kind === 'map' ? 'active' : ''}" data-action="town-view" data-view="map">Map</button>
           <button type="button" class="btn btn-sm" data-action="open-sheet">Pack (${state.pack.length})</button>
-          <button type="button" class="btn btn-sm" data-action="toggle-bgm" title="8-Bit Chiptune Music (${esc(music.getCurrentTrackLabel())})">${music.muted ? 'BGM: OFF' : 'BGM: ON'}</button>
-          <button type="button" class="btn btn-sm" data-action="toggle-sfx">${sfx.muted ? 'SFX: OFF' : 'SFX: ON'}</button>
+          <button type="button" class="btn btn-sm ${!music.muted ? 'active' : ''}" data-action="toggle-bgm" title="8-Bit Chiptune Music (${music.muted ? 'OFF' : 'ON'} · ${esc(music.getCurrentTrackLabel())})">BGM</button>
+          <button type="button" class="btn btn-sm ${!sfx.muted ? 'active' : ''}" data-action="toggle-sfx" title="Sound Effects (${sfx.muted ? 'OFF' : 'ON'})">SFX</button>
           <button type="button" class="btn btn-sm ${this.isShaderFxEnabled?.() ? 'active' : ''}" data-action="toggle-glsl" title="Toggle WebGL2 GLSL Shaders (Mist, Heat Shimmer, Bloom, Bayer Dither)">GLSL</button>
           <button type="button" class="btn btn-sm ${this.isCrtEnabled?.() ? 'active' : ''}" data-action="toggle-crt">CRT</button>
           <button type="button" class="btn btn-sm" data-action="export-save" title="Download campaign JSON backup">Save</button>
@@ -558,16 +888,16 @@ export class HudController {
         ${lightStatHtml}
         <span class="top-stat" title="Delve Momentum: Clear rooms, open chests & descend deeper in one run to boost XP tally, chest gold & rare loot odds!"><span class="label">STREAK</span> <span class="${momClass}">${mom.label}</span></span>
       </div>
-      <div class="top-group">
+      <div class="top-group top-actions">
         <span class="top-stat"><span class="label">HAUL</span> <span class="val-gold">${state.carriedGp} GP</span></span>
-        <span class="top-stat" title="${encTip}${state.supplies.floatingDiscActive ? ' · Floating Disc (+500 cn) active!' : ''}"><span class="label">LOAD</span> <span class="${encClass}">${enc.loadCn}/${enc.capacityCn} cn${encLabel}${state.supplies.floatingDiscActive ? ' [DISC]' : ''}</span></span>
+        <span class="top-stat" title="${encTip}${state.supplies.floatingDiscActive ? ' · Floating Disc (+500 cn) active!' : ''}"><span class="label">LOAD</span> <span class="${encClass}">${enc.loadCn}/${enc.capacityCn}${encLabel}${state.supplies.floatingDiscActive ? ' [DISC]' : ''}</span></span>
         ${keyCount > 0 ? `<span class="top-stat" title="Carried Dungeon Keys (unlock locked doors silently): ${esc(keyNames)}"><span class="label">KEYS</span> <span class="val-gold">${keyCount}</span></span>` : ''}
         <span class="top-stat" title="Iron Rations for [C] Field Camp"><span class="label">RAT</span> ${state.supplies.rations}</span>
         <span class="top-stat"><span class="label">OIL</span> ${state.supplies.oilFlasks}</span>
         ${(state.supplies.holyWaterVials ?? 0) > 0 ? `<span class="top-stat" title="Consecrated Holy Water vials — throw in combat for 1d8 radiant damage + 1d4 splash vs Undead!"><span class="label">HOLY</span> <span class="val-gold">${state.supplies.holyWaterVials}</span></span>` : ''}
-        <span class="top-stat"><span class="label">SPIKES</span> ${state.supplies.ironSpikes}</span>
-        <button type="button" class="btn btn-sm" data-action="toggle-bgm" title="8-Bit Chiptune Music (${esc(music.getCurrentTrackLabel())})">${music.muted ? 'BGM: OFF' : 'BGM: ON'}</button>
-          <button type="button" class="btn btn-sm" data-action="toggle-sfx">${sfx.muted ? 'SFX: OFF' : 'SFX: ON'}</button>
+        <span class="top-stat"><span class="label">SPK</span> ${state.supplies.ironSpikes}</span>
+        <button type="button" class="btn btn-sm ${!music.muted ? 'active' : ''}" data-action="toggle-bgm" title="8-Bit Chiptune Music (${music.muted ? 'OFF' : 'ON'} · ${esc(music.getCurrentTrackLabel())})">BGM</button>
+        <button type="button" class="btn btn-sm ${!sfx.muted ? 'active' : ''}" data-action="toggle-sfx" title="Sound Effects (${sfx.muted ? 'OFF' : 'ON'})">SFX</button>
         <button type="button" class="btn btn-sm ${this.isShaderFxEnabled?.() ? 'active' : ''}" data-action="toggle-glsl" title="Toggle WebGL2 GLSL Shaders (Mist, Heat Shimmer, Bloom, Bayer Dither)">GLSL</button>
         <button type="button" class="btn btn-sm ${this.isCrtEnabled?.() ? 'active' : ''}" data-action="toggle-crt">CRT</button>
       </div>
@@ -1039,7 +1369,9 @@ export class HudController {
               ? '[E] Take Key'
               : nearbyProp.kind === 'shrine'
                 ? '[E] Use Shrine'
-                : '[E] Ignite Cask'
+                : nearbyProp.kind === 'library'
+                  ? '[E] Research Library'
+                  : '[E] Ignite Cask'
         : '';
 
       this.actionBarEl.innerHTML = `
@@ -1232,12 +1564,12 @@ export class HudController {
     const autoPath = this.controller.getOverworldAutoPath();
 
     const primaryBtn = townId
-      ? `<button type="button" class="btn btn-gold" data-action="ow-enter-town">[E] Enter ${esc(state.world.towns[townId]?.name ?? 'Town')}</button>`
+      ? `<button type="button" class="btn btn-gold btn-primary-span" data-action="ow-enter-town">[E] Enter ${esc(state.world.towns[townId]?.name ?? 'Town')}</button>`
       : dungeonId && ow.discoveredDungeons.includes(dungeonId)
-        ? `<button type="button" class="btn btn-gold" data-action="ow-descend">[E] Delve ${esc(state.world.dungeons[dungeonId]?.name ?? 'Dungeon')}</button>`
+        ? `<button type="button" class="btn btn-gold btn-primary-span" data-action="ow-descend">[E] Delve ${esc(state.world.dungeons[dungeonId]?.name ?? 'Dungeon')}</button>`
         : poi && !ow.visitedPois.includes(poi.id)
-          ? `<button type="button" class="btn btn-gold" data-action="ow-poi">[E] Investigate ${esc(poi.name)}</button>`
-          : `<button type="button" class="btn" disabled>[E] March with WASD or Click Any Hex</button>`;
+          ? `<button type="button" class="btn btn-gold btn-primary-span" data-action="ow-poi">[E] Investigate ${esc(poi.name)}</button>`
+          : `<button type="button" class="btn btn-primary-span" disabled>[E] March with WASD or Click Any Hex</button>`;
 
     this.actionBarEl.innerHTML = `
       ${primaryBtn}
@@ -3307,9 +3639,15 @@ export class HudController {
     const availGp = this.controller.getAvailableTownGp();
     let spellRows = '<div class="town-row"><div class="town-row-info"><span class="town-row-title">No Living Arcane Casters</span><span class="town-row-sub">Recruit a Magic-User or Elf in the Tavern to transcribe spells &amp; buy arcane scrolls.</span></div></div>';
 
+    const archive = getTownMageArchive(town.id);
     if (targetCaster) {
       const scrollFull = targetCaster.scrolls.length >= getScrollCaseCapacity(targetCaster);
-      spellRows = ARCANE_SPELLS.filter((sid) => (SPELLS[sid]?.level ?? 1) <= tower.level)
+      const localSpells = archive.spells.filter((sid) => (SPELLS[sid]?.level ?? 1) <= tower.level);
+      spellRows = `
+        <div class="town-banner" style="margin-bottom:6px;background:#1b162e;border-color:var(--accent-magic);color:#dfc4ff;">
+          <strong>${esc(archive.title)}</strong> (${localSpells.length} local grimoire${localSpells.length === 1 ? '' : 's'} up to Lv ${tower.level}) — Copying scrolls &amp; captured enemy spellbooks in [I] Pack is <strong>FREE</strong> here! Visit other cities, dungeon libraries &amp; NPC mages for spells not held locally.
+        </div>
+      ` + localSpells
         .map((sid) => {
           const def = SPELLS[sid];
           const known = targetCaster.spellbook.includes(sid);
@@ -3322,7 +3660,7 @@ export class HudController {
                 <span class="town-row-sub">${esc(def.description)}</span>
               </div>
               <div style="display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end;">
-                <button type="button" class="btn btn-sm btn-gold" data-action="mage-learn-spell" data-member-id="${targetCaster.id}" data-spell-id="${sid}" ${known || availGp < learnCost ? 'disabled' : ''}>${known ? 'Known' : `Learn ${learnCost}g`}</button>
+                <button type="button" class="btn btn-sm btn-gold" data-action="mage-learn-spell" data-member-id="${targetCaster.id}" data-spell-id="${sid}" ${known || availGp < learnCost ? 'disabled' : ''}>${known ? 'Known' : `Transcribe ${learnCost}g`}</button>
                 <button type="button" class="btn btn-sm" data-action="mage-buy-scroll" data-member-id="${targetCaster.id}" data-spell-id="${sid}" ${scrollFull || availGp < scrollCost ? 'disabled' : ''}>${scrollFull ? 'Full' : `Scroll ${scrollCost}g`}</button>
               </div>
             </div>
@@ -3516,7 +3854,7 @@ export class HudController {
     const near = this.controller.getNearbyTownInteraction();
     const insideBid = this.controller.getCurrentBuildingId();
     const interactBtn = near
-      ? `<button type="button" class="btn btn-gold" data-action="town-interact">[E] ${esc(near.label)}</button>`
+      ? `<button type="button" class="btn btn-gold btn-primary-span" data-action="town-interact">[E] ${esc(near.label)}</button>`
       : '';
     const exitBtn = insideBid
       ? `<button type="button" class="btn" data-action="exit-building">&larr; Exit Building [Esc]</button>`
@@ -3669,10 +4007,18 @@ export class HudController {
       }
       if (isArcaneCaster(member)) {
         const cap = getScrollCaseCapacity(member);
-        const scrollPills =
+        const scrollRows =
           member.scrolls.length > 0
             ? member.scrolls
-                .map((spId) => `<span class="pill-badge magic">${esc(SPELLS[spId]?.name ?? spId)}</span>`)
+                .map((spId, sIdx) => {
+                  const spDef = SPELLS[spId];
+                  const known = member.spellbook.includes(spId);
+                  const copyCost = this.controller.getSpellCopyCost(spId);
+                  const copyBtn = !known && spDef?.school === 'arcane'
+                    ? `<button type="button" class="btn btn-sm btn-gold" data-action="copy-case-scroll" data-member-id="${member.id}" data-scroll-idx="${sIdx}" title="Consume scroll to permanently inscribe ${esc(spDef.name)} into ${esc(member.name)}'s Spellbook (100% success)">Copy to Book${copyCost > 0 ? ` (${copyCost}g)` : ' (Free)'}</button>`
+                    : '';
+                  return `<span style="display:inline-flex;align-items:center;gap:4px;"><span class="pill-badge magic">${esc(spDef?.name ?? spId)}${spDef && spDef.level >= 2 ? ` [L${spDef.level}]` : ''}</span>${copyBtn}</span>`;
+                })
                 .join(' ')
             : '<span class="town-row-sub">Empty — scribe scrolls at an Arcane Emporium or loot them in vaults.</span>';
         const canCastExploreLight = !isTown && !state.combat.active && member.scrolls.includes('light');
@@ -3680,7 +4026,7 @@ export class HudController {
           <div class="section-title">Arcane Scroll Case (${member.scrolls.length}/${cap} Carried · Lv3: 4, Lv5: 5)</div>
           <div class="town-row">
             <div class="town-row-info">
-              <div style="display:flex;flex-wrap:wrap;gap:4px">${scrollPills}</div>
+              <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">${scrollRows}</div>
             </div>
             ${canCastExploreLight ? `<button type="button" class="btn btn-sm" data-action="cast-explore-light">Cast Light</button>` : ''}
           </div>
@@ -3741,8 +4087,55 @@ export class HudController {
                         ? 'Equip'
                         : 'Class Blocked';
               const traitNote = item.identified && item.trait ? ` · ${getItemTraitLabel(item.trait)}` : '';
-              const canSell = isTown && !item.questId && (item.category !== 'relic' || item.trait === 'heavy_idol');
+              const isCapturedBook = Boolean(item.spellbookSpells && item.spellbookSpells.length > 0);
+              const canSell = isTown && !item.questId && (item.category !== 'relic' || item.trait === 'heavy_idol' || isCapturedBook);
               const sellLabel = item.trait === 'heavy_idol' ? `Sell (${item.valueGp}g + XP!)` : 'Sell';
+
+              // Captured Enemy Spellbook card with one-click guaranteed spell copying!
+              if (isCapturedBook) {
+                const isArcane = isArcaneCaster(member);
+                const bookButtons = item.spellbookSpells!
+                  .map((spId) => {
+                    const spDef = SPELLS[spId];
+                    if (!spDef) return '';
+                    const known = isArcane && member.spellbook.includes(spId);
+                    const copyCost = this.controller.getSpellCopyCost(spId);
+                    if (!isArcane) {
+                      return `<span class="pill-badge magic">${esc(spDef.name)} [L${spDef.level}]</span>`;
+                    }
+                    if (known) {
+                      return `<span class="pill-badge">${esc(spDef.name)} ✓</span>`;
+                    }
+                    return `<button type="button" class="btn btn-sm btn-gold" data-action="copy-enemy-book" data-item-id="${item.id}" data-member-id="${member.id}" data-spell-id="${spId}" title="Transcribe ${esc(spDef.name)} into ${esc(member.name)}'s Spellbook (100% success)">Copy ${esc(spDef.name)} [L${spDef.level}]${copyCost > 0 ? ` (${copyCost}g)` : ' (Free)'}</button>`;
+                  })
+                  .join(' ');
+                return `
+                  <div class="town-row" style="flex-direction:column;align-items:stretch;border-color:var(--accent-magic);background:#1c172e;">
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+                      <div class="town-row-info">
+                        <span class="town-row-title" style="color:var(--accent-magic);">📖 ${esc(displayName)}</span>
+                        <span class="town-row-sub">CAPTURED SPELLBOOK · ${item.weightCn} cn · Val ${item.valueGp} GP${!isArcane ? ' · Select a Magic-User or Elf tab above to study!' : ''}</span>
+                      </div>
+                      ${canSell ? `<button type="button" class="btn btn-sm" data-action="sell-pack-item" data-item-id="${item.id}">${sellLabel}</button>` : ''}
+                    </div>
+                    <div style="display:flex;flex-wrap:wrap;gap:5px;margin-top:5px;">${bookButtons}</div>
+                  </div>
+                `;
+              }
+
+              // Arcane Scroll copy button (consumes scroll to permanently learn spell — 100% guaranteed!)
+              const packScrollCopyBtn =
+                item.category === 'scroll' &&
+                item.spellId &&
+                SPELLS[item.spellId]?.school === 'arcane' &&
+                isArcaneCaster(member) &&
+                !member.spellbook.includes(item.spellId)
+                  ? (() => {
+                      const copyCost = this.controller.getSpellCopyCost(item.spellId);
+                      return `<button type="button" class="btn btn-sm btn-gold" data-action="copy-pack-scroll" data-item-id="${item.id}" data-member-id="${member.id}" title="Consume scroll to permanently inscribe ${esc(SPELLS[item.spellId].name)} into ${esc(member.name)}'s Spellbook (100% success)">Copy to Book${copyCost > 0 ? ` (${copyCost}g)` : ' (Free)'}</button>`;
+                    })()
+                  : '';
+
               return `
                 <div class="town-row">
                   <div class="town-row-info">
@@ -3750,7 +4143,8 @@ export class HudController {
                     <span class="town-row-sub">${item.category.toUpperCase()} · ${item.weightCn} cn · ${item.identified ? `Val ${item.valueGp.toLocaleString()} GP` : 'Unappraised (Identify at Chapel)'}${traitNote}${allowedHint}</span>
                   </div>
                   <div class="order-btns">
-                    ${item.category !== 'relic' ? `<button type="button" class="btn btn-sm ${canSelectedUse ? 'btn-gold' : ''}" data-action="use-pack-item" data-item-id="${item.id}" data-member-id="${member.id}">${actionLabel}</button>` : ''}
+                    ${packScrollCopyBtn}
+                    ${item.category !== 'relic' ? `<button type="button" class="btn btn-sm ${canSelectedUse && !packScrollCopyBtn ? 'btn-gold' : ''}" data-action="use-pack-item" data-item-id="${item.id}" data-member-id="${member.id}">${actionLabel}</button>` : ''}
                     ${isTown && !item.identified ? `<button type="button" class="btn btn-sm" data-action="identify-item" data-item-id="${item.id}" ${this.controller.getAvailableTownGp() < idCost ? 'disabled' : ''}>ID ${idCost}g</button>` : ''}
                     ${canSell ? `<button type="button" class="btn btn-sm ${item.trait === 'heavy_idol' ? 'btn-gold' : ''}" data-action="sell-pack-item" data-item-id="${item.id}">${sellLabel}</button>` : ''}
                   </div>
@@ -3910,7 +4304,10 @@ export class HudController {
       <div class="dialog-shell">
         <div class="panel-header">
           <span>CHARACTER SHEET &amp; EXPEDITION PACK</span>
-          <button type="button" class="btn btn-sm" data-action="close-sheet">Close [Esc]</button>
+          <div style="display:flex;gap:6px;align-items:center;">
+            ${canLevelUp(member) ? `<button type="button" class="btn btn-sm btn-gold" data-action="level-up" data-member-id="${member.id}">★ LEVEL UP READY!</button>` : ''}
+            <button type="button" class="btn btn-sm" data-action="close-sheet">Close [Esc]</button>
+          </div>
         </div>
         <div style="padding:8px 12px;background:#121824;border-block-end:1px solid var(--border-stone);display:flex;flex-wrap:wrap;gap:4px;">
           ${pickerHtml}
@@ -4256,6 +4653,38 @@ export class HudController {
             this.renderSheetDialog();
           }
           break;
+        case 'copy-pack-scroll':
+          if (target.dataset.itemId && target.dataset.memberId) {
+            const res = this.controller.copyPackScrollToSpellbook(
+              target.dataset.memberId,
+              target.dataset.itemId
+            );
+            this.sheetNotice = { text: res.message, tone: res.tone };
+            this.renderSheetDialog();
+          }
+          break;
+        case 'copy-case-scroll': {
+          const sIdx = Number(target.dataset.scrollIdx);
+          if (target.dataset.memberId && !Number.isNaN(sIdx)) {
+            const res = this.controller.copyCaseScrollToSpellbook(target.dataset.memberId, sIdx);
+            this.sheetNotice = { text: res.message, tone: res.tone };
+            this.renderSheetDialog();
+          }
+          break;
+        }
+        case 'copy-enemy-book': {
+          const spId = target.dataset.spellId as SpellId | undefined;
+          if (target.dataset.memberId && target.dataset.itemId && spId) {
+            const res = this.controller.copyEnemySpellbookSpell(
+              target.dataset.memberId,
+              target.dataset.itemId,
+              spId
+            );
+            this.sheetNotice = { text: res.message, tone: res.tone };
+            this.renderSheetDialog();
+          }
+          break;
+        }
         case 'identify-item':
           if (target.dataset.itemId) {
             this.controller.identifyPackItem(target.dataset.itemId);
@@ -4490,8 +4919,40 @@ export class HudController {
         case 'level-up':
           e.stopPropagation();
           if (target.dataset.memberId) {
-            this.controller.levelUpHero(target.dataset.memberId);
+            const report = this.controller.levelUpHero(target.dataset.memberId);
+            if (report) {
+              this.openLevelUpDialog(report);
+            }
           }
+          break;
+        case 'lu-pick-spell': {
+          const slotIdx = Number(target.dataset.slot);
+          const spellId = target.dataset.spell as SpellId | undefined;
+          if (this.pendingLevelUp && !Number.isNaN(slotIdx) && spellId) {
+            this.pendingLevelUp.selectedSlotSpells[slotIdx] = spellId;
+            this.renderLevelUpDialog();
+          }
+          break;
+        }
+        case 'lu-pick-weapon': {
+          const weaponKey = target.dataset.weapon;
+          if (this.pendingLevelUp && weaponKey) {
+            this.pendingLevelUp.selectedWeaponKey = weaponKey;
+            this.renderLevelUpDialog();
+          }
+          break;
+        }
+        case 'lu-toggle-weapons':
+          if (this.pendingLevelUp) {
+            this.pendingLevelUp.showAllWeapons = !this.pendingLevelUp.showAllWeapons;
+            this.renderLevelUpDialog();
+          }
+          break;
+        case 'lu-confirm':
+          this.finalizeLevelUpDialog();
+          break;
+        case 'lu-confirm-next':
+          this.finalizeLevelUpDialog(target.dataset.nextId);
           break;
         case 'order-up': {
           e.stopPropagation();

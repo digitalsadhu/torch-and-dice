@@ -10,6 +10,7 @@ import {
   PortalEntity,
   PropEntity,
   RoomRect,
+  SpellId,
   TileKind,
   TrapEntity,
   TriggerEntity,
@@ -4937,6 +4938,80 @@ export function compileBlueprintFloor(
         sprite: 'halfling',
         x: bx,
         y: by,
+      });
+    }
+  }
+
+  // Place iconic Ancient Dungeon Libraries / Arcane Archives on wizard floors!
+  const DUNGEON_LIBRARY_SPECS: Record<string, { name: string; spells: SpellId[] }> = {
+    quasqueton_f1: {
+      name: 'Zelligar’s Dusty Study Shelves',
+      spells: ['floating-disc', 'detect-magic', 'charm-person', 'knock'],
+    },
+    underkeep_f3: {
+      name: 'Drowned Temple Scriptorium',
+      spells: ['protection-from-evil', 'web', 'mirror-image'],
+    },
+    b7_elyas_tower_f4: {
+      name: 'Archmage Elyas’s Buried Library',
+      spells: ['invisibility', 'web', 'dispel-magic', 'haste'],
+    },
+    b12_kavorquian_vault_f1: {
+      name: 'Kavorquian’s Arcane Study Desk',
+      spells: ['detect-magic', 'knock', 'mirror-image', 'web'],
+    },
+    b10_xitaqa_golthar_f2: {
+      name: 'Xitaqa Spider-Webbed Library',
+      spells: ['web', 'invisibility', 'lightning-bolt', 'haste'],
+    },
+    x2_chapel_dungeons_f2: {
+      name: 'House Amber’s East Wing Library',
+      spells: ['mirror-image', 'fireball', 'dispel-magic', 'haste'],
+    },
+    i1_yuan_ti_sanctum_f4: {
+      name: 'Horan’s Forbidden City Archive',
+      spells: ['fireball', 'lightning-bolt', 'prot-normal-missiles', 'dispel-magic'],
+    },
+  };
+  const libSpec = DUNGEON_LIBRARY_SPECS[blueprintId];
+  if (libSpec) {
+    // Pick a clean, unobstructed open floor tile inside a deeper room (away from stairsUp, chests, props, monsters, NPCs)
+    const occupied = new Set<string>([`${stairsUp.x},${stairsUp.y}`]);
+    if (stairsDown) occupied.add(`${stairsDown.x},${stairsDown.y}`);
+    for (const c of chests) occupied.add(`${c.x},${c.y}`);
+    for (const p of props) occupied.add(`${p.x},${p.y}`);
+    for (const m of monsters) occupied.add(`${m.x},${m.y}`);
+    for (const n of npcs) occupied.add(`${n.x},${n.y}`);
+    for (const b of braziers) occupied.add(`${b.x},${b.y}`);
+    for (const tr of traps) occupied.add(`${tr.x},${tr.y}`);
+
+    let bestTile: { x: number; y: number; score: number } | null = null;
+    for (let y = 1; y < height - 1; y++) {
+      for (let x = 1; x < width - 1; x++) {
+        if (tiles[y][x] !== 'floor' || occupied.has(`${x},${y}`)) continue;
+        // Prefer tiles adjacent to a stone wall (looks like a real bookshelf against a wall!) and not blocking doorways
+        const neighbors = [tiles[y - 1][x], tiles[y + 1][x], tiles[y][x - 1], tiles[y][x + 1]];
+        const hasDoor = neighbors.some((t) => t.startsWith('door_') || t.startsWith('gate_'));
+        const wallCount = neighbors.filter((t) => t === 'wall').length;
+        if (hasDoor || wallCount < 1 || wallCount > 2) continue;
+        const dist = Math.hypot(x - stairsUp.x, y - stairsUp.y);
+        if (dist < 6) continue;
+        const score = dist + (wallCount === 1 ? 4 : 0);
+        if (!bestTile || score > bestTile.score) {
+          bestTile = { x, y, score };
+        }
+      }
+    }
+    if (bestTile) {
+      props.push({
+        id: makeId('lib'),
+        x: bestTile.x,
+        y: bestTile.y,
+        kind: 'library',
+        name: libSpec.name,
+        text: 'Ancient leather-bound grimoires & arcane treatises line these shelves. A Magic-User or Elf may research & copy an unknown spell here (3 exploration turns)!',
+        librarySpells: [...libSpec.spells],
+        used: false,
       });
     }
   }

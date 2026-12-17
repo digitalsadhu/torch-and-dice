@@ -1,4 +1,4 @@
-import { InventoryItem, ItemTrait } from '../engine/types';
+import { InventoryItem, ItemTrait, SpellId } from '../engine/types';
 import { makeId } from '../engine/bxRules';
 import { CLASSIC_6_ITEMS } from './modules/classicItems';
 
@@ -17,6 +17,7 @@ export interface NamedItemTemplate {
   potionEffect?: InventoryItem['potionEffect'];
   charges?: number;
   questId?: string;
+  spellbookSpells?: SpellId[];
 }
 
 export const NAMED_ITEMS: Record<string, NamedItemTemplate> = {
@@ -1565,6 +1566,123 @@ export const NAMED_ITEMS: Record<string, NamedItemTemplate> = {
     valueGp: 5400,
   },
   ...CLASSIC_6_ITEMS,
+  // =========================================================================
+  // CAPTURED ENEMY SPELLBOOKS (Trophy Drops from Named Arcane Bosses!)
+  // =========================================================================
+  book_orc_mage: {
+    templateId: 'book_orc_mage',
+    category: 'relic',
+    baseTemplateId: 'book_orc_mage',
+    name: 'Orc Spellcaster’s Grimoire [B11]',
+    identifiedByDefault: true,
+    weightCn: 18,
+    valueGp: 180,
+    spellbookSpells: ['magic-missile', 'shield', 'light'],
+  },
+  book_zelligar: {
+    templateId: 'book_zelligar',
+    category: 'relic',
+    baseTemplateId: 'book_zelligar',
+    name: 'Zelligar’s Quasqueton Compendium [B1]',
+    identifiedByDefault: true,
+    weightCn: 22,
+    valueGp: 260,
+    spellbookSpells: ['sleep', 'floating-disc', 'detect-magic', 'knock'],
+  },
+  book_mordrain: {
+    templateId: 'book_mordrain',
+    category: 'relic',
+    baseTemplateId: 'book_mordrain',
+    name: 'Mordrain’s Vault-Raider Tome [B12]',
+    identifiedByDefault: true,
+    weightCn: 20,
+    valueGp: 240,
+    spellbookSpells: ['magic-missile', 'knock', 'web'],
+  },
+  book_oliver: {
+    templateId: 'book_oliver',
+    category: 'relic',
+    baseTemplateId: 'book_oliver',
+    name: 'Oliver of Hom’s Illusionist Folio [B9]',
+    identifiedByDefault: true,
+    weightCn: 20,
+    valueGp: 280,
+    spellbookSpells: ['charm-person', 'mirror-image', 'invisibility'],
+  },
+  book_karelena: {
+    templateId: 'book_karelena',
+    category: 'relic',
+    baseTemplateId: 'book_karelena',
+    name: 'Karelena’s Black-Opal Grimoire [B7]',
+    identifiedByDefault: true,
+    weightCn: 22,
+    valueGp: 340,
+    spellbookSpells: ['web', 'invisibility', 'dispel-magic'],
+  },
+  book_golthar: {
+    templateId: 'book_golthar',
+    category: 'relic',
+    baseTemplateId: 'book_golthar',
+    name: 'Golthar’s Iron-Ring Codex [B10]',
+    identifiedByDefault: true,
+    weightCn: 24,
+    valueGp: 420,
+    spellbookSpells: ['detect-magic', 'web', 'haste', 'lightning-bolt'],
+  },
+  book_catherine: {
+    templateId: 'book_catherine',
+    category: 'relic',
+    baseTemplateId: 'book_catherine',
+    name: 'Princess Catherine’s Amberville Grimoire [X2]',
+    identifiedByDefault: true,
+    weightCn: 24,
+    valueGp: 480,
+    spellbookSpells: ['charm-person', 'mirror-image', 'fireball', 'dispel-magic'],
+  },
+  book_malachie: {
+    templateId: 'book_malachie',
+    category: 'relic',
+    baseTemplateId: 'book_malachie',
+    name: 'Malachie’s Averoigne Grimoire [X2]',
+    identifiedByDefault: true,
+    weightCn: 22,
+    valueGp: 450,
+    spellbookSpells: ['invisibility', 'prot-normal-missiles', 'lightning-bolt'],
+  },
+  book_kwairno: {
+    templateId: 'book_kwairno',
+    category: 'relic',
+    baseTemplateId: 'book_kwairno',
+    name: 'Kwairno’s Apprentice Satchel [I1]',
+    identifiedByDefault: true,
+    weightCn: 18,
+    valueGp: 240,
+    spellbookSpells: ['web', 'shield', 'knock'],
+  },
+  book_horan: {
+    templateId: 'book_horan',
+    category: 'relic',
+    baseTemplateId: 'book_horan',
+    name: 'Archmage Horan’s Serpent Grimoire [I1]',
+    identifiedByDefault: true,
+    weightCn: 26,
+    valueGp: 550,
+    spellbookSpells: ['fireball', 'haste', 'prot-normal-missiles', 'dispel-magic'],
+  },
+};
+
+/** Guaranteed Captured Enemy Spellbook trophy drops when slaying named arcane bosses! */
+export const BOSS_SPELLBOOK_DROPS: Record<string, string> = {
+  b11_orc_mage: 'book_orc_mage',
+  wax_berserker_captain: 'book_zelligar',
+  b12_mordrain: 'book_mordrain',
+  b9_oliver_of_hom: 'book_oliver',
+  b7_karelena: 'book_karelena',
+  b10_golthar: 'book_golthar',
+  x2_princess_catherine: 'book_catherine',
+  x2_malachie: 'book_malachie',
+  i1_kwairno: 'book_kwairno',
+  i1_horan: 'book_horan',
 };
 
 /** Curated pools for Arcane Emporium stock: 1 random unique curio per town per Emporium level (Lv 1 < Lv 2 < Lv 3). */
@@ -1593,5 +1711,6 @@ export function instantiateNamedItem(id: string): InventoryItem | undefined {
     potionEffect: tpl.potionEffect,
     charges: tpl.charges,
     questId: tpl.questId,
+    spellbookSpells: tpl.spellbookSpells ? [...tpl.spellbookSpells] : undefined,
   };
 }

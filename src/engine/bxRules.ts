@@ -1104,36 +1104,64 @@ export function canLevelUp(member: PartyMember): boolean {
   return member.xp >= member.nextLevelXp && member.level < 6;
 }
 
-export function applyLevelUp(member: PartyMember): {
+export interface LevelUpApplyResult {
   hpGained: number;
+  hpRoll: number;
+  conMod: number;
+  hitDie: number;
   newLevel: number;
   newTitle: string;
-} {
+  newSlots: Array<{ slotIndex: number; spellLevel: number; school: 'arcane' | 'divine' }>;
+}
+
+export function applyLevelUp(member: PartyMember): LevelUpApplyResult {
   if (!member.heroClass) {
-    return { hpGained: 0, newLevel: member.level, newTitle: getRoleLabel(member) };
+    return {
+      hpGained: 0,
+      hpRoll: 0,
+      conMod: 0,
+      hitDie: 4,
+      newLevel: member.level,
+      newTitle: getRoleLabel(member),
+      newSlots: [],
+    };
   }
   const meta = CLASS_META[member.heroClass];
+  const oldSlots = getSpellSlotLevels(member);
   member.level += 1;
   const conMod = abilityMod(member.abilities.con);
-  const hpGained = Math.max(1, rollDie(meta.hitDie) + conMod);
+  const hpRoll = rollDie(meta.hitDie);
+  const hpGained = Math.max(1, hpRoll + conMod);
   member.maxHp += hpGained;
   member.hp = member.maxHp;
   member.baseAttackBonus = getClassAttackBonus(member.heroClass, member.level);
   member.nextLevelXp = meta.xpTable[member.level + 1] ?? member.nextLevelXp * 2;
   member.masteryPoints = (member.masteryPoints ?? 0) + 1;
 
-  // Fill any newly unlocked spell slots automatically (respecting Lv 1 / Lv 2 / Lv 3 slot tiers!)
   const slotLevels = getSpellSlotLevels(member);
+  const newSlots: Array<{ slotIndex: number; spellLevel: number; school: 'arcane' | 'divine' }> = [];
+  if (meta.spellSchool === 'arcane' || meta.spellSchool === 'divine') {
+    for (let i = oldSlots.length; i < slotLevels.length; i++) {
+      newSlots.push({ slotIndex: i, spellLevel: slotLevels[i], school: meta.spellSchool });
+    }
+  }
+
+  // Fill any newly unlocked spell slots ONLY from spells already known in the caster's spellbook!
+  // (Pure Spell-Hunter B/X: MUs & Elves must discover higher-circle spells via scrolls, enemy books, libraries, archives & NPC wizards.)
   if (meta.spellSchool === 'arcane') {
     while (member.spellsMemorized.length < slotLevels.length) {
       const slotLv = slotLevels[member.spellsMemorized.length];
-      const nextSpell =
-        slotLv >= 3
-          ? 'fireball'
-          : slotLv === 2
-            ? 'web'
-            : (member.spellbook.find((sp) => SPELLS[sp]?.level === 1 && !member.spellsMemorized.includes(sp)) ??
-                'magic-missile');
+      const eligibleKnown = member.spellbook
+        .filter((sp) => (SPELLS[sp]?.level ?? 99) <= slotLv)
+        .sort((a, b) => (SPELLS[b]?.level ?? 1) - (SPELLS[a]?.level ?? 1));
+      const nextSpell: SpellId =
+        eligibleKnown.find((sp) => !member.spellsMemorized.includes(sp)) ??
+        eligibleKnown[0] ??
+        member.spellbook[0] ??
+        'magic-missile';
+      if (!member.spellbook.includes(nextSpell)) {
+        member.spellbook.push(nextSpell);
+      }
       member.spellsMemorized.push(nextSpell);
     }
     member.spellsRemaining = [...member.spellsMemorized];
@@ -1143,7 +1171,7 @@ export function applyLevelUp(member: PartyMember): {
     }
     while (member.spellsMemorized.length < slotLevels.length) {
       const slotLv = slotLevels[member.spellsMemorized.length];
-      const nextSpell = slotLv >= 3 ? 'striking' : slotLv === 2 ? 'bless' : 'cure-light-wounds';
+      const nextSpell: SpellId = slotLv >= 3 ? 'striking' : slotLv === 2 ? 'bless' : 'cure-light-wounds';
       member.spellsMemorized.push(nextSpell);
     }
     member.spellsRemaining = [...member.spellsMemorized];
@@ -1151,8 +1179,12 @@ export function applyLevelUp(member: PartyMember): {
 
   return {
     hpGained,
+    hpRoll,
+    conMod,
+    hitDie: meta.hitDie,
     newLevel: member.level,
     newTitle: getClassTitle(member),
+    newSlots,
   };
 }
 
@@ -1231,7 +1263,8 @@ export function createHero(
   } else if (heroClass === 'magic-user') {
     weaponId = 'dagger';
     armorId = 'unarmored';
-    spellbook = ['sleep', 'magic-missile', 'shield', 'light'];
+    const secondSpell = rng.pick<SpellId>(['magic-missile', 'light', 'shield']);
+    spellbook = ['sleep', secondSpell];
     spellsMemorized = ['sleep'];
     scrolls = starterBoost ? ['magic-missile'] : [];
   } else if (heroClass === 'dwarf') {
@@ -1244,7 +1277,8 @@ export function createHero(
     backupWeaponId = 'shortbow';
     armorId = 'leather';
     hasShield = true;
-    spellbook = ['sleep', 'magic-missile', 'shield', 'light'];
+    const secondSpell = rng.pick<SpellId>(['sleep', 'light', 'shield']);
+    spellbook = ['magic-missile', secondSpell];
     spellsMemorized = ['magic-missile'];
   } else if (heroClass === 'halfling') {
     weaponId = 'shortbow';

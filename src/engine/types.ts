@@ -137,6 +137,8 @@ export interface InventoryItem {
   weightCn: number;
   valueGp: number;
   spellId?: SpellId;
+  /** Inscribed arcane spells inside a looted enemy Spellbook item (e.g. Golthar's Codex, Horan's Grimoire). */
+  spellbookSpells?: SpellId[];
   potionEffect?:
     | 'heal'
     | 'antidote'
@@ -419,7 +421,8 @@ export type PropKind =
   | 'shrine'
   | 'key_cache'
   | 'toan_egg'
-  | 'obstacle';
+  | 'obstacle'
+  | 'library';
 
 export interface PropEntity {
   id: string;
@@ -438,6 +441,8 @@ export interface PropEntity {
   shrineEffect?: 'heal' | 'bless' | 'torch' | 'chill';
   /** Optional Dialogue NPC ID to open interactive OSR obstacle choices (e.g. Cliff Gap / Drawbridge / Mineral Column). */
   dialogueNpcId?: string;
+  /** Arcane spells shelved in an inspectable Dungeon Library / Arcane Archive prop. */
+  librarySpells?: SpellId[];
 }
 
 export interface PortalDestination {
@@ -1311,10 +1316,13 @@ export interface DialogueCondition {
   hasSupply?: 'torches' | 'oilFlasks' | 'ironSpikes' | 'hasTenFootPole' | 'hasCrowbar' | 'hasThievesTools';
   hasOpenHeroSlot?: boolean;
   hasOpenHirelingSlot?: boolean;
+  /** True when at least one living Magic-User or Elf in the party does NOT yet know this arcane spell. */
+  missingArcaneSpell?: SpellId;
 }
 
 export type DialogueEffect =
   | { type: 'set_flag'; key: string; value: boolean | number | string }
+  | { type: 'teach_spell'; spellId: SpellId }
   | { type: 'accept_quest'; questId: string }
   | { type: 'claim_quest'; questId: string }
   | { type: 'give_gold'; amount: number }

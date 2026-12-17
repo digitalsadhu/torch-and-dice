@@ -218,9 +218,36 @@ export const NPCS: Record<string, NpcDefinition> = {
             nextNodeId: 'briefing',
           },
           {
+            label: 'Study Detect Magic from your Charter notes (60 GP inks)',
+            tag: 'Learn Lv 1 Spell',
+            tone: 'magic',
+            condition: { missingArcaneSpell: 'detect-magic', minGold: 60 },
+            effects: [
+              { type: 'spend_gold', amount: 60 },
+              { type: 'teach_spell', spellId: 'detect-magic' },
+            ],
+            nextNodeId: 'taught_spell',
+          },
+          {
+            label: 'Study Floating Disc from your Charter notes (60 GP inks)',
+            tag: 'Learn Lv 1 Spell',
+            tone: 'magic',
+            condition: { missingArcaneSpell: 'floating-disc', minGold: 60 },
+            effects: [
+              { type: 'spend_gold', amount: 60 },
+              { type: 'teach_spell', spellId: 'floating-disc' },
+            ],
+            nextNodeId: 'taught_spell',
+          },
+          {
             label: 'We’ll prepare first.',
           },
         ],
+      },
+      taught_spell: {
+        id: 'taught_spell',
+        text: 'Aldric unrolls a crisp parchment sheet and guides your mage’s quill through the final sigil. “Well inscribed! Never stop hunting scrolls, enemy grimoires, and dungeon libraries—that is how true wizards grow mighty.”',
+        choices: [{ label: 'Thank you, Guildmaster.' }],
       },
       briefing: {
         id: 'briefing',
@@ -246,6 +273,28 @@ export const NPCS: Record<string, NpcDefinition> = {
           {
             label: 'Repeat your briefing on the four floors.',
             nextNodeId: 'briefing',
+          },
+          {
+            label: 'Study Detect Magic from your Charter notes (60 GP inks)',
+            tag: 'Learn Lv 1 Spell',
+            tone: 'magic',
+            condition: { missingArcaneSpell: 'detect-magic', minGold: 60 },
+            effects: [
+              { type: 'spend_gold', amount: 60 },
+              { type: 'teach_spell', spellId: 'detect-magic' },
+            ],
+            nextNodeId: 'taught_spell',
+          },
+          {
+            label: 'Study Floating Disc from your Charter notes (60 GP inks)',
+            tag: 'Learn Lv 1 Spell',
+            tone: 'magic',
+            condition: { missingArcaneSpell: 'floating-disc', minGold: 60 },
+            effects: [
+              { type: 'spend_gold', amount: 60 },
+              { type: 'teach_spell', spellId: 'floating-disc' },
+            ],
+            nextNodeId: 'taught_spell',
           },
           {
             label: 'We’ll conquer it.',

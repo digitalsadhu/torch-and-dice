@@ -635,22 +635,23 @@ export class CanvasRenderer {
       else if (prop.kind === 'oil_barrel') sp = 'prop_oil_barrel';
       else if (prop.kind === 'shrine') sp = 'prop_shrine';
       else if (prop.kind === 'key_cache') sp = 'prop_key_cache';
+      else if (prop.kind === 'library') sp = 'prop_library';
       else if (prop.kind === 'toan_egg') sp = 'prop_toan_egg';
       else if (prop.kind === 'obstacle') sp = 'prop_obstacle';
 
       ctx.save();
-      if (prop.used && (prop.kind === 'shrine' || prop.kind === 'note')) {
+      if (prop.used && (prop.kind === 'shrine' || prop.kind === 'note' || prop.kind === 'library')) {
         ctx.globalAlpha = 0.58;
       }
       ctx.drawImage(atlas.canvases[sp], 0, 0, 16, 16, sx, sy, TILE_PX, TILE_PX);
       ctx.restore();
 
-      // Subtle animated glint on unread notes, active shrines, and keys!
-      if (!prop.used && visible.has(`${prop.x},${prop.y}`) && (prop.kind === 'shrine' || prop.kind === 'key_cache' || prop.kind === 'note' || prop.kind === 'obstacle')) {
+      // Subtle animated glint on unread notes, active shrines, libraries, and keys!
+      if (!prop.used && visible.has(`${prop.x},${prop.y}`) && (prop.kind === 'shrine' || prop.kind === 'key_cache' || prop.kind === 'note' || prop.kind === 'obstacle' || prop.kind === 'library')) {
         const spark = (now * 0.005 + prop.x * 2.1) % 6.28;
         const px = sx + 14 + Math.round((Math.sin(spark) * 0.5 + 0.5) * 18);
         const py = sy + 10 + Math.round((Math.cos(spark * 1.4) * 0.5 + 0.5) * 16);
-        ctx.fillStyle = prop.kind === 'shrine' ? '#62e5ff' : '#ffe98a';
+        ctx.fillStyle = prop.kind === 'library' ? '#c89bff' : prop.kind === 'shrine' ? '#62e5ff' : '#ffe98a';
         ctx.fillRect(px, py, 3, 3);
       }
     }

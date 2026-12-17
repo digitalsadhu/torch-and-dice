@@ -680,6 +680,7 @@ export const CLASSIC_6_NPCS: Record<string, NpcDefinition> = {
     title: 'Hermit Wizard of Orlane',
     sprite: 'magic-user',
     attitude: 'Friendly',
+    entryRules: [{ condition: { flag: 'n1_ramne_aided' }, nodeId: 'aided' }],
     nodes: {
       root: {
         id: 'root',
@@ -704,7 +705,30 @@ export const CLASSIC_6_NPCS: Record<string, NpcDefinition> = {
       aided: {
         id: 'aided',
         text: '“On Level 3, rotate the stone naga statue’s head at Garath Primo’s altar—that drops the hidden wall to Explictica’s flooded throne!”',
-        choices: [{ label: 'Invaluable counsel!' }],
+        choices: [
+          {
+            label: 'Wizard-to-Wizard: Copy Invisibility from Ramne’s travelling grimoire',
+            tag: 'Learn Lv 2 Spell',
+            tone: 'magic',
+            condition: { missingArcaneSpell: 'invisibility' },
+            effects: [{ type: 'teach_spell', spellId: 'invisibility' }],
+            nextNodeId: 'taught_ramne',
+          },
+          {
+            label: 'Wizard-to-Wizard: Copy Dispel Magic from Ramne’s travelling grimoire',
+            tag: 'Learn Lv 3 Spell',
+            tone: 'magic',
+            condition: { missingArcaneSpell: 'dispel-magic' },
+            effects: [{ type: 'teach_spell', spellId: 'dispel-magic' }],
+            nextNodeId: 'taught_ramne',
+          },
+          { label: 'Invaluable counsel!' },
+        ],
+      },
+      taught_ramne: {
+        id: 'taught_ramne',
+        text: 'Ramne grins as Whiskers perches on your inkwell. “There—written cleanly in your book! Use it well against Explictica’s dark sorcery!”',
+        choices: [{ label: 'Thank you, Ramne!' }],
       },
     },
   },
@@ -917,6 +941,7 @@ export const CLASSIC_6_NPCS: Record<string, NpcDefinition> = {
     title: 'Dog-Headed Scholar of House Amber',
     sprite: 'cleric',
     attitude: 'Friendly',
+    entryRules: [{ condition: { flag: 'x2_claude_scroll' }, nodeId: 'given' }],
     nodes: {
       root: {
         id: 'root',
@@ -941,7 +966,30 @@ export const CLASSIC_6_NPCS: Record<string, NpcDefinition> = {
       given: {
         id: 'given',
         text: '“Shatter the Amber Golem in the southeast dungeon to enter Averoigne—then seek Gaspard du Nord at the Inn of Bonne Jouissance!”',
-        choices: [{ label: 'We’ll break your family’s curse.' }],
+        choices: [
+          {
+            label: 'Study Mirror Image from Claude’s East Library shelves',
+            tag: 'Learn Lv 2 Spell',
+            tone: 'magic',
+            condition: { missingArcaneSpell: 'mirror-image' },
+            effects: [{ type: 'teach_spell', spellId: 'mirror-image' }],
+            nextNodeId: 'taught_claude',
+          },
+          {
+            label: 'Study Haste from Claude’s East Library shelves',
+            tag: 'Learn Lv 3 Spell',
+            tone: 'magic',
+            condition: { missingArcaneSpell: 'haste' },
+            effects: [{ type: 'teach_spell', spellId: 'haste' }],
+            nextNodeId: 'taught_claude',
+          },
+          { label: 'We’ll break your family’s curse.' },
+        ],
+      },
+      taught_claude: {
+        id: 'taught_claude',
+        text: 'Claude bows politely as you copy the House Amber notation. “May Glantrian craft serve you better than it served my cousins!”',
+        choices: [{ label: 'Well met, Lord Claude.' }],
       },
     },
   },
@@ -952,6 +1000,7 @@ export const CLASSIC_6_NPCS: Record<string, NpcDefinition> = {
     title: 'Alchemist of Vyones (Bonne Jouissance)',
     sprite: 'magic-user',
     attitude: 'Friendly',
+    entryRules: [{ condition: { flag: 'x2_gaspard_supplied' }, nodeId: 'supplied' }],
     nodes: {
       root: {
         id: 'root',
@@ -977,7 +1026,36 @@ export const CLASSIC_6_NPCS: Record<string, NpcDefinition> = {
       supplied: {
         id: 'supplied',
         text: '“Once you hold the Sword of Sylaire, Viper Mirror, and Ring of Eibon, the shimmering portal in the southeast opens straight into Stephen Amber’s Tomb!”',
-        choices: [{ label: 'For Averoigne!' }],
+        choices: [
+          {
+            label: 'Exchange arcane notes: Learn Fireball (100 GP alchemical ink)',
+            tag: 'Learn Lv 3 Spell',
+            tone: 'magic',
+            condition: { missingArcaneSpell: 'fireball', minGold: 100 },
+            effects: [
+              { type: 'spend_gold', amount: 100 },
+              { type: 'teach_spell', spellId: 'fireball' },
+            ],
+            nextNodeId: 'taught_gaspard',
+          },
+          {
+            label: 'Exchange arcane notes: Learn Prot. from Normal Missiles (100 GP ink)',
+            tag: 'Learn Lv 3 Spell',
+            tone: 'magic',
+            condition: { missingArcaneSpell: 'prot-normal-missiles', minGold: 100 },
+            effects: [
+              { type: 'spend_gold', amount: 100 },
+              { type: 'teach_spell', spellId: 'prot-normal-missiles' },
+            ],
+            nextNodeId: 'taught_gaspard',
+          },
+          { label: 'For Averoigne!' },
+        ],
+      },
+      taught_gaspard: {
+        id: 'taught_gaspard',
+        text: 'Gaspard seals your parchment with red Averoigne wax. “A fine trade between scholars—may it burn Nathaire’s abominations to ash!”',
+        choices: [{ label: 'Thank you, Gaspard!' }],
       },
     },
   },
@@ -1190,6 +1268,7 @@ export const CLASSIC_6_NPCS: Record<string, NpcDefinition> = {
     title: 'Stranded Elven Mage',
     sprite: 'elf',
     attitude: 'Friendly',
+    entryRules: [{ condition: { flag: 'i1_aratheas_aided' }, nodeId: 'aided' }],
     nodes: {
       root: {
         id: 'root',
@@ -1213,7 +1292,30 @@ export const CLASSIC_6_NPCS: Record<string, NpcDefinition> = {
       aided: {
         id: 'aided',
         text: '“Remember: Horan stole the Pan Lung dragon’s iridescent God-Egg and hid it in his Lily Pond on Floor 4. Grab it before facing the Yuan-Ti!”',
-        choices: [{ label: 'Well met, Aratheas.' }],
+        choices: [
+          {
+            label: 'Elven Spell Exchange: Copy Web from Aratheas’s travel folio',
+            tag: 'Learn Lv 2 Spell',
+            tone: 'magic',
+            condition: { missingArcaneSpell: 'web' },
+            effects: [{ type: 'teach_spell', spellId: 'web' }],
+            nextNodeId: 'taught_aratheas',
+          },
+          {
+            label: 'Elven Spell Exchange: Copy Lightning Bolt from Aratheas’s travel folio',
+            tag: 'Learn Lv 3 Spell',
+            tone: 'magic',
+            condition: { missingArcaneSpell: 'lightning-bolt' },
+            effects: [{ type: 'teach_spell', spellId: 'lightning-bolt' }],
+            nextNodeId: 'taught_aratheas',
+          },
+          { label: 'Well met, Aratheas.' },
+        ],
+      },
+      taught_aratheas: {
+        id: 'taught_aratheas',
+        text: 'Aratheas smiles thinly as your mage finishes the runes. “Impressive penmanship for borderlanders. Put it to work on Horan’s snakes!”',
+        choices: [{ label: 'Gladly!' }],
       },
     },
   },

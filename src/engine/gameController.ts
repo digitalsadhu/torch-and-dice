@@ -13,6 +13,7 @@ import {
   DungeonNpcEntity,
   FacingDir,
   FloatingText,
+  HeroClass,
   HirelingRole,
   InteriorStationId,
   LogTone,
@@ -32,7 +33,7 @@ import {
   WorldEventEffect,
 } from './types';
 import { getFloorEnvironment } from '../data/biomes';
-import { getSettlementTierInfo } from '../data/worldPack';
+import { getSettlementTierInfo, getTownMageArchive } from '../data/worldPack';
 import {
   buildInitialOverworldState,
   buildWildernessSkirmishFloor,
@@ -56,7 +57,7 @@ import {
 import { rollInitialWanderingPool, rollSingleWanderingGroup } from '../data/wanderingTables';
 import { getCalendarDate, SEASON_META } from '../data/calendar';
 import { spawnNamedBoss } from '../data/bosses';
-import { instantiateNamedItem, NAMED_ITEMS } from '../data/items';
+import { BOSS_SPELLBOOK_DROPS, instantiateNamedItem, NAMED_ITEMS } from '../data/items';
 import { ALL_NPCS, NPCS } from '../data/npcs';
 import {
   findBuildingDoorAt,
@@ -92,6 +93,7 @@ import {
   createHero,
   createHireling,
   createLootItem,
+  getClassTitle,
   getDefaultFactionForKind,
   getDelveMomentum,
   getEffectiveStr,
@@ -130,6 +132,37 @@ import {
   rollTavernRecruits,
   saveCampaign,
 } from './world';
+
+export interface LevelUpReport {
+  memberId: string;
+  name: string;
+  heroClass: HeroClass;
+  oldLevel: number;
+  newLevel: number;
+  oldTitle: string;
+  newTitle: string;
+  hitDie: number;
+  hpRoll: number;
+  conMod: number;
+  hpGained: number;
+  oldMaxHp: number;
+  newMaxHp: number;
+  oldAtk: number;
+  newAtk: number;
+  saveDiffs: Array<{ label: string; oldVal: number; newVal: number }>;
+  thiefDiffs?: {
+    openLocks: [number, number];
+    findTraps: [number, number];
+    stealth: [number, number];
+    pickPockets: [number, number];
+    hearNoise: [number, number];
+    backstab: [number, number];
+  };
+  scrollCaseDiff?: [number, number];
+  turnUndeadNote?: string;
+  newSlots: Array<{ slotIndex: number; spellLevel: number; school: 'arcane' | 'divine' }>;
+  masteryPointsAvailable: number;
+}
 
 export interface ReachableResult {
   tiles: Map<string, number>;
@@ -731,6 +764,12 @@ export class GameController {
     if (cond.hasOpenHeroSlot && this.getLivingHeroes().length >= 4) return false;
     if (cond.hasOpenHirelingSlot && this.getLivingHirelings().length >= 2) return false;
 
+    if (cond.missingArcaneSpell) {
+      const casters = this.getLivingHeroes().filter((h) => isArcaneCaster(h));
+      if (casters.length === 0) return false;
+      if (casters.every((c) => c.spellbook.includes(cond.missingArcaneSpell!))) return false;
+    }
+
     return true;
   }
 
@@ -937,6 +976,26 @@ export class GameController {
       case 'set_flag':
         this.setWorldFlag(eff.key, eff.value);
         break;
+      case 'teach_spell': {
+        const spDef = SPELLS[eff.spellId];
+        if (!spDef) break;
+        const learners = this.getLivingHeroes().filter(
+          (h) => isArcaneCaster(h) && !h.spellbook.includes(eff.spellId)
+        );
+        if (learners.length > 0) {
+          for (const c of learners) {
+            c.spellbook.push(eff.spellId);
+          }
+          sfx.play('levelup');
+          this.addLog(
+            `${learners.map((l) => l.name).join(' & ')} inscribed ${spDef.name} (Lv ${spDef.level}) into their Spellbook!`,
+            'magic'
+          );
+        } else {
+          this.addLog(`Your arcane casters already know ${spDef.name}.`, 'normal');
+        }
+        break;
+      }
       case 'accept_quest':
         this.acceptQuest(eff.questId);
         break;
@@ -4055,6 +4114,12 @@ export class GameController {
       this.emit();
       return;
     }
+    const archive = getTownMageArchive(town.id);
+    if (!archive.spells.includes(spellId)) {
+      this.addLog(`${archive.title} does not hold a copy of ${def.name}. Seek other cities, dungeon libraries, scrolls, or rival wizards!`, 'warn');
+      this.emit();
+      return;
+    }
     const member = this.state.party.find((m) => m.id === memberId && m.alive && isArcaneCaster(m));
     if (!member) {
       this.addLog('Only living Magic-Users and Elves can transcribe arcane spellbooks.', 'warn');
@@ -4835,16 +4900,260 @@ export class GameController {
     this.emit();
   }
 
-  public levelUpHero(memberId: string): void {
+  public levelUpHero(memberId: string): LevelUpReport | null {
     const member = this.state.party.find((m) => m.id === memberId);
-    if (!member || !canLevelUp(member)) return;
+    if (!member || !canLevelUp(member) || !member.heroClass) return null;
+
+    const oldLevel = member.level;
+    const oldTitle = getClassTitle(member);
+    const oldMaxHp = member.maxHp;
+    const oldAtk = member.baseAttackBonus;
+    const oldSaves = getSavingThrows(member);
+    const oldScrollCap = getScrollCaseCapacity(member);
+    const hasTools = Boolean(this.state.supplies.hasThievesTools);
+    const oldThief = member.heroClass === 'thief' ? getThiefSkills(member, hasTools, false) : null;
+
+    // Apply pure B/X level-up immediately (locks HP roll so modal cannot be save-scummed!)
     const res = applyLevelUp(member);
+
+    const newSaves = getSavingThrows(member);
+    const newScrollCap = getScrollCaseCapacity(member);
+    const newThief = member.heroClass === 'thief' ? getThiefSkills(member, hasTools, false) : null;
+
+    const saveDiffs: LevelUpReport['saveDiffs'] = [
+      { label: 'Death / Poison', oldVal: oldSaves.deathPoison, newVal: newSaves.deathPoison },
+      { label: 'Wands', oldVal: oldSaves.wands, newVal: newSaves.wands },
+      { label: 'Paralysis / Stone', oldVal: oldSaves.paralysisStone, newVal: newSaves.paralysisStone },
+      { label: 'Dragon Breath', oldVal: oldSaves.breath, newVal: newSaves.breath },
+      { label: 'Spells / Rods', oldVal: oldSaves.spells, newVal: newSaves.spells },
+    ];
+
+    let turnUndeadNote: string | undefined;
+    if (member.heroClass === 'cleric') {
+      if (res.newLevel === 2) {
+        turnUndeadNote = 'Auto-Turn (T) Skeletons · Turn Ghouls (9+) · Turn 3 HD Wights (11+)';
+      } else if (res.newLevel === 3) {
+        turnUndeadNote = 'Turn Ghouls (7+) · Turn 3 HD Wights (9+) · Turn 4 HD Wights (11+)';
+      } else if (res.newLevel === 4) {
+        turnUndeadNote = 'Auto-Destroy (D) Skeletons · Auto-Turn (T) Ghouls · Turn 3 HD Wights (7+)';
+      } else if (res.newLevel === 5) {
+        turnUndeadNote = 'Auto-Destroy (D) Ghouls · Auto-Turn (T) 3 HD Wights · Turn 5 HD Undead (9+)';
+      } else if (res.newLevel >= 6) {
+        turnUndeadNote = 'Auto-Destroy (D) 3 HD Wights · Auto-Turn (T) 4 HD Wights · Turn 5 HD Lords (7+)';
+      }
+    }
+
     sfx.play('levelup');
     this.addLog(
-      `${member.name} reaches Level ${res.newLevel} (${res.newTitle})! +${res.hpGained} Max HP (now ${member.maxHp}).`,
+      `${member.name} reaches Level ${res.newLevel} (${res.newTitle})! Rolled 1d${res.hitDie} (${res.hpRoll})${res.conMod >= 0 ? `+${res.conMod}` : res.conMod} CON → +${res.hpGained} Max HP (now ${member.maxHp}).`,
       'gold'
     );
     this.emit();
+
+    return {
+      memberId: member.id,
+      name: member.name,
+      heroClass: member.heroClass,
+      oldLevel,
+      newLevel: res.newLevel,
+      oldTitle,
+      newTitle: res.newTitle,
+      hitDie: res.hitDie,
+      hpRoll: res.hpRoll,
+      conMod: res.conMod,
+      hpGained: res.hpGained,
+      oldMaxHp,
+      newMaxHp: member.maxHp,
+      oldAtk,
+      newAtk: member.baseAttackBonus,
+      saveDiffs,
+      thiefDiffs:
+        oldThief && newThief
+          ? {
+              openLocks: [oldThief.openLocksPct, newThief.openLocksPct],
+              findTraps: [oldThief.findRemoveTrapsPct, newThief.findRemoveTrapsPct],
+              stealth: [oldThief.stealthPct, newThief.stealthPct],
+              pickPockets: [oldThief.pickPocketsPct, newThief.pickPocketsPct],
+              hearNoise: [oldThief.hearNoiseIn6, newThief.hearNoiseIn6],
+              backstab: [oldThief.backstabMult, newThief.backstabMult],
+            }
+          : undefined,
+      scrollCaseDiff:
+        oldScrollCap !== newScrollCap ? [oldScrollCap, newScrollCap] : undefined,
+      turnUndeadNote,
+      newSlots: res.newSlots,
+      masteryPointsAvailable: member.masteryPoints ?? 0,
+    };
+  }
+
+  public applyLevelUpChoices(
+    memberId: string,
+    opts: {
+      weaponKey?: string;
+      slotChoices?: Array<{ slotIndex: number; spellId: SpellId; learnToBook?: boolean }>;
+    }
+  ): void {
+    const member = this.state.party.find((m) => m.id === memberId && m.alive);
+    if (!member) return;
+
+    if (opts.slotChoices && opts.slotChoices.length > 0) {
+      const slotLevels = getSpellSlotLevels(member);
+      for (const sc of opts.slotChoices) {
+        const slotLv = slotLevels[sc.slotIndex];
+        const spellDef = SPELLS[sc.spellId];
+        if (!slotLv || !spellDef || spellDef.level > slotLv) continue;
+        // Strict B/X Spell-Hunter: only spells already inscribed in the caster's Spellbook can be prepared!
+        if (member.spellbook.includes(sc.spellId)) {
+          while (member.spellsMemorized.length <= sc.slotIndex) {
+            member.spellsMemorized.push(sc.spellId);
+          }
+          member.spellsMemorized[sc.slotIndex] = sc.spellId;
+          member.spellsRemaining = [...member.spellsMemorized];
+        }
+      }
+    }
+
+    if (opts.weaponKey && opts.weaponKey !== 'save') {
+      this.trainWeaponMastery(memberId, opts.weaponKey);
+    } else {
+      this.emit();
+    }
+  }
+
+  public getSpellCopyCost(spellId: SpellId): number {
+    const def = SPELLS[spellId];
+    if (!def) return 0;
+    const inTown = this.state.world.currentLocation.kind === 'town';
+    const town = inTown ? getCurrentTown(this.state) : null;
+    if (town && (town.buildings.mage_tower?.level ?? 0) >= 1) {
+      return 0; // Free rare inks at any built Mage's Tower!
+    }
+    return 50 * def.level;
+  }
+
+  public copyPackScrollToSpellbook(
+    memberId: string,
+    itemId: string
+  ): { ok: boolean; message: string; tone: 'good' | 'warn' | 'magic' } {
+    const member = this.state.party.find((m) => m.id === memberId && m.alive && isArcaneCaster(m));
+    if (!member) {
+      const msg = 'Select a living Magic-User or Elf to copy arcane scrolls!';
+      this.addLog(msg, 'warn');
+      this.emit();
+      return { ok: false, message: msg, tone: 'warn' };
+    }
+    const idx = this.state.pack.findIndex((i) => i.id === itemId && i.category === 'scroll' && i.spellId);
+    if (idx === -1) return { ok: false, message: 'Scroll not found in pack.', tone: 'warn' };
+    const item = this.state.pack[idx];
+    const spId = item.spellId!;
+    const def = SPELLS[spId];
+    if (!def || def.school !== 'arcane') {
+      const msg = 'Only Arcane scrolls can be copied into an Arcane Spellbook.';
+      this.addLog(msg, 'warn');
+      this.emit();
+      return { ok: false, message: msg, tone: 'warn' };
+    }
+    if (member.spellbook.includes(spId)) {
+      const msg = `${member.name} already knows ${def.name} in their Spellbook.`;
+      this.addLog(msg, 'warn');
+      this.emit();
+      return { ok: false, message: msg, tone: 'warn' };
+    }
+    const cost = this.getSpellCopyCost(spId);
+    const inTown = this.state.world.currentLocation.kind === 'town';
+    if (cost > 0) {
+      const paid = inTown ? this.spendTownGold(cost) : this.spendDungeonGold(cost);
+      if (!paid) {
+        const msg = `Need ${cost} GP for rare scribing inks to copy ${def.name} (free at a Mage’s Tower!).`;
+        this.addLog(msg, 'warn');
+        this.emit();
+        return { ok: false, message: msg, tone: 'warn' };
+      }
+    }
+    this.state.pack.splice(idx, 1);
+    member.spellbook.push(spId);
+    sfx.play('levelup');
+    const msg = `${member.name} copied ${def.name} (Lv ${def.level}) from the scroll into their Spellbook${cost > 0 ? ` (${cost} GP inks)` : ' (Free at Mage’s Tower)'}!`;
+    this.addLog(msg, 'magic');
+    this.emit();
+    return { ok: true, message: msg, tone: 'magic' };
+  }
+
+  public copyCaseScrollToSpellbook(
+    memberId: string,
+    scrollIdx: number
+  ): { ok: boolean; message: string; tone: 'good' | 'warn' | 'magic' } {
+    const member = this.state.party.find((m) => m.id === memberId && m.alive && isArcaneCaster(m));
+    if (!member) return { ok: false, message: 'Only Magic-Users and Elves can copy arcane scrolls.', tone: 'warn' };
+    const spId = member.scrolls[scrollIdx];
+    const def = spId ? SPELLS[spId] : undefined;
+    if (!spId || !def || def.school !== 'arcane') return { ok: false, message: 'Scroll unavailable.', tone: 'warn' };
+    if (member.spellbook.includes(spId)) {
+      const msg = `${member.name} already knows ${def.name} in their Spellbook.`;
+      this.addLog(msg, 'warn');
+      this.emit();
+      return { ok: false, message: msg, tone: 'warn' };
+    }
+    const cost = this.getSpellCopyCost(spId);
+    const inTown = this.state.world.currentLocation.kind === 'town';
+    if (cost > 0) {
+      const paid = inTown ? this.spendTownGold(cost) : this.spendDungeonGold(cost);
+      if (!paid) {
+        const msg = `Need ${cost} GP for rare scribing inks to copy ${def.name} (free at a Mage’s Tower!).`;
+        this.addLog(msg, 'warn');
+        this.emit();
+        return { ok: false, message: msg, tone: 'warn' };
+      }
+    }
+    member.scrolls.splice(scrollIdx, 1);
+    member.spellbook.push(spId);
+    sfx.play('levelup');
+    const msg = `${member.name} consumed their ${def.name} scroll to permanently inscribe it into their Spellbook${cost > 0 ? ` (${cost} GP inks)` : ' (Free at Mage’s Tower)'}!`;
+    this.addLog(msg, 'magic');
+    this.emit();
+    return { ok: true, message: msg, tone: 'magic' };
+  }
+
+  public copyEnemySpellbookSpell(
+    memberId: string,
+    itemId: string,
+    spellId: SpellId
+  ): { ok: boolean; message: string; tone: 'good' | 'warn' | 'magic' } {
+    const member = this.state.party.find((m) => m.id === memberId && m.alive && isArcaneCaster(m));
+    if (!member) {
+      const msg = 'Select a living Magic-User or Elf tab above to study captured Spellbooks!';
+      this.addLog(msg, 'warn');
+      this.emit();
+      return { ok: false, message: msg, tone: 'warn' };
+    }
+    const book = this.state.pack.find((i) => i.id === itemId && i.spellbookSpells?.includes(spellId));
+    const def = SPELLS[spellId];
+    if (!book || !def || def.school !== 'arcane') {
+      return { ok: false, message: 'Spell not found in that grimoire.', tone: 'warn' };
+    }
+    if (member.spellbook.includes(spellId)) {
+      const msg = `${member.name} already has ${def.name} inscribed.`;
+      this.addLog(msg, 'warn');
+      this.emit();
+      return { ok: false, message: msg, tone: 'warn' };
+    }
+    const cost = this.getSpellCopyCost(spellId);
+    const inTown = this.state.world.currentLocation.kind === 'town';
+    if (cost > 0) {
+      const paid = inTown ? this.spendTownGold(cost) : this.spendDungeonGold(cost);
+      if (!paid) {
+        const msg = `Need ${cost} GP for rare inks to transcribe ${def.name} from ${book.name} (free at a Mage’s Tower!).`;
+        this.addLog(msg, 'warn');
+        this.emit();
+        return { ok: false, message: msg, tone: 'warn' };
+      }
+    }
+    member.spellbook.push(spellId);
+    sfx.play('levelup');
+    const msg = `${member.name} studied ${book.name} and transcribed ${def.name} (Lv ${def.level})${cost > 0 ? ` (${cost} GP inks)` : ' (Free at Mage’s Tower)'}!`;
+    this.addLog(msg, 'magic');
+    this.emit();
+    return { ok: true, message: msg, tone: 'magic' };
   }
 
   public setMemorizedSpell(memberId: string, slotIndex: number, spellId: SpellId): void {
@@ -5505,10 +5814,7 @@ export class GameController {
         }
         this.state.pack.splice(idx, 1);
         member.scrolls.push(item.spellId);
-        if (!member.spellbook.includes(item.spellId)) {
-          member.spellbook.push(item.spellId);
-        }
-        const msg = `${member.name} tucks ${item.name} into their Scroll Case (${member.scrolls.length}/${cap}).`;
+        const msg = `${member.name} tucks ${item.name} into their Scroll Case (${member.scrolls.length}/${cap}) — ready to cast OR copy into their Spellbook!`;
         this.addLog(msg, 'magic');
         this.emit();
         return { ok: true, message: msg, tone: 'magic' };
@@ -6745,7 +7051,7 @@ export class GameController {
     const activeHazards = new Set((floor.hazards ?? []).map((h) => `${h.x},${h.y}`));
     const blockingProps = new Set(
       (floor.props ?? [])
-        .filter((p) => !p.used && (p.kind === 'oil_barrel' || p.kind === 'lever' || p.kind === 'shrine' || p.kind === 'toan_egg' || p.kind === 'obstacle'))
+        .filter((p) => !p.used && (p.kind === 'oil_barrel' || p.kind === 'lever' || p.kind === 'shrine' || p.kind === 'library' || p.kind === 'toan_egg' || p.kind === 'obstacle'))
         .map((p) => `${p.x},${p.y}`)
     );
     const closedChests = new Set(floor.chests.filter((c) => !c.opened).map((c) => `${c.x},${c.y}`));
@@ -7042,7 +7348,7 @@ export class GameController {
         this.emit();
         return;
       }
-      if (propAtTarget.kind === 'lever' || propAtTarget.kind === 'shrine' || propAtTarget.kind === 'toan_egg' || propAtTarget.kind === 'obstacle') {
+      if (propAtTarget.kind === 'lever' || propAtTarget.kind === 'shrine' || propAtTarget.kind === 'library' || propAtTarget.kind === 'toan_egg' || propAtTarget.kind === 'obstacle') {
         this.interactWithAdjacentProp(nx, ny);
         return;
       }
@@ -8478,6 +8784,63 @@ export class GameController {
       );
       this.advanceExplorationTurn(floor);
       this.recomputeVisibility();
+      this.emit();
+      return;
+    }
+
+    if (prop.kind === 'library') {
+      if (this.isPartyInDarkness()) {
+        this.addLog('Too dark to read the dusty arcane tomes! Light a torch or cast Light first.', 'warn');
+        this.emit();
+        return;
+      }
+      const casters = this.getLivingHeroes().filter((h) => isArcaneCaster(h));
+      if (casters.length === 0) {
+        this.addLog(`${prop.name}: Rows of dense arcane sigils — only a Magic-User or Elf can decipher these grimoires!`, 'normal');
+        this.emit();
+        return;
+      }
+      prop.used = true;
+      const shelf = prop.librarySpells ?? ['detect-magic', 'knock', 'web'];
+      // Pick the first spell on the shelf that at least one party arcane caster doesn't know yet!
+      const missingSpell = shelf.find((sp) => casters.some((c) => !c.spellbook.includes(sp)));
+      // Studying ancient shelves takes 3 exploration turns (classic OSR time & wandering-check tension!)
+      this.advanceExplorationTurn(floor);
+      this.advanceExplorationTurn(floor);
+      this.advanceExplorationTurn(floor);
+      if (missingSpell) {
+        const spDef = SPELLS[missingSpell];
+        const learners = casters.filter((c) => !c.spellbook.includes(missingSpell));
+        for (const c of learners) {
+          c.spellbook.push(missingSpell);
+        }
+        sfx.play('levelup');
+        this.vfx.spawnHolyWave(prop.x, prop.y);
+        this.spawnFloat(prop.x, prop.y, `LEARNED ${spDef.name.toUpperCase()}!`, '#c89bff');
+        this.addLog(
+          `${prop.name} (3T research): ${learners.map((c) => c.name).join(' & ')} discovered & transcribed ${spDef.name} (Lv ${spDef.level})!`,
+          'magic'
+        );
+      } else {
+        const bonusSp = shelf[shelf.length - 1] ?? 'web';
+        const spDef = SPELLS[bonusSp];
+        this.state.pack.push({
+          id: makeId('scroll'),
+          category: 'scroll',
+          templateId: `scroll_${bonusSp}`,
+          name: `Scroll of ${spDef.name}`,
+          identified: true,
+          weightCn: 5,
+          valueGp: 90 * spDef.level,
+          spellId: bonusSp,
+        });
+        sfx.play('chest');
+        this.spawnFloat(prop.x, prop.y, `SCROLL FOUND!`, '#c89bff');
+        this.addLog(
+          `${prop.name}: Your mages already know these tomes, but tucked inside a false spine you salvage a Scroll of ${spDef.name}!`,
+          'magic'
+        );
+      }
       this.emit();
       return;
     }
@@ -13138,6 +13501,21 @@ export class GameController {
       isDungeonLord,
       subtitle,
     });
+
+    // Captured Enemy Spellbook Trophy Drop from Named Arcane Bosses!
+    const bookId = monster.bossId ? BOSS_SPELLBOOK_DROPS[monster.bossId] : undefined;
+    if (bookId && !this.getWorldFlag(`spellbook_drop_${monster.bossId}`)) {
+      this.setWorldFlag(`spellbook_drop_${monster.bossId}`, true);
+      const bookItem = instantiateNamedItem(bookId);
+      if (bookItem) {
+        this.state.pack.push(bookItem);
+        const list = (bookItem.spellbookSpells ?? []).map((s) => SPELLS[s]?.name ?? s).join(', ');
+        this.addLog(
+          `CAPTURED ENEMY SPELLBOOK! Recovered ${bookItem.name} (${list}) — open [I] Pack to copy its spells!`,
+          'magic'
+        );
+      }
+    }
   }
 
   private damageMonster(monster: MonsterEntity, dmg: number, causedByParty = true, subdue = false): void {
