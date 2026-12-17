@@ -274,9 +274,9 @@ export function loadCampaign(): CampaignState | null {
         if (pos) exp.add(hexKey(pos.q, pos.r));
       }
       for (const [did, d] of Object.entries(parsed.world.dungeons ?? {})) {
-        if (Object.keys(d.floors ?? {}).length > 0 || d.bossDefeated) disc.add(did);
+        if (DUNGEON_HEXES[did] && (Object.keys(d.floors ?? {}).length > 0 || d.bossDefeated)) disc.add(did);
       }
-      parsed.world.overworld.discoveredDungeons = [...disc];
+      parsed.world.overworld.discoveredDungeons = [...disc].filter((did) => Boolean(DUNGEON_HEXES[did]));
       parsed.world.overworld.exploredHexes = [...exp];
       parsed.world.overworld.visitedPois ??= [];
       if (typeof parsed.world.overworld.dayProgress !== 'number') parsed.world.overworld.dayProgress = 0;

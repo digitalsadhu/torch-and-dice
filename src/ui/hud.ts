@@ -1951,7 +1951,7 @@ export class HudController {
           <div class="town-row-info">
             <span class="town-row-title" style="color:var(--accent-gold);">${esc(terrain.label)} (${q}, ${r})</span>
             <span class="town-row-sub">${esc(terrain.flavor)}</span>
-            <span class="town-row-sub">Hexes Charted: ${ow.exploredHexes.length} · Ruins Discovered: ${ow.discoveredDungeons.length}/${Object.keys(DUNGEON_HEXES).length}</span>
+            <span class="town-row-sub">Hexes Charted: ${ow.exploredHexes.length} · Ruins Discovered: ${ow.discoveredDungeons.filter((did) => Boolean(DUNGEON_HEXES[did])).length}/${Object.keys(DUNGEON_HEXES).length}</span>
           </div>
         </div>
         ${caravanBanner}

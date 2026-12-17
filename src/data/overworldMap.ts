@@ -183,7 +183,7 @@ export const DUNGEON_HEXES: Record<string, { q: number; r: number }> = {
   borderlands_wilds: { q: 19, r: 8 },
   caverns_of_chaos: { q: 20, r: 9 },
   horror_on_the_hill: { q: 1, r: 3 },
-  veiled_society: { q: 11, r: 13 },
+  // Note: veiled_society is an urban adventure entered exclusively from Specularum's city portals!
   temple_of_gray_mountain: { q: 10, r: 1 },
   // Six Classic TSR Adventure Modules (B10, B11, B12, N1, X2, I1)
   kings_festival: { q: 4, r: 6 },
@@ -200,7 +200,6 @@ export const STARTER_REVEALED_DUNGEONS: string[] = [
   'caverns_of_quasqueton',
   'ravine_of_chaos',
   'borderlands_wilds',
-  'veiled_society',
   'kings_festival',
 ];
 
