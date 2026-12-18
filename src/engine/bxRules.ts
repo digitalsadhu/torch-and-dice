@@ -3300,9 +3300,9 @@ export function getFactionLabel(faction?: MonsterFaction): string {
 }
 
 export function getItemTraitLabel(trait?: ItemTrait): string {
-  if (trait === 'silvered') return 'Silvered (Full dmg vs Wights/Undead)';
+  if (trait === 'silvered') return 'Silvered (+2 dmg vs Undead; harms Wights & Werewolves)';
   if (trait === 'venomward') return 'Venomward (Poison Immune)';
-  if (trait === 'silent_step') return 'Silent Step (No armor noise, +1 R1 Init)';
+  if (trait === 'silent_step') return 'Silent Step (Party aura: no armor noise, +1 Round-1 Init)';
   if (trait === 'revealing') return 'Revealing (Auto-spots Traps & Secrets, Never Dark)';
   if (trait === 'heavy_idol') return 'Heavy Treasure (Sell in Town for GP + Treasure XP!)';
   if (trait === 'pit_bane') return 'Pit-Bane (+2 dmg vs Cultists & Aberrations, harms Ghosts)';
@@ -3312,20 +3312,20 @@ export function getItemTraitLabel(trait?: ItemTrait): string {
   if (trait === 'snake_coil') return 'Snake Staff (+1, chance to coil & hold target)';
   if (trait === 'paralyze_wand') return 'Wand of Paralyzation (Use in dungeon to freeze up to 2 foes!)';
   if (trait === 'healing_staff') return 'Staff of Healing (Use to heal 1d6+2 HP & purge poison/paralysis)';
-  if (trait === 'enemy_detect') return 'Wand of Enemy Detection (Reveals all foes & traps within 12 tiles)';
-  if (trait === 'prot_good') return 'Amulet of Protection (+1 AC & Saves)';
-  if (trait === 'fire_gland') return 'Glowing Beetle Gland (Use for 45 turns of bright red light!)';
-  if (trait === 'glowing_light') return 'Radiant Blade (Casts permanent 30’ light without burning torches!)';
+  if (trait === 'enemy_detect') return 'Enemy Detection (Reveals all foes & traps within 12 tiles)';
+  if (trait === 'prot_good') return 'Protection Ward (+1 AC & Saves)';
+  if (trait === 'fire_gland') return 'Flame Ember (Use for bright light / fiery edge)';
+  if (trait === 'glowing_light') return 'Radiant Glow (Permanent 30’ light without burning torches)';
   if (trait === 'silver_honor') return 'Royal Honor (+AC & +1 All Saving Throws)';
-  if (trait === 'fire_ward') return 'Fire Resistance (+1 AC, halves Fire/Oil/Dragon Breath damage!)';
+  if (trait === 'fire_ward') return 'Fire Resistance (+1 AC, halves Fire/Oil/Dragon Breath dmg)';
   if (trait === 'dragon_bane') return 'Dragonslayer (+3 ATK & +3 DMG vs Red Dragons!)';
   if (trait === 'ogre_strength') return 'Ogre Power (STR 18: +3 Melee ATK & DMG, +300 cn Carry!)';
-  if (trait === 'rahasia_ward') return 'Talisman of Rahasia (Use for 10-round Anti-Evil-Magic Ward!)';
+  if (trait === 'rahasia_ward') return 'Mind & Magic Ward (Anti-Evil-Magic protection)';
   if (trait === 'animal_control') return 'Animal Control (+1 AC, Pacifies Panthers, Rats & Beasts!)';
-  if (trait === 'rock_sword') return 'Sword of The Rock (+2 Golden Blade; never sticks to Iron Living Statues!)';
-  if (trait === 'undead_bane') return 'Undead-Bane (+2 vs. Wights, Shadows, Zombies & Skeletons!)';
-  if (trait === 'life_drain') return 'Mace of Draining (+1, +2 bonus necrotic dmg & restores 1 HP on hit!)';
-  if (trait === 'spell_storing') return 'Ring of Spell Storing (+1 AC & +1 All Saving Throws)';
+  if (trait === 'rock_sword') return 'Sword of The Rock (+2 Golden Blade; never sticks to Iron Statues!)';
+  if (trait === 'undead_bane') return 'Undead-Bane (+2 dmg vs Wights, Shadows, Zombies & Skeletons)';
+  if (trait === 'life_drain') return 'Sanguine Drain (+2 necrotic dmg & restores 1 HP on hit)';
+  if (trait === 'spell_storing') return 'Spell Storing (+1 AC & +1 All Saving Throws)';
   return '';
 }
 

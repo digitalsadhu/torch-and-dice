@@ -195,6 +195,9 @@ export const DUNGEON_HEXES: Record<string, { q: number; r: number }> = {
   reptile_god_cult: { q: 20, r: 7 },
   castle_amber: { q: 2, r: 11 },
   forbidden_city: { q: 6, r: 1 },
+  // Winter and the Wolf Princess (Two Linked Sandbox Hexes NW of Oakhaven)
+  wolf_princess_mountain: { q: 3, r: 6 },
+  wolf_princess_fae: { q: 3, r: 5 },
 };
 
 /** Starter dungeons visible from Day 1; deeper frontier dungeons sit under Fog of War until scouted! */

@@ -11,6 +11,7 @@
 import { BiomeId, DungeonFloor, WanderingGroupEntry } from '../engine/types';
 import { hashSeed, SeededRng } from '../engine/rng';
 import { CLASSIC_6_WANDERING_TABLES } from './modules/classicWandering';
+import { WOLF_PRINCESS_WANDERING_TABLES } from './modules/wolfPrincessData';
 
 export const BLUEPRINT_WANDERING_TABLES: Record<string, WanderingGroupEntry[]> = {
   // ---- Forgotten Underkeep (4-Floor Megadungeon) ----
@@ -363,6 +364,7 @@ export const BLUEPRINT_WANDERING_TABLES: Record<string, WanderingGroupEntry[]> =
     { label: '1 Wight', members: [{ kind: 'wight', count: 1 }] },
   ],
   ...CLASSIC_6_WANDERING_TABLES,
+  ...WOLF_PRINCESS_WANDERING_TABLES,
 };
 
 const BIOME_FALLBACK_TABLES: Record<BiomeId, WanderingGroupEntry[]> = {
@@ -398,6 +400,8 @@ const BIOME_FALLBACK_TABLES: Record<BiomeId, WanderingGroupEntry[]> = {
   rahasia_temple: BLUEPRINT_WANDERING_TABLES.b7_upper_temple_f1,
   journey_rock: BLUEPRINT_WANDERING_TABLES.b8_sylvanhome_f1,
   castle_caldwell: BLUEPRINT_WANDERING_TABLES.b9_castle_caldwell_f1,
+  frozen_basin: WOLF_PRINCESS_WANDERING_TABLES.wwp_frozen_valley_f1,
+  faerie_twilight: WOLF_PRINCESS_WANDERING_TABLES.wwp_fae_forest_f1,
 };
 
 export function getWanderingTableForFloor(

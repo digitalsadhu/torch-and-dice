@@ -1,6 +1,7 @@
-import { MonsterEntity, MonsterKind, MonsterSpecial } from '../engine/types';
+import { MonsterDisposition, MonsterEntity, MonsterKind, MonsterSpecial } from '../engine/types';
 import { getDefaultFactionForKind, makeId } from '../engine/bxRules';
 import { CLASSIC_6_BOSSES } from './modules/classicBosses';
+import { WOLF_PRINCESS_BOSSES } from './modules/wolfPrincessData';
 
 export interface BossDef {
   id: string;
@@ -19,9 +20,13 @@ export interface BossDef {
   charmedInnocent?: boolean;
   bluntVulnerable?: boolean;
   magicImmune?: boolean;
+  weakFire?: boolean;
   fireImmune?: boolean;
+  regenPerRound?: number;
   crownKnockout?: boolean;
   spawnOnDeath?: MonsterKind;
+  dialogueNpcId?: string;
+  disposition?: MonsterDisposition;
   large?: boolean;
   special?: MonsterSpecial;
   hitDice: number;
@@ -1253,6 +1258,7 @@ export const NAMED_BOSSES: Record<string, BossDef> = {
     isDungeonLord: true,
   },
   ...CLASSIC_6_BOSSES,
+  ...WOLF_PRINCESS_BOSSES,
 };
 
 export function spawnNamedBoss(bossId: string, x: number, y: number): MonsterEntity | null {
@@ -1264,8 +1270,9 @@ export function spawnNamedBoss(bossId: string, x: number, y: number): MonsterEnt
     kind: b.kind,
     name: b.name,
     faction: getDefaultFactionForKind(b.kind),
-    disposition: 'hostile',
+    disposition: b.disposition ?? 'hostile',
     reactionRolled: true,
+    dialogueNpcId: b.dialogueNpcId,
     x,
     y,
     hp: b.hp,
@@ -1282,7 +1289,9 @@ export function spawnNamedBoss(bossId: string, x: number, y: number): MonsterEnt
     charmedInnocent: b.charmedInnocent,
     bluntVulnerable: b.bluntVulnerable,
     magicImmune: b.magicImmune,
+    weakFire: b.weakFire,
     fireImmune: b.fireImmune,
+    regenPerRound: b.regenPerRound,
     crownKnockout: b.crownKnockout,
     spawnOnDeath: b.spawnOnDeath,
     large: b.large,

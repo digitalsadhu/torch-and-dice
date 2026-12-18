@@ -2547,6 +2547,16 @@ export class GameController {
 
     if (cond.flag && !this.getWorldFlag(cond.flag)) return false;
     if (cond.notFlag && this.getWorldFlag(cond.notFlag)) return false;
+    if (cond.flagMin) {
+      const raw = this.getWorldFlag(cond.flagMin.key);
+      const num = typeof raw === 'number' ? raw : 0;
+      if (num < cond.flagMin.value) return false;
+    }
+    if (cond.flagMax) {
+      const raw = this.getWorldFlag(cond.flagMax.key);
+      const num = typeof raw === 'number' ? raw : 0;
+      if (num > cond.flagMax.value) return false;
+    }
 
     if (cond.questStatus) {
       const q = state.world.quests[cond.questStatus.questId];
@@ -3340,6 +3350,30 @@ export class GameController {
       case 'set_flag':
         this.setWorldFlag(eff.key, eff.value);
         break;
+      case 'adjust_flag': {
+        const prev = this.getWorldFlag(eff.key);
+        let next = (typeof prev === 'number' ? prev : 0) + eff.delta;
+        if (eff.min !== undefined) next = Math.max(eff.min, next);
+        if (eff.max !== undefined) next = Math.min(eff.max, next);
+        this.setWorldFlag(eff.key, next);
+        if (eff.logText) this.addLog(eff.logText, 'magic');
+        break;
+      }
+      case 'reveal_dungeon': {
+        const ow = this.state.world.overworld;
+        const dh = DUNGEON_HEXES[eff.dungeonId];
+        if (ow && dh) {
+          if (!ow.discoveredDungeons.includes(eff.dungeonId)) {
+            ow.discoveredDungeons.push(eff.dungeonId);
+          }
+          const k = hexKey(dh.q, dh.r);
+          if (!ow.exploredHexes.includes(k)) {
+            ow.exploredHexes.push(k);
+          }
+          if (eff.logText) this.addLog(eff.logText, 'gold');
+        }
+        break;
+      }
       case 'open_service':
         this.openServiceDialog(eff.buildingId, eff.stationId ?? null, dlg.npcId);
         break;
@@ -3986,6 +4020,33 @@ export class GameController {
               this.breakTruceWithGroup(floor, mon, 'BATTLE!');
             }
             this.engageMonster(mon);
+          }
+        }
+        break;
+      case 'pacify_speaker':
+        if (floor && dlg.monsterId) {
+          const mon = floor.monsters.find((m) => m.id === dlg.monsterId && m.alive);
+          if (mon) {
+            mon.disposition = 'truce';
+            mon.alerted = false;
+            mon.reactionRolled = true;
+            this.spawnFloat(mon.x, mon.y, eff.label ?? 'PACIFIED!', '#38e8b8');
+            if (!mon.xpAwarded && (eff.xpBonus ?? 0) > 0) {
+              mon.xpAwarded = true;
+              const xpAmt = eff.xpBonus ?? 0;
+              const living = this.getLivingHeroes();
+              const share = living.length > 0 ? Math.max(1, Math.floor(xpAmt / living.length)) : 0;
+              for (const h of living) h.xp += share;
+              this.addLog(
+                `Peaceful resolution with ${mon.name} (+${share} XP each)!`,
+                'gold'
+              );
+            }
+            if (eff.markBossDefeated) {
+              const dungeon = getCurrentDungeon(this.state);
+              if (dungeon) dungeon.bossDefeated = true;
+            }
+            sfx.play('quest');
           }
         }
         break;

@@ -689,6 +689,90 @@ const MODULE_FLOOR_NARRATIONS: Record<string, FloorNarrationScript> = {
       icon: '👑',
     },
   },
+  wwp_frozen_valley_f1: {
+    moduleTag: 'WINTER & THE WOLF PRINCESS · FL 1',
+    entry: {
+      title: 'Frost-Locked Brun Basin',
+      text: 'Biting winter wind howls off the frozen expanse of Lake Brun, though the calendar swears it is spring. Far above the treeline, an impossible crimson shadow blots out the mountain sun—and wolf-banners snap from the snowbound barns ahead.',
+      major: true,
+      icon: '❄️',
+    },
+    boss: {
+      title: 'Lair of the Wolf Cults',
+      text: 'Frost-rimmed torches illuminate banners stitched with silver wolves. Fanatical reavers and feral shapeshifters bare steel and fang in the name of the Wolf Princess!',
+      icon: '🐺',
+    },
+  },
+  wwp_grandfather_mtn_f2: {
+    moduleTag: 'GRANDFATHER MOUNTAIN · FL 2',
+    entry: {
+      title: 'Pilgrims’ Landing Beneath the Peak',
+      text: 'Rough-hewn caverns open into an echoing underworld where Law and Chaos collide. Beside a wheeled silver altar kneels a wounded cleric clutching a sputtering lantern, while distant painted mirrors shimmer down the gloom.',
+      major: true,
+      icon: '🕯️',
+    },
+    boss: {
+      title: 'Sanctum of the Mountain',
+      text: 'Rime crystals chime softly along the cavern roof. Amid shattered statues and wolf pelts, an ancient power of the mountain turns gleaming eyes toward your party.',
+      icon: '🐺',
+    },
+  },
+  wwp_summer_meadows_f3: {
+    moduleTag: 'THE COLOSSAL ROSEBUSH · FL 3',
+    entry: {
+      title: 'The Eclipsed Summer Meadows',
+      text: 'Emerging from the mountain chimney, you gasp at an impossible sight: an alpine meadow of wild primroses overshadowed by a mile-high Rosebush whose crimson canopy drinks the sun itself. Across the valley rises an iron-hard wall of living thorns.',
+      major: true,
+      icon: '🌹',
+    },
+    boss: {
+      title: 'Cradle of the Flower Prince',
+      text: 'Velvet petals rain through dim red light around a throne of woven briars. The Flower Prince rises amid trembling Bloom Beasts, his heartbreak holding the entire basin in endless frost.',
+      icon: '🌹',
+    },
+  },
+  wwp_fae_forest_f1: {
+    moduleTag: 'TWILIGHT FAERIE FOREST · FL 1',
+    entry: {
+      title: 'The Rose-Misted Faerie Path',
+      text: 'Snow vanishes behind you in a single step, replaced by warm, unsettling rose-violet twilight. The sweet scent of fresh sugar cookies drifts through ancient pines, while dark ripples lap around a half-sunken cottage to the south.',
+      major: true,
+      icon: '🌙',
+    },
+    boss: {
+      title: 'The Submerged Very Merry House',
+      text: 'Knee-deep cold water swirls across floorboards cluttered with strangely lifelike wooden stools and end-tables. Sawdust floats in mid-air where an unseen craftsman raises a gleaming chisel!',
+      icon: '🪚',
+    },
+  },
+  wwp_fae_manor_f2: {
+    moduleTag: 'PASTEL FAE MANOR · FL 2',
+    entry: {
+      title: 'Foyer of the Pastel Manor',
+      text: 'Rose-pink marble columns and gilded crystal chandeliers dazzle your eyes inside the Faerie Queen’s estate. A colossal mossy troll squeezed into a pastel waistcoat squints suspiciously at your approach.',
+      major: true,
+      icon: '🏰',
+    },
+    boss: {
+      title: 'Butler Chalmers’s Parlour',
+      text: 'A low psychic hum vibrates through the porcelain teacups. Charmed hounds bare their teeth beside a glacial majordomo whose eyes glow with violet dominance.',
+      icon: '👁️',
+    },
+  },
+  wwp_fae_roof_f3: {
+    moduleTag: 'FAE MANOR ROOF & VAULT · FL 3',
+    entry: {
+      title: 'Starlit Hedgerow Roof Garden',
+      text: 'A manicured labyrinth of thorny hedges stretches across the manor rooftop beneath an unmoving pink twilight sky. Ahead clank the footsteps of the Garden Knight, while six hissing heads coil above the vault lever to the east.',
+      major: true,
+      icon: '👑',
+    },
+    boss: {
+      title: 'The Pleasure Dome of the Faerie Queen',
+      text: 'Silk canopies billow in enchanted starlight around a floating dais. The Faerie Queen smiles with playful cruelty, daring mortals to break her twilight game.',
+      icon: '✨',
+    },
+  },
 };
 
 const BIOME_CHAMBER_POOLS: Record<string, Array<{ title: string; text: string; icon?: string }>> = {
@@ -784,6 +868,34 @@ const BIOME_CHAMBER_POOLS: Record<string, Array<{ title: string; text: string; i
     {
       title: 'Marble Antechamber',
       text: 'Polished white veining runs through the rose-tinted flagstones. The faint chime of distant crystal lingers in the quiet air.',
+    },
+  ],
+  frozen_basin: [
+    {
+      title: 'Rime-Crusted Gallery',
+      text: 'Hoarfrost coats every timber beam and flagstone in glittering white needles. Your breath plumes thickly in the torchlight while wind moans through cracks in the rock.',
+    },
+    {
+      title: 'Snowbound Clearing',
+      text: 'Drifted snow banks high against weathered stones and frozen brush. Clawed wolf tracks crisscross the crusted ice toward the next archway.',
+    },
+    {
+      title: 'Glacial Vault',
+      text: 'Blue-veined icicles hang like daggers from the vaulted ceiling, catching every flicker of your lantern in cold shards of light.',
+    },
+  ],
+  faerie_twilight: [
+    {
+      title: 'Rose-Misted Glade',
+      text: 'Bioluminescent toadstools and trailing pink mist blur the boundaries between stone and tree. Distant harp notes hang in the stillness with no player in sight.',
+    },
+    {
+      title: 'Gilded Pastel Salon',
+      text: 'Candy-pink plaster walls, gilt mirrors, and impossibly tall velvet chairs make the room feel like a dollhouse built for fickle immortals.',
+    },
+    {
+      title: 'Twilight Hedgerow',
+      text: 'Trimmed rose-hedges tower overhead under a frozen violet sunset. Petals drift sideways as though gravity itself barely pays attention here.',
     },
   ],
   default: [

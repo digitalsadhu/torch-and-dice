@@ -381,6 +381,7 @@ const OAKHAVEN_LAYOUT: TownMapLayout = {
     { npcId: 'sly_tamsin', x: 6, y: 6 },
     { npcId: 'captain_garrik', x: 10, y: 6, requireBuildingId: 'watch' },
     { npcId: 'bren_tavern', x: 5, y: 6, requireFlag: 'rescued_bren' },
+    { npcId: 'wwp_clara_gump', x: 15, y: 10 },
   ],
   // Note: Rusty Torch Wine Cellar Trapdoor is INSIDE The Rusty Torch Tavern!
   portals: [],

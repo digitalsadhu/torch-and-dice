@@ -1,6 +1,7 @@
 import { InventoryItem, ItemTrait, SpellId } from '../engine/types';
 import { makeId } from '../engine/bxRules';
 import { CLASSIC_6_ITEMS } from './modules/classicItems';
+import { WOLF_PRINCESS_ITEMS } from './modules/wolfPrincessData';
 
 export interface NamedItemTemplate {
   templateId: string;
@@ -1630,6 +1631,7 @@ export const NAMED_ITEMS: Record<string, NamedItemTemplate> = {
     valueGp: 5400,
   },
   ...CLASSIC_6_ITEMS,
+  ...WOLF_PRINCESS_ITEMS,
   // =========================================================================
   // CAPTURED ENEMY SPELLBOOKS (Trophy Drops from Named Arcane Bosses!)
   // =========================================================================

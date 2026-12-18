@@ -817,7 +817,9 @@ export type BiomeId =
   | 'city_streets'
   | 'rahasia_temple'
   | 'journey_rock'
-  | 'castle_caldwell';
+  | 'castle_caldwell'
+  | 'frozen_basin'
+  | 'faerie_twilight';
 
 export type FloorSpec =
   | {
@@ -1542,6 +1544,8 @@ export type NpcAttitude = 'Friendly' | 'Neutral' | 'Wary' | 'Hostile';
 export interface DialogueCondition {
   flag?: string;
   notFlag?: string;
+  flagMin?: { key: string; value: number };
+  flagMax?: { key: string; value: number };
   questStatus?: { questId: string; status: QuestState['status'] };
   hasClass?: HeroClass;
   minLeaderCha?: number;
@@ -1564,6 +1568,8 @@ export interface DialogueCondition {
 
 export type DialogueEffect =
   | { type: 'set_flag'; key: string; value: boolean | number | string }
+  | { type: 'adjust_flag'; key: string; delta: number; min?: number; max?: number; logText?: string }
+  | { type: 'reveal_dungeon'; dungeonId: string; logText?: string }
   | { type: 'open_service'; buildingId: BuildingId; stationId?: InteriorStationId | null }
   | { type: 'teach_spell'; spellId: SpellId }
   | { type: 'accept_quest'; questId: string }
@@ -1591,6 +1597,7 @@ export type DialogueEffect =
   | { type: 'curse_party' }
   | { type: 'damage_party'; amount: number; source: string }
   | { type: 'start_combat_with_speaker' }
+  | { type: 'pacify_speaker'; markBossDefeated?: boolean; xpBonus?: number; label?: string }
   | { type: 'descend_dungeon'; dungeonId: string; depth?: number }
   | { type: 'heal_party'; amount: number }
   | { type: 'status_party'; status: 'silenced' | 'stenched' | 'laughing' | 'blinded' | 'poisoned'; rounds?: number; message?: string }

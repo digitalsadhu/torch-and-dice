@@ -35,7 +35,7 @@ import {
   WEAPONS,
 } from '../engine/bxRules';
 import { getCurrentDungeon, getCurrentFloor, getCurrentTown } from '../engine/world';
-import { ArtisanId, BuildingId, BuildingState, CartTier, CodexBestiaryEntry, CombatActionMode, InteriorStationId, MapPinIcon, PartyMember, SpellId } from '../engine/types';
+import { ArtisanId, BuildingId, BuildingState, CartTier, CodexBestiaryEntry, CombatActionMode, InteriorStationId, InventoryItem, MapPinIcon, PartyMember, SpellId } from '../engine/types';
 import { getBuildingInterior, isProprietorNpc } from '../data/buildingInteriors';
 import { NAMED_ITEMS } from '../data/items';
 import { BIOMES, getFloorEnvironment } from '../data/biomes';
@@ -2352,7 +2352,8 @@ export class HudController {
             : live.questId
               ? '<span class="pill-badge" style="color:var(--accent-gold);border-color:var(--accent-gold)">QUEST RELIC</span>'
               : `<span class="pill-badge">${live.category.toUpperCase()}</span>`;
-        const traitStr = live.identified && live.trait ? ` · ${getItemTraitLabel(live.trait)}` : '';
+        const traitLabel = live.identified && live.trait ? getItemTraitLabel(live.trait) : '';
+        const statLabel = this.describeItemCombatStats(live);
         const bookList = isBook
           ? `<div class="loot-item-desc" style="color:#dfc4ff;">Inscribed Spells: ${live.spellbookSpells!
               .map((sp) => `<strong>${esc(SPELLS[sp]?.name ?? sp)}</strong> [L${SPELLS[sp]?.level ?? 1}]`)
@@ -2368,7 +2369,8 @@ export class HudController {
               <span class="loot-item-name">${isBook ? '📖 ' : ''}${esc(title)}</span>
               ${badge}
             </div>
-            <div class="loot-item-meta">${live.weightCn} cn${live.identified ? ` · Value ${live.valueGp.toLocaleString()} GP` : ''}${traitStr}</div>
+            <div class="loot-item-meta">${statLabel ? `${esc(statLabel)} · ` : ''}${live.weightCn} cn${live.identified ? ` · Value ${live.valueGp.toLocaleString()} GP` : ''}</div>
+            ${traitLabel ? `<div class="sheet-trait-line ${live.cursed ? 'cursed' : ''}">✦ ${esc(traitLabel)}</div>` : ''}
             ${bookList}
           </div>
         `;
@@ -2719,11 +2721,14 @@ export class HudController {
                 const sellVal = item.trait === 'heavy_idol'
                   ? `${item.valueGp}g + XP`
                   : `${Math.max(1, Math.floor(item.valueGp * 0.5))}g`;
+                const sellStats = this.describeItemCombatStats(item);
+                const sellTrait = item.identified && item.trait ? getItemTraitLabel(item.trait) : '';
                 return `
                   <div class="town-row" style="padding:5px 7px;">
                     <div class="town-row-info">
                       <span class="town-row-title" style="font-size:11px;">${esc(displayName)} ${!item.identified ? '<span class="pill-badge magic">?</span>' : ''}</span>
-                      <span class="town-row-sub" style="font-size:10px;">${item.category.toUpperCase()} · ${item.weightCn} cn</span>
+                      <span class="town-row-sub" style="font-size:10px;">${item.category.toUpperCase()}${sellStats ? ` · ${esc(sellStats)}` : ''} · ${item.weightCn} cn</span>
+                      ${sellTrait ? `<div class="sheet-trait-line ${item.cursed ? 'cursed' : ''}">✦ ${esc(sellTrait)}</div>` : ''}
                     </div>
                     <div class="order-btns">
                       ${!item.identified ? `<button type="button" class="btn btn-sm" data-action="identify-item" data-item-id="${item.id}" ${availGp < idCost ? 'disabled' : ''}>ID ${idCost}g</button>` : ''}
@@ -3447,6 +3452,31 @@ export class HudController {
       .map((e) => `<div class="log-line ${e.tone}">&gt; ${esc(e.text)}</div>`)
       .join('');
     this.logEl.scrollTop = this.logEl.scrollHeight;
+  }
+
+  private describeItemCombatStats(item: InventoryItem): string {
+    if (item.category === 'weapon') {
+      const w = WEAPONS[item.templateId];
+      if (!w) return '';
+      const bonus = item.identified && (item.magicBonus ?? 0) > 0 ? `+${item.magicBonus}` : '';
+      const reach = w.range > 1 ? `Rng ${w.range}` : 'Melee';
+      const hands = w.twoHanded ? ' · 2H' : '';
+      return `${w.damageDice}d${w.damageSides}${bonus} · ${reach}${hands}`;
+    }
+    if (item.category === 'armor') {
+      const a = ARMORS[item.templateId];
+      if (!a) return '';
+      const bonus = item.identified ? (item.magicBonus ?? 0) : 0;
+      return `AC ${a.baseAc + bonus}${a.id === 'plate' ? ' · Heavy (3 MV)' : ''}`;
+    }
+    if (item.category === 'shield') {
+      const bonus = item.identified ? (item.magicBonus ?? 0) : 0;
+      return `+${1 + bonus} AC`;
+    }
+    if ((item.category === 'ring' || item.category === 'trinket') && item.identified && (item.magicBonus ?? 0) > 0) {
+      return `+${item.magicBonus} AC`;
+    }
+    return '';
   }
 
   private portraitFor(m: PartyMember): string {
@@ -7485,7 +7515,8 @@ export class HudController {
                       : canSelectedUse
                         ? 'Equip'
                         : 'Class Blocked';
-              const traitNote = item.identified && item.trait ? ` · ${getItemTraitLabel(item.trait)}` : '';
+              const traitLabel = item.identified && item.trait ? getItemTraitLabel(item.trait) : '';
+              const itemStatLine = this.describeItemCombatStats(item);
               const canSell =
                 isTown && !item.questId && (item.category !== 'relic' || item.trait === 'heavy_idol' || isCapturedBook);
               const sellLabel = item.trait === 'heavy_idol' ? `Sell (${item.valueGp}g + XP!)` : 'Sell';
@@ -7565,7 +7596,8 @@ export class HudController {
                 <div class="${rowClasses}">
                   <div class="town-row-info">
                     <span class="town-row-title">${memberWounded && isHealPotion ? '🧪 ' : ''}${esc(displayName)} ${isQuestItem ? '<span class="pill-badge quest">QUEST ITEM</span>' : !item.identified ? '<span class="pill-badge magic">?</span>' : item.cursed ? '<span class="pill-badge danger">CURSED</span>' : ''}</span>
-                    <span class="town-row-sub">${item.category.toUpperCase()} · ${item.weightCn} cn · ${item.identified ? `Val ${item.valueGp.toLocaleString()} GP` : 'Unappraised (ID at Chapel)'}${traitNote}${allowedHint}</span>
+                    <span class="town-row-sub">${item.category.toUpperCase()}${itemStatLine ? ` · ${esc(itemStatLine)}` : ''} · ${item.weightCn} cn · ${item.identified ? `Val ${item.valueGp.toLocaleString()} GP` : 'Unappraised (ID at Chapel)'}${allowedHint}</span>
+                    ${traitLabel ? `<div class="sheet-trait-line ${item.cursed ? 'cursed' : ''}">✦ ${esc(traitLabel)}</div>` : ''}
                   </div>
                   <div class="order-btns">
                     ${packScrollCopyBtn}
@@ -7675,7 +7707,13 @@ export class HudController {
       member.ringDisplayName ??
       ((member.ringBonusAc ?? 0) > 0 ? `Ring of Protection +${member.ringBonusAc}` : null);
     const trinketLabel = member.trinketDisplayName ?? null;
-    const trinketTraitNote = member.trinketTrait ? getItemTraitLabel(member.trinketTrait) : 'Actively equipped.';
+    const mainWeaponTrait = member.weaponTrait ?? weapon.trait;
+    const mainWeaponTraitLabel = mainWeaponTrait ? getItemTraitLabel(mainWeaponTrait) : '';
+    const backupWeaponTrait = member.backupWeaponTrait ?? backup?.trait;
+    const backupWeaponTraitLabel = backupWeaponTrait ? getItemTraitLabel(backupWeaponTrait) : '';
+    const armorTraitLabel = member.armorTrait ? getItemTraitLabel(member.armorTrait) : '';
+    const ringTraitLabel = member.ringTrait ? getItemTraitLabel(member.ringTrait) : '';
+    const trinketTraitLabel = member.trinketTrait ? getItemTraitLabel(member.trinketTrait) : '';
 
     const shieldBadge = shieldActive
       ? `<span class="sheet-mini-tag" style="color:var(--accent-green);border-color:var(--accent-green)">+${shieldBonusTotal} AC</span>`
@@ -7695,10 +7733,12 @@ export class HudController {
           <div>
             <div class="sheet-equip-kicker">
               <span>Main Hand</span>
+              ${(member.weaponMagicBonus ?? 0) > 0 ? `<span class="sheet-mini-tag magic">+${member.weaponMagicBonus}</span>` : ''}
               ${weapon.twoHanded ? '<span class="sheet-mini-tag">2H</span>' : ''}
             </div>
             <div class="sheet-equip-name">${esc(weaponLabel)}</div>
-            <div class="sheet-equip-sub">${weapon.damageDice}d${weapon.damageSides}${weapon.range > 1 ? ` · Rng ${weapon.range}` : ' · Melee'} · ATK ${formatMod(getMemberAttackBonus(member, false, holdingTorch))}</div>
+            <div class="sheet-equip-sub">${weapon.damageDice}d${weapon.damageSides}${(member.weaponMagicBonus ?? 0) > 0 ? `+${member.weaponMagicBonus}` : ''}${weapon.range > 1 ? ` · Rng ${weapon.range}` : ' · Melee'} · ATK ${formatMod(getMemberAttackBonus(member, false, holdingTorch))}</div>
+            ${mainWeaponTraitLabel ? `<div class="sheet-trait-line ${member.weaponCursed ? 'cursed' : ''}">✦ ${esc(mainWeaponTraitLabel)}</div>` : ''}
           </div>
           <div class="sheet-equip-actions">
             <button type="button" class="btn btn-sm" data-action="swap-weapon" data-member-id="${member.id}" ${!backup ? 'disabled' : ''}>Swap [Q]</button>
@@ -7739,9 +7779,13 @@ export class HudController {
 
         <div class="sheet-equip-slot">
           <div>
-            <div class="sheet-equip-kicker"><span>Backup [Q]</span></div>
+            <div class="sheet-equip-kicker">
+              <span>Backup [Q]</span>
+              ${backup && (member.backupWeaponMagicBonus ?? 0) > 0 ? `<span class="sheet-mini-tag magic">+${member.backupWeaponMagicBonus}</span>` : ''}
+            </div>
             <div class="sheet-equip-name ${!backupLabel ? 'empty' : ''}">${backupLabel ? esc(backupLabel) : 'Empty'}</div>
-            <div class="sheet-equip-sub">${backup ? `${backup.damageDice}d${backup.damageSides}${backup.twoHanded ? ' · 2-Handed' : ' · 1-Handed'}` : 'Quick-swap weapon slot.'}</div>
+            <div class="sheet-equip-sub">${backup ? `${backup.damageDice}d${backup.damageSides}${(member.backupWeaponMagicBonus ?? 0) > 0 ? `+${member.backupWeaponMagicBonus}` : ''}${backup.range > 1 ? ` · Rng ${backup.range}` : ' · Melee'}${backup.twoHanded ? ' · 2H' : ''}` : 'Quick-swap weapon slot.'}</div>
+            ${backup && backupWeaponTraitLabel ? `<div class="sheet-trait-line ${member.backupWeaponCursed ? 'cursed' : ''}">✦ ${esc(backupWeaponTraitLabel)}</div>` : ''}
           </div>
           ${backup ? `<div class="sheet-equip-actions"><button type="button" class="btn btn-sm" data-action="unequip-slot" data-slot="backup" data-member-id="${member.id}">To Pack</button></div>` : ''}
         </div>
@@ -7754,6 +7798,7 @@ export class HudController {
             </div>
             <div class="sheet-equip-name">${esc(armorLabel)}</div>
             <div class="sheet-equip-sub">${armor.weightCn} cn${member.armorId === 'plate' ? ' · Heavy (3 MV)' : ''}</div>
+            ${armorTraitLabel ? `<div class="sheet-trait-line">✦ ${esc(armorTraitLabel)}</div>` : ''}
           </div>
           ${member.armorId !== 'unarmored' ? `<div class="sheet-equip-actions"><button type="button" class="btn btn-sm" data-action="unequip-slot" data-slot="armor" data-member-id="${member.id}">Unequip</button></div>` : ''}
         </div>
@@ -7765,7 +7810,8 @@ export class HudController {
               ${ringLabel && (member.ringBonusAc ?? 0) > 0 ? `<span class="sheet-mini-tag magic">+${member.ringBonusAc} AC</span>` : ''}
             </div>
             <div class="sheet-equip-name ${!ringLabel ? 'empty' : ''}">${ringLabel ? esc(ringLabel) : 'Empty'}</div>
-            <div class="sheet-equip-sub">${ringLabel ? 'Actively attuned.' : 'Equip magical rings from Pack.'}</div>
+            <div class="sheet-equip-sub">${ringLabel ? ((member.ringBonusAc ?? 0) > 0 ? `Grants +${member.ringBonusAc} AC.` : 'Actively attuned.') : 'Equip magical rings from Pack.'}</div>
+            ${ringLabel && ringTraitLabel ? `<div class="sheet-trait-line">✦ ${esc(ringTraitLabel)}</div>` : ''}
           </div>
           ${ringLabel ? `<div class="sheet-equip-actions"><button type="button" class="btn btn-sm" data-action="unequip-slot" data-slot="ring" data-member-id="${member.id}">Unequip</button></div>` : ''}
         </div>
@@ -7777,7 +7823,8 @@ export class HudController {
               ${trinketLabel && (member.trinketBonusAc ?? 0) > 0 ? `<span class="sheet-mini-tag magic">+${member.trinketBonusAc} AC</span>` : ''}
             </div>
             <div class="sheet-equip-name ${!trinketLabel ? 'empty' : ''}">${trinketLabel ? esc(trinketLabel) : 'Empty'}</div>
-            <div class="sheet-equip-sub">${trinketLabel ? esc(trinketTraitNote) : 'Utility relics &amp; boots.'}</div>
+            <div class="sheet-equip-sub">${trinketLabel ? ((member.trinketBonusAc ?? 0) > 0 ? `Grants +${member.trinketBonusAc} AC.` : 'Actively equipped.') : 'Utility relics &amp; boots.'}</div>
+            ${trinketLabel && trinketTraitLabel ? `<div class="sheet-trait-line">✦ ${esc(trinketTraitLabel)}</div>` : ''}
           </div>
           ${trinketLabel ? `<div class="sheet-equip-actions"><button type="button" class="btn btn-sm" data-action="unequip-slot" data-slot="trinket" data-member-id="${member.id}">Unequip</button></div>` : ''}
         </div>

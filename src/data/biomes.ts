@@ -195,6 +195,30 @@ export const BIOMES: Record<BiomeId, BiomeDef> = {
     fogColor: 'rgba(10, 12, 20, 0.75)',
     wanderingPool: ['goblin', 'bandit', 'kobold', 'stirge', 'wolf', 'lizard_man', 'orc', 'berserker'],
   },
+  frozen_basin: {
+    id: 'frozen_basin',
+    label: 'Frost-Locked Brun Basin & Grandfather Mountain',
+    defaultTileset: 'cavern_rock',
+    ambientParticle: 'sparkle',
+    biomeRuleLabel: 'Unnatural Winter — Glacial draughts, rime-crusted stone & howling wolf cults',
+    echoNoise: true,
+    tileTint: 'rgba(72, 138, 198, 0.15)',
+    torchTintRgb: '188, 224, 255',
+    fogColor: 'rgba(8, 16, 28, 0.76)',
+    wanderingPool: ['wolf', 'werewolf', 'berserker', 'zombie', 'troll', 'shadow'],
+  },
+  faerie_twilight: {
+    id: 'faerie_twilight',
+    label: 'Twilight Faerie Forest & Pastel Fae Manor',
+    defaultTileset: 'marble_palace',
+    ambientParticle: 'sparkle',
+    biomeRuleLabel: 'Eternal Faerie Twilight — Rose-mist glamour, trickster wards & gilded corridors (-1 torch)',
+    lightRadiusMod: -1,
+    tileTint: 'rgba(176, 88, 148, 0.15)',
+    torchTintRgb: '255, 196, 232',
+    fogColor: 'rgba(20, 10, 26, 0.78)',
+    wanderingPool: ['troll', 'harpy', 'vampire_rose', 'bandit', 'doppelganger', 'living_statue'],
+  },
 };
 
 export interface FloorEnvOverride {
@@ -289,6 +313,16 @@ export const BLUEPRINT_ENVIRONMENT: Record<string, FloorEnvOverride> = {
   i1_ruined_city_f2: { tileset: 'wilderness_forest', openSky: true, ambientParticle: 'leaves', tileTint: 'rgba(42, 98, 46, 0.11)', biomeRuleLabel: 'Ruined Forbidden City — Sunlit overgrown canopy, bugbear halls & mongrel ruins' },
   i1_bullywug_lake_f3: { tileset: 'wilderness_forest', openSky: true, ambientParticle: 'rain', tileTint: 'rgba(24, 82, 74, 0.14)', biomeRuleLabel: 'Bullywug Stockade & Pan Lung Lake — Open-sky black marsh & dragon lagoon' },
   i1_yuan_ti_sanctum_f4: { tileset: 'eldritch_iron', openSky: false, ambientParticle: 'spores', lightRadiusMod: -1, tileTint: 'rgba(38, 108, 48, 0.16)', biomeRuleLabel: 'Court of Horan & Yuan-Ti Serpent Sanctum — Venomous inner ziggurat (-1 torch)' },
+
+  // Winter and the Wolf Princess — Site A: Frozen Basin & Grandfather Mountain
+  wwp_frozen_valley_f1: { tileset: 'wilderness_forest', openSky: true, ambientParticle: 'sparkle', tileTint: 'rgba(84, 152, 214, 0.16)', biomeRuleLabel: 'Frost-Locked Brun Basin — Open-sky icebound lake, wolf-cult barns & frost shrines' },
+  wwp_grandfather_mtn_f2: { tileset: 'cavern_rock', openSky: false, ambientParticle: 'dust', tileTint: 'rgba(54, 108, 162, 0.15)', biomeRuleLabel: 'Underworld of Grandfather Mountain — Echoing Law-vs-Chaos vaults & painted halls' },
+  wwp_summer_meadows_f3: { tileset: 'wilderness_forest', openSky: true, ambientParticle: 'leaves', tileTint: 'rgba(186, 126, 78, 0.14)', biomeRuleLabel: 'High Summer Meadows & Colossal Rosebush — Sun-eclipsing briars & mountain breeze' },
+
+  // Winter and the Wolf Princess — Site B: Faerie Forest & Fae Manor
+  wwp_fae_forest_f1: { tileset: 'wilderness_forest', openSky: true, ambientParticle: 'sparkle', lightRadiusMod: -1, tileTint: 'rgba(154, 84, 146, 0.17)', biomeRuleLabel: 'Twilight Faerie Forest & Very Merry House — Glamour mist & submerged prison (-1 torch)' },
+  wwp_fae_manor_f2: { tileset: 'marble_palace', openSky: false, ambientParticle: 'sparkle', tileTint: 'rgba(196, 102, 154, 0.15)', biomeRuleLabel: 'Pastel Fae Manor — Grand Ballroom, Psychic Butler’s parlours & Demon Shrine' },
+  wwp_fae_roof_f3: { tileset: 'marble_palace', openSky: true, ambientParticle: 'sparkle', tileTint: 'rgba(128, 72, 164, 0.16)', biomeRuleLabel: 'Fae Manor Roof Garden & Vault — Hedgerow maze, Hydra Gaol & Pleasure Dome' },
 };
 
 export interface ResolvedFloorEnvironment {
