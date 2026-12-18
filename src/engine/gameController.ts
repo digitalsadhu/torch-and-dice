@@ -68,6 +68,7 @@ import {
   rollBioForBackstory,
 } from './backstoryRegistry';
 import { runDungeonEcologyOnEntry } from '../data/dungeonEcology';
+import { DUNGEON_ODDITIES_BY_ID } from '../data/dungeonOddities';
 import { OVERWORLD_TREASURE_MAPS } from '../data/treasureMaps';
 import { getCelestialAlignment, getSentientBladeWhisper } from '../data/livingMagic';
 import { ONBOARDING_TIPS, OnboardingTipDef, OnboardingTipId } from '../data/onboardingTips';
@@ -345,6 +346,25 @@ export interface StairRetreatPreview {
   }>;
 }
 
+export interface OddityOptionView {
+  actionId: string;
+  label: string;
+  tag: string;
+  detail: string;
+  tone: 'gold' | 'magic' | 'danger' | 'normal';
+  disabled?: boolean;
+}
+
+export interface OddityInteractionInfo {
+  propId: string;
+  oddityId: string;
+  icon: string;
+  title: string;
+  description: string;
+  probedHint: string | null;
+  options: OddityOptionView[];
+}
+
 export interface BossDefeatBannerInfo {
   name: string;
   xp: number;
@@ -409,6 +429,7 @@ export class GameController {
   public onDiscoveryModal?: (info: DiscoveryModalInfo) => void;
   public onLockInteraction?: (info: LockInteractionInfo) => void;
   public onStairRetreatConfirm?: (preview: StairRetreatPreview) => void;
+  public onOddityInteraction?: (info: OddityInteractionInfo) => void;
   public onRoomNarration?: (narration: RoomNarration) => void;
   public onTacticalTip?: (tip: OnboardingTipDef) => void;
   public onOpenCartManifest?: () => void;
@@ -1329,6 +1350,711 @@ export class GameController {
     const eco = runDungeonEcologyOnEntry(dungeon, destFloor, this.state.world.day);
     for (const l of eco.logs) this.addLog(l.text, l.tone);
     this.checkRoomEntryNarration(destFloor);
+    this.emit();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Classic 1981 B/X Non-Combat Dungeon Oddities Engine
+  // ---------------------------------------------------------------------------
+
+  public buildOddityInteractionInfo(prop: PropEntity): OddityInteractionInfo | null {
+    if (prop.kind !== 'oddity' || !prop.oddityId) return null;
+    const def = DUNGEON_ODDITIES_BY_ID[prop.oddityId];
+    if (!def) return null;
+
+    const living = this.getLivingHeroes();
+    const s = this.state.supplies;
+    const totalGold = this.state.carriedGp + this.state.treasuryGp;
+    const variant = Math.max(0, Math.min(2, prop.oddityVariant ?? 0)) as 0 | 1 | 2;
+
+    const options: OddityOptionView[] = [];
+    for (const act of def.actions) {
+      const req = act.requires;
+      if (req?.notProbedOnly && prop.oddityProbed) continue;
+
+      let disabled = false;
+      let suffix = '';
+      if (req?.tool === 'pole' && !s.hasTenFootPole) {
+        disabled = true;
+        suffix = " (Needs 10' Pole)";
+      } else if (req?.tool === 'crowbar' && !s.hasCrowbar) {
+        disabled = true;
+        suffix = ' (Needs Crowbar)';
+      } else if (req?.tool === 'torch' && s.torches <= 0) {
+        disabled = true;
+        suffix = ' (No spare Torches)';
+      } else if (req?.tool === 'oil' && s.oilFlasks <= 0) {
+        disabled = true;
+        suffix = ' (No Oil Flasks)';
+      } else if (req?.tool === 'holy_water' && (s.holyWaterVials ?? 0) <= 0) {
+        disabled = true;
+        suffix = ' (No Holy Water)';
+      } else if (req?.tool === 'spikes' && s.ironSpikes <= 0) {
+        disabled = true;
+        suffix = ' (No Iron Spikes)';
+      }
+      if (!disabled && req?.gold && totalGold < req.gold) {
+        disabled = true;
+        suffix = ` (Need ${req.gold} GP)`;
+      }
+      if (!disabled && req?.heroClass && !living.some((h) => h.heroClass && req.heroClass!.includes(h.heroClass))) {
+        continue; // Hide class-specific option when party lacks that class (e.g. Cleric-only sanctify vs Holy Water option)
+      }
+      if (!disabled && req?.spell) {
+        const hasSp = living.some(
+          (h) => h.spellsRemaining.includes(req.spell!) || h.scrolls.includes(req.spell!)
+        );
+        if (!hasSp) continue;
+      }
+
+      options.push({
+        actionId: act.id,
+        label: act.label,
+        tag: act.tag,
+        detail: `${act.detail}${suffix}`,
+        tone: act.tone,
+        disabled,
+      });
+    }
+
+    return {
+      propId: prop.id,
+      oddityId: def.id,
+      icon: def.icon,
+      title: def.name,
+      description: def.description,
+      probedHint: prop.oddityProbed ? def.variantHints[variant] : null,
+      options,
+    };
+  }
+
+  private revealUnexploredFloorArea(floor: DungeonFloor, maxRooms = 3): number {
+    let revealedTiles = 0;
+    const targetRooms = floor.rooms.filter(
+      (r) => !floor.explored[r.cy]?.[r.cx]
+    );
+    const pick = targetRooms.length > 0 ? targetRooms.slice(0, maxRooms) : floor.rooms.slice(0, maxRooms);
+    for (const rm of pick) {
+      for (let y = Math.max(0, rm.y - 1); y <= Math.min(floor.height - 1, rm.y + rm.h); y++) {
+        for (let x = Math.max(0, rm.x - 1); x <= Math.min(floor.width - 1, rm.x + rm.w); x++) {
+          if (!floor.explored[y][x]) {
+            floor.explored[y][x] = true;
+            revealedTiles += 1;
+          }
+        }
+      }
+    }
+    if (revealedTiles === 0) {
+      // Reveal unexplored corridor strips if all rooms are already mapped
+      for (let y = 1; y < floor.height - 1; y++) {
+        for (let x = 1; x < floor.width - 1; x++) {
+          if (floor.tiles[y][x] !== 'void' && !floor.explored[y][x]) {
+            floor.explored[y][x] = true;
+            revealedTiles += 1;
+          }
+        }
+      }
+    }
+    return revealedTiles;
+  }
+
+  private revealOneFloorSecretOrTrap(floor: DungeonFloor): string | null {
+    for (let y = 1; y < floor.height - 1; y++) {
+      for (let x = 1; x < floor.width - 1; x++) {
+        const t = floor.tiles[y][x];
+        if (t === 'door_secret' || t === 'door_secret_oneway') {
+          floor.tiles[y][x] = 'door_secret_open';
+          floor.explored[y][x] = true;
+          this.getCodex().stats.secretDoorsFound += 1;
+          this.spawnFloat(x, y, 'SECRET DOOR!', '#62e5ff');
+          return 'Exposed a hidden SECRET DOOR on this floor!';
+        }
+        if (t === 'wall_cracked') {
+          floor.tiles[y][x] = 'rubble_wall';
+          floor.explored[y][x] = true;
+          this.spawnFloat(x, y, 'CRACKED WALL!', '#ffd859');
+          return 'Exposed a hollow CRACKED MASONRY wall on this floor!';
+        }
+      }
+    }
+    const hiddenTrap = floor.traps.find((tr) => !tr.detected && !tr.disarmed && !tr.triggered);
+    if (hiddenTrap) {
+      hiddenTrap.detected = true;
+      floor.explored[hiddenTrap.y][hiddenTrap.x] = true;
+      this.spawnFloat(hiddenTrap.x, hiddenTrap.y, 'TRAP MARKED!', '#ffd859');
+      return 'Marked a hidden floor trap on your map!';
+    }
+    return null;
+  }
+
+  public resolveOddityAction(propId: string, actionId: string): void {
+    if (this.state.combat.active) return;
+    const floor = getCurrentFloor(this.state);
+    const leader = this.getLeader();
+    if (!floor || !leader) return;
+    const prop = (floor.props ?? []).find((p) => p.id === propId && p.kind === 'oddity' && !p.used);
+    if (!prop || !prop.oddityId) return;
+    const def = DUNGEON_ODDITIES_BY_ID[prop.oddityId];
+    if (!def) return;
+    const act = def.actions.find((a) => a.id === actionId);
+    if (!act) return;
+
+    const living = this.getLivingHeroes();
+    const variant = Math.max(0, Math.min(2, prop.oddityVariant ?? 0)) as 0 | 1 | 2;
+    const codex = this.getCodex();
+    const locLabel = this.getCurrentCodexLocationLabel();
+    const finishOddity = (xpGain = 0, loreNote?: string) => {
+      prop.used = true;
+      codex.stats.odditiesExplored = (codex.stats.odditiesExplored ?? 0) + 1;
+      if (xpGain > 0) this.state.delveMonsterXp += xpGain;
+      this.recordCodexLore({
+        id: `oddity_${floor.seed}_${prop.x}_${prop.y}`,
+        category: 'monolith',
+        title: def.name,
+        body: loreNote ? `${loreNote} — ${def.codexLore}` : def.codexLore,
+        locationLabel: locLabel,
+      });
+    };
+
+    const makeHealingPotion = (): InventoryItem => ({
+      id: makeId('pot'),
+      category: 'potion',
+      templateId: 'potion_healing',
+      name: 'Potion of Healing',
+      identified: true,
+      weightCn: 5,
+      valueGp: 50,
+      potionEffect: 'heal',
+    });
+
+    // Probing actions reveal the true hidden variant WITHOUT consuming the oddity, and re-open the card!
+    if (act.kind === 'probe' || act.kind === 'drop_torch_well') {
+      if (act.kind === 'drop_torch_well') {
+        if (this.state.supplies.torches <= 0) {
+          this.addLog('No spare Torches left to drop down the well!', 'warn');
+          this.emit();
+          return;
+        }
+        this.state.supplies.torches -= 1;
+        sfx.play('fire');
+      } else {
+        sfx.play('quest');
+      }
+      prop.oddityProbed = true;
+      this.advanceExplorationTurn(floor);
+      this.spawnFloat(prop.x, prop.y, 'TESTED!', '#62e5ff');
+      this.addLog(`${def.name}: ${def.variantHints[variant]}`, 'magic');
+      this.emit();
+      const updated = this.buildOddityInteractionInfo(prop);
+      if (updated && this.onOddityInteraction) {
+        this.onOddityInteraction(updated);
+      }
+      return;
+    }
+
+    // Consume any required gold / supply for committing actions
+    if (act.requires?.gold && !this.spendDungeonGold(act.requires.gold)) {
+      this.addLog(`Need ${act.requires.gold} GP to make that offering!`, 'warn');
+      this.emit();
+      return;
+    }
+
+    const hasClass = (...classes: HeroClass[]) =>
+      living.some((h) => h.heroClass && classes.includes(h.heroClass));
+    const hasCrowbar = Boolean(this.state.supplies.hasCrowbar);
+    const hasPole = Boolean(this.state.supplies.hasTenFootPole);
+
+    switch (act.kind) {
+      case 'drink_pool': {
+        finishOddity(25);
+        if (variant === 0) {
+          const heal = rollDie(6) + 2;
+          for (const m of this.getLivingParty()) {
+            m.hp = Math.min(m.maxHp, m.hp + heal);
+            m.poisoned = false;
+            this.vfx.spawnHealCrosses(m.x, m.y);
+          }
+          sfx.play('heal');
+          this.spawnFloat(prop.x, prop.y, `ELIXIR +${heal} HP!`, '#69e38a');
+          this.addLog(
+            `SWEET SILVER ELIXIR! Drinking from ${def.name} restores +${heal} HP to every party member and purges Poison (+25 Delve XP)!`,
+            'good'
+          );
+        } else if (variant === 1) {
+          const tiles = this.revealUnexploredFloorArea(floor, 3);
+          for (const h of living) h.blessedDelve = true;
+          sfx.play('magic');
+          this.vfx.spawnHolyWave(prop.x, prop.y);
+          this.spawnFloat(prop.x, prop.y, 'CLAIRVOYANCE!', '#c89bff');
+          this.addLog(
+            `ARCANE VISION! Visions flash behind your eyes — ${tiles > 0 ? 'unexplored chambers reveal themselves on your map, and ' : ''}your band gains +1 ATK & Saves for this delve (+25 Delve XP)!`,
+            'magic'
+          );
+        } else {
+          const save = this.rollSavingThrow(leader, 'deathPoison');
+          sfx.play('trap');
+          if (save.passed) {
+            this.spawnFloat(leader.x, leader.y, 'SPAT OUT!', '#ffd859');
+            this.addLog(
+              `ACRID BURN! ${leader.name} spits out the caustic liquid just in time (Saved ${save.roll} vs ${save.target}) — takes 1 scorching dmg.`,
+              'warn'
+            );
+            this.damagePartyMember(leader, 1, def.name);
+          } else {
+            const dmg = rollDie(4) + 1;
+            leader.poisoned = true;
+            this.vfx.spawnPoisonBurst(leader.x, leader.y);
+            this.spawnFloat(leader.x, leader.y, `CAUSTIC -${dmg}!`, '#6be04c');
+            this.addLog(
+              `CAUSTIC POOL! ${leader.name} swallows bitter alchemy (failed Save ${save.roll} vs ${save.target}) — ${dmg} dmg & POISONED!`,
+              'danger'
+            );
+            this.damagePartyMember(leader, dmg, def.name);
+          }
+        }
+        break;
+      }
+
+      case 'bottle_pool': {
+        finishOddity(25);
+        sfx.play('chest');
+        if (variant === 0) {
+          this.state.pack.push(makeHealingPotion());
+          this.spawnFloat(prop.x, prop.y, '+HEAL POTION!', '#69e38a');
+          this.addLog(`Bottled a crystal vial from ${def.name} — gained 1 Potion of Healing (+25 Delve XP)!`, 'gold');
+        } else if (variant === 1) {
+          this.state.supplies.holyWaterVials = (this.state.supplies.holyWaterVials ?? 0) + 1;
+          this.spawnFloat(prop.x, prop.y, '+HOLY WATER!', '#62e5ff');
+          this.addLog(`Decanted radiant silver water from ${def.name} — gained +1 Vial of Holy Water (+25 Delve XP)!`, 'magic');
+        } else {
+          this.state.supplies.oilFlasks += 1;
+          this.spawnFloat(prop.x, prop.y, '+VOLATILE OIL!', '#ff9d5c');
+          this.addLog(`Carefully siphoned caustic pitch from ${def.name} — gained +1 volatile Oil Flask (+25 Delve XP)!`, 'gold');
+        }
+        break;
+      }
+
+      case 'offering': {
+        finishOddity(25);
+        for (const h of living) h.blessedDelve = true;
+        const tip = this.revealOneFloorSecretOrTrap(floor);
+        sfx.play('magic');
+        this.vfx.spawnHolyWave(prop.x, prop.y);
+        this.spawnFloat(prop.x, prop.y, 'BLESSED!', '#ffd859');
+        this.addLog(
+          `OFFERING ACCEPTED! ${def.name} chimes warmly — heroes gain +1 ATK & Saves for this delve (+25 Delve XP)${tip ? ` · ${tip}` : ''}`,
+          'gold'
+        );
+        break;
+      }
+
+      case 'riddle_lore': {
+        const smartBonus =
+          hasClass('magic-user', 'elf', 'cleric') || living.some((h) => h.abilities.int >= 13 || h.abilities.wis >= 13);
+        const xp = smartBonus ? 35 : 20;
+        const tip = smartBonus ? this.revealOneFloorSecretOrTrap(floor) : null;
+        const bonusGp = variant === 0 && smartBonus ? 45 + rollDie(30) : 0;
+        if (bonusGp > 0) this.state.carriedGp += bonusGp;
+        finishOddity(xp, 'Deciphered ancient dungeon inscriptions and riddles');
+        sfx.play('quest');
+        this.spawnFloat(prop.x, prop.y, `+${xp} XP · CODEX!`, '#c89bff');
+        this.addLog(
+          `ANCIENT WISDOM! ${def.name} yields its secrets (+${xp} Delve XP${bonusGp > 0 ? `, +${bonusGp} GP hidden cache` : ''})${tip ? ` · ${tip}` : ''} — archived in Field Codex [B]!`,
+          'magic'
+        );
+        break;
+      }
+
+      case 'pry_greedy': {
+        const gp = 85 + rollDie(65);
+        this.state.carriedGp += gp;
+        finishOddity(20, `Pried loose ${gp} GP in valuables`);
+        sfx.play('chest');
+        this.vfx.spawnGoldSparkle(prop.x, prop.y);
+        if (variant === 2 && !hasCrowbar) {
+          const dmg = rollDie(4) + 1;
+          sfx.play('trap');
+          this.spawnFloat(leader.x, leader.y, `WARD -${dmg}!`, '#ff5c5c');
+          this.addLog(
+            `GREED’S PRICE! Claimed +${gp} GP from ${def.name}, but a hidden snare snaps for ${dmg} dmg and echoes down the hall!`,
+            'danger'
+          );
+          this.damagePartyMember(leader, dmg, def.name, true);
+          this.emitDungeonNoise(floor, prop.x, prop.y, 7, true);
+        } else if (variant >= 1) {
+          this.spawnFloat(prop.x, prop.y, `+${gp} GP (NOISY!)`, '#ffd859');
+          this.addLog(
+            `CRACK! Pried +${gp} GP in gems & fittings from ${def.name} (+20 XP) — the clatter echoes nearby (radius 6 noise)!`,
+            'gold'
+          );
+          this.emitDungeonNoise(floor, prop.x, prop.y, 6, false);
+        } else {
+          this.spawnFloat(prop.x, prop.y, `+${gp} GP!`, '#ffd859');
+          this.addLog(`Cleanly pried +${gp} GP in gems & precious fittings from ${def.name} (+20 Delve XP)!`, 'gold');
+        }
+        break;
+      }
+
+      case 'bless_tomb': {
+        if (act.requires?.tool === 'holy_water') {
+          if ((this.state.supplies.holyWaterVials ?? 0) <= 0) {
+            this.addLog('No Holy Water vials left!', 'warn');
+            this.emit();
+            return;
+          }
+          this.state.supplies.holyWaterVials = Math.max(0, (this.state.supplies.holyWaterVials ?? 0) - 1);
+        }
+        const gp = 65 + rollDie(55);
+        this.state.carriedGp += gp;
+        const gift = createLootItem(new SeededRng((Date.now() ^ floor.seed) >>> 0), 'minor');
+        this.state.pack.push(gift);
+        finishOddity(40, 'Sanctified ancient tomb and recovered relics peacefully');
+        sfx.play('levelup');
+        this.vfx.spawnHolyWave(prop.x, prop.y);
+        this.spawnFloat(prop.x, prop.y, `+${gp} GP + RELIC!`, '#ffd859');
+        this.addLog(
+          `SANCTIFIED TOMB! Calm prayers lay the sentinel to rest (+40 Delve XP) — recovered +${gp} GP and ${gift.identified ? gift.name : gift.unidentifiedName ?? 'a mysterious relic'} cleanly!`,
+          'gold'
+        );
+        break;
+      }
+
+      case 'open_tomb': {
+        const gp = 75 + rollDie(65);
+        this.state.carriedGp += gp;
+        finishOddity(25, 'Forced open an ancient stone sarcophagus');
+        sfx.play('door');
+        this.vfx.triggerShake(5, 200);
+        this.emitDungeonNoise(floor, prop.x, prop.y, hasCrowbar ? 5 : 7, variant === 2);
+        if (variant === 2) {
+          const spawned = this.spawnMonstersAround(
+            floor,
+            floor.depth >= 2 ? 'ghoul' : 'skeleton',
+            1,
+            prop.x,
+            prop.y,
+            'Awakened Tomb Sentinel'
+          );
+          for (const sm of spawned) {
+            sm.alerted = true;
+            sm.disposition = 'hostile';
+          }
+          this.spawnFloat(prop.x, prop.y, 'UNDISTURBED DEAD!', '#ff5c5c');
+          this.addLog(
+            `GRIND!! You claim +${gp} GP from the tomb — and an Awakened Tomb Sentinel lurches upright from the limestone slab!`,
+            'danger'
+          );
+          this.checkForCombatTrigger();
+        } else if (variant === 1) {
+          this.spawnGasCloud(floor, prop.x, prop.y);
+          this.spawnFloat(prop.x, prop.y, `+${gp} GP · GAS!`, '#7dff8e');
+          this.addLog(
+            `HISSS! Stale burial vapors billow out as you claim +${gp} GP (+25 Delve XP) — step clear of the tomb gas!`,
+            'warn'
+          );
+        } else {
+          const gift = createLootItem(new SeededRng((Date.now() ^ floor.seed) >>> 0), 'minor');
+          this.state.pack.push(gift);
+          this.spawnFloat(prop.x, prop.y, `+${gp} GP + LOOT!`, '#ffd859');
+          this.addLog(
+            `The sentinel lies at peace — recovered +${gp} GP and ${gift.identified ? gift.name : gift.unidentifiedName ?? 'a relic'} (+25 Delve XP)!`,
+            'gold'
+          );
+        }
+        break;
+      }
+
+      case 'fish_well': {
+        const gp = (hasPole ? 45 : 25) + rollDie(45);
+        this.state.carriedGp += gp;
+        this.state.supplies.ironSpikes += 1;
+        if (variant === 0 && hasPole) {
+          this.state.pack.push(makeHealingPotion());
+        }
+        finishOddity(25, `Fished +${gp} GP and gear from the depths`);
+        sfx.play('chest');
+        this.spawnFloat(prop.x, prop.y, `+${gp} GP!`, '#ffd859');
+        this.addLog(
+          `SNAGGED! Fished up +${gp} GP, +1 Iron Spike${variant === 0 && hasPole ? ', and a sealed Potion of Healing' : ''} from ${def.name} (+25 Delve XP)!`,
+          'gold'
+        );
+        break;
+      }
+
+      case 'draw_water': {
+        finishOddity(20);
+        if (variant === 2) {
+          const save = this.rollSavingThrow(leader, 'deathPoison');
+          if (!save.passed) {
+            leader.poisoned = true;
+            sfx.play('trap');
+            this.spawnFloat(leader.x, leader.y, 'FOUL WATER!', '#6be04c');
+            this.addLog(
+              `BITTER SILT! The murky well water sickens ${leader.name} (failed Save ${save.roll} vs ${save.target}) — POISONED!`,
+              'danger'
+            );
+          } else {
+            this.addLog(`Murky mineral water — ${leader.name} spits it out safely (Saved ${save.roll} vs ${save.target}).`, 'warn');
+          }
+        } else {
+          const heal = rollDie(3);
+          for (const m of this.getLivingParty()) {
+            m.hp = Math.min(m.maxHp, m.hp + heal);
+          }
+          this.state.supplies.rations += 1;
+          sfx.play('heal');
+          this.spawnFloat(prop.x, prop.y, `+${heal} HP · +1 RAT`, '#62e5ff');
+          this.addLog(`Cool underground spring water refreshes the party (+${heal} HP each, +1 Ration, +20 Delve XP)!`, 'good');
+        }
+        break;
+      }
+
+      case 'gaze_mirror': {
+        finishOddity(30, 'Gazed into a clairvoyant silvered mirror');
+        if (variant === 2) {
+          const dmg = rollDie(4);
+          sfx.play('trap');
+          this.spawnFloat(leader.x, leader.y, `CHILL -${dmg}!`, '#b784ff');
+          this.addLog(
+            `DREAD REFLECTION! Pale hands press from inside the glass — ${leader.name} recoils from psychic frost (-${dmg} HP), though the vision still charts nearby halls!`,
+            'warn'
+          );
+          this.damagePartyMember(leader, dmg, def.name);
+          this.revealUnexploredFloorArea(floor, 2);
+        } else {
+          const tiles = this.revealUnexploredFloorArea(floor, 4);
+          const tip = this.revealOneFloorSecretOrTrap(floor);
+          sfx.play('magic');
+          this.vfx.spawnArcaneImpact(prop.x, prop.y, '98, 229, 255');
+          this.spawnFloat(prop.x, prop.y, 'FLOOR MAPPED!', '#62e5ff');
+          this.addLog(
+            `CLAIRVOYANT GLASS! Reflections peel away the stone, charting ${tiles} unexplored tiles on Floor ${floor.depth} (+30 Delve XP)${tip ? ` · ${tip}` : ''}!`,
+            'magic'
+          );
+        }
+        break;
+      }
+
+      case 'inspect_hidden': {
+        const gp = 35 + rollDie(40);
+        this.state.carriedGp += gp;
+        const tip = this.revealOneFloorSecretOrTrap(floor);
+        finishOddity(25, 'Searched behind ancient dungeon hangings and frames');
+        sfx.play('quest');
+        this.spawnFloat(prop.x, prop.y, tip ? 'SECRET + GP!' : `+${gp} GP!`, '#ffd859');
+        this.addLog(
+          `KEEN EYE! Behind ${def.name} you uncover +${gp} GP (+25 Delve XP)${tip ? ` · ${tip}` : ''}!`,
+          'gold'
+        );
+        break;
+      }
+
+      case 'alch_brew': {
+        const skilled =
+          hasClass('magic-user', 'elf', 'cleric') || this.hasPartyBackstoryPerk('camp_herbalist');
+        finishOddity(30, 'Decanted alchemical reagents at an abandoned dungeon bench');
+        if (variant === 2 && !skilled) {
+          const dmg = rollDie(4);
+          sfx.play('fire');
+          this.spawnFloat(leader.x, leader.y, `POP -${dmg}!`, '#ff7b29');
+          this.addLog(
+            `FLASH-BANG! Unstable salts crack the glass (-${dmg} HP to ${leader.name}), though you still salvage +1 Oil Flask!`,
+            'warn'
+          );
+          this.state.supplies.oilFlasks += 1;
+          this.damagePartyMember(leader, dmg, def.name);
+        } else {
+          this.state.pack.push(makeHealingPotion());
+          this.state.supplies.oilFlasks += 1;
+          sfx.play('levelup');
+          this.spawnFloat(prop.x, prop.y, '+POTION & OIL!', '#69e38a');
+          this.addLog(
+            `MASTERFUL DISTILLATION! Synthesized 1 Potion of Healing and +1 Oil Flask from ${def.name} (+30 Delve XP)!`,
+            'gold'
+          );
+        }
+        break;
+      }
+
+      case 'salvage_supplies': {
+        const gp = 15 + rollDie(25);
+        this.state.carriedGp += gp;
+        this.state.supplies.torches += 1;
+        this.state.supplies.ironSpikes += 1;
+        if (variant === 0) this.state.supplies.oilFlasks += 1;
+        else this.state.supplies.rations += 1;
+        finishOddity(20);
+        sfx.play('chest');
+        this.spawnFloat(prop.x, prop.y, '+SUPPLIES!', '#ffd859');
+        this.addLog(
+          `SALVAGED! Recovered +1 Torch, +1 Iron Spike, ${variant === 0 ? '+1 Oil Flask' : '+1 Ration'}, and +${gp} GP (+20 Delve XP)!`,
+          'gold'
+        );
+        break;
+      }
+
+      case 'read_delver_journal': {
+        const floorKinds = Array.from(new Set(floor.monsters.map((m) => m.kind))).filter(
+          (k) => (codex.bestiary[k]?.tier ?? 0) < 3
+        );
+        const targetKind = floorKinds[0];
+        let bestiaryNote = '';
+        if (targetKind) {
+          this.recordBestiarySighting(targetKind, locLabel);
+          const entry = codex.bestiary[targetKind]!;
+          entry.tier = 3;
+          entry.weaknessesKnown = true;
+          codex.unreadCount += 1;
+          bestiaryNote = `Mastered ${MONSTER_TEMPLATES[targetKind]?.name ?? targetKind} (Tier 3 Bestiary)!`;
+        }
+        const tip = this.revealOneFloorSecretOrTrap(floor);
+        finishOddity(30, bestiaryNote || 'Studied field notes left by an earlier expedition');
+        sfx.play('quest');
+        this.spawnFloat(prop.x, prop.y, 'CODEX + CLUE!', '#62e5ff');
+        this.addLog(
+          `FIELD JOURNAL READ! (+30 Delve XP)${bestiaryNote ? ` ${bestiaryNote}` : ''}${tip ? ` ${tip}` : ''} — recorded in Field Codex [B]!`,
+          'magic'
+        );
+        break;
+      }
+
+      case 'last_rites': {
+        const xp = hasClass('cleric') ? 45 : 30;
+        for (const h of this.getLivingHirelings()) {
+          h.morale = Math.min(12, (h.morale ?? 7) + 1);
+        }
+        for (const h of living) {
+          h.fearWardRounds = Math.max(h.fearWardRounds ?? 0, 10);
+        }
+        finishOddity(xp, 'Spoke last rites over a fallen delver’s camp');
+        sfx.play('heal');
+        this.vfx.spawnHolyWave(prop.x, prop.y);
+        this.spawnFloat(prop.x, prop.y, `REST IN PEACE +${xp} XP`, '#ffe98a');
+        this.addLog(
+          `LAST RITES SPOKEN: Your band honors the fallen adventurer (+${xp} Delve XP, Hireling Morale +1, steady nerves)!`,
+          'good'
+        );
+        break;
+      }
+
+      case 'ignite_brazier': {
+        const usedOil = act.requires?.tool === 'oil';
+        if (usedOil) {
+          if (this.state.supplies.oilFlasks <= 0) {
+            this.addLog('No Oil Flasks left!', 'warn');
+            this.emit();
+            return;
+          }
+          this.state.supplies.oilFlasks -= 1;
+        }
+        this.state.supplies.torchTurnsLeft = 60;
+        for (const h of living) h.blessedDelve = true;
+        if (usedOil) {
+          const heal = rollDie(4) + 1;
+          for (const m of this.getLivingParty()) {
+            m.hp = Math.min(m.maxHp, m.hp + heal);
+            m.poisoned = false;
+            m.diseased = false;
+          }
+        }
+        finishOddity(usedOil ? 35 : 20, 'Kindled ancient temple incense inside a bronze brazier');
+        sfx.play('fire');
+        this.vfx.spawnHolyWave(prop.x, prop.y);
+        this.spawnFloat(prop.x, prop.y, 'SACRED INCENSE!', '#ffae38');
+        this.addLog(
+          usedOil
+            ? `SACRED INCENSE BLAZES! Fragrant smoke heals the band, purges Poison & Disease, restores 60T torchlight, and blesses +1 ATK/Saves (+35 Delve XP)!`
+            : `Warm incense rises from ${def.name} — active torchlight restored to 60T and heroes gain +1 ATK/Saves (+20 Delve XP)!`,
+          'gold'
+        );
+        break;
+      }
+
+      case 'listen_grate': {
+        const scoutBonus = hasClass('thief', 'elf', 'halfling');
+        const aliveMonsters = floor.monsters.filter((m) => m.alive && !this.visibility.visible.has(`${m.x},${m.y}`));
+        const sample = aliveMonsters.slice(0, scoutBonus ? 4 : 2);
+        for (const m of sample) {
+          floor.explored[m.y][m.x] = true;
+          this.recordBestiarySighting(m.kind, locLabel);
+        }
+        const kindSummary = Array.from(new Set(sample.map((m) => MONSTER_TEMPLATES[m.kind]?.name ?? m.name)));
+        finishOddity(25, `Scouted unseen chambers via echoing ventilation shafts`);
+        sfx.play('quest');
+        this.spawnFloat(prop.x, prop.y, 'SCOUTED!', '#62e5ff');
+        this.addLog(
+          sample.length > 0
+            ? `ACOUSTIC SCOUTING (+25 XP): Distinct sounds echo up the flue — you identify ${kindSummary.join(', ')} (${aliveMonsters.length} unseen foe(s) remain on Floor ${floor.depth}) and log them in your Bestiary [B]!`
+            : `ACOUSTIC SCOUTING (+25 XP): Only dry drafts echo up the shaft — no hostile patrols linger nearby on Floor ${floor.depth}!`,
+          'magic'
+        );
+        break;
+      }
+
+      case 'align_orrery': {
+        const skilled =
+          hasClass('magic-user', 'dwarf', 'thief', 'elf') || living.some((h) => h.abilities.int >= 13);
+        const tiles = this.revealUnexploredFloorArea(floor, skilled ? 5 : 3);
+        const tip = skilled ? this.revealOneFloorSecretOrTrap(floor) : null;
+        finishOddity(35, 'Aligned a brass wayfinder orrery to project floor geometry');
+        sfx.play('levelup');
+        this.vfx.spawnArcaneImpact(prop.x, prop.y, '98, 229, 255');
+        this.spawnFloat(prop.x, prop.y, 'FLOOR CHARTED!', '#62e5ff');
+        this.addLog(
+          `CLOCKWORK ALIGNED! Pale blue light projects Floor ${floor.depth}’s layout, mapping ${tiles} unexplored tiles (+35 Delve XP)${tip ? ` · ${tip}` : ''}!`,
+          'magic'
+        );
+        break;
+      }
+
+      case 'forage_mushrooms': {
+        const skilled =
+          hasClass('elf', 'dwarf', 'halfling') || this.hasPartyBackstoryPerk('camp_herbalist');
+        finishOddity(25, 'Foraged subterranean cave-caps in a damp dungeon grotto');
+        if (variant === 2 && !skilled) {
+          const save = this.rollSavingThrow(leader, 'deathPoison');
+          sfx.play('trap');
+          if (!save.passed) {
+            leader.poisoned = true;
+            this.vfx.spawnPoisonBurst(leader.x, leader.y);
+            this.spawnFloat(leader.x, leader.y, 'SPORE CLOUD!', '#6be04c');
+            this.addLog(
+              `TOXIC PUFFBALLS! Rough picking ruptures violet spore sacs — ${leader.name} fails Save (${save.roll} vs ${save.target}) and is POISONED!`,
+              'danger'
+            );
+          } else {
+            this.state.supplies.rations += 1;
+            this.addLog(`Dodged a burst of violet spores (Saved ${save.roll} vs ${save.target}) and salvaged +1 Ration!`, 'warn');
+          }
+        } else {
+          const amt = skilled ? 2 : 1;
+          this.state.supplies.heartyRations = (this.state.supplies.heartyRations ?? 0) + amt;
+          sfx.play('quest');
+          this.spawnFloat(prop.x, prop.y, `+${amt} HEARTY RAT!`, '#69e38a');
+          this.addLog(
+            `CHOICE HARVEST! ${skilled ? 'Expert foraging' : 'Careful sorting'} yields +${amt} Hearty Trail Ration${amt === 1 ? '' : 's'} (+25 Delve XP)!`,
+            'good'
+          );
+        }
+        break;
+      }
+
+      case 'harvest_glow_spores': {
+        const addLight = 30;
+        this.state.supplies.torchTurnsLeft = Math.min(60, this.state.supplies.torchTurnsLeft + addLight);
+        finishOddity(20, 'Harvested bioluminescent moss for underground lantern light');
+        sfx.play('magic');
+        this.spawnFloat(prop.x, prop.y, `+${addLight}T LIGHT!`, '#62e5ff');
+        this.addLog(
+          `LANTERN MOSS! Luminous blue-green caps boost your active light (+${addLight}T, now ${this.state.supplies.torchTurnsLeft}T · +20 Delve XP)!`,
+          'magic'
+        );
+        break;
+      }
+    }
+
+    this.advanceExplorationTurn(floor);
+    this.recomputeVisibility();
     this.emit();
   }
 
@@ -11558,7 +12284,8 @@ export class GameController {
         propAtTarget.kind === 'toan_egg' ||
         propAtTarget.kind === 'obstacle' ||
         propAtTarget.kind === 'vault_seal' ||
-        propAtTarget.kind === 'shortcut_shaft'
+        propAtTarget.kind === 'shortcut_shaft' ||
+        propAtTarget.kind === 'oddity'
       ) {
         this.interactWithAdjacentProp(nx, ny);
         return;
@@ -13632,6 +14359,17 @@ export class GameController {
     if (!prop) {
       this.addLog('No interactive object adjacent — move beside a Note, Lever, Shrine, Key, or Oil Cask.', 'normal');
       this.emit();
+      return;
+    }
+
+    if (prop.kind === 'oddity') {
+      const info = this.buildOddityInteractionInfo(prop);
+      if (info && this.onOddityInteraction) {
+        this.onOddityInteraction(info);
+      } else {
+        this.addLog(`${prop.name}: ${prop.text ?? 'A curious dungeon fixture.'}`, 'normal');
+        this.emit();
+      }
       return;
     }
 

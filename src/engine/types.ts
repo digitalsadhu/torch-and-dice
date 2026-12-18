@@ -466,7 +466,8 @@ export type PropKind =
   | 'obstacle'
   | 'library'
   | 'vault_seal'
-  | 'shortcut_shaft';
+  | 'shortcut_shaft'
+  | 'oddity';
 
 export interface PropEntity {
   id: string;
@@ -491,6 +492,12 @@ export interface PropEntity {
   shortcutTargetDepth?: number;
   /** Optional Codex Lore category override when examined. */
   codexCategory?: CodexLoreEntry['category'];
+  /** For `oddity` props: ID into the campaign Dungeon Oddities registry. */
+  oddityId?: string;
+  /** Deterministic hidden variant roll (0..2) so testing/probing reveals true nature before committing! */
+  oddityVariant?: number;
+  /** True once the party safely tested/probed this oddity (e.g., 10' Pole, Detect Magic, dropped Torch). */
+  oddityProbed?: boolean;
 }
 
 export interface PortalDestination {
@@ -1749,6 +1756,7 @@ export interface CodexDiscoveryStats {
   shortcutsOpened: number;
   librariesStudied: number;
   shrinesExamined: number;
+  odditiesExplored?: number;
 }
 
 export interface FieldCodexState {

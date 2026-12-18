@@ -4,6 +4,7 @@ import { CLASS_META, getFactionLabel, getMemberAc, getRoleShortLabel } from '../
 import { isWalkableTile } from '../engine/fov';
 import { DungeonFloor, FacingDir, MonsterEntity, PartyMember } from '../engine/types';
 import { AmbientParticleKind, getFloorEnvironment } from '../data/biomes';
+import { DUNGEON_ODDITIES_BY_ID } from '../data/dungeonOddities';
 import { getCalendarDate, SEASON_META } from '../data/calendar';
 import { drawWeatherOverlay } from '../data/weather';
 import { getBiomeTilesetSprites } from './biomeTilesets';
@@ -693,6 +694,119 @@ export class CanvasRenderer {
       if (prop.used && (prop.kind === 'oil_barrel' || prop.kind === 'key_cache' || prop.kind === 'toan_egg' || prop.kind === 'obstacle')) continue;
       const sx = prop.x * TILE_PX - camX;
       const sy = prop.y * TILE_PX - camY;
+      if (prop.kind === 'oddity') {
+        const def = prop.oddityId ? DUNGEON_ODDITIES_BY_ID[prop.oddityId] : undefined;
+        const vis = def?.visual ?? 'pool';
+        ctx.save();
+        if (prop.used) ctx.globalAlpha = 0.48;
+        if (vis === 'pool') {
+          ctx.fillStyle = '#56647a';
+          ctx.fillRect(sx + 6, sy + 10, TILE_PX - 12, TILE_PX - 18);
+          ctx.fillStyle = '#2d93b8';
+          ctx.fillRect(sx + 10, sy + 14, TILE_PX - 20, TILE_PX - 26);
+          ctx.fillStyle = '#9ef4ff';
+          ctx.fillRect(sx + 14 + (Math.round(now * 0.004) % 8), sy + 18, 6, 3);
+        } else if (vis === 'statue') {
+          ctx.fillStyle = '#5d6575';
+          ctx.fillRect(sx + 10, sy + 8, TILE_PX - 20, TILE_PX - 14);
+          ctx.fillStyle = '#7b8599';
+          ctx.fillRect(sx + 13, sy + 11, TILE_PX - 26, TILE_PX - 24);
+          ctx.fillStyle = prop.used ? '#2b3240' : '#ffd859';
+          ctx.fillRect(sx + 17, sy + 17, 4, 4);
+          ctx.fillRect(sx + 27, sy + 17, 4, 4);
+          ctx.fillStyle = '#1b202b';
+          ctx.fillRect(sx + 18, sy + 27, 12, 4);
+        } else if (vis === 'sarcophagus') {
+          ctx.fillStyle = '#5b5f69';
+          ctx.fillRect(sx + 8, sy + 10, TILE_PX - 16, TILE_PX - 18);
+          ctx.fillStyle = '#858a96';
+          ctx.fillRect(sx + 11, sy + 13, TILE_PX - 22, TILE_PX - 24);
+          ctx.fillStyle = '#d4b362';
+          ctx.fillRect(sx + 22, sy + 16, 4, 16);
+          ctx.fillRect(sx + 16, sy + 21, 16, 4);
+        } else if (vis === 'well') {
+          ctx.fillStyle = '#5f6878';
+          ctx.fillRect(sx + 9, sy + 11, TILE_PX - 18, TILE_PX - 18);
+          ctx.fillStyle = '#0e1726';
+          ctx.fillRect(sx + 14, sy + 16, TILE_PX - 28, TILE_PX - 28);
+          ctx.fillStyle = '#62e5ff';
+          ctx.fillRect(sx + 19, sy + 23, 8, 3);
+        } else if (vis === 'mirror') {
+          ctx.fillStyle = '#c29f4c';
+          ctx.fillRect(sx + 12, sy + 6, TILE_PX - 24, TILE_PX - 12);
+          ctx.fillStyle = '#7bd3eb';
+          ctx.fillRect(sx + 16, sy + 10, TILE_PX - 32, TILE_PX - 20);
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(sx + 18, sy + 13, 3, 10);
+        } else if (vis === 'workbench') {
+          ctx.fillStyle = '#734b2c';
+          ctx.fillRect(sx + 6, sy + 16, TILE_PX - 12, TILE_PX - 24);
+          ctx.fillStyle = '#58c96b';
+          ctx.fillRect(sx + 11, sy + 10, 6, 9);
+          ctx.fillStyle = '#c89bff';
+          ctx.fillRect(sx + 21, sy + 9, 6, 10);
+          ctx.fillStyle = '#ff9447';
+          ctx.fillRect(sx + 31, sy + 11, 6, 8);
+        } else if (vis === 'camp') {
+          ctx.fillStyle = '#6e4e35';
+          ctx.fillRect(sx + 8, sy + 22, 16, 12);
+          ctx.fillStyle = '#4e5566';
+          ctx.fillRect(sx + 26, sy + 18, 12, 12);
+          ctx.fillStyle = '#ffd859';
+          ctx.fillRect(sx + 14, sy + 12, 10, 8);
+        } else if (vis === 'tapestry') {
+          ctx.fillStyle = '#8f2737';
+          ctx.fillRect(sx + 10, sy + 6, TILE_PX - 20, TILE_PX - 12);
+          ctx.fillStyle = '#e6c25a';
+          ctx.fillRect(sx + 14, sy + 10, TILE_PX - 28, 3);
+          ctx.fillRect(sx + 21, sy + 16, 6, 12);
+          ctx.fillRect(sx + 14, sy + TILE_PX - 11, TILE_PX - 28, 3);
+        } else if (vis === 'brazier') {
+          ctx.fillStyle = '#b58438';
+          ctx.fillRect(sx + 12, sy + 18, TILE_PX - 24, 14);
+          ctx.fillStyle = '#4d3820';
+          ctx.fillRect(sx + 16, sy + 15, TILE_PX - 32, 6);
+          ctx.fillStyle = prop.used ? '#ff9d3b' : '#ffe98a';
+          ctx.fillRect(sx + 20, sy + 11, 8, 6);
+        } else if (vis === 'grate') {
+          ctx.fillStyle = '#2d3442';
+          ctx.fillRect(sx + 8, sy + 10, TILE_PX - 16, TILE_PX - 20);
+          ctx.fillStyle = '#7e899e';
+          for (let gx = sx + 12; gx < sx + TILE_PX - 10; gx += 6) {
+            ctx.fillRect(gx, sy + 10, 2, TILE_PX - 20);
+          }
+        } else if (vis === 'orrery') {
+          ctx.fillStyle = '#c9a23f';
+          ctx.strokeStyle = '#ffd859';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(sx + TILE_PX / 2, sy + TILE_PX / 2, 13, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.fillStyle = '#62e5ff';
+          ctx.fillRect(sx + 21, sy + 21, 6, 6);
+        } else {
+          // Luminous mushroom grotto
+          ctx.fillStyle = '#62e5ff';
+          ctx.fillRect(sx + 10, sy + 14, 14, 7);
+          ctx.fillRect(sx + 25, sy + 20, 12, 6);
+          ctx.fillStyle = '#c8d6e5';
+          ctx.fillRect(sx + 15, sy + 21, 4, 10);
+          ctx.fillRect(sx + 29, sy + 26, 4, 8);
+        }
+        if (!prop.used && visible.has(`${prop.x},${prop.y}`)) {
+          const spark = (now * 0.005 + prop.x * 2.3) % 6.28;
+          ctx.fillStyle = prop.oddityProbed ? '#62e5ff' : '#ffd859';
+          ctx.fillRect(
+            sx + 12 + Math.round((Math.sin(spark) * 0.5 + 0.5) * 20),
+            sy + 8 + Math.round((Math.cos(spark * 1.3) * 0.5 + 0.5) * 14),
+            3,
+            3
+          );
+        }
+        ctx.restore();
+        continue;
+      }
+
       if (prop.kind === 'vault_seal') {
         ctx.save();
         // Carved stone rune plinth
@@ -2085,10 +2199,14 @@ export class CanvasRenderer {
         (p) =>
           p.x === x &&
           p.y === y &&
-          (!p.used || p.kind === 'note' || p.kind === 'lever' || p.kind === 'shrine' || p.kind === 'vault_seal' || p.kind === 'shortcut_shaft' || p.kind === 'library')
+          (!p.used || p.kind === 'note' || p.kind === 'lever' || p.kind === 'shrine' || p.kind === 'vault_seal' || p.kind === 'shortcut_shaft' || p.kind === 'library' || p.kind === 'oddity')
       );
       if (prop) {
-        if (prop.kind === 'oil_barrel' && !prop.used) {
+        if (prop.kind === 'oddity') {
+          text = prop.used
+            ? `${prop.name} (Examined)`
+            : `${prop.name}${prop.oddityProbed ? ' [TESTED]' : ''} — Click or Bump [E] to investigate!`;
+        } else if (prop.kind === 'oil_barrel' && !prop.used) {
           text = `${prop.name} — Click (range 4) or Attack/Oil in combat for 3x3 fire blast!`;
         } else if (prop.kind === 'lever') {
           text = prop.used

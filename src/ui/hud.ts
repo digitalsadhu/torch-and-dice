@@ -1,4 +1,4 @@
-import { BossDefeatBannerInfo, DiscoveryModalInfo, GameController, LevelUpReport, LockActionMethod, LockInteractionInfo, LootAcquiredInfo, SleepTransitionInfo, StairRetreatPreview } from '../engine/gameController';
+import { BossDefeatBannerInfo, DiscoveryModalInfo, GameController, LevelUpReport, LockActionMethod, LockInteractionInfo, LootAcquiredInfo, OddityInteractionInfo, SleepTransitionInfo, StairRetreatPreview } from '../engine/gameController';
 import {
   abilityMod,
   ARCANE_SPELLS,
@@ -171,6 +171,7 @@ export class HudController {
   private sheetNotice: { text: string; tone: 'good' | 'warn' | 'magic' } | null = null;
   private activeLootInfo: LootAcquiredInfo | null = null;
   private activeLockInfo: LockInteractionInfo | null = null;
+  private activeOddityInfo: OddityInteractionInfo | null = null;
   private pendingLevelUp: {
     report: LevelUpReport;
     selectedWeaponKey: string | 'save';
@@ -198,6 +199,7 @@ export class HudController {
     this.controller.onDiscoveryModal = (info) => this.showDiscoveryModal(info);
     this.controller.onLockInteraction = (info) => this.openLockActionDialog(info);
     this.controller.onStairRetreatConfirm = (preview) => this.openStairRetreatConfirmDialog(preview);
+    this.controller.onOddityInteraction = (info) => this.openOddityActionDialog(info);
     this.controller.onRoomNarration = (narr) => this.showRoomNarration(narr);
     this.controller.onTacticalTip = (tip) => this.showTacticalTipToast(tip);
     this.controller.onOpenCartManifest = () => this.openCartDialog();
@@ -209,6 +211,7 @@ export class HudController {
     this.lootEl.addEventListener('close', () => {
       if (!this.lootEl.open) {
         this.activeLockInfo = null;
+        this.activeOddityInfo = null;
         delete this.lootEl.dataset.mode;
       }
     });
@@ -1643,6 +1646,7 @@ export class HudController {
           <div class="town-row" style="background:#121926;padding:7px 9px;"><div class="town-row-info"><span class="town-row-title" style="color:#69e38a;">${s.shortcutsOpened}</span><span class="town-row-sub">Rope-Shafts Unlocked</span></div></div>
           <div class="town-row" style="background:#121926;padding:7px 9px;"><div class="town-row-info"><span class="town-row-title" style="color:#dcc2ff;">${s.librariesStudied}</span><span class="town-row-sub">Libraries Studied</span></div></div>
           <div class="town-row" style="background:#121926;padding:7px 9px;"><div class="town-row-info"><span class="town-row-title" style="color:#ffae66;">${s.shrinesExamined}</span><span class="town-row-sub">Shrines Examined</span></div></div>
+          <div class="town-row" style="background:#121926;padding:7px 9px;"><div class="town-row-info"><span class="town-row-title" style="color:#9ef2b4;">${s.odditiesExplored ?? 0}</span><span class="town-row-sub">Oddities Explored</span></div></div>
         </div>
         <div class="section-title">Discovered Biomes (${codex.discoveredBiomes.length}/${Object.keys(BIOMES).length})</div>
         <div style="display:flex;flex-direction:column;gap:5px;">${biomesHtml}</div>
@@ -2122,6 +2126,112 @@ export class HudController {
     delete this.lootEl.dataset.mode;
     if (this.lootEl.open) this.lootEl.close();
     this.controller.resolveLockAction(info, chosen.method);
+  }
+
+  public openOddityActionDialog(info: OddityInteractionInfo): void {
+    this.activeLootInfo = null;
+    this.activeLockInfo = null;
+    this.activeOddityInfo = info;
+    this.lootEl.dataset.mode = 'oddity-action';
+    this.lootEl.setAttribute('aria-label', info.title);
+
+    const probedHtml = info.probedHint
+      ? `<div style="padding:7px 10px;background:rgba(16,42,56,0.75);border-left:3px solid #62e5ff;font-size:12px;color:#d6f7ff;line-height:1.45;">
+          <strong style="color:#62e5ff;">✦ TESTED &amp; PROBED:</strong> ${esc(info.probedHint)}
+        </div>`
+      : '';
+
+    let hotkeyNum = 0;
+    const optionsHtml = info.options
+      .map((opt) => {
+        const disabled = Boolean(opt.disabled);
+        const keyBadge = disabled ? '—' : String(++hotkeyNum);
+        const borderColor = disabled
+          ? '#2b364d'
+          : opt.tone === 'gold'
+            ? '#c9a23f'
+            : opt.tone === 'magic'
+              ? '#9b72e6'
+              : opt.tone === 'danger'
+                ? '#c44b4b'
+                : '#41557a';
+        const tagBg = disabled
+          ? 'rgba(255,255,255,0.05)'
+          : opt.tone === 'gold'
+            ? 'rgba(255,216,89,0.14)'
+            : opt.tone === 'magic'
+              ? 'rgba(190,145,255,0.16)'
+              : opt.tone === 'danger'
+                ? 'rgba(255,92,92,0.16)'
+                : 'rgba(122,167,232,0.14)';
+        const tagFg = disabled
+          ? '#7f8da6'
+          : opt.tone === 'gold'
+            ? '#ffe07a'
+            : opt.tone === 'magic'
+              ? '#dcc2ff'
+              : opt.tone === 'danger'
+                ? '#ff9e9e'
+                : '#b8d4ff';
+        return `
+          <button
+            type="button"
+            class="btn"
+            data-action="oddity-action-pick"
+            data-oddity-action-id="${esc(opt.actionId)}"
+            ${disabled ? 'disabled' : ''}
+            style="display:flex;flex-direction:column;align-items:stretch;gap:4px;text-align:left;padding:9px 11px;border:1px solid ${borderColor};background:${disabled ? 'rgba(16,21,32,0.65)' : 'rgba(15,23,38,0.94)'};opacity:${disabled ? '0.58' : '1'};"
+          >
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+              <span style="font-size:13px;font-weight:700;color:${disabled ? '#8c9bb5' : '#f2f6ff'};">
+                <span style="display:inline-block;min-width:22px;color:${tagFg};">[${keyBadge}]</span>
+                ${esc(opt.label)}
+              </span>
+              <span style="padding:2px 7px;background:${tagBg};border:1px solid ${borderColor};color:${tagFg};font-size:11px;white-space:nowrap;">${esc(opt.tag)}</span>
+            </div>
+            <div style="font-size:11.5px;color:${disabled ? '#7f8da6' : '#b7c7e2'};line-height:1.38;padding-left:26px;">
+              ${esc(opt.detail)}
+            </div>
+          </button>
+        `;
+      })
+      .join('');
+
+    this.lootEl.className = 'retro-dialog loot-dialog loot-theme-magic';
+    this.lootEl.innerHTML = `
+      <div class="dialog-shell" style="max-inline-size:560px;">
+        <div class="panel-header loot-header">
+          <span>${info.icon} ${esc(info.title.toUpperCase())}</span>
+          <button type="button" class="btn btn-sm" data-action="loot-close">[Esc]</button>
+        </div>
+        <div class="loot-body" style="display:flex;flex-direction:column;gap:9px;">
+          <div style="font-size:12.5px;color:#dbe6f7;line-height:1.5;">${esc(info.description)}</div>
+          ${probedHtml}
+          <div style="display:flex;flex-direction:column;gap:7px;">
+            ${optionsHtml}
+          </div>
+        </div>
+        <div class="lu-footer" style="justify-content:space-between;align-items:center;">
+          <span style="font-size:11px;color:#8ea3c7;">Press [1]–[${Math.max(1, hotkeyNum)}] to act or [Esc] to step back</span>
+          <button type="button" class="btn" data-action="loot-close">[Esc] Leave It Alone</button>
+        </div>
+      </div>
+    `;
+    if (!this.lootEl.open) {
+      this.lootEl.showModal();
+    }
+  }
+
+  public chooseOddityActionByIndex(zeroIdx: number): void {
+    const info = this.activeOddityInfo;
+    if (!info) return;
+    const enabled = info.options.filter((opt) => !opt.disabled);
+    const chosen = enabled[zeroIdx];
+    if (!chosen) return;
+    this.activeOddityInfo = null;
+    delete this.lootEl.dataset.mode;
+    if (this.lootEl.open) this.lootEl.close();
+    this.controller.resolveOddityAction(info.propId, chosen.actionId);
   }
 
   private renderLootModal(): void {
@@ -3261,7 +3371,9 @@ export class HudController {
           : '';
 
       const propLabel = nearbyProp
-        ? nearbyProp.kind === 'lever'
+        ? nearbyProp.kind === 'oddity'
+          ? `[E] Inspect ${nearbyProp.name}`
+          : nearbyProp.kind === 'lever'
           ? '[E] Pull Lever'
           : nearbyProp.kind === 'vault_seal'
             ? '[E] Touch Rune Seal'
@@ -8000,6 +8112,17 @@ export class HudController {
           if (this.lootEl.open) this.lootEl.close();
           if (info && method) {
             this.controller.resolveLockAction(info, method);
+          }
+          break;
+        }
+        case 'oddity-action-pick': {
+          const actId = target.dataset.oddityActionId;
+          const info = this.activeOddityInfo;
+          this.activeOddityInfo = null;
+          delete this.lootEl.dataset.mode;
+          if (this.lootEl.open) this.lootEl.close();
+          if (info && actId) {
+            this.controller.resolveOddityAction(info.propId, actId);
           }
           break;
         }

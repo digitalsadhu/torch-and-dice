@@ -7,6 +7,7 @@ import {
 } from '../engine/bxRules';
 import type { DungeonFloor, DungeonState, MonsterEntity, MonsterFaction } from '../engine/types';
 import { hashSeed, SeededRng } from '../engine/rng';
+import { getOdditiesForBiome } from './dungeonOddities';
 
 export interface EcologyReport {
   logs: Array<{ text: string; tone: 'normal' | 'good' | 'warn' | 'gold' }>;
@@ -101,6 +102,92 @@ export function runDungeonEcologyOnEntry(
           text: chosen.text,
         });
       }
+    }
+  }
+
+  // 1b. Seed 1–2 Classic B/X Non-Combat Dungeon Oddities on handcrafted/existing floors that don't have any yet!
+  if (
+    !floor.isExteriorClearing &&
+    dungeon.id !== '__wilderness__' &&
+    !(floor.props ?? []).some((p) => p.kind === 'oddity')
+  ) {
+    if (!floor.props) floor.props = [];
+    const oddRng = new SeededRng(hashSeed(dungeon.seed, `oddities:${dungeon.id}:f${floor.depth}`));
+    const pool = [...getOdditiesForBiome(dungeon.theme)];
+    const targetCount = floor.rooms.length >= 4 ? 2 : 1;
+    const isBlocked = (x: number, y: number): boolean => {
+      if (x <= 1 || y <= 1 || x >= floor.width - 2 || y >= floor.height - 2) return true;
+      if (floor.tiles[y]?.[x] !== 'floor') return true;
+      if (floor.stairsUp.x === x && floor.stairsUp.y === y) return true;
+      if (floor.stairsDown && floor.stairsDown.x === x && floor.stairsDown.y === y) return true;
+      if ((floor.props ?? []).some((p) => p.x === x && p.y === y)) return true;
+      if (floor.chests.some((c) => c.x === x && c.y === y)) return true;
+      if (floor.traps.some((t) => t.x === x && t.y === y)) return true;
+      if (floor.braziers.some((b) => b.x === x && b.y === y)) return true;
+      if ((floor.portals ?? []).some((p) => p.x === x && p.y === y)) return true;
+      if ((floor.npcs ?? []).some((n) => !n.removed && n.x === x && n.y === y)) return true;
+      if (floor.monsters.some((m) => m.alive && m.x === x && m.y === y)) return true;
+      // Avoid blocking doorways!
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const nt = floor.tiles[y + dy]?.[x + dx];
+        if (nt && (nt.startsWith('door_') || nt.startsWith('gate_'))) return true;
+      }
+      return false;
+    };
+
+    const candidateSpots: Array<{ x: number; y: number }> = [];
+    for (let i = 0; i < floor.rooms.length; i++) {
+      const rm = floor.rooms[i];
+      for (let ry = rm.y + 1; ry < rm.y + rm.h - 1; ry++) {
+        for (let rx = rm.x + 1; rx < rm.x + rm.w - 1; rx++) {
+          if (!isBlocked(rx, ry) && Math.hypot(rx - floor.stairsUp.x, ry - floor.stairsUp.y) >= 3) {
+            candidateSpots.push({ x: rx, y: ry });
+            break;
+          }
+        }
+        if (candidateSpots.length >= floor.rooms.length) break;
+      }
+    }
+    // Fallback: scan any open room-like floor cell with >= 3 walkable neighbors
+    if (candidateSpots.length === 0) {
+      for (let y = 2; y < floor.height - 2; y++) {
+        for (let x = 2; x < floor.width - 2; x++) {
+          if (isBlocked(x, y) || Math.hypot(x - floor.stairsUp.x, y - floor.stairsUp.y) < 3) continue;
+          let openAdj = 0;
+          for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+            if (floor.tiles[y + dy]?.[x + dx] === 'floor') openAdj += 1;
+          }
+          if (openAdj >= 3) candidateSpots.push({ x, y });
+        }
+      }
+    }
+
+    let placed = 0;
+    while (placed < targetCount && candidateSpots.length > 0 && pool.length > 0) {
+      const sIdx = oddRng.int(0, candidateSpots.length - 1);
+      const spot = candidateSpots.splice(sIdx, 1)[0];
+      if (isBlocked(spot.x, spot.y)) continue;
+      // Keep oddities spaced apart
+      if (floor.props.some((p) => p.kind === 'oddity' && Math.hypot(p.x - spot.x, p.y - spot.y) < 5)) {
+        continue;
+      }
+      const pIdx = oddRng.int(0, pool.length - 1);
+      const def = pool.splice(pIdx, 1)[0];
+      const vRoll = oddRng.next();
+      const variant = vRoll < 0.45 ? 0 : vRoll < 0.8 ? 1 : 2;
+      floor.props.push({
+        id: makeId('oddity'),
+        x: spot.x,
+        y: spot.y,
+        kind: 'oddity',
+        oddityId: def.id,
+        oddityVariant: variant,
+        oddityProbed: false,
+        name: def.name,
+        text: def.description,
+        used: false,
+      });
+      placed += 1;
     }
   }
 

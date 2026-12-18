@@ -15,6 +15,7 @@ import {
 import { hashSeed, SeededRng } from './rng';
 import { createLootItem, makeId, spawnMonster } from './bxRules';
 import { spawnNamedBoss } from '../data/bosses';
+import { getOdditiesForBiome } from '../data/dungeonOddities';
 import { instantiateNamedItem } from '../data/items';
 
 const FLOOR_WIDTH = 34;
@@ -775,6 +776,41 @@ export function generateDungeonFloor(
       });
       occupied.add(`${shaftPt.x},${shaftPt.y}`);
     }
+  }
+
+  // 4) Seed 2–3 Classic 1981 B/X Non-Combat Dungeon Oddities ("Dungeon Toys") across distinct rooms!
+  const oddityPool = [...getOdditiesForBiome(biome)];
+  const targetOddities = Math.min(oddityPool.length, depth >= 2 ? 3 : 2);
+  const oddityRoomIdxs: number[] = [];
+  for (let i = 1; i < rooms.length; i++) oddityRoomIdxs.push(i);
+  for (let i = oddityRoomIdxs.length - 1; i > 0; i--) {
+    const j = rng.int(0, i);
+    [oddityRoomIdxs[i], oddityRoomIdxs[j]] = [oddityRoomIdxs[j], oddityRoomIdxs[i]];
+  }
+  let odditiesPlaced = 0;
+  for (const rIdx of oddityRoomIdxs) {
+    if (odditiesPlaced >= targetOddities || oddityPool.length === 0) break;
+    const pt = pickRoomSpot(rooms[rIdx]);
+    if (!pt) continue;
+    const pickIdx = rng.int(0, oddityPool.length - 1);
+    const oddityDef = oddityPool.splice(pickIdx, 1)[0];
+    // Deterministic hidden nature: 45% benign/rich (0), 35% quirky/mixed (1), 20% hazardous/trapped (2)
+    const vRoll = rng.next();
+    const variant = vRoll < 0.45 ? 0 : vRoll < 0.8 ? 1 : 2;
+    props.push({
+      id: makeId('oddity'),
+      x: pt.x,
+      y: pt.y,
+      kind: 'oddity',
+      oddityId: oddityDef.id,
+      oddityVariant: variant,
+      oddityProbed: false,
+      name: oddityDef.name,
+      text: oddityDef.description,
+      used: false,
+    });
+    occupied.add(`${pt.x},${pt.y}`);
+    odditiesPlaced += 1;
   }
 
   // Seed 1 actionable Clue Note / Carved Relief in or near the entry room!

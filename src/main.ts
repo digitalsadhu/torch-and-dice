@@ -347,6 +347,20 @@ async function bootstrap(): Promise<void> {
         }
         return;
       }
+      if (lootDialog.dataset.mode === 'oddity-action') {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          delete lootDialog.dataset.mode;
+          lootDialog.close();
+        } else {
+          const num = Number(e.key);
+          if (num >= 1 && num <= 6) {
+            e.preventDefault();
+            hud.chooseOddityActionByIndex(num - 1);
+          }
+        }
+        return;
+      }
       if (e.key === ' ' || e.key === 'Enter' || e.key === 'Escape') {
         e.preventDefault();
         lootDialog.close();
