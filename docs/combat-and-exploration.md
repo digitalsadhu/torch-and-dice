@@ -169,9 +169,11 @@ Gained via: Combat win (`+1`), Chest (`+1`), Portal (`+1`), Deeper floor descent
 ## Living Ecology, Wandering Reserves & Room Narrations
 
 - **On Floor Entry (`runDungeonEcologyOnEntry`)**:
-  1. Seeds 1 environmental chalk/delver note hinting at actual floor secrets/traps/boss/factions.
-  2. **Gygaxian Restocking**: Returning after `>= 7` days to an un-pacified floor with surviving intelligent defenders re-locks up to 2 doors and sets 1 fresh `poison_needle` snare.
-  3. **Rival Faction Skirmishes**: `30%` chance to start live fights between rival factions (`areFactionsRival`), wounding participants to `65%` HP.
+  1. Seeds 1 environmental chalk/delver note hinting at actual floor secrets/traps/boss/factions, plus **1–2 classic B/X Dungeon Oddities** if the floor has none yet.
+  2. **Environmental Storytelling, Tracks & Telegraphed Clues (`floor.clues`)**: Seeds 1–2 **Telegraphed Weakness / Boss Clues** along the approach to special monsters (`resistMundane` → snapped iron blade, `bluntVulnerable` → notched sabers, `weakFire`/regeneration → charred oil rag, `fireImmune` → cinder archway, `magicImmune` → shattered scroll case, Boss → dread omen) that unlock **Tier 3 Bestiary Mastery** (+15 Delve XP & Codex note) *before* combat, plus 2–3 directional **Denizen Tracks** (bone dust, slime trails, bootprints, cracked flagstones) that log Bestiary sightings.
+  3. **Fallen Comrade Memorial Sites (`kind: 'fallen_hero'`)**: Heroes who perish in a dungeon leave a glowing memorial candle & crossed blade at their exact death tile on return delves — stepping onto it pays respects for **`+15 Delve XP`** and steady nerves (`fearWardRounds = 10`).
+  4. **Gygaxian Restocking**: Returning after `>= 7` days to an un-pacified floor with surviving intelligent defenders re-locks up to 2 doors and sets 1 fresh `poison_needle` snare.
+  5. **Rival Faction Skirmishes**: `30%` chance to start live fights between rival factions (`areFactionsRival`), wounding participants to `65%` HP.
 - **Noise Propagation (`emitDungeonNoise`)**: Loud forcing, rubble smashing, Plate clanks, and Shriekers pull nearby conscious hostiles closer.
 - **Finite Wandering Reserves (`src/data/wanderingTables.ts`, `classicWandering.ts`)**: 64 blueprint-specific tables + 14 biome fallbacks. Pool size is finite by floor area (`<900`: 3 groups, `900–1499`: 4, `>=1500`: 5). Once depleted, patrols mobilize unalerted room guards until the floor is truly empty. Clearing 100% of a floor drops dungeon Threat by `-5%`.
 - **DM Room Narrator (`src/data/roomNarrations.ts`)**: Boxed-text descriptions fire once per visited room (when lit), prioritized: Boss Sanctum (Gold-Box modal) → Entry → Curated Module Chambers → Feature Detection (library/shrine/NPC/stairs/vault) → Biome Fallback.

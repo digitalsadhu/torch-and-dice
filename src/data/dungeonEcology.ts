@@ -4,8 +4,17 @@ import {
   getFactionLabel,
   isIntelligentFaction,
   makeId,
+  MONSTER_TEMPLATES,
 } from '../engine/bxRules';
-import type { DungeonFloor, DungeonState, MonsterEntity, MonsterFaction } from '../engine/types';
+import type {
+  DungeonFloor,
+  DungeonState,
+  FallenRecord,
+  FloorClueDecal,
+  FloorClueKind,
+  MonsterEntity,
+  MonsterFaction,
+} from '../engine/types';
 import { hashSeed, SeededRng } from '../engine/rng';
 import { getOdditiesForBiome } from './dungeonOddities';
 
@@ -26,7 +35,8 @@ function getFac(m: MonsterEntity): MonsterFaction {
 export function runDungeonEcologyOnEntry(
   dungeon: DungeonState,
   floor: DungeonFloor,
-  currentDay: number
+  currentDay: number,
+  fallenRecords: FallenRecord[] = []
 ): EcologyReport {
   const logs: EcologyReport['logs'] = [];
 
@@ -188,6 +198,252 @@ export function runDungeonEcologyOnEntry(
         used: false,
       });
       placed += 1;
+    }
+  }
+
+  // 1c. EX-3 Environmental Storytelling: Telegraphed Boss/Weakness Clues & Monster Tracks (once per floor)
+  if (
+    !floor.isExteriorClearing &&
+    dungeon.id !== '__wilderness__' &&
+    (!floor.clues || floor.clues.filter((c) => c.kind !== 'fallen_hero').length === 0)
+  ) {
+    if (!floor.clues) floor.clues = [];
+    const clueRng = new SeededRng(hashSeed(dungeon.seed, `clues:${dungeon.id}:f${floor.depth}`));
+    const isClueBlocked = (x: number, y: number): boolean => {
+      if (x <= 1 || y <= 1 || x >= floor.width - 2 || y >= floor.height - 2) return true;
+      if (floor.tiles[y]?.[x] !== 'floor') return true;
+      if (floor.stairsUp.x === x && floor.stairsUp.y === y) return true;
+      if (floor.stairsDown && floor.stairsDown.x === x && floor.stairsDown.y === y) return true;
+      if ((floor.props ?? []).some((p) => p.x === x && p.y === y)) return true;
+      if (floor.chests.some((c) => c.x === x && c.y === y)) return true;
+      if (floor.traps.some((t) => t.x === x && t.y === y)) return true;
+      if ((floor.clues ?? []).some((c) => c.x === x && c.y === y)) return true;
+      return false;
+    };
+
+    // Helper: pick an open floor tile positioned roughly between stairsUp and a target monster (3-7 tiles away from target!)
+    const pickApproachTile = (targetX: number, targetY: number, minFromTarget = 3, maxFromTarget = 8): { x: number; y: number } | null => {
+      const cands: Array<{ x: number; y: number; score: number }> = [];
+      for (let y = 2; y < floor.height - 2; y++) {
+        for (let x = 2; x < floor.width - 2; x++) {
+          if (isClueBlocked(x, y)) continue;
+          const dTarget = Math.hypot(x - targetX, y - targetY);
+          const dStart = Math.hypot(x - floor.stairsUp.x, y - floor.stairsUp.y);
+          if (dTarget < minFromTarget || dTarget > maxFromTarget || dStart < 2) continue;
+          // Prefer tiles closer to the path between entry stairs and the monster
+          const directDist = Math.hypot(targetX - floor.stairsUp.x, targetY - floor.stairsUp.y);
+          const detour = dStart + dTarget - directDist;
+          cands.push({ x, y, score: detour });
+        }
+      }
+      if (cands.length === 0) return null;
+      cands.sort((a, b) => a.score - b.score);
+      const top = cands.slice(0, Math.min(6, cands.length));
+      const chosen = clueRng.pick(top);
+      return { x: chosen.x, y: chosen.y };
+    };
+
+    const describeBearing = (fromX: number, fromY: number, toX: number, toY: number): string => {
+      const dy = toY - fromY;
+      const dx = toX - fromX;
+      const ns = dy < -2 ? 'north' : dy > 2 ? 'south' : '';
+      const ew = dx < -2 ? 'west' : dx > 2 ? 'east' : '';
+      if (ns && ew) return `${ns}-${ew}`;
+      return ns || ew || 'ahead';
+    };
+
+    const livingMons = floor.monsters.filter((m) => m.alive);
+
+    // A) Telegraphed Weakness / Boss Clues (up to 2 high-value clues per floor!)
+    const specialTargets = livingMons.filter(
+      (m) =>
+        Boolean(
+          m.resistMundane ||
+          m.bluntVulnerable ||
+          m.weakFire ||
+          (m.regenPerRound ?? 0) > 0 ||
+          m.fireImmune ||
+          m.magicImmune ||
+          m.boss ||
+          m.bossId
+        )
+    );
+    const seenSpecialKinds = new Set<string>();
+    let telegraphsPlaced = 0;
+    for (const m of specialTargets) {
+      if (telegraphsPlaced >= 2) break;
+      if (seenSpecialKinds.has(m.kind)) continue;
+      seenSpecialKinds.add(m.kind);
+      const spot = pickApproachTile(m.x, m.y, 3, 9);
+      if (!spot) continue;
+      const dir = describeBearing(spot.x, spot.y, m.x, m.y);
+      const tplName = MONSTER_TEMPLATES[m.kind]?.name ?? m.name;
+
+      let kind: FloorClueKind = 'blood_trail';
+      let title = `Dread Omen (${dir})`;
+      let observation = `Fresh claw-gouges and a splintered shield point ${dir} toward ${m.name}’s lair — check your light, spells, and escape route!`;
+      let revealsWeakness = false;
+      let weaknessHint: string | undefined;
+
+      if (m.resistMundane) {
+        kind = 'bones';
+        title = 'Snapped Iron Blade';
+        observation = `A veteran’s iron sword lies snapped cleanly in two beside unscratched stone — mundane steel failed against the ${tplName} lurking ${dir}. Bring Silvered or enchanted steel, Holy Water, or spells!`;
+        revealsWeakness = true;
+        weaknessHint =
+          m.resistMundane === 'immune'
+            ? 'Immune to mundane steel — requires Silvered/Magic gear, Holy Water, or spells.'
+            : 'Takes HALF damage from mundane weapons — use Silvered or enchanted steel.';
+      } else if (m.bluntVulnerable) {
+        kind = 'bones';
+        title = 'Notched Sabers on Stone';
+        observation = `Deep sword-cuts score the floor ${dir} without a drop of blood — edged blades barely phase the ${tplName} ahead. Swap to Maces, Hammers, or Clubs!`;
+        revealsWeakness = true;
+        weaknessHint = 'Resists edged steel (1 dmg) — vulnerable to Blunt weapons (maces/hammers/clubs).';
+      } else if (m.weakFire || (m.regenPerRound ?? 0) > 0) {
+        kind = 'scorch';
+        title = 'Charred Oil Rag & Scorched Claws';
+        observation = `Blackened lamp-oil smears the flagstones leading ${dir} — earlier delvers held back the ${tplName} with Fire! Keep Oil Flasks or flame spells ready.`;
+        revealsWeakness = true;
+        weaknessHint = m.weakFire
+          ? 'Takes DOUBLE damage from Fire & Oil!'
+          : 'Regenerates every round — Fire & Oil halt its regeneration!';
+      } else if (m.fireImmune) {
+        kind = 'scorch';
+        title = 'Cinder-Blistered Archway';
+        observation = `Soot-blistered stone leads ${dir} — flames washed harmlessly over the ${tplName} dwelling deeper inside. Rely on steel or cold magic instead!`;
+        revealsWeakness = true;
+        weaknessHint = 'Immune to Fire & burning Oil.';
+      } else if (m.magicImmune) {
+        kind = 'bones';
+        title = 'Shattered Spell-Scroll Case';
+        observation = `Fizzled arcane scorch-marks and a snapped wand lie on the trail ${dir} — spells failed to touch the ${tplName} ahead!`;
+        revealsWeakness = true;
+        weaknessHint = 'Immune to offensive & control magic — rely on martial arms.';
+      }
+
+      floor.clues.push({
+        id: makeId('clue'),
+        x: spot.x,
+        y: spot.y,
+        kind,
+        title,
+        observation,
+        monsterKind: m.kind,
+        revealsWeakness,
+        weaknessHint,
+        observed: false,
+      });
+      telegraphsPlaced += 1;
+    }
+
+    // B) Subtle Environmental Denizen Tracks (2-3 per floor!)
+    const trackGroups = new Map<MonsterFaction, MonsterEntity>();
+    for (const m of livingMons) {
+      if (seenSpecialKinds.has(m.kind)) continue;
+      const fac = getFac(m);
+      if (!trackGroups.has(fac)) trackGroups.set(fac, m);
+    }
+    let tracksPlaced = 0;
+    for (const [fac, m] of trackGroups.entries()) {
+      if (tracksPlaced >= 3) break;
+      const spot = pickApproachTile(m.x, m.y, 2, 7);
+      if (!spot) continue;
+      const dir = describeBearing(spot.x, spot.y, m.x, m.y);
+      let kind: FloorClueKind = 'tracks';
+      let title = 'Fresh Dungeon Tracks';
+      let observation = `Fresh prints lead ${dir} — ${getFactionLabel(fac)} denizens prowl nearby.`;
+
+      if (fac === 'undead') {
+        kind = 'bones';
+        title = 'Cold Bone Dust & Rusted Links';
+        observation = `Dry bone-dust and corroded chain links trail ${dir} — the restless dead patrol ahead (prepare Turn Undead or Holy Water).`;
+      } else if (fac === 'ooze' || fac === 'vermin') {
+        kind = 'slime_trail';
+        title = 'Glistening Trail & Webbed Stone';
+        observation = `A faint glistening sheen and stiffened vermin bones smear the masonry ${dir} — oozes or venomous beasts lurk nearby!`;
+      } else if (fac === 'goblinoid') {
+        kind = 'tracks';
+        title = 'Muddy Clawed Bootprints';
+        observation = `Small clawed bootprints and a snapped crude arrow shaft point ${dir} — Goblinoid scouts haunt these halls.`;
+      } else if (fac === 'giant') {
+        kind = 'tracks';
+        title = 'Cracked Flagstones & Marrow Bones';
+        observation = `Heavy heel-cracks in the flagstones and splintered marrow bones lead ${dir} — something huge stalks the chamber ahead!`;
+      } else if (fac === 'cult') {
+        kind = 'blood_trail';
+        title = 'Tallow Wax & Sandaled Prints';
+        observation = `Melted crimson candle-wax and hushed sandal prints lead ${dir} — cultists are active deeper on this floor.`;
+      } else if (fac === 'humanoid') {
+        kind = 'tracks';
+        title = 'Hobnailed Bootprints';
+        observation = `Scuffed iron-shod bootprints and spilled dice crumbs trail ${dir} — armed brigands or raiders are camped ahead.`;
+      }
+
+      floor.clues.push({
+        id: makeId('clue'),
+        x: spot.x,
+        y: spot.y,
+        kind,
+        title,
+        observation,
+        monsterKind: m.kind,
+        observed: false,
+      });
+      tracksPlaced += 1;
+    }
+  }
+
+  // 1d. EX-3 Fallen Comrade Memorial Sites — honor your own heroes who perished on this exact dungeon floor!
+  if (!floor.isExteriorClearing && dungeon.id !== '__wilderness__' && fallenRecords.length > 0) {
+    if (!floor.clues) floor.clues = [];
+    const matchingFallen = fallenRecords.filter(
+      (f) =>
+        f.kind === 'hero' &&
+        f.floorDepth === floor.depth &&
+        (f.dungeonId ? f.dungeonId === dungeon.id : f.dungeonName === dungeon.name)
+    );
+    for (const f of matchingFallen) {
+      if (floor.clues.some((c) => c.kind === 'fallen_hero' && c.fallenHeroId === f.id)) continue;
+      let mx = f.x ?? floor.stairsUp.x + 1;
+      let my = f.y ?? floor.stairsUp.y;
+      if (
+        mx <= 0 ||
+        my <= 0 ||
+        mx >= floor.width - 1 ||
+        my >= floor.height - 1 ||
+        floor.tiles[my]?.[mx] !== 'floor'
+      ) {
+        // Fallback to nearest open floor tile near stairsUp
+        let found = false;
+        for (let rad = 1; rad <= 5 && !found; rad++) {
+          for (let dy = -rad; dy <= rad && !found; dy++) {
+            for (let dx = -rad; dx <= rad && !found; dx++) {
+              const tx = floor.stairsUp.x + dx;
+              const ty = floor.stairsUp.y + dy;
+              if (floor.tiles[ty]?.[tx] === 'floor' && !floor.clues.some((c) => c.x === tx && c.y === ty)) {
+                mx = tx;
+                my = ty;
+                found = true;
+              }
+            }
+          }
+        }
+      }
+      const memorial: FloorClueDecal = {
+        id: makeId('memorial'),
+        x: mx,
+        y: my,
+        kind: 'fallen_hero',
+        title: `Fallen Comrade: ${f.name}`,
+        observation: `🕯️ You pause beside the quiet memorial of ${f.name} (${f.roleLabel} Lv ${f.level}), who fell here to ${f.causeOfDeath} on Day ${f.day}. Their sacrifice steels your band’s resolve! (+15 Delve XP & steady nerves)`,
+        observed: false,
+        fallenHeroId: f.id,
+        fallenHeroName: f.name,
+        fallenCause: f.causeOfDeath,
+        fallenDay: f.day,
+      };
+      floor.clues.push(memorial);
     }
   }
 

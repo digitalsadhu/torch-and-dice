@@ -1347,7 +1347,7 @@ export class GameController {
       `⛓ Rappelled down the unlocked Rope-Shaft Shortcut straight to ${dungeon.name} — Floor ${targetDepth} (-5T torchlight, bypassing upper floors)!`,
       'gold'
     );
-    const eco = runDungeonEcologyOnEntry(dungeon, destFloor, this.state.world.day);
+    const eco = runDungeonEcologyOnEntry(dungeon, destFloor, this.state.world.day, this.state.fallen);
     for (const l of eco.logs) this.addLog(l.text, l.tone);
     this.checkRoomEntryNarration(destFloor);
     this.emit();
@@ -11151,7 +11151,7 @@ export class GameController {
     }
 
     this.addLog(`Descended into ${dungeon.name} — Floor ${clampedDepth}. Watch for traps & locked vaults.`, 'gold');
-    const eco = runDungeonEcologyOnEntry(dungeon, floor, this.state.world.day);
+    const eco = runDungeonEcologyOnEntry(dungeon, floor, this.state.world.day, this.state.fallen);
     for (const l of eco.logs) this.addLog(l.text, l.tone);
     const floorHasSecrets = floor.tiles.some(
       (row) => row.includes('door_secret') || row.includes('door_secret_oneway')
@@ -11486,7 +11486,7 @@ export class GameController {
           'gold'
         );
       }
-      const ecoNext = runDungeonEcologyOnEntry(dungeon, nextFloor, this.state.world.day);
+      const ecoNext = runDungeonEcologyOnEntry(dungeon, nextFloor, this.state.world.day, this.state.fallen);
       for (const l of ecoNext.logs) this.addLog(l.text, l.tone);
       this.checkRoomEntryNarration(nextFloor);
       this.emit();
@@ -11605,7 +11605,7 @@ export class GameController {
       }
     }
     this.deployPartyNear(destFloor, ax, ay);
-    const ecoDest = runDungeonEcologyOnEntry(dungeon, destFloor, this.state.world.day);
+    const ecoDest = runDungeonEcologyOnEntry(dungeon, destFloor, this.state.world.day, this.state.fallen);
     for (const l of ecoDest.logs) this.addLog(l.text, l.tone);
     if (targetDepth > prevDepth) {
       this.state.delveStreak = (this.state.delveStreak ?? 0) + 1;
@@ -12372,6 +12372,41 @@ export class GameController {
 
     // Passive Elf Secret Door Sense & Dwarf Stonework Trap Sense!
     this.runPassiveClassSenses(floor, nx, ny);
+
+    // EX-3 Environmental Storytelling: stepping onto floor tracks, telegraphed weakness clues, or a fallen comrade's memorial!
+    const clueHere = (floor.clues ?? []).find((c) => !c.observed && c.x === nx && c.y === ny);
+    if (clueHere && (clueHere.kind === 'fallen_hero' || !this.isPartyInDarkness())) {
+      clueHere.observed = true;
+      if (clueHere.kind === 'fallen_hero') {
+        sfx.play('heal');
+        this.vfx.spawnGoldSparkle(nx, ny);
+        this.state.delveMonsterXp += 15;
+        for (const h of this.getLivingHeroes()) {
+          h.fearWardRounds = Math.max(h.fearWardRounds ?? 0, 10);
+        }
+        this.spawnFloat(nx, ny, 'IN MEMORIAM · +15 XP', '#ffe98a');
+        this.addLog(clueHere.observation, 'gold');
+      } else if (clueHere.monsterKind && clueHere.revealsWeakness && clueHere.weaknessHint) {
+        sfx.play('quest');
+        this.state.delveMonsterXp += 15;
+        this.spawnFloat(nx, ny, 'WEAKNESS CLUE! +15 XP', '#62e5ff');
+        this.addLog(`🔍 ${clueHere.title}: ${clueHere.observation}`, 'magic');
+        this.recordBestiaryWeaknessObserved(clueHere.monsterKind, clueHere.weaknessHint);
+        this.recordCodexLore({
+          id: `clue_${floor.seed}_${clueHere.x}_${clueHere.y}`,
+          category: 'note',
+          title: clueHere.title,
+          body: clueHere.observation,
+          locationLabel: this.getCurrentCodexLocationLabel(),
+        });
+      } else {
+        this.spawnFloat(nx, ny, 'TRACKS!', '#ffd859');
+        this.addLog(`🔍 ${clueHere.title}: ${clueHere.observation}`, 'gold');
+        if (clueHere.monsterKind) {
+          this.recordBestiarySighting(clueHere.monsterKind, this.getCurrentCodexLocationLabel());
+        }
+      }
+    }
 
     const chestHere = floor.chests.find((c) => !c.opened && c.x === nx && c.y === ny);
     if (chestHere) {
@@ -21013,7 +21048,10 @@ export class GameController {
       roleLabel: getRoleLabel(member),
       level: member.level,
       dungeonName: dungeon?.name ?? 'Unknown Crypt',
+      dungeonId: dungeon?.id,
       floorDepth: floor?.depth ?? 1,
+      x: member.x,
+      y: member.y,
       causeOfDeath: sourceName,
       day: this.state.world.day,
       epithet: member.epithet,
@@ -21067,7 +21105,10 @@ export class GameController {
             roleLabel: getRoleLabel(m),
             level: m.level,
             dungeonName: dungeon?.name ?? 'The Borderlands',
+            dungeonId: dungeon?.id,
             floorDepth: floor?.depth ?? 1,
+            x: m.x,
+            y: m.y,
             causeOfDeath: `Expedition Wipe (${sourceName})`,
             day: this.state.world.day,
           });

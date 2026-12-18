@@ -283,7 +283,10 @@ export interface FallenRecord {
   roleLabel: string;
   level: number;
   dungeonName: string;
+  dungeonId?: string;
   floorDepth: number;
+  x?: number;
+  y?: number;
   causeOfDeath: string;
   day: number;
   epithet?: string;
@@ -851,6 +854,31 @@ export interface WanderingGroupEntry {
   members: WanderingGroupMember[];
 }
 
+export type FloorClueKind =
+  | 'tracks'
+  | 'scorch'
+  | 'bones'
+  | 'slime_trail'
+  | 'blood_trail'
+  | 'fallen_hero';
+
+export interface FloorClueDecal {
+  id: string;
+  x: number;
+  y: number;
+  kind: FloorClueKind;
+  title: string;
+  observation: string;
+  monsterKind?: MonsterKind;
+  revealsWeakness?: boolean;
+  weaknessHint?: string;
+  observed?: boolean;
+  fallenHeroId?: string;
+  fallenHeroName?: string;
+  fallenCause?: string;
+  fallenDay?: number;
+}
+
 export interface DungeonFloor {
   depth: number;
   seed: number;
@@ -865,6 +893,7 @@ export interface DungeonFloor {
   chests: ChestEntity[];
   braziers: BrazierEntity[];
   hazards?: HazardTile[];
+  clues?: FloorClueDecal[];
   props?: PropEntity[];
   portals?: PortalEntity[];
   triggers?: TriggerEntity[];

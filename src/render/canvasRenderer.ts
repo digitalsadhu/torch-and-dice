@@ -638,6 +638,72 @@ export class CanvasRenderer {
       }
     }
 
+    // 1b. EX-3 Environmental Storytelling Decals (Tracks, Scorch Marks, Snapped Blades, Slime, Blood & Fallen Comrade Memorials)
+    for (const clue of floor.clues ?? []) {
+      if (!floor.explored[clue.y]?.[clue.x]) continue;
+      const sx = clue.x * TILE_PX - camX;
+      const sy = clue.y * TILE_PX - camY;
+      ctx.save();
+      ctx.globalAlpha = clue.observed ? 0.55 : 0.88;
+      if (clue.kind === 'tracks') {
+        ctx.fillStyle = 'rgba(20, 16, 12, 0.72)';
+        ctx.fillRect(sx + 12, sy + 14, 5, 4);
+        ctx.fillRect(sx + 21, sy + 20, 5, 4);
+        ctx.fillRect(sx + 15, sy + 28, 5, 4);
+        ctx.fillRect(sx + 28, sy + 30, 5, 4);
+      } else if (clue.kind === 'scorch') {
+        ctx.fillStyle = 'rgba(18, 14, 14, 0.72)';
+        ctx.fillRect(sx + 10, sy + 14, 24, 18);
+        ctx.fillStyle = 'rgba(55, 32, 22, 0.65)';
+        ctx.fillRect(sx + 14, sy + 18, 16, 10);
+        if (!clue.observed) {
+          ctx.fillStyle = '#ff8c38';
+          ctx.fillRect(sx + 20, sy + 22, 3, 3);
+        }
+      } else if (clue.kind === 'bones') {
+        // Pale bone shards + snapped steel blade glint
+        ctx.fillStyle = '#d4ccb8';
+        ctx.fillRect(sx + 12, sy + 26, 10, 3);
+        ctx.fillRect(sx + 24, sy + 16, 3, 10);
+        ctx.fillStyle = '#9db4cc';
+        ctx.fillRect(sx + 16, sy + 18, 12, 3);
+        ctx.fillStyle = '#ffe98a';
+        ctx.fillRect(sx + 25, sy + 17, 3, 3);
+      } else if (clue.kind === 'slime_trail') {
+        ctx.fillStyle = 'rgba(92, 224, 118, 0.42)';
+        ctx.fillRect(sx + 10, sy + 22, 26, 6);
+        ctx.fillRect(sx + 18, sy + 14, 8, 18);
+        ctx.fillStyle = 'rgba(180, 255, 196, 0.65)';
+        ctx.fillRect(sx + 16, sy + 24, 6, 2);
+      } else if (clue.kind === 'blood_trail') {
+        ctx.fillStyle = 'rgba(150, 24, 28, 0.78)';
+        ctx.fillRect(sx + 13, sy + 16, 8, 5);
+        ctx.fillRect(sx + 22, sy + 24, 10, 6);
+        ctx.fillRect(sx + 16, sy + 31, 5, 4);
+      } else if (clue.kind === 'fallen_hero') {
+        // Memorial crossed blade + warm flickering candlelight!
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = '#5c687a';
+        ctx.fillRect(sx + 14, sy + 26, 20, 8);
+        ctx.fillStyle = '#c8d6e5';
+        ctx.fillRect(sx + 22, sy + 11, 4, 18);
+        ctx.fillRect(sx + 17, sy + 17, 14, 3);
+        const flicker = Math.round(Math.sin(now * 0.01 + clue.x) * 1);
+        ctx.fillStyle = '#ffd859';
+        ctx.fillRect(sx + 29, sy + 22 + flicker, 4, 5);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(sx + 30, sy + 23 + flicker, 2, 2);
+      }
+      if (!clue.observed && clue.kind !== 'fallen_hero' && visible.has(`${clue.x},${clue.y}`)) {
+        const twinkle = (now * 0.004 + clue.x * 1.7) % 6.28;
+        if (Math.sin(twinkle) > 0.35) {
+          ctx.fillStyle = clue.revealsWeakness ? '#62e5ff' : '#ffd859';
+          ctx.fillRect(sx + 22, sy + 10, 3, 3);
+        }
+      }
+      ctx.restore();
+    }
+
     // 2. Props: Traps (with subtle visual tells before detection!), Interactive POIs, Braziers, Chests
     for (const trap of floor.traps) {
       if (!floor.explored[trap.y][trap.x]) continue;
@@ -2235,6 +2301,17 @@ export class CanvasRenderer {
         } else if (prop.kind === 'shrine') {
           text = prop.used ? `${prop.name} (Spent)` : `${prop.name} — Click or Bump to inspect`;
         }
+      }
+    }
+
+    if (!text) {
+      const clue = (floor.clues ?? []).find((c) => c.x === x && c.y === y);
+      if (clue) {
+        text = clue.observed
+          ? `🔍 ${clue.title}: ${clue.observation}`
+          : clue.kind === 'fallen_hero'
+            ? `🕯️ ${clue.title} — Step onto memorial to pay respects (+15 XP & resolve)`
+            : `🔍 ${clue.title} — Step onto tile to examine ${clue.revealsWeakness ? 'tactical weakness clue' : 'tracks & signs'}!`;
       }
     }
 
