@@ -64,15 +64,25 @@ Skipped on Floor 0 clearings. Step multiplier `turnStep = enc.torchMult` (`1`, o
 5. Plate Armor clank (`1-in-12` → noise radius `5` unless `silent_step`).
 6. `tickDungeonEcology(floor)`.
 
-### Doors, Locks & Fieldcraft
-- **Unlocking (`attemptUnlockDoor`)**: Living Thief picks silently (`openLocksPct`, `+15 XP`) → else matching Dungeon Key → else loud STR force (`1d20 + strMod + (crowbar ? 4 : 0) >= 13`, `+4 turnClock`, noise radius `5–8`).
+### Doors, Locks, Chests & Fieldcraft
+- **Lock & Chest Action Card (`buildLockInteractionInfo` / `resolveLockAction`)**: Bumping a `door_locked` or a locked / detected-trapped chest opens a compact choice card (`[1]`–`[6]` / `[Esc]`) displaying live odds, active warnings (jammed lock, armed trap, missing Thieves' Tools), and exact consequences for every available method:
+  - **Use Key**: `100%` silent unlock, zero loot damage.
+  - **Cast `Knock`** (memorized or scroll): `100%` silent magical unlock — opens even **jammed** locks with zero loot damage.
+  - **Pick Lock (Thief, 1 silent attempt per lock)**: Rolls `1d100` vs `openLocksPct` with **zero noise** (`+15 XP` on success). Three outcomes:
+    1. `roll <= pct`: Clean silent unlock.
+    2. `pct < roll < 95`: **Jams the lock** (`floor.jammedDoors` / `chest.jammed = true`) — cannot be picked again (must use Key, `Knock`, or Pry/Smash).
+    3. `roll >= 95` (Catastrophic Fail): **Jams the lock AND snaps `hasThievesTools`** (silent; Thief drops `-15%` until buying a replacement kit at a Town Outfitter).
+  - **Pry with Crowbar vs. Bash/Smash Open (Any Party)**: Strongest hero rolls `1d20 + strMod + (crowbar ? 4 : 0) >= 13`.
+    - **Crowbar Pry**: Radius `6` noise (`emitDungeonNoise` with patrol mobilization), `+3` `turnClock`, `1-in-6` wandering patrol risk. On chests, **`20%`** chance to ruin each fragile item (`potion`, `scroll`, `wand`, bonus oil); Quest Relics, keys, and magic gear (`weapon`, `armor`, `shield`, `ring`, `trinket`) are **never destroyed**.
+    - **Brute Bash/Smash**: Radius `9` loud crash (alerts nearby rooms & draws up to 4 patrols via `patrolTarget`), `+5` `turnClock`, `1-in-6` wandering patrol check. On chests, **`50%`** fragile item ruin chance and **`15%`** gold scatter loss (Quest Relics & magic gear remain safe).
+    - **Armed Chest Traps**: Picking, opening, or smashing a chest with an armed trap detonates it immediately; smashing imposes **`-2` Save** on the smasher.
 - **Listen `[L]`**: Scans monsters `<= 6.5` tiles beyond door (`6-in-6` at portcullis; Thief `hearNoiseIn6`; Elf/Dwarf/Halfling `3-in-6`; others `2-in-6`).
 - **Close Door `[O]`**: Shuts adjacent empty open door to block LOS / prep spikes.
 - **Spike Door `[K]`**: Consumes 1 Iron Spike → `door_spiked` (grants **0% ambush risk** for Field Camp within 4 tiles).
-- **10-Foot Pole `[P]`**: Auto-detects floor traps within Manhattan `<= 3` with LOS.
+- **10-Foot Pole `[P]`**: If standing adjacent to a detected armed floor trap, safely springs it from 1 tile away (`0` damage, noise radius `6` with patrol mobilization); otherwise probes flagstones ahead to auto-detect floor traps within Manhattan `<= 3` with LOS.
 - **Search `[F]`**: Requires light. Traps radius `4–5` (`96%` Thief on point / `86%` Thief / `78%` Dwarf / `45%` other); Secret doors radius `3` (`90%` Thief on point / `88%` Elf / `76%` Thief / `40%` other).
 - **Passive Senses**: Thieves spot traps/secrets passively (`<= 2` tiles), Elves spot secrets (`50%`), Dwarves spot floor traps (`55%`), and `revealing`/`divination_wand` items auto-expose within `3` tiles.
-- **Disarm `[R]`**: Adjacent living Thief rolls `1d100` vs `findRemoveTrapsPct`: `<= chance` disarms (`+25–35 XP`, `+15 GP` salvage), within `+20` jams harmlessly, `> chance + 20` springs trap.
+- **Disarm `[R]` (1 attempt per trap)**: Adjacent living Thief rolls `1d100` vs `findRemoveTrapsPct`: `<= chance` disarms cleanly (`+25–35 XP`, `+15 GP` salvage), `chance < roll <= chance + 15` **jams the trap armed** (`disarmFailed` / `trapDisarmFailed = true` — no retry; use `[P] 10' Pole` on floor traps or brace for detonation on chests), and `> chance + 15` springs the trap immediately.
 
 ### Stealth `[X]`, Pick Pocket `[V]` & 2d6 Reaction Parley
 - **Stealth**: Roll `1d100 <= stealthPct`. Out of combat shrinks enemy aggro to `2` tiles (`3` bosses/undead); in combat (costs action, requires not adjacent to alert foe) sets up Shadow Backstab (`+4 ATK`, `×2`/`×3` dmg).

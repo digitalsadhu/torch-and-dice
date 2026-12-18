@@ -353,6 +353,8 @@ export interface TrapEntity {
   detected: boolean;
   triggered: boolean;
   disarmed?: boolean;
+  /** True once a Thief jammed the trap mechanism armed (cannot retry disarming; spring with 10' Pole or bypass). */
+  disarmFailed?: boolean;
   damageSides: number;
 }
 
@@ -363,10 +365,14 @@ export interface ChestEntity {
   gold: number;
   opened: boolean;
   locked?: boolean;
+  /** True once a Thief failed to pick this chest's lock (cannot pick again; must Pry/Smash, Key, or Knock). */
+  jammed?: boolean;
   /** Optional classic B/X lock trap on treasure chests (poison needle, sleep gas blister, or spring dart!) */
   trapped?: 'poison_needle' | 'gas_blister' | 'spring_dart';
   trapDetected?: boolean;
   trapDisarmed?: boolean;
+  /** True once a Thief jammed the chest trap armed (cannot retry disarming). */
+  trapDisarmFailed?: boolean;
   bonusItem?: 'oil' | 'torch' | 'scroll_mm';
   lootItem?: InventoryItem;
   /** B1 Area VII: Permanent illusionary hoard that vanishes the instant it's touched! */
@@ -865,6 +871,8 @@ export interface DungeonFloor {
   /** Looping Maze progress trail (visited white marble coordinates in current run). */
   mazeVisited?: string[];
   mazeSolved?: boolean;
+  /** Locked door coordinates ("x,y") whose tumblers were jammed by a failed pick attempt. */
+  jammedDoors?: string[];
   /** Scripted encounter state (reinforcement waves, finale countdown, collapse). */
   scriptState?: {
     waveTriggered?: boolean;

@@ -1,4 +1,4 @@
-import { BossDefeatBannerInfo, DiscoveryModalInfo, GameController, LevelUpReport, LootAcquiredInfo, SleepTransitionInfo } from '../engine/gameController';
+import { BossDefeatBannerInfo, DiscoveryModalInfo, GameController, LevelUpReport, LockActionMethod, LockInteractionInfo, LootAcquiredInfo, SleepTransitionInfo } from '../engine/gameController';
 import {
   abilityMod,
   ARCANE_SPELLS,
@@ -164,6 +164,7 @@ export class HudController {
   private editingBioMemberId: string | null = null;
   private sheetNotice: { text: string; tone: 'good' | 'warn' | 'magic' } | null = null;
   private activeLootInfo: LootAcquiredInfo | null = null;
+  private activeLockInfo: LockInteractionInfo | null = null;
   private pendingLevelUp: {
     report: LevelUpReport;
     selectedWeaponKey: string | 'save';
@@ -189,12 +190,19 @@ export class HudController {
     this.controller.onBossDefeated = (info) => this.playBossDefeatBanner(info);
     this.controller.onLootAcquired = (info) => this.showLootModal(info);
     this.controller.onDiscoveryModal = (info) => this.showDiscoveryModal(info);
+    this.controller.onLockInteraction = (info) => this.openLockActionDialog(info);
     this.controller.onRoomNarration = (narr) => this.showRoomNarration(narr);
     this.controller.onTacticalTip = (tip) => this.showTacticalTipToast(tip);
     this.controller.onOpenCartManifest = () => this.openCartDialog();
     this.levelUpEl.addEventListener('close', () => {
       if (this.pendingLevelUp) {
         this.finalizeLevelUpDialog();
+      }
+    });
+    this.lootEl.addEventListener('close', () => {
+      if (!this.lootEl.open) {
+        this.activeLockInfo = null;
+        delete this.lootEl.dataset.mode;
       }
     });
     this.bindDelegatedEvents();
@@ -1417,6 +1425,7 @@ export class HudController {
   }
 
   public showLootModal(info: LootAcquiredInfo): void {
+    this.activeLockInfo = null;
     this.activeLootInfo = info;
     delete this.lootEl.dataset.mode;
     this.lootEl.setAttribute('aria-label', info.title || 'Treasure and Spoils Acquired');
@@ -1427,6 +1436,7 @@ export class HudController {
   }
 
   public showDiscoveryModal(info: DiscoveryModalInfo): void {
+    this.activeLockInfo = null;
     this.activeLootInfo = null;
     delete this.lootEl.dataset.mode;
     this.lootEl.setAttribute('aria-label', info.title || info.eyebrow || 'Discovery');
@@ -1485,6 +1495,7 @@ export class HudController {
     if (!state.combat.active || state.combat.phase !== 'party') return;
 
     const ret = this.controller.getRetreatPreview();
+    this.activeLockInfo = null;
     this.activeLootInfo = null;
     this.lootEl.dataset.mode = 'retreat-confirm';
     this.lootEl.setAttribute('aria-label', 'Confirm Combat Retreat');
@@ -1599,6 +1610,124 @@ export class HudController {
     if (!this.lootEl.open) {
       this.lootEl.showModal();
     }
+  }
+
+  public openLockActionDialog(info: LockInteractionInfo): void {
+    this.activeLootInfo = null;
+    this.activeLockInfo = info;
+    this.lootEl.dataset.mode = 'lock-action';
+    this.lootEl.setAttribute('aria-label', info.title);
+
+    const hasDangerWarning = info.statusWarnings.some((w) => w.includes('TRAP') || w.includes('JAMMED'));
+    const themeClass = hasDangerWarning ? 'loot-theme-boss' : 'loot-theme-gold';
+    const headerIcon = info.targetKind === 'door' ? '🚪' : '🗝';
+
+    const warningsHtml =
+      info.statusWarnings.length > 0
+        ? `<div style="display:flex;flex-direction:column;gap:6px;">
+            ${info.statusWarnings
+              .map((w) => {
+                const isTrap = w.includes('TRAP');
+                const borderColor = isTrap ? '#ff5c5c' : '#ff9d5c';
+                const bg = isTrap ? 'rgba(110,20,24,0.45)' : 'rgba(70,36,16,0.45)';
+                const fg = isTrap ? '#ffd0d0' : '#ffe1bd';
+                return `<div style="padding:7px 10px;background:${bg};border-left:3px solid ${borderColor};font-size:12px;color:${fg};line-height:1.4;">${esc(w)}</div>`;
+              })
+              .join('')}
+          </div>`
+        : '';
+
+    let hotkeyNum = 0;
+    const optionsHtml = info.options
+      .map((opt) => {
+        const disabled = Boolean(opt.disabled);
+        const keyBadge = disabled ? '—' : String(++hotkeyNum);
+        const borderColor = disabled
+          ? '#2b364d'
+          : opt.tone === 'gold'
+            ? '#c9a23f'
+            : opt.tone === 'magic'
+              ? '#9b72e6'
+              : opt.tone === 'danger'
+                ? '#c44b4b'
+                : '#41557a';
+        const tagBg = disabled
+          ? 'rgba(255,255,255,0.05)'
+          : opt.tone === 'gold'
+            ? 'rgba(255,216,89,0.14)'
+            : opt.tone === 'magic'
+              ? 'rgba(190,145,255,0.16)'
+              : opt.tone === 'danger'
+                ? 'rgba(255,92,92,0.16)'
+                : 'rgba(122,167,232,0.14)';
+        const tagFg = disabled
+          ? '#7f8da6'
+          : opt.tone === 'gold'
+            ? '#ffe07a'
+            : opt.tone === 'magic'
+              ? '#dcc2ff'
+              : opt.tone === 'danger'
+                ? '#ff9e9e'
+                : '#b8d4ff';
+        return `
+          <button
+            type="button"
+            class="btn"
+            data-action="lock-action-pick"
+            data-lock-method="${opt.method}"
+            ${disabled ? 'disabled' : ''}
+            style="display:flex;flex-direction:column;align-items:stretch;gap:4px;text-align:left;padding:9px 11px;border:1px solid ${borderColor};background:${disabled ? 'rgba(16,21,32,0.65)' : 'rgba(15,23,38,0.94)'};opacity:${disabled ? '0.58' : '1'};"
+          >
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+              <span style="font-size:13px;font-weight:700;color:${disabled ? '#8c9bb5' : '#f2f6ff'};">
+                <span style="display:inline-block;min-width:22px;color:${tagFg};">[${keyBadge}]</span>
+                ${esc(opt.label)}
+              </span>
+              <span style="padding:2px 7px;background:${tagBg};border:1px solid ${borderColor};color:${tagFg};font-size:11px;white-space:nowrap;">${esc(opt.tag)}</span>
+            </div>
+            <div style="font-size:11.5px;color:${disabled ? '#7f8da6' : '#b7c7e2'};line-height:1.38;padding-left:26px;">
+              ${esc(opt.detail)}
+            </div>
+          </button>
+        `;
+      })
+      .join('');
+
+    this.lootEl.className = `retro-dialog loot-dialog ${themeClass}`;
+    this.lootEl.innerHTML = `
+      <div class="dialog-shell" style="max-inline-size:540px;">
+        <div class="panel-header loot-header">
+          <span>${headerIcon} ${esc(info.title.toUpperCase())}</span>
+          <button type="button" class="btn btn-sm" data-action="loot-close">[Esc]</button>
+        </div>
+        <div class="loot-body" style="display:flex;flex-direction:column;gap:9px;">
+          <div style="font-size:12.5px;color:#dbe6f7;line-height:1.45;">${esc(info.subtitle)}</div>
+          ${warningsHtml}
+          <div style="display:flex;flex-direction:column;gap:7px;">
+            ${optionsHtml}
+          </div>
+        </div>
+        <div class="lu-footer" style="justify-content:space-between;align-items:center;">
+          <span style="font-size:11px;color:#8ea3c7;">Press [1]–[${Math.max(1, hotkeyNum)}] to act or [Esc] to step back</span>
+          <button type="button" class="btn" data-action="loot-close">[Esc] Leave It</button>
+        </div>
+      </div>
+    `;
+    if (!this.lootEl.open) {
+      this.lootEl.showModal();
+    }
+  }
+
+  public chooseLockActionByIndex(zeroIdx: number): void {
+    const info = this.activeLockInfo;
+    if (!info) return;
+    const enabled = info.options.filter((opt) => !opt.disabled);
+    const chosen = enabled[zeroIdx];
+    if (!chosen) return;
+    this.activeLockInfo = null;
+    delete this.lootEl.dataset.mode;
+    if (this.lootEl.open) this.lootEl.close();
+    this.controller.resolveLockAction(info, chosen.method);
   }
 
   private renderLootModal(): void {
@@ -2708,7 +2837,7 @@ export class HudController {
 
       const disarmBtn =
         thief && (nearbyTrap || nearbyTrappedChest)
-          ? `<button type="button" class="btn btn-gold" data-action="disarm-trap" title="Thief Remove Traps (${disarmChance}%): disarm ${nearbyTrappedChest ? 'trapped chest lock' : 'floor trap'} for Delve XP & salvaged parts!">[R] ${nearbyTrappedChest ? 'Disarm Chest' : 'Disarm'} (${disarmChance}%)</button>`
+          ? `<button type="button" class="btn btn-gold" data-action="disarm-trap" title="Thief Remove Traps (${disarmChance}%): 1 attempt on ${nearbyTrappedChest ? 'trapped chest lock' : 'floor trap'} — narrow miss locks trap armed, fumble >${Math.min(100, disarmChance + 15)}% springs it!">[R] ${nearbyTrappedChest ? 'Disarm Chest' : 'Disarm'} (${disarmChance}%)</button>`
           : thief
             ? `<button type="button" class="btn" data-action="disarm-trap" disabled title="Stand next to a detected floor trap or trapped chest to disarm it with your Thief">[R] Disarm Trap</button>`
             : '';
@@ -2744,7 +2873,7 @@ export class HudController {
 
       this.actionBarEl.classList.remove('combat-grid');
       this.actionBarEl.innerHTML = `
-        <button type="button" class="btn" data-action="probe-pole" ${!state.supplies.hasTenFootPole ? 'disabled' : ''}>[P] 10' Pole</button>
+        <button type="button" class="btn" data-action="probe-pole" ${!state.supplies.hasTenFootPole ? 'disabled' : ''} title="Probe flagstones ahead for hidden traps, or safely spring an adjacent detected floor trap from 1 tile away (noisy, 0 dmg).">[P] 10' Pole</button>
         <button type="button" class="btn" data-action="search-traps">[F] Search</button>
         <button type="button" class="btn ${nearDoor ? 'btn-gold' : ''}" data-action="listen-door" ${!nearDoor ? 'disabled' : ''} title="Listen at an adjacent closed door or portcullis before opening it (Thief on Point = 4-in-6)!">[L] Listen</button>
         <button type="button" class="btn ${canCloseDoor ? 'btn-gold' : ''}" data-action="close-door" ${!canCloseDoor ? 'disabled' : ''} title="Shut an adjacent empty open doorway to block line of sight or prepare to spike it!">[O] Close Door</button>
@@ -4695,21 +4824,21 @@ export class HudController {
       <div class="town-row">
         <div class="town-row-info">
           <span class="town-row-title">10-Foot Pole (${state.supplies.hasTenFootPole ? 'Carried' : 'None'})</span>
-          <span class="town-row-sub">Probe flagstones ahead to reveal hidden traps (40 cn).</span>
+          <span class="town-row-sub">Probe flagstones ahead for hidden traps &amp; safely spring detected floor traps from 1 tile away (40 cn).</span>
         </div>
         <button type="button" class="btn btn-sm" data-action="buy-supply" data-supply="pole" ${state.supplies.hasTenFootPole || this.controller.getAvailableTownGp() < pPole ? 'disabled' : ''}>${state.supplies.hasTenFootPole ? 'Owned' : `${pPole} GP`}</button>
       </div>
       <div class="town-row">
         <div class="town-row-info">
           <span class="town-row-title">Thieves’ Tools (${state.supplies.hasThievesTools ? 'Carried' : 'None'})</span>
-          <span class="town-row-sub">Permanent kit: +15% to Pick Locks &amp; Disarm Traps for your Thief (10 cn).</span>
+          <span class="town-row-sub">Lockpick &amp; trap kit: +15% Open Locks &amp; Disarm Traps (10 cn; snaps on a 95+ lockpick fumble).</span>
         </div>
         <button type="button" class="btn btn-sm" data-action="buy-supply" data-supply="thieves_tools" ${state.supplies.hasThievesTools || this.controller.getAvailableTownGp() < pTools ? 'disabled' : ''}>${state.supplies.hasThievesTools ? 'Owned' : `${pTools} GP`}</button>
       </div>
       <div class="town-row">
         <div class="town-row-info">
           <span class="town-row-title">Iron Crowbar (${state.supplies.hasCrowbar ? 'Carried' : 'None'})</span>
-          <span class="town-row-sub">Permanent tool: +4 bonus to Force Locked Doors &amp; Pry Chests with less noise (20 cn).</span>
+          <span class="town-row-sub">Permanent tool: +4 STR to Pry Doors &amp; Chests, quieter noise &amp; lower fragile loot smash risk (20 cn).</span>
         </div>
         <button type="button" class="btn btn-sm" data-action="buy-supply" data-supply="crowbar" ${state.supplies.hasCrowbar || this.controller.getAvailableTownGp() < pCrowbar ? 'disabled' : ''}>${state.supplies.hasCrowbar ? 'Owned' : `${pCrowbar} GP`}</button>
       </div>
@@ -7383,7 +7512,19 @@ export class HudController {
           delete this.lootEl.dataset.mode;
           if (this.lootEl.open) this.lootEl.close();
           this.activeLootInfo = null;
+          this.activeLockInfo = null;
           break;
+        case 'lock-action-pick': {
+          const method = target.dataset.lockMethod as LockActionMethod | undefined;
+          const info = this.activeLockInfo;
+          this.activeLockInfo = null;
+          delete this.lootEl.dataset.mode;
+          if (this.lootEl.open) this.lootEl.close();
+          if (info && method) {
+            this.controller.resolveLockAction(info, method);
+          }
+          break;
+        }
         case 'combat-retreat-confirm':
           delete this.lootEl.dataset.mode;
           if (this.lootEl.open) this.lootEl.close();

@@ -289,6 +289,28 @@ export interface QuestGiverLocationInfo {
   isInCurrentTown: boolean;
 }
 
+export type LockActionMethod = 'key' | 'knock' | 'pick' | 'disarm' | 'force' | 'open';
+
+export interface LockActionOption {
+  method: LockActionMethod;
+  label: string;
+  tag: string;
+  detail: string;
+  tone: 'gold' | 'magic' | 'danger' | 'normal';
+  disabled?: boolean;
+}
+
+export interface LockInteractionInfo {
+  targetKind: 'door' | 'chest';
+  x: number;
+  y: number;
+  chestId?: string;
+  title: string;
+  subtitle: string;
+  statusWarnings: string[];
+  options: LockActionOption[];
+}
+
 export interface BossDefeatBannerInfo {
   name: string;
   xp: number;
@@ -351,6 +373,7 @@ export class GameController {
   public onBossDefeated?: (info: BossDefeatBannerInfo) => void;
   public onLootAcquired?: (info: LootAcquiredInfo) => void;
   public onDiscoveryModal?: (info: DiscoveryModalInfo) => void;
+  public onLockInteraction?: (info: LockInteractionInfo) => void;
   public onRoomNarration?: (narration: RoomNarration) => void;
   public onTacticalTip?: (tip: OnboardingTipDef) => void;
   public onOpenCartManifest?: () => void;
@@ -10982,8 +11005,12 @@ export class GameController {
       return;
     }
 
-    // Bump locked door -> Iron Key (silent!), Thief picks lock, or Fighter forces it!
+    // Bump locked door -> open Option B Lock Action Card (Pick / Key / Knock / Pry or Bash)!
     if (tile === 'door_locked') {
+      if (this.onLockInteraction) {
+        this.onLockInteraction(this.buildLockInteractionInfo(floor, { kind: 'door', x: nx, y: ny }));
+        return;
+      }
       this.attemptUnlockDoor(floor, nx, ny);
       this.emit();
       return;
@@ -11095,9 +11122,16 @@ export class GameController {
       }
     }
 
-    // Bump unopened chest -> pick lock if locked, then open!
+    // Bump unopened chest -> show Option B Chest Action Card if locked or has detected armed trap!
     const chestAtTarget = floor.chests.find((c) => !c.opened && c.x === nx && c.y === ny);
     if (chestAtTarget) {
+      const needsChoice =
+        Boolean(chestAtTarget.locked) ||
+        Boolean(chestAtTarget.trapped && chestAtTarget.trapDetected && !chestAtTarget.trapDisarmed);
+      if (needsChoice && this.onLockInteraction) {
+        this.onLockInteraction(this.buildLockInteractionInfo(floor, { kind: 'chest', chest: chestAtTarget }));
+        return;
+      }
       this.tryOpenChest(floor, chestAtTarget);
       this.emit();
       return;
@@ -11159,7 +11193,14 @@ export class GameController {
 
     const chestHere = floor.chests.find((c) => !c.opened && c.x === nx && c.y === ny);
     if (chestHere) {
-      this.tryOpenChest(floor, chestHere);
+      const needsChoice =
+        Boolean(chestHere.locked) ||
+        Boolean(chestHere.trapped && chestHere.trapDetected && !chestHere.trapDisarmed);
+      if (needsChoice && this.onLockInteraction) {
+        this.onLockInteraction(this.buildLockInteractionInfo(floor, { kind: 'chest', chest: chestHere }));
+      } else {
+        this.tryOpenChest(floor, chestHere);
+      }
     }
 
     // Trap checks across ALL moving party members (leader gets Thief/Dwarf instinct dodge; trailing allies also trigger undetected traps!)
@@ -11545,12 +11586,446 @@ export class GameController {
     }
   }
 
-  private attemptUnlockDoor(floor: DungeonFloor, nx: number, ny: number): void {
+  public buildLockInteractionInfo(
+    floor: DungeonFloor,
+    target: { kind: 'door'; x: number; y: number } | { kind: 'chest'; chest: ChestEntity }
+  ): LockInteractionInfo {
+    const living = this.getLivingHeroes();
+    const thief = living.find((m) => m.heroClass === 'thief');
+    const leader = this.getLeader();
+    const hasTools = Boolean(this.state.supplies.hasThievesTools);
+    const hasCrowbar = Boolean(this.state.supplies.hasCrowbar);
+    const strongest = [...living].sort((a, b) => b.abilities.str - a.abilities.str)[0];
+    const strMod = strongest ? abilityMod(strongest.abilities.str) : 0;
+    const forceBonus = strMod + (hasCrowbar ? 4 : 0);
+    const forceNeed = Math.max(2, Math.min(20, 13 - forceBonus));
+    const forcePct = Math.max(5, Math.min(95, (21 - forceNeed) * 5));
+    const knockCaster = living.find(
+      (h) => h.spellsRemaining.includes('knock') || h.scrolls.includes('knock')
+    );
+    const key = this.state.keys?.[0];
+    const warnings: string[] = [];
+    const options: LockActionOption[] = [];
+
+    if (target.kind === 'door') {
+      const doorKey = `${target.x},${target.y}`;
+      const jammed = Boolean(floor.jammedDoors?.includes(doorKey));
+      if (jammed) {
+        warnings.push('⚠ Lock tumbler is JAMMED — cannot be picked again (use Key, Knock, or Pry/Bash).');
+      } else if (!thief) {
+        warnings.push('No living Thief in the band — unlock via Key, Knock, or loud Brute Force.');
+      } else if (!hasTools) {
+        warnings.push("Thief has no Thieves' Tools (-15% Open Locks — buy a replacement kit in Town).");
+      }
+
+      if (key) {
+        options.push({
+          method: 'key',
+          label: `Unlock with ${key.name}`,
+          tag: '100% · Silent',
+          detail: 'Unlocks the iron door cleanly with zero noise.',
+          tone: 'gold',
+        });
+      }
+      if (knockCaster) {
+        const isScroll = !knockCaster.spellsRemaining.includes('knock');
+        options.push({
+          method: 'knock',
+          label: `Cast Knock (${knockCaster.name}${isScroll ? ' · Scroll' : ''})`,
+          tag: '100% · Silent',
+          detail: 'Magically unbars even jammed locks silently.',
+          tone: 'magic',
+        });
+      }
+      if (thief) {
+        const skills = getThiefSkills(thief, hasTools, leader?.id === thief.id);
+        if (!jammed) {
+          options.push({
+            method: 'pick',
+            label: `Pick Lock (${thief.name})`,
+            tag: `${skills.openLocksPct}% · Silent · 1 Try`,
+            detail: hasTools
+              ? '1 silent attempt (+15 XP). Failure jams the lock; roll 95+ jams & snaps Thieves’ Tools!'
+              : '1 silent attempt (+15 XP). Failure jams the lock permanently (no tools to snap).',
+            tone: 'gold',
+          });
+        } else {
+          options.push({
+            method: 'pick',
+            label: `Pick Lock (${thief.name}) — Jammed`,
+            tag: 'JAMMED',
+            detail: 'Broken/jammed tumbler cannot be picked.',
+            tone: 'normal',
+            disabled: true,
+          });
+        }
+      }
+      options.push({
+        method: 'force',
+        label: hasCrowbar
+          ? `Pry Open with Crowbar (${strongest?.name ?? 'Party'})`
+          : `Bash Door Open (${strongest?.name ?? 'Party'})`,
+        tag: hasCrowbar ? `${forcePct}% (STR+4) · Noisy` : `${forcePct}% (STR) · Very Loud`,
+        detail: hasCrowbar
+          ? 'Pries lock open (radius 6 noise, +3T clock, 1-in-6 wandering patrol risk).'
+          : 'Loud crash (radius 9 alerts nearby rooms, +5T clock, 1-in-6 patrol check!).',
+        tone: 'danger',
+      });
+
+      return {
+        targetKind: 'door',
+        x: target.x,
+        y: target.y,
+        title: 'Locked Iron-Bound Door',
+        subtitle: jammed
+          ? 'The keyhole is jammed solid — choose how to get through.'
+          : 'A heavy iron lock bars the passage — choose your approach.',
+        statusWarnings: warnings,
+        options,
+      };
+    }
+
+    // Chest interaction card
+    const chest = target.chest;
+    const armedTrap = Boolean(chest.trapped && !chest.trapDisarmed);
+    const detectedTrap = Boolean(armedTrap && chest.trapDetected);
+    const trapJammed = Boolean(chest.trapDisarmFailed);
+    const trapLabel =
+      chest.trapped === 'poison_needle'
+        ? 'Poison Needle'
+        : chest.trapped === 'gas_blister'
+          ? 'Gas Blister'
+          : 'Spring Dart';
+
+    if (detectedTrap && !trapJammed) {
+      warnings.push(`⚠ ARMED TRAP DETECTED: ${trapLabel} — Disarm before picking or forcing!`);
+    } else if (detectedTrap && trapJammed) {
+      warnings.push(
+        `⚠ TRAP JAMMED ARMED (${trapLabel}) — Cannot be disarmed! Opening or smashing will spring it (-2 Save if smashed)!`
+      );
+    }
+    if (chest.locked && chest.jammed) {
+      warnings.push('⚠ Padlock is JAMMED — cannot be picked again (use Key, Knock, or Pry/Smash).');
+    } else if (chest.locked && thief && !hasTools) {
+      warnings.push("Thief has no Thieves' Tools (-15% Open Locks — buy a replacement kit in Town).");
+    }
+
+    if (detectedTrap && thief) {
+      const disarmPct = this.getThiefDisarmChance(thief);
+      if (!trapJammed) {
+        options.push({
+          method: 'disarm',
+          label: `Disarm ${trapLabel} (${thief.name})`,
+          tag: `${disarmPct}% · 1 Try`,
+          detail: `Success: +35 XP & +15 GP. Narrow miss locks trap armed; roll >${Math.min(100, disarmPct + 15)}% springs it!`,
+          tone: 'gold',
+        });
+      } else {
+        options.push({
+          method: 'disarm',
+          label: `Disarm ${trapLabel} — Jammed`,
+          tag: 'JAMMED',
+          detail: 'Trap pins locked up armed — any further tampering will detonate it.',
+          tone: 'normal',
+          disabled: true,
+        });
+      }
+    }
+
+    if (chest.locked) {
+      if (key) {
+        options.push({
+          method: 'key',
+          label: `Unlock Padlock with ${key.name}`,
+          tag: '100% · Silent',
+          detail: 'Unlocks cleanly with zero loot damage.',
+          tone: 'gold',
+        });
+      }
+      if (knockCaster) {
+        const isScroll = !knockCaster.spellsRemaining.includes('knock');
+        options.push({
+          method: 'knock',
+          label: `Cast Knock (${knockCaster.name}${isScroll ? ' · Scroll' : ''})`,
+          tag: '100% · Silent',
+          detail: 'Magically opens even jammed padlocks with zero loot damage.',
+          tone: 'magic',
+        });
+      }
+      if (thief) {
+        const skills = getThiefSkills(thief, hasTools, leader?.id === thief.id);
+        if (!chest.jammed) {
+          options.push({
+            method: 'pick',
+            label: `Pick Padlock (${thief.name})`,
+            tag: `${skills.openLocksPct}% · Silent · 1 Try`,
+            detail:
+              (hasTools
+                ? '1 silent attempt (+15 XP). Failure jams padlock; roll 95+ jams & snaps Thieves’ Tools!'
+                : '1 silent attempt (+15 XP). Failure jams padlock permanently.') +
+              (detectedTrap ? ' Will spring armed trap!' : ''),
+            tone: detectedTrap ? 'danger' : 'gold',
+          });
+        } else {
+          options.push({
+            method: 'pick',
+            label: `Pick Padlock (${thief.name}) — Jammed`,
+            tag: 'JAMMED',
+            detail: 'Jammed padlock cannot be picked again.',
+            tone: 'normal',
+            disabled: true,
+          });
+        }
+      }
+      options.push({
+        method: 'force',
+        label: hasCrowbar
+          ? `Pry Chest with Crowbar (${strongest?.name ?? 'Party'})`
+          : `Smash Chest Open (${strongest?.name ?? 'Party'})`,
+        tag: hasCrowbar ? `${forcePct}% (STR+4) · 20% Smash` : `${forcePct}% (STR) · 50% Smash`,
+        detail:
+          (hasCrowbar
+            ? 'Noisy (radius 6, +3T), 20% chance to ruin fragile potions/scrolls/wands (relics & magic gear safe).'
+            : 'Very loud crash (radius 9, +5T, patrol check), 50% ruin fragile items & 15% gold scatter (relics safe).') +
+          (detectedTrap ? ' DETONATES TRAP (-2 Save)!' : ''),
+        tone: 'danger',
+      });
+    } else {
+      options.push({
+        method: 'open',
+        label: detectedTrap ? 'Open Lid Anyway (Spring Trap)' : 'Open Chest',
+        tag: detectedTrap ? 'DANGER' : 'Safe',
+        detail: detectedTrap
+          ? `Forces open the unlocked lid — the armed ${trapLabel} will fire!`
+          : 'Open the unlocked chest.',
+        tone: detectedTrap ? 'danger' : 'gold',
+      });
+    }
+
+    return {
+      targetKind: 'chest',
+      x: chest.x,
+      y: chest.y,
+      chestId: chest.id,
+      title: chest.locked ? 'Locked Treasure Chest' : 'Trapped Treasure Chest',
+      subtitle: detectedTrap
+        ? 'An armed trap and/or heavy lock guards the spoils inside.'
+        : 'A stout padlock secures this chest — choose how to open it.',
+      statusWarnings: warnings,
+      options,
+    };
+  }
+
+  public resolveLockAction(info: LockInteractionInfo, method: LockActionMethod): void {
+    if (this.state.combat.active) return;
+    const floor = getCurrentFloor(this.state);
+    if (!floor) return;
+
+    if (info.targetKind === 'door') {
+      if (floor.tiles[info.y]?.[info.x] !== 'door_locked') return;
+      this.attemptUnlockDoor(floor, info.x, info.y, method);
+      this.emit();
+      return;
+    }
+
+    const chest = floor.chests.find((c) => !c.opened && c.id === info.chestId);
+    if (!chest) return;
+
+    if (method === 'disarm') {
+      this.disarmAdjacentTrap(chest.x, chest.y);
+      if (!chest.opened && chest.locked && chest.trapDisarmed && this.onLockInteraction) {
+        this.onLockInteraction(this.buildLockInteractionInfo(floor, { kind: 'chest', chest }));
+      }
+      return;
+    }
+
+    if (method === 'key') {
+      if (!this.state.keys || this.state.keys.length === 0) return;
+      const key = this.state.keys[0];
+      chest.locked = false;
+      chest.jammed = false;
+      sfx.play('lockpick');
+      this.spawnFloat(chest.x, chest.y - 0.35, 'KEY UNLOCK!', '#ffd859');
+      this.addLog(`Unlocked the chest padlock silently using ${key.name}!`, 'good');
+      this.advanceExplorationTurn(floor);
+      this.tryOpenChest(floor, chest);
+      this.emit();
+      return;
+    }
+
+    if (method === 'knock') {
+      const caster = this.getLivingHeroes().find(
+        (h) => h.spellsRemaining.includes('knock') || h.scrolls.includes('knock')
+      );
+      if (!caster) return;
+      const src = this.consumeSpellOrScroll(caster, 'knock');
+      if (!src) return;
+      chest.locked = false;
+      chest.jammed = false;
+      sfx.play('magic');
+      this.vfx.spawnArcaneImpact(chest.x, chest.y, '130, 220, 255');
+      this.spawnFloat(chest.x, chest.y - 0.35, 'KNOCK!', '#7ce2ff');
+      this.addLog(
+        `${caster.name} casts KNOCK${src === 'scroll' ? ' (Scroll)' : ''} — the chest padlock springs open silently with a puff of blue sparks!`,
+        'magic'
+      );
+      this.tryOpenChest(floor, chest);
+      this.emit();
+      return;
+    }
+
+    if (method === 'pick') {
+      const thief = this.getLivingHeroes().find((m) => m.heroClass === 'thief');
+      if (!thief || chest.jammed) return;
+      if (chest.trapped && !chest.trapDisarmed) {
+        this.triggerChestLockTrap(chest, thief, 0);
+        if (!thief.alive) {
+          this.emit();
+          return;
+        }
+      }
+      const hasTools = Boolean(this.state.supplies.hasThievesTools);
+      const leader = this.getLeader();
+      const skills = getThiefSkills(thief, hasTools, leader?.id === thief.id);
+      const roll = rollDie(100);
+      if (roll <= skills.openLocksPct) {
+        chest.locked = false;
+        this.state.delveMonsterXp += 15;
+        sfx.play('lockpick');
+        this.vfx.spawnBurst(chest.x, chest.y, 10, ['#ffd859', '#62e5ff', '#ffffff'], 65, 240);
+        this.spawnFloat(chest.x, chest.y - 0.35, `LOCK PICKED (${skills.openLocksPct}%)!`, '#62e5ff');
+        this.addLog(
+          `CLICK! ${thief.name} picks the chest padlock cleanly${hasTools ? " with Thieves' Tools" : ''} (${roll} vs ${skills.openLocksPct}%, +15 XP)!`,
+          'good'
+        );
+        this.tryOpenChest(floor, chest);
+        this.emit();
+        return;
+      }
+      chest.jammed = true;
+      sfx.play('miss');
+      if (roll >= 95 && hasTools) {
+        this.state.supplies.hasThievesTools = false;
+        this.spawnFloat(chest.x, chest.y, 'TOOLS SNAPPED!', '#ff5c5c');
+        this.addLog(
+          `SNAP!! ${thief.name} suffers a catastrophic lockpick fumble (${roll} vs ${skills.openLocksPct}%) — the pick breaks off inside the padlock! Chest lock is JAMMED and your Thieves’ Tools are ruined (buy a replacement kit in Town).`,
+          'danger'
+        );
+      } else {
+        this.spawnFloat(chest.x, chest.y, 'LOCK JAMMED!', '#ff9447');
+        this.addLog(
+          `JAMMED! ${thief.name} fumbles the chest padlock (${roll} vs ${skills.openLocksPct}%) — the tumbler jams shut and cannot be picked again! (Use a Key, Knock, or Pry/Smash it open.)`,
+          'warn'
+        );
+      }
+      this.advanceExplorationTurn(floor);
+      this.emit();
+      return;
+    }
+
+    if (method === 'force') {
+      const forcer = [...this.getLivingHeroes()].sort((a, b) => b.abilities.str - a.abilities.str)[0];
+      const hasCrowbar = Boolean(this.state.supplies.hasCrowbar);
+      if (chest.trapped && !chest.trapDisarmed && forcer) {
+        this.addLog(
+          `Forcing the trapped chest springs the concealed mechanism right in ${forcer.name}’s face (-2 Save)!`,
+          'danger'
+        );
+        this.triggerChestLockTrap(chest, forcer, 2);
+        if (!forcer.alive) {
+          this.emit();
+          return;
+        }
+      }
+      const crowbarBonus = hasCrowbar ? 4 : 0;
+      const roll = rollDie(20) + (forcer ? abilityMod(forcer.abilities.str) : 0) + crowbarBonus;
+      floor.turnClock = (floor.turnClock ?? 0) + (hasCrowbar ? 3 : 5);
+      this.emitDungeonNoise(floor, chest.x, chest.y, hasCrowbar ? 6 : 9, false, true);
+      if (roll >= 13) {
+        chest.locked = false;
+        chest.jammed = false;
+        sfx.play('door');
+        this.vfx.triggerShake(hasCrowbar ? 3 : 5, 160);
+        this.spawnFloat(chest.x, chest.y - 0.35, hasCrowbar ? 'PRIED OPEN!' : 'SMASHED!', '#ff9447');
+        this.addLog(
+          hasCrowbar
+            ? `${forcer?.name ?? 'Party'} leverages the Crowbar to pry the chest padlock apart (roll ${roll} vs 13, noisy!).`
+            : `${forcer?.name ?? 'Party'} smashes the chest lid open with a thunderous crash (roll ${roll} vs 13)!`,
+          'warn'
+        );
+        this.tryOpenChest(floor, chest, undefined, hasCrowbar ? 'crowbar' : 'smash');
+        this.emit();
+        return;
+      }
+      sfx.play('miss');
+      this.vfx.triggerShake(3, 120);
+      this.spawnFloat(chest.x, chest.y, 'HELD FAST!', '#ff9447');
+      this.addLog(
+        `${forcer?.name ?? 'Party'} fails to force the chest padlock (roll ${roll} vs 13${hasCrowbar ? ', incl. +4 Crowbar' : ''}) — the loud banging echoes through nearby chambers!`,
+        'warn'
+      );
+      this.advanceExplorationTurn(floor);
+      this.emit();
+      return;
+    }
+
+    if (method === 'open') {
+      this.tryOpenChest(floor, chest);
+      this.emit();
+    }
+  }
+
+  private attemptUnlockDoor(
+    floor: DungeonFloor,
+    nx: number,
+    ny: number,
+    explicitMethod?: LockActionMethod
+  ): void {
     const thief = this.getLivingHeroes().find((m) => m.heroClass === 'thief');
     const leader = this.getLeader();
+    const doorKey = `${nx},${ny}`;
+    const isJammed = Boolean(floor.jammedDoors?.includes(doorKey));
 
-    // 1. Living Thief picks generic locked doors first (silently, earning +15 XP & crisp feedback!)
-    if (thief) {
+    if (explicitMethod === 'knock') {
+      const caster = this.getLivingHeroes().find(
+        (h) => h.spellsRemaining.includes('knock') || h.scrolls.includes('knock')
+      );
+      if (!caster) return;
+      const src = this.consumeSpellOrScroll(caster, 'knock');
+      if (!src) return;
+      floor.tiles[ny][nx] = 'door_open';
+      if (floor.jammedDoors) floor.jammedDoors = floor.jammedDoors.filter((k) => k !== doorKey);
+      sfx.play('magic');
+      this.vfx.spawnArcaneImpact(nx, ny, '130, 220, 255');
+      this.spawnFloat(nx, ny, 'KNOCK!', '#7ce2ff');
+      this.addLog(
+        `${caster.name} casts KNOCK${src === 'scroll' ? ' (Scroll)' : ''} — the iron bolt slides back silently!`,
+        'magic'
+      );
+      this.advanceExplorationTurn(floor);
+      this.recomputeVisibility();
+      this.checkForCombatTrigger();
+      return;
+    }
+
+    if (
+      (explicitMethod === 'key' || (!explicitMethod && (!thief || isJammed))) &&
+      this.state.keys &&
+      this.state.keys.length > 0
+    ) {
+      const key = this.state.keys[0];
+      floor.tiles[ny][nx] = 'door_open';
+      if (floor.jammedDoors) floor.jammedDoors = floor.jammedDoors.filter((k) => k !== doorKey);
+      sfx.play('lockpick');
+      this.spawnFloat(nx, ny, 'KEY UNLOCK!', '#ffd859');
+      this.addLog(`Unlocked the iron-bound door silently using ${key.name}!`, 'good');
+      this.advanceExplorationTurn(floor);
+      this.recomputeVisibility();
+      this.checkForCombatTrigger();
+      return;
+    }
+
+    if ((explicitMethod === 'pick' || (!explicitMethod && thief && !isJammed)) && thief && !isJammed) {
       const hasTools = Boolean(this.state.supplies.hasThievesTools);
       const skills = getThiefSkills(thief, hasTools, leader?.id === thief.id);
       const roll = rollDie(100);
@@ -11569,60 +12044,65 @@ export class GameController {
         this.checkForCombatTrigger();
         return;
       }
+      if (!floor.jammedDoors) floor.jammedDoors = [];
+      if (!floor.jammedDoors.includes(doorKey)) floor.jammedDoors.push(doorKey);
       sfx.play('miss');
-      this.spawnFloat(nx, ny, 'PICK SLIPPED!', '#ff9447');
-      this.addLog(
-        `${thief.name}'s lockpick slips (${roll} vs ${skills.openLocksPct}%) — bump again to retry${hasTools ? '' : " (buy Thieves' Tools at the Outfitter for +15%)"}!`,
-        'warn'
-      );
+      if (roll >= 95 && hasTools) {
+        this.state.supplies.hasThievesTools = false;
+        this.spawnFloat(nx, ny, 'TOOLS SNAPPED!', '#ff5c5c');
+        this.addLog(
+          `SNAP!! ${thief.name} suffers a catastrophic lockpick fumble (${roll} vs ${skills.openLocksPct}%) — the pick shears off inside the keyhole! The door lock is JAMMED and your Thieves’ Tools are broken (buy a new set in Town).`,
+          'danger'
+        );
+      } else {
+        this.spawnFloat(nx, ny, 'LOCK JAMMED!', '#ff9447');
+        this.addLog(
+          `JAMMED! ${thief.name}’s pick binds the tumblers (${roll} vs ${skills.openLocksPct}%) — the door lock is JAMMED and cannot be picked again! (Force with Crowbar/STR, use a Key, or cast Knock.)`,
+          'warn'
+        );
+      }
       this.advanceExplorationTurn(floor);
       return;
     }
 
-    // 2. Named Dungeon Key unlocks silently if no Thief is present
-    if (this.state.keys && this.state.keys.length > 0) {
-      const key = this.state.keys[0];
-      floor.tiles[ny][nx] = 'door_open';
-      sfx.play('lockpick');
-      this.spawnFloat(nx, ny, 'KEY UNLOCK!', '#ffd859');
-      this.addLog(`Unlocked the iron-bound door silently using ${key.name}!`, 'good');
-      this.advanceExplorationTurn(floor);
-      this.recomputeVisibility();
-      this.checkForCombatTrigger();
-      return;
-    }
-
-    // Non-thief forces the lock loudly (STR check + Crowbar leverage, advances wandering monster clock!)
     const strongest = [...this.getLivingHeroes()].sort((a, b) => b.abilities.str - a.abilities.str)[0];
     const strMod = strongest ? abilityMod(strongest.abilities.str) : 0;
-    const crowbarBonus = this.state.supplies.hasCrowbar ? 4 : 0;
+    const hasCrowbar = Boolean(this.state.supplies.hasCrowbar);
+    const crowbarBonus = hasCrowbar ? 4 : 0;
     const roll = rollDie(20) + strMod + crowbarBonus;
-    floor.turnClock = (floor.turnClock ?? 0) + 4;
+    floor.turnClock = (floor.turnClock ?? 0) + (hasCrowbar ? 3 : 5);
     if (roll >= 13) {
       floor.tiles[ny][nx] = 'door_open';
-      this.spawnFloat(nx, ny, crowbarBonus > 0 ? 'PRIED!' : 'SMASHED!', '#ff9447');
+      if (floor.jammedDoors) floor.jammedDoors = floor.jammedDoors.filter((k) => k !== doorKey);
+      sfx.play('door');
+      this.vfx.triggerShake(hasCrowbar ? 3 : 5, 160);
+      this.spawnFloat(nx, ny, hasCrowbar ? 'PRIED!' : 'SMASHED!', '#ff9447');
       this.addLog(
-        crowbarBonus > 0
-          ? `${strongest?.name ?? 'Party'} leverages the Crowbar to pry the locked door open!`
-          : `${strongest?.name ?? 'Party'} shoulders the locked door open with a loud crash!`,
+        hasCrowbar
+          ? `${strongest?.name ?? 'Party'} leverages the Crowbar to pry the locked door open (roll ${roll} vs 13, noisy)!`
+          : `${strongest?.name ?? 'Party'} smashes the locked door open with a thunderous crash (roll ${roll} vs 13)!`,
         'warn'
       );
-      this.emitDungeonNoise(floor, nx, ny, crowbarBonus > 0 ? 5 : 8);
+      this.emitDungeonNoise(floor, nx, ny, hasCrowbar ? 6 : 9, false, true);
       this.recomputeVisibility();
       this.checkForCombatTrigger();
     } else {
+      sfx.play('miss');
+      this.vfx.triggerShake(3, 120);
+      this.spawnFloat(nx, ny, 'HELD FAST!', '#ff9447');
       this.addLog(
-        `The iron-bound door holds fast (STR roll ${roll} vs 13${crowbarBonus > 0 ? ', incl. +4 Crowbar' : ''}) — the noise echoes down the hall!`,
+        `The iron-bound door holds fast (STR roll ${roll} vs 13${hasCrowbar ? ', incl. +4 Crowbar' : ''}) — the loud crash echoes down the hall!`,
         'warn'
       );
-      this.emitDungeonNoise(floor, nx, ny, 7);
+      this.emitDungeonNoise(floor, nx, ny, hasCrowbar ? 6 : 9, false, true);
       this.advanceExplorationTurn(floor);
     }
   }
 
   private triggerChestLockTrap(
     chest: DungeonFloor['chests'][number],
-    victim: PartyMember
+    victim: PartyMember,
+    savePenalty = 0
   ): void {
     const trapKind = chest.trapped;
     if (!trapKind || chest.trapDisarmed) return;
@@ -11639,15 +12119,17 @@ export class GameController {
       } else {
         const dmg = rollDie(4);
         const save = this.rollSavingThrow(victim, 'deathPoison');
-        if (!save.passed) victim.poisoned = true;
-        this.spawnFloat(victim.x, victim.y, save.passed ? `NEEDLE -${dmg}` : `POISON NEEDLE -${dmg}!`, '#a6e84f');
+        const adjRoll = save.roll - savePenalty;
+        const passed = adjRoll >= save.target;
+        if (!passed) victim.poisoned = true;
+        this.spawnFloat(victim.x, victim.y, passed ? `NEEDLE -${dmg}` : `POISON NEEDLE -${dmg}!`, '#a6e84f');
         this.addLog(
-          save.passed
-            ? `SNAP! A spring-loaded Poison Needle pricks ${victim.name} for ${dmg} dmg (Saved vs Poison ${save.roll} vs ${save.target})!`
-            : `SNAP! A concealed Poison Needle stabs ${victim.name} for ${dmg} dmg (failed Save ${save.roll} vs ${save.target}) — VENOM courses through their veins!`,
+          passed
+            ? `SNAP! A spring-loaded Poison Needle pricks ${victim.name} for ${dmg} dmg (Saved vs Poison ${adjRoll} vs ${save.target})!`
+            : `SNAP! A concealed Poison Needle stabs ${victim.name} for ${dmg} dmg (failed Save ${adjRoll} vs ${save.target}${savePenalty > 0 ? ', -2 smash' : ''}) — VENOM courses through their veins!`,
           'danger'
         );
-        this.damagePartyMember(victim, dmg, 'Chest Poison Needle Trap', save.passed);
+        this.damagePartyMember(victim, dmg, 'Chest Poison Needle Trap', passed);
       }
     } else if (trapKind === 'gas_blister') {
       this.vfx.spawnPoisonBurst(chest.x, chest.y);
@@ -11656,10 +12138,12 @@ export class GameController {
         if (Math.hypot(m.x - chest.x, m.y - chest.y) <= 2.5) {
           if (this.isMemberPoisonImmune(m)) continue;
           const save = this.rollSavingThrow(m, 'deathPoison');
-          const dmg = save.passed ? rollDie(3) : rollDice(2, 4);
-          if (!save.passed) m.stenchedRounds = Math.max(m.stenchedRounds ?? 0, 3);
+          const adjRoll = save.roll - (m.id === victim.id ? savePenalty : 0);
+          const passed = adjRoll >= save.target;
+          const dmg = passed ? rollDie(3) : rollDice(2, 4);
+          if (!passed) m.stenchedRounds = Math.max(m.stenchedRounds ?? 0, 3);
           this.spawnFloat(m.x, m.y, `GAS -${dmg}`, '#a6e84f');
-          this.damagePartyMember(m, dmg, 'Chest Gas Blister Trap', save.passed);
+          this.damagePartyMember(m, dmg, 'Chest Gas Blister Trap', passed);
         }
       }
       this.addLog(
@@ -11680,9 +12164,10 @@ export class GameController {
   private tryOpenChest(
     floor: DungeonFloor,
     chest: DungeonFloor['chests'][number],
-    combatActor?: PartyMember
+    combatActor?: PartyMember,
+    forceMode?: 'crowbar' | 'smash'
   ): void {
-    let forcedByBruteStrength = false;
+    let forcedKind: 'crowbar' | 'smash' | null = forceMode ?? null;
     const thief = combatActor
       ? combatActor.heroClass === 'thief'
         ? combatActor
@@ -11698,7 +12183,7 @@ export class GameController {
           : chest.trapped === 'gas_blister'
             ? 'Gas Blister'
             : 'Spring Dart';
-      if (thief) {
+      if (thief && !chest.trapDisarmFailed && !forceMode) {
         chest.trapDetected = true;
         const hasTools = Boolean(this.state.supplies.hasThievesTools);
         const skills = getThiefSkills(thief, hasTools, leader?.id === thief.id);
@@ -11719,7 +12204,7 @@ export class GameController {
             `${thief.name}'s pick slips on the ${trapLabel} lock trap (${roll} vs ${skills.findRemoveTrapsPct}%)!`,
             'danger'
           );
-          this.triggerChestLockTrap(chest, thief);
+          this.triggerChestLockTrap(chest, thief, 0);
           if (!thief.alive) {
             this.emit();
             return;
@@ -11730,7 +12215,7 @@ export class GameController {
           combatActor ??
           [...this.getLivingHeroes()].sort((a, b) => b.abilities.str - a.abilities.str)[0];
         if (victim) {
-          this.triggerChestLockTrap(chest, victim);
+          this.triggerChestLockTrap(chest, victim, forceMode ? 2 : 0);
           if (!victim.alive) {
             this.emit();
             return;
@@ -11739,9 +12224,9 @@ export class GameController {
       }
     }
 
-    // Step B: Chest Lockpicking vs Loud Brute Force!
+    // Step B: Chest Lockpicking vs Loud Brute Force (for combat / direct calls)
     if (chest.locked) {
-      if (thief) {
+      if (thief && !chest.jammed && !forceMode) {
         const hasTools = Boolean(this.state.supplies.hasThievesTools);
         const skills = getThiefSkills(thief, hasTools, leader?.id === thief.id);
         const roll = rollDie(100);
@@ -11756,12 +12241,22 @@ export class GameController {
             'good'
           );
         } else {
+          chest.jammed = true;
           sfx.play('miss');
-          this.spawnFloat(chest.x, chest.y, 'PICK SLIPPED!', '#ff9447');
-          this.addLog(
-            `${thief.name} fumbles the chest lock (${roll} vs ${skills.openLocksPct}%) — try again!`,
-            'warn'
-          );
+          if (roll >= 95 && hasTools) {
+            this.state.supplies.hasThievesTools = false;
+            this.spawnFloat(chest.x, chest.y, 'TOOLS SNAPPED!', '#ff5c5c');
+            this.addLog(
+              `SNAP!! ${thief.name} snaps their lockpick inside the padlock (${roll} vs ${skills.openLocksPct}%) — chest is JAMMED and Thieves’ Tools are ruined!`,
+              'danger'
+            );
+          } else {
+            this.spawnFloat(chest.x, chest.y, 'LOCK JAMMED!', '#ff9447');
+            this.addLog(
+              `JAMMED! ${thief.name} fumbles the chest padlock (${roll} vs ${skills.openLocksPct}%) — lock is jammed and must be forced, keyed, or opened with Knock!`,
+              'warn'
+            );
+          }
           if (!combatActor) this.advanceExplorationTurn(floor);
           return;
         }
@@ -11769,25 +12264,27 @@ export class GameController {
         const forcer =
           combatActor ??
           [...this.getLivingHeroes()].sort((a, b) => b.abilities.str - a.abilities.str)[0];
-        const crowbarBonus = this.state.supplies.hasCrowbar ? 4 : 0;
+        const hasCrowbar = Boolean(this.state.supplies.hasCrowbar);
+        const crowbarBonus = hasCrowbar ? 4 : 0;
         const roll = rollDie(20) + (forcer ? abilityMod(forcer.abilities.str) : 0) + crowbarBonus;
-        floor.turnClock = (floor.turnClock ?? 0) + 3;
-        this.emitDungeonNoise(floor, chest.x, chest.y, crowbarBonus > 0 ? 5 : 7);
+        floor.turnClock = (floor.turnClock ?? 0) + (hasCrowbar ? 3 : 5);
+        this.emitDungeonNoise(floor, chest.x, chest.y, hasCrowbar ? 6 : 9, false, true);
         if (roll >= 13) {
           chest.locked = false;
-          forcedByBruteStrength = true;
-          this.spawnFloat(chest.x, chest.y - 0.35, crowbarBonus > 0 ? 'PRIED OPEN!' : 'SMASHED!', '#ff9447');
+          chest.jammed = false;
+          forcedKind = hasCrowbar ? 'crowbar' : 'smash';
+          this.spawnFloat(chest.x, chest.y - 0.35, hasCrowbar ? 'PRIED OPEN!' : 'SMASHED!', '#ff9447');
           this.addLog(
-            crowbarBonus > 0
+            hasCrowbar
               ? `${forcer?.name ?? 'Party'} pries the padlock off with the Crowbar (noisy!)!`
               : `${forcer?.name ?? 'Party'} smashes open the padlock with a loud crash!`,
             'warn'
           );
         } else {
           sfx.play('miss');
-          this.spawnFloat(chest.x, chest.y, 'LOCKED!', '#ff9447');
+          this.spawnFloat(chest.x, chest.y, 'HELD FAST!', '#ff9447');
           this.addLog(
-            `${forcer?.name ?? 'Party'} fails to force the locked chest (roll ${roll} vs 13${crowbarBonus > 0 ? ', incl. +4 Crowbar' : ''}) — noise echoes down the corridor!`,
+            `${forcer?.name ?? 'Party'} fails to force the locked chest (roll ${roll} vs 13${hasCrowbar ? ', incl. +4 Crowbar' : ''}) — noise echoes down the corridor!`,
             'warn'
           );
           if (!combatActor) this.advanceExplorationTurn(floor);
@@ -11838,7 +12335,16 @@ export class GameController {
     }
     this.state.delveStreak = (this.state.delveStreak ?? 0) + 1;
     const mom = getDelveMomentum(this.state.delveStreak);
-    const boostedGold = Math.round(chest.gold * mom.goldMult);
+    let boostedGold = Math.round(chest.gold * mom.goldMult);
+    const fragileBreakChance = forcedKind === 'smash' ? 0.5 : forcedKind === 'crowbar' ? 0.2 : 0;
+    if (forcedKind === 'smash' && boostedGold > 5) {
+      const lostGp = Math.max(1, Math.round(boostedGold * 0.15));
+      boostedGold = Math.max(1, boostedGold - lostGp);
+      this.addLog(
+        `SCATTERED COINS! Smashing the chest spilled ${lostGp} GP into dark floor cracks.`,
+        'warn'
+      );
+    }
     this.state.carriedGp += boostedGold;
     sfx.play('chest');
     this.vfx.spawnGoldSparkle(chest.x, chest.y);
@@ -11846,8 +12352,14 @@ export class GameController {
     const extras: string[] = [];
 
     if (chest.bonusItem === 'oil') {
-      this.state.supplies.oilFlasks += 1;
-      extras.push('1 Flask of Oil');
+      if (fragileBreakChance > 0 && Math.random() < fragileBreakChance) {
+        this.spawnFloat(chest.x, chest.y - 0.65, 'OIL SHATTERED!', '#ff6b6b');
+        this.addLog('CRACK! Forcing the chest shattered a glass Flask of Oil inside!', 'danger');
+        chest.bonusItem = undefined;
+      } else {
+        this.state.supplies.oilFlasks += 1;
+        extras.push('1 Flask of Oil');
+      }
     } else if (chest.bonusItem === 'torch') {
       this.state.supplies.torches += 2;
       extras.push('2 Torches');
@@ -11861,14 +12373,35 @@ export class GameController {
       );
     }
 
-    if (chest.lootItem) {
-      if (forcedByBruteStrength && chest.lootItem.category === 'potion' && Math.random() < 0.4) {
-        this.spawnFloat(chest.x, chest.y - 0.7, 'POTION SHATTERED!', '#ff6b6b');
+    if (chest.lootItem && fragileBreakChance > 0 && !chest.lootItem.questId) {
+      const cat = chest.lootItem.category;
+      const isChargedWand = cat === 'trinket' && typeof chest.lootItem.charges === 'number';
+      if ((cat === 'potion' || cat === 'scroll') && Math.random() < fragileBreakChance) {
+        const ruinVerb = cat === 'potion' ? 'shattered' : 'tore and ruined';
+        this.spawnFloat(chest.x, chest.y - 0.7, cat === 'potion' ? 'POTION SHATTERED!' : 'SCROLL TORN!', '#ff6b6b');
         this.addLog(
-          `CRACK! Forcing the locked chest shattered a fragile ${chest.lootItem.name} inside — a Thief's lockpicks would have saved it!`,
+          `CRACK! Forcing the locked chest ${ruinVerb} a fragile ${chest.lootItem.name} inside!`,
           'danger'
         );
         chest.lootItem = undefined;
+      } else if (isChargedWand && Math.random() < fragileBreakChance) {
+        const oldCh = chest.lootItem.charges ?? 1;
+        if (oldCh > 2) {
+          const newCh = Math.max(1, Math.floor(oldCh / 2));
+          chest.lootItem.charges = newCh;
+          this.spawnFloat(chest.x, chest.y - 0.7, 'WAND CRACKED!', '#ff9447');
+          this.addLog(
+            `CRACK! Forcing the chest splintered ${chest.lootItem.name}, draining half its charges (${oldCh} → ${newCh})!`,
+            'warn'
+          );
+        } else {
+          this.spawnFloat(chest.x, chest.y - 0.7, 'WAND SNAPPED!', '#ff6b6b');
+          this.addLog(
+            `SNAP! Forcing the locked chest snapped ${chest.lootItem.name} clean in two!`,
+            'danger'
+          );
+          chest.lootItem = undefined;
+        }
       }
     }
 
@@ -12032,6 +12565,34 @@ export class GameController {
     if (found > 0) {
       this.addLog(`Tapped the flagstones with the 10' pole — detected ${found} hidden trap!`, 'gold');
     } else {
+      const adjTrap = floor.traps.find(
+        (t) =>
+          t.detected &&
+          !t.triggered &&
+          !t.disarmed &&
+          Math.abs(t.x - leader.x) + Math.abs(t.y - leader.y) === 1
+      );
+      if (adjTrap) {
+        adjTrap.triggered = true;
+        sfx.play('trap');
+        if (adjTrap.kind === 'gas_vent') {
+          this.spawnGasCloud(floor, adjTrap.x, adjTrap.y);
+        }
+        this.spawnFloat(adjTrap.x, adjTrap.y, 'POLE SPRUNG!', '#ffd859');
+        const tLabel =
+          adjTrap.kind === 'gas_vent'
+            ? 'Gas Vent'
+            : adjTrap.kind === 'poison_needle'
+              ? 'Poison Needle'
+              : 'Pit Trap';
+        this.addLog(
+          `10' POLE TRICK! ${leader.name} prods the ${tLabel} from a safe distance and springs it harmlessly (noisy)!`,
+          'good'
+        );
+        this.emitDungeonNoise(floor, adjTrap.x, adjTrap.y, 6, false, false);
+        this.emit();
+        return;
+      }
       this.addLog(`Probed nearby flagstones with the 10' pole. All solid ahead.`, 'normal');
     }
     this.emit();
@@ -12311,7 +12872,7 @@ export class GameController {
 
     return (
       floor.traps.find((t) => {
-        if (!t.detected || t.triggered || t.disarmed) return false;
+        if (!t.detected || t.triggered || t.disarmed || t.disarmFailed) return false;
         if (targetX !== undefined && targetY !== undefined && (t.x !== targetX || t.y !== targetY)) {
           return false;
         }
@@ -12329,7 +12890,7 @@ export class GameController {
 
     return (
       floor.chests.find((c) => {
-        if (c.opened || !c.trapped || !c.trapDetected || c.trapDisarmed) return false;
+        if (c.opened || !c.trapped || !c.trapDetected || c.trapDisarmed || c.trapDisarmFailed) return false;
         if (targetX !== undefined && targetY !== undefined && (c.x !== targetX || c.y !== targetY)) {
           return false;
         }
@@ -12388,20 +12949,21 @@ export class GameController {
         return;
       }
 
-      if (roll > chance + 20) {
+      if (roll > chance + 15) {
         this.addLog(
           `${thief.name} fumbles on the ${chestTrapLabel} lock trap (${roll} vs ${chance}%) and springs the mechanism!`,
           'danger'
         );
-        this.triggerChestLockTrap(trappedChest, thief);
+        this.triggerChestLockTrap(trappedChest, thief, 0);
         this.emit();
         return;
       }
 
-      sfx.play('lockpick');
-      this.spawnFloat(trappedChest.x, trappedChest.y, 'JAMMED!', '#ffd859');
+      trappedChest.trapDisarmFailed = true;
+      sfx.play('miss');
+      this.spawnFloat(trappedChest.x, trappedChest.y, 'TRAP JAMMED!', '#ff9447');
       this.addLog(
-        `${thief.name}'s pick slips slightly on the ${chestTrapLabel} lock trap (${roll} vs ${chance}%) without springing it — try again!`,
+        `JAMMED ARMED! ${thief.name} fails to unhook the ${chestTrapLabel} (${roll} vs ${chance}%) — the pins lock up and cannot be disarmed safely!`,
         'warn'
       );
       this.emit();
@@ -12439,8 +13001,8 @@ export class GameController {
       return;
     }
 
-    // Classic B/X tension: narrow miss jams harmlessly; bad fumble (>20% over) springs the trap!
-    if (roll > chance + 20) {
+    // Classic B/X tension: narrow miss locks trap armed (no retry!); bad fumble (>15% over) springs it!
+    if (roll > chance + 15) {
       trap.triggered = true;
       sfx.play('trap');
       if (trap.kind === 'gas_vent') {
@@ -12484,10 +13046,11 @@ export class GameController {
         this.damagePartyMember(thief, dmg, 'Pit Trap', true);
       }
     } else {
+      trap.disarmFailed = true;
       sfx.play('miss');
-      this.spawnFloat(trap.x, trap.y, 'JAMMED', '#f5c542');
+      this.spawnFloat(trap.x, trap.y, 'TRAP JAMMED!', '#ff9447');
       this.addLog(
-        `${thief.name} fails to unhook the ${trapLabel} (${roll} vs ${chance}%), but avoids springing it. Try again carefully.`,
+        `JAMMED ARMED! ${thief.name} fails to unhook the ${trapLabel} (${roll} vs ${chance}%) — cannot disarm again! Bypass it or spring it safely with a 10' Pole [P].`,
         'warn'
       );
     }
@@ -13961,7 +14524,8 @@ export class GameController {
     nx: number,
     ny: number,
     radius: number,
-    quietNote = false
+    quietNote = false,
+    mobilizePatrol = false
   ): void {
     const listeners = floor.monsters
       .filter((m) => {
@@ -13972,15 +14536,34 @@ export class GameController {
       })
       .sort((a, b) => Math.hypot(a.x - nx, a.y - ny) - Math.hypot(b.x - nx, b.y - ny));
 
+    const maxDraw = mobilizePatrol ? 4 : 2;
     let movedCount = 0;
     for (const m of listeners) {
-      if (movedCount >= 2) break;
+      if (movedCount >= maxDraw) break;
+      if (mobilizePatrol) {
+        m.patrolTarget = { x: nx, y: ny };
+      }
       if (this.stepMonsterToward(floor, m, nx, ny, true)) {
         movedCount += 1;
       }
     }
     if (movedCount > 0 && !quietNote) {
-      this.addLog('Noise echoes down the stone halls — footsteps shift in nearby chambers!', 'warn');
+      this.addLog(
+        mobilizePatrol
+          ? `LOUD CRASH! ${movedCount} nearby dungeon denizen(s) hear the commotion and march toward the sound!`
+          : 'Noise echoes down the stone halls — footsteps shift in nearby chambers!',
+        mobilizePatrol ? 'danger' : 'warn'
+      );
+    }
+    if (mobilizePatrol && !this.state.combat.active && rollDie(6) === 1) {
+      const drawn = this.mobilizeUnalertedRoomPatrol(floor, nx, ny, false);
+      if (drawn.length > 0) {
+        sfx.play('alarm');
+        this.addLog(
+          `WANDERING PATROL DRAWN! The loud smashing alerts a roving pack (${drawn.length} foe(s)) heading your way!`,
+          'danger'
+        );
+      }
     }
   }
 
