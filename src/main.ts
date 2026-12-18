@@ -492,7 +492,12 @@ async function bootstrap(): Promise<void> {
     if (!controller.state.combat.active) {
       if (key === 'p') controller.probeTenFootPole();
       else if (key === 'f') controller.searchArea();
-      else if (key === 'l') controller.listenAtAdjacentDoor();
+      if (key === 'escape' && controller.exploreSpellAim) {
+        e.preventDefault();
+        controller.cancelExploreSpellAim();
+        return;
+      }
+      if (key === 'l') controller.listenAtAdjacentDoor();
       else if (key === 'r') controller.disarmAdjacentTrap();
       else if (key === 'o') controller.closeAdjacentDoor();
       else if (key === 'k') controller.spikeAdjacentDoor();

@@ -1234,11 +1234,15 @@ export class CanvasRenderer {
       }
     }
 
-    // 3. Tactical Combat Grid Overlays
-    if (this.controller.state.combat.active && this.controller.state.combat.phase === 'party') {
-      const reachable = this.controller.getReachableTilesForActive().tiles;
+    // 3. Tactical Combat Grid Overlays (and Out-of-Combat Fight-Opener Spell Targeting!)
+    const exploreAim = !this.controller.state.combat.active ? this.controller.exploreSpellAim : null;
+    if (
+      (this.controller.state.combat.active && this.controller.state.combat.phase === 'party') ||
+      exploreAim
+    ) {
+      const reachable = exploreAim ? new Map() : this.controller.getReachableTilesForActive().tiles;
       const targetables = this.controller.getTargetableTilesForActive();
-      const actMode = this.controller.state.combat.actionMode;
+      const actMode = exploreAim ? exploreAim.mode : this.controller.state.combat.actionMode;
       const isHealMode =
         actMode === 'cast_cure' ||
         actMode === 'cast_prot_evil' ||
@@ -1305,7 +1309,9 @@ export class CanvasRenderer {
       }
 
       // Live Fireball 3x3 & Lightning Bolt 6-tile AoE preview on hover (red warning if an ally would be hit!)
-      const activeCaster = this.controller.getActiveCombatMember();
+      const activeCaster = exploreAim
+        ? this.controller.state.party.find((m) => m.id === exploreAim.casterId && m.alive) ?? null
+        : this.controller.getActiveCombatMember();
       if (this.hoveredTile && activeCaster) {
         const hx = this.hoveredTile.x;
         const hy = this.hoveredTile.y;
@@ -2273,7 +2279,7 @@ export class CanvasRenderer {
             ? `${prop.name} (Examined)`
             : `${prop.name}${prop.oddityProbed ? ' [TESTED]' : ''} — Click or Bump [E] to investigate!`;
         } else if (prop.kind === 'oil_barrel' && !prop.used) {
-          text = `${prop.name} — Click (range 4) or Attack/Oil in combat for 3x3 fire blast!`;
+          text = `${prop.name} — Bump (WASD/Arrows) to roll · Click (range 4) or Attack/Oil to detonate (3×3 blast blows open adjacent doors!)`;
         } else if (prop.kind === 'lever') {
           text = prop.used
             ? `${prop.name} (Pulled — Shortcut Portcullis Raised)`
@@ -2301,6 +2307,13 @@ export class CanvasRenderer {
         } else if (prop.kind === 'shrine') {
           text = prop.used ? `${prop.name} (Spent)` : `${prop.name} — Click or Bump to inspect`;
         }
+      }
+    }
+
+    if (!text) {
+      const brazier = floor.braziers.find((b) => b.x === x && b.y === y);
+      if (brazier) {
+        text = 'Iron Coal Brazier — Bump (WASD/Arrows) to slide forward, shifting firelight or igniting webs!';
       }
     }
 

@@ -168,6 +168,9 @@ export class HudController {
   private selectedOutfitterHeroId: string | null = null;
   private selectedScribeCasterId: string | null = null;
   private sheetHeroId: string | null = null;
+  private sheetHeroTab: 'gear' | 'stats' | 'spells' | 'origin' = 'gear';
+  private sheetPackFilter: 'all' | 'gear' | 'potions' | 'scrolls' | 'relics' | 'supplies' = 'all';
+  private sheetShowAllMastery = false;
   private editingBioMemberId: string | null = null;
   private sheetNotice: { text: string; tone: 'good' | 'warn' | 'magic' } | null = null;
   private activeLootInfo: LootAcquiredInfo | null = null;
@@ -3356,6 +3359,33 @@ export class HudController {
       const knockCharges = countExploreCharges('knock');
       const findTrapsCharges = countExploreCharges('find-traps');
       const invisCharges = countExploreCharges('invisibility');
+      const exploreOpenerSpells: Array<{ id: SpellId; label: string; tip: string }> = [
+        { id: 'sleep', label: 'Sleep', tip: 'Aim Sleep out of combat (6-tile range, LOS) to open a fight by putting up to 2d8 HD of foes to sleep!' },
+        { id: 'magic-missile', label: 'M.Missile', tip: 'Aim Magic Missile out of combat (auto-hit 1d6+1 force bolts) to open a fight or detonate an oil cask!' },
+        { id: 'web', label: 'Web', tip: 'Aim Web out of combat (3x3 area) to snare foes before they can charge!' },
+        { id: 'fireball', label: 'Fireball', tip: 'Aim Fireball out of combat (3x3 explosive blast) to ambush a room!' },
+        { id: 'lightning-bolt', label: 'Lightning', tip: 'Aim Lightning Bolt out of combat (6-tile piercing line) down a corridor!' },
+        { id: 'charm-person', label: 'Charm', tip: 'Aim Charm Person out of combat to turn a humanoid foe into an ally!' },
+        { id: 'hold-person', label: 'Hold', tip: 'Aim Hold Person out of combat to paralyze a living foe before battle!' },
+        { id: 'shield', label: 'Shield', tip: 'Pre-cast Shield (+4 AC for 12 rounds) before opening a dangerous door!' },
+        { id: 'mirror-image', label: 'Mirrors', tip: 'Pre-cast Mirror Image (1d4 illusory decoys) before engaging!' },
+        { id: 'bless', label: 'Bless', tip: 'Pre-cast Bless (+1 ATK & Morale to the whole party) before a tough room!' },
+        { id: 'protection-from-evil', label: 'Prot.Evil', tip: 'Pre-cast Protection from Evil on your point hero (+2 AC, +1 Saves, Ghoul ward)!' },
+        { id: 'haste', label: 'Haste', tip: 'Pre-cast Haste (double movement & +1 bonus attack) right before charging in!' },
+        { id: 'striking', label: 'Striking', tip: 'Pre-cast Striking (+1d6 magical weapon damage, hits silver/magic-only foes) on point hero!' },
+      ];
+      const aimNow = this.controller.exploreSpellAim;
+      const openerBtnsHtml = exploreOpenerSpells
+        .map((sp) => {
+          const ch = countExploreCharges(sp.id);
+          if (ch <= 0) return '';
+          const isAiming = aimNow?.spellId === sp.id;
+          return `<button type="button" class="btn ${isAiming ? 'active btn-gold' : ''}" data-action="cast-explore-opener" data-spell="${sp.id}" title="${esc(sp.tip)}">${isAiming ? `🎯 ${sp.label}` : `✨ ${sp.label}`} (${ch})</button>`;
+        })
+        .join('');
+      const cancelAimBtn = aimNow
+        ? `<button type="button" class="btn btn-danger" data-action="cancel-explore-aim">✕ Cancel ${esc(SPELLS[aimNow.spellId]?.name ?? 'Spell')} [Esc]</button>`
+        : '';
       const lowLight = this.controller.isPartyInDarkness() || state.supplies.torchTurnsLeft <= 15;
       const thief = this.controller.getLivingHeroes().find((m) => m.heroClass === 'thief');
       const nearbyTrap = this.controller.getNearbyDisarmableTrap();
@@ -3475,6 +3505,8 @@ export class HudController {
             ? `<button type="button" class="btn" data-action="cast-explore-utility" data-spell="invisibility" title="Cast Invisibility (Lv2) on party leader: unseen until they strike (+4 ATK first hit)!">Invis (${invisCharges})</button>`
             : ''
         }
+        ${openerBtnsHtml}
+        ${cancelAimBtn}
         ${
           nearbyNpc
             ? `<button type="button" class="btn btn-gold" data-action="talk-npc" data-npc-id="${esc(nearbyNpc.npcId)}" data-dungeon-npc-id="${esc(nearbyNpc.id)}" title="Speak with ${esc(nearbyNpc.name)}">[E] Talk: ${esc(nearbyNpc.name)}</button>`
@@ -3560,16 +3592,18 @@ export class HudController {
     const remainingSpells = castableSpells.filter((sp) => !usedSpells.has(sp));
 
     // Row 1, Col 3: End Turn / Finish Round ([5])
-    const undoSnap = this.controller.getLastUndoableEndedTurn();
+    const undoAction = this.controller.getLastUndoableCombatAction();
     const awaitingConfirm = this.controller.awaitingRoundEndConfirm;
     const endTurnBtn = awaitingConfirm
       ? `<button type="button" class="btn btn-gold" data-action="combat-end-turn" title="Finish the party phase and pass the round to enemies">[5] Finish Round</button>`
       : `<button type="button" class="btn" data-action="combat-end-turn" ${disabled ? 'disabled' : ''} title="End the active character's turn">[5] End Turn</button>`;
 
-    // Row 2, Col 3: Undo Ended Turn ([Z]) — fixed slot so buttons never jump!
-    const undoBtn = undoSnap
-      ? `<button type="button" class="btn ${awaitingConfirm ? 'btn-gold' : ''}" data-action="combat-undo-turn" title="Restore ${esc(undoSnap.memberName)}'s ended turn">[Z] Undo (${esc(undoSnap.memberName)})</button>`
-      : `<button type="button" class="btn btn-slot-empty" disabled title="No ended hero turn to undo this round">[Z] Undo</button>`;
+    // Row 2, Col 3: Undo Move / Ended Turn ([Z]) — fixed slot so buttons never jump!
+    const undoBtn = undoAction
+      ? undoAction.kind === 'move'
+        ? `<button type="button" class="btn" data-action="combat-undo-turn" title="Undo ${esc(undoAction.memberName)}'s last movement step">[Z] Undo Move</button>`
+        : `<button type="button" class="btn ${awaitingConfirm ? 'btn-gold' : ''}" data-action="combat-undo-turn" title="Restore ${esc(undoAction.memberName)}'s ended turn">[Z] Undo (${esc(undoAction.memberName)})</button>`
+      : `<button type="button" class="btn btn-slot-empty" disabled title="No move or ended hero turn to undo this round">[Z] Undo</button>`;
 
     // Row 4, Col 1: Non-Lethal Subdue Toggle ([U])
     const curFloor = getCurrentFloor(state);
@@ -6782,16 +6816,92 @@ export class HudController {
     const backup = member.backupWeaponId ? WEAPONS[member.backupWeaponId] : null;
     const armor = ARMORS[member.armorId] ?? ARMORS.unarmored;
     const maxSlots = getMaxSpellSlots(member);
+    const hasSpellsTab = member.kind === 'hero' && (maxSlots > 0 || member.spellbook.length > 0);
+    const hasOriginTab = member.kind === 'hero';
+    if (this.sheetHeroTab === 'spells' && !hasSpellsTab) this.sheetHeroTab = 'gear';
+    if (this.sheetHeroTab === 'origin' && !hasOriginTab) this.sheetHeroTab = 'gear';
 
-    const pickerHtml = living
-      .map(
-        (m) =>
-          `<button type="button" class="btn btn-sm ${m.id === member.id ? 'active' : ''}" data-action="sheet-pick" data-member-id="${m.id}">${esc(m.name)} (${getRoleShortLabel(m)})</button>`
-      )
+    const enc = computePartyEncumbrance(state);
+    const encPct = Math.min(100, Math.round((enc.loadCn / Math.max(1, enc.capacityCn)) * 100));
+    const encTierCls = enc.tier === 'overloaded' ? 'overloaded' : enc.tier === 'heavy' ? 'heavy' : '';
+    const looseCoins = state.carriedGp + state.treasuryGp;
+    const excessCn = Math.max(0, enc.loadCn - enc.capacityCn);
+    const dropExcessGpBtn =
+      !isTown && enc.tier === 'overloaded' && looseCoins > 0
+        ? `<button type="button" class="btn btn-sm btn-danger" data-action="drop-excess-gold" title="Drop ${Math.min(looseCoins, excessCn)} GP to clear Overloaded penalties">Drop ${Math.min(looseCoins, excessCn)}g</button>`
+        : '';
+
+    const hpBarClass = (hp: number, maxHp: number): string => {
+      const ratio = hp / Math.max(1, maxHp);
+      if (ratio <= 0.3) return 'hp-low';
+      if (ratio <= 0.6) return 'hp-warn';
+      return 'hp-good';
+    };
+
+    const xpProgressFor = (m: PartyMember): { pct: number; label: string; ready: boolean; max: boolean } => {
+      if (m.kind !== 'hero' || !m.heroClass) {
+        return { pct: 0, label: 'Hireling', ready: false, max: false };
+      }
+      if (m.level >= 6) {
+        return { pct: 100, label: `${m.xp.toLocaleString()} XP (MAX)`, ready: false, max: true };
+      }
+      const ready = canLevelUp(m);
+      const floorXp = CLASS_META[m.heroClass].xpTable[m.level] ?? 0;
+      const span = Math.max(1, m.nextLevelXp - floorXp);
+      const pct = ready ? 100 : Math.max(0, Math.min(100, Math.round(((m.xp - floorXp) / span) * 100)));
+      const label = ready
+        ? `${m.xp.toLocaleString()} / ${m.nextLevelXp.toLocaleString()} XP · READY!`
+        : `${m.xp.toLocaleString()} / ${m.nextLevelXp.toLocaleString()} XP`;
+      return { pct, label, ready, max: false };
+    };
+
+    // Live Party Roster Strip (portraits + HP bars + XP bars + Level-Up / Mastery badges)
+    const rosterHtml = living
+      .map((m) => {
+        const hpPct = Math.max(0, Math.min(100, Math.round((m.hp / Math.max(1, m.maxHp)) * 100)));
+        const hpCls = hpBarClass(m.hp, m.maxHp);
+        const xpInfo = xpProgressFor(m);
+        const mPts = m.kind === 'hero' ? (m.masteryPoints ?? 0) : 0;
+        const tags: string[] = [];
+        if (xpInfo.ready) {
+          tags.push(
+            `<span class="sheet-mini-tag gold" title="${isTown ? 'Ready to Level Up!' : 'Ready to Level Up (Return to Town)'}">★ LVL</span>`
+          );
+        }
+        if (mPts > 0) {
+          tags.push(`<span class="sheet-mini-tag gold" title="${mPts} Weapon Mastery point(s) available">+${mPts}M</span>`);
+        }
+        if (m.poisoned) tags.push('<span class="sheet-mini-tag danger">PSN</span>');
+        if (m.diseased) tags.push('<span class="sheet-mini-tag danger">DIS</span>');
+        return `
+          <button type="button" class="sheet-roster-card ${m.id === member.id ? 'active' : ''} ${xpInfo.ready ? 'lvl-ready' : ''}" data-action="sheet-pick" data-member-id="${m.id}">
+            <img class="sheet-roster-portrait" src="${this.portraitFor(m)}" alt="${esc(m.name)}" />
+            <div class="sheet-roster-info">
+              <div class="sheet-roster-top">
+                <span class="sheet-roster-name">${esc(m.name)} <span style="color:#8da6c9;font-weight:500;font-size:10px;">${esc(getRoleShortLabel(m))}${m.kind === 'hero' ? ` ${m.level}` : ''}</span></span>
+                <span class="sheet-roster-tags">${tags.join('')}</span>
+              </div>
+              <div class="sheet-mini-meter">
+                <div class="sheet-mini-bar"><div class="sheet-mini-bar-fill ${hpCls}" style="inline-size:${hpPct}%"></div></div>
+                <span style="min-inline-size:38px;text-align:right;">${m.hp}/${m.maxHp}</span>
+              </div>
+              ${
+                m.kind === 'hero'
+                  ? `<div class="sheet-mini-meter">
+                      <div class="sheet-mini-bar"><div class="sheet-mini-bar-fill ${xpInfo.ready ? 'xp-ready' : 'xp'}" style="inline-size:${xpInfo.pct}%"></div></div>
+                      <span style="min-inline-size:38px;text-align:right;color:${xpInfo.ready ? '#ffe27a' : '#85a6cf'};">${xpInfo.ready ? 'LVL!' : xpInfo.max ? 'MAX' : `${xpInfo.pct}%`}</span>
+                    </div>`
+                  : `<div class="sheet-mini-meter" style="color:#85a6cf;"><span>Loyalty ${m.morale ?? 8}</span></div>`
+              }
+            </div>
+          </button>
+        `;
+      })
       .join('');
 
+    // Spellbook tab HTML (for casters)
     let spellbookHtml = '';
-    if (member.kind === 'hero' && (maxSlots > 0 || member.spellbook.length > 0)) {
+    if (hasSpellsTab) {
       if (maxSlots === 0) {
         spellbookHtml = `
           <div class="section-title">Divine Prayers (Unlocks at Level 2)</div>
@@ -6927,47 +7037,90 @@ export class HudController {
       }
     }
 
+    // Shared Pack items with category filtering & smart sorting (healing/usable items first!)
     const idCost = this.controller.getIdentifyCost();
     const availInkGp = isTown
       ? this.controller.getAvailableTownGp()
       : state.carriedGp + state.treasuryGp;
-    const packHtml =
-      state.pack.length > 0
-        ? state.pack
-            .map((item) => {
-              const displayName = item.identified
-                ? item.name
-                : `${item.unidentifiedName ?? 'Mysterious Relic'} (?)`;
-              let allowedHint = '';
-              let canSelectedUse = item.category !== 'relic';
-              if (item.category === 'weapon') {
-                const baseId = WEAPONS[item.templateId]
-                  ? item.templateId
-                  : (NAMED_ITEMS[item.templateId]?.baseTemplateId ?? item.templateId);
-                const def = WEAPONS[baseId];
-                if (def) {
-                  allowedHint = ` · ${def.allowedClasses.map((c) => CLASS_META[c].shortLabel).join('/')}`;
-                  canSelectedUse = Boolean(member.heroClass && def.allowedClasses.includes(member.heroClass));
-                }
-              } else if (item.category === 'armor') {
-                const baseId = ARMORS[item.templateId]
-                  ? item.templateId
-                  : (NAMED_ITEMS[item.templateId]?.baseTemplateId ?? item.templateId);
-                const def = ARMORS[baseId];
-                if (def) {
-                  allowedHint = ` · ${def.allowedClasses.map((c) => CLASS_META[c].shortLabel).join('/')}`;
-                  canSelectedUse = Boolean(member.heroClass && def.allowedClasses.includes(member.heroClass));
-                }
-              } else if (item.category === 'shield') {
-                canSelectedUse = Boolean(member.heroClass && CLASS_META[member.heroClass].canUseShield);
-                allowedHint = ' · Shield users';
-              } else if (item.category === 'ring' || item.category === 'trinket') {
-                canSelectedUse = member.kind === 'hero';
-              } else if (item.category === 'scroll' && item.spellId && item.spellId !== 'cure-light-wounds') {
-                canSelectedUse = isArcaneCaster(member);
-                allowedHint = ' · MU/Elf';
-              }
 
+    const getPackCategory = (item: (typeof state.pack)[number]): 'gear' | 'potions' | 'scrolls' | 'relics' => {
+      if (item.category === 'potion') return 'potions';
+      if (item.category === 'scroll' || (item.spellbookSpells && item.spellbookSpells.length > 0)) return 'scrolls';
+      if (item.category === 'relic') return 'relics';
+      return 'gear';
+    };
+
+    const packCounts = {
+      all: state.pack.length,
+      gear: state.pack.filter((i) => getPackCategory(i) === 'gear').length,
+      potions: state.pack.filter((i) => getPackCategory(i) === 'potions').length,
+      scrolls: state.pack.filter((i) => getPackCategory(i) === 'scrolls').length,
+      relics: state.pack.filter((i) => getPackCategory(i) === 'relics').length,
+    };
+
+    const filteredPack =
+      this.sheetPackFilter === 'all'
+        ? state.pack
+        : this.sheetPackFilter === 'supplies'
+          ? []
+          : state.pack.filter((i) => getPackCategory(i) === this.sheetPackFilter);
+
+    const memberWounded = member.hp < member.maxHp;
+    const packEntries = filteredPack.map((item, idx) => {
+      const displayName = item.identified
+        ? item.name
+        : `${item.unidentifiedName ?? 'Mysterious Relic'} (?)`;
+      let allowedHint = '';
+      let canSelectedUse = item.category !== 'relic';
+      if (item.category === 'weapon') {
+        const baseId = WEAPONS[item.templateId]
+          ? item.templateId
+          : (NAMED_ITEMS[item.templateId]?.baseTemplateId ?? item.templateId);
+        const def = WEAPONS[baseId];
+        if (def) {
+          allowedHint = ` · ${def.allowedClasses.map((c) => CLASS_META[c].shortLabel).join('/')}`;
+          canSelectedUse = Boolean(member.heroClass && def.allowedClasses.includes(member.heroClass));
+        }
+      } else if (item.category === 'armor') {
+        const baseId = ARMORS[item.templateId]
+          ? item.templateId
+          : (NAMED_ITEMS[item.templateId]?.baseTemplateId ?? item.templateId);
+        const def = ARMORS[baseId];
+        if (def) {
+          allowedHint = ` · ${def.allowedClasses.map((c) => CLASS_META[c].shortLabel).join('/')}`;
+          canSelectedUse = Boolean(member.heroClass && def.allowedClasses.includes(member.heroClass));
+        }
+      } else if (item.category === 'shield') {
+        canSelectedUse = Boolean(member.heroClass && CLASS_META[member.heroClass].canUseShield);
+        allowedHint = ' · Shield users';
+      } else if (item.category === 'ring' || item.category === 'trinket') {
+        canSelectedUse = member.kind === 'hero';
+      } else if (item.category === 'scroll' && item.spellId && item.spellId !== 'cure-light-wounds') {
+        canSelectedUse = isArcaneCaster(member);
+        allowedHint = ' · MU/Elf';
+      }
+      const isHealPotion =
+        item.category === 'potion' &&
+        item.identified &&
+        (item.potionEffect === 'heal' || item.potionEffect === 'troll_regen');
+      const isCapturedBook = Boolean(item.spellbookSpells && item.spellbookSpells.length > 0);
+      const priority =
+        memberWounded && isHealPotion
+          ? 0
+          : isCapturedBook && isArcaneCaster(member)
+            ? 1
+            : canSelectedUse
+              ? 2
+              : 3;
+      return { item, idx, displayName, allowedHint, canSelectedUse, isHealPotion, isCapturedBook, priority };
+    });
+
+    packEntries.sort((a, b) => a.priority - b.priority || a.idx - b.idx);
+
+    const packHtml =
+      packEntries.length > 0
+        ? packEntries
+            .map(({ item, displayName, allowedHint, canSelectedUse, isHealPotion, isCapturedBook }) => {
               const actionLabel =
                 item.category === 'potion'
                   ? 'Drink'
@@ -6983,11 +7136,10 @@ export class HudController {
                         ? 'Equip'
                         : 'Class Blocked';
               const traitNote = item.identified && item.trait ? ` · ${getItemTraitLabel(item.trait)}` : '';
-              const isCapturedBook = Boolean(item.spellbookSpells && item.spellbookSpells.length > 0);
-              const canSell = isTown && !item.questId && (item.category !== 'relic' || item.trait === 'heavy_idol' || isCapturedBook);
+              const canSell =
+                isTown && !item.questId && (item.category !== 'relic' || item.trait === 'heavy_idol' || isCapturedBook);
               const sellLabel = item.trait === 'heavy_idol' ? `Sell (${item.valueGp}g + XP!)` : 'Sell';
 
-              // Captured Enemy Spellbook card with one-click guaranteed spell copying!
               if (isCapturedBook) {
                 const isArcane = isArcaneCaster(member);
                 const bookButtons = item.spellbookSpells!
@@ -7020,7 +7172,7 @@ export class HudController {
                     <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
                       <div class="town-row-info">
                         <span class="town-row-title" style="color:var(--accent-magic);">📖 ${esc(displayName)}</span>
-                        <span class="town-row-sub">CAPTURED SPELLBOOK · ${item.weightCn} cn · Val ${item.valueGp} GP${!isArcane ? ' · Select a Magic-User or Elf tab above to study!' : ''}</span>
+                        <span class="town-row-sub">CAPTURED SPELLBOOK · ${item.weightCn} cn · Val ${item.valueGp} GP${!isArcane ? ' · Select a Magic-User or Elf above to study!' : ''}</span>
                       </div>
                       ${canSell ? `<button type="button" class="btn btn-sm" data-action="sell-pack-item" data-item-id="${item.id}">${sellLabel}</button>` : ''}
                     </div>
@@ -7029,7 +7181,6 @@ export class HudController {
                 `;
               }
 
-              // Arcane Scroll copy button (consumes scroll to permanently learn spell — 100% guaranteed!)
               const packScrollCopyBtn =
                 item.category === 'scroll' &&
                 item.spellId &&
@@ -7048,11 +7199,19 @@ export class HudController {
                     })()
                   : '';
 
+              const rowClasses = [
+                'town-row',
+                !canSelectedUse && item.category !== 'relic' ? 'sheet-pack-row-blocked' : '',
+                memberWounded && isHealPotion ? 'sheet-pack-row-heal' : '',
+              ]
+                .filter(Boolean)
+                .join(' ');
+
               return `
-                <div class="town-row">
+                <div class="${rowClasses}">
                   <div class="town-row-info">
-                    <span class="town-row-title">${esc(displayName)} ${!item.identified ? '<span class="pill-badge magic">?</span>' : item.cursed ? '<span class="pill-badge danger">CURSED</span>' : ''}</span>
-                    <span class="town-row-sub">${item.category.toUpperCase()} · ${item.weightCn} cn · ${item.identified ? `Val ${item.valueGp.toLocaleString()} GP` : 'Unappraised (Identify at Chapel)'}${traitNote}${allowedHint}</span>
+                    <span class="town-row-title">${memberWounded && isHealPotion ? '🧪 ' : ''}${esc(displayName)} ${!item.identified ? '<span class="pill-badge magic">?</span>' : item.cursed ? '<span class="pill-badge danger">CURSED</span>' : ''}</span>
+                    <span class="town-row-sub">${item.category.toUpperCase()} · ${item.weightCn} cn · ${item.identified ? `Val ${item.valueGp.toLocaleString()} GP` : 'Unappraised (ID at Chapel)'}${traitNote}${allowedHint}</span>
                   </div>
                   <div class="order-btns">
                     ${packScrollCopyBtn}
@@ -7064,17 +7223,30 @@ export class HudController {
               `;
             })
             .join('')
-        : `<div class="town-row-sub">Expedition pack is empty. Find potions, scrolls &amp; rare magic items in dungeon vaults!</div>`;
+        : `<div class="town-row-sub" style="padding:10px 4px;">${
+            state.pack.length === 0
+              ? 'Expedition pack is empty. Find potions, scrolls &amp; rare magic items in dungeon vaults!'
+              : 'No items in this category.'
+          }</div>`;
 
+    // Weapon Mastery section (lives quietly inside Stats & Train tab, NOT on top of Pack!)
+    const masteryPts = member.kind === 'hero' ? (member.masteryPoints ?? 0) : 0;
+    const equippedMasteryKey = getMasteryWeaponKey(member.weaponId);
+    const equippedMastery = getMasteryBonuses(member, equippedMasteryKey);
     let masteryHtml = '';
     if (member.kind === 'hero' && member.heroClass) {
-      const pts = member.masteryPoints ?? 0;
       const cls = member.heroClass;
       const allowedWeapons = Object.values(WEAPONS).filter(
         (w) => w.allowedClasses.includes(cls) && w.id !== 'silver_dagger' && w.id !== 'silver_mace'
       );
-      const equippedMasteryKey = getMasteryWeaponKey(member.weaponId);
-      const rows = allowedWeapons
+      const visibleWeapons =
+        this.sheetShowAllMastery || masteryPts > 0
+          ? allowedWeapons
+          : allowedWeapons.filter(
+              (w) => w.id === equippedMasteryKey || getMasteryBonuses(member, w.id).rank > 0
+            );
+      const hiddenCount = Math.max(0, allowedWeapons.length - visibleWeapons.length);
+      const rows = visibleWeapons
         .map((w) => {
           const mb = getMasteryBonuses(member, w.id);
           const silverNote = w.id === 'dagger' || w.id === 'mace' ? ' (incl. Silvered)' : '';
@@ -7082,25 +7254,36 @@ export class HudController {
             mb.rank === 0
               ? `Basic (+0)${silverNote}`
               : `${mb.rankName} (+${mb.hitBonus} Hit/+${mb.dmgBonus} Dmg${mb.critMinRoll === 19 ? ', Crit 19-20' : ''}${mb.acParryBonus ? ', +1 AC' : ''})${silverNote}`;
+          const rightControl =
+            masteryPts > 0 && mb.rank < 3
+              ? `<button type="button" class="btn btn-sm btn-gold" data-action="train-mastery" data-member-id="${member.id}" data-weapon-id="${w.id}">Train</button>`
+              : `<span class="pill-badge" style="${mb.rank > 0 ? 'color:var(--accent-gold);border-color:var(--accent-gold);' : ''}">${mb.rank >= 3 ? 'MASTER' : mb.rankName.toUpperCase()}</span>`;
           return `
             <div class="town-row">
               <div class="town-row-info">
                 <span class="town-row-title">${w.name} ${w.id === equippedMasteryKey ? '<span class="pill-badge">EQUIPPED</span>' : ''}</span>
                 <span class="town-row-sub">${bonusTxt}</span>
               </div>
-              <button type="button" class="btn btn-sm ${pts > 0 && mb.rank < 3 ? 'btn-gold' : ''}" data-action="train-mastery" data-member-id="${member.id}" data-weapon-id="${w.id}" ${pts <= 0 || mb.rank >= 3 ? 'disabled' : ''}>${mb.rank >= 3 ? 'MAX' : 'Train'}</button>
+              ${rightControl}
             </div>
           `;
         })
         .join('');
+      const toggleBtn =
+        masteryPts === 0 && (hiddenCount > 0 || this.sheetShowAllMastery)
+          ? `<button type="button" class="btn btn-sm" data-action="sheet-toggle-mastery-all">${this.sheetShowAllMastery ? 'Show Trained Only' : `Show All ${allowedWeapons.length} Weapons`}</button>`
+          : '';
       masteryHtml = `
-        <div class="section-title">BECMI Weapon Mastery (${pts} pt${pts === 1 ? '' : 's'} to spend)</div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+          <div class="section-title" style="margin:0;">Weapon Mastery ${masteryPts > 0 ? `<span class="pill-badge" style="color:var(--accent-gold);border-color:var(--accent-gold);">${masteryPts} pt${masteryPts === 1 ? '' : 's'} to spend</span>` : ''}</div>
+          ${toggleBtn}
+        </div>
         ${rows}
       `;
     }
 
     const noticeHtml = this.sheetNotice
-      ? `<div class="town-banner" style="margin:8px 12px 0;${
+      ? `<div class="town-banner" style="margin:6px 12px 0;flex-shrink:0;${
           this.sheetNotice.tone === 'warn'
             ? 'background:#33181d;border-color:var(--accent-red);color:#ff9c9c'
             : this.sheetNotice.tone === 'magic'
@@ -7141,373 +7324,505 @@ export class HudController {
     const trinketTraitNote = member.trinketTrait ? getItemTraitLabel(member.trinketTrait) : 'Actively equipped.';
 
     const shieldBadge = shieldActive
-      ? `<span class="pill-badge" style="color:var(--accent-green);border-color:var(--accent-green)">ACTIVE (+${shieldBonusTotal} AC)</span>${designatedTorchCarrier ? ' <span class="pill-badge">TORCH CARRIER</span>' : ''}`
+      ? `<span class="sheet-mini-tag" style="color:var(--accent-green);border-color:var(--accent-green)">+${shieldBonusTotal} AC</span>`
       : shieldStowedByTorch
-        ? `<span class="pill-badge danger">STOWED (HOLDING TORCH!)</span>`
+        ? `<span class="sheet-mini-tag danger">STOWED (TORCH)</span>`
         : shieldStowedBy2H
-          ? `<span class="pill-badge danger">STOWED (2H WEAPON!)</span>${designatedTorchCarrier ? ' <span class="pill-badge">TORCH CARRIER</span>' : ''}`
+          ? `<span class="sheet-mini-tag danger">STOWED (2H)</span>`
           : holdingTorch
-            ? `<span class="pill-badge">HOLDING TORCH</span>`
+            ? `<span class="sheet-mini-tag gold">TORCH</span>`
             : designatedTorchCarrier
-              ? `<span class="pill-badge">TORCH CARRIER (UNDERGROUND)</span>`
+              ? `<span class="sheet-mini-tag">CARRIER</span>`
               : '';
 
-    const equipmentSlotsHtml = `
-      <div class="section-title">Equipment Slots (AC Breakdown: ${getMemberAc(member)})</div>
-      <div class="town-row">
-        <div class="town-row-info">
-          <span class="town-row-title">MAIN HAND: ${esc(weaponLabel)} ${weapon.twoHanded ? '<span class="pill-badge">2-HANDED</span>' : ''}</span>
-          <span class="town-row-sub">${weapon.damageDice}d${weapon.damageSides}${weapon.range > 1 ? ` · Ranged ${weapon.range}` : ' · Melee'} · ATK ${formatMod(getMemberAttackBonus(member))}</span>
+    const equipmentGridHtml = `
+      <div class="sheet-equip-grid">
+        <div class="sheet-equip-slot">
+          <div>
+            <div class="sheet-equip-kicker">
+              <span>Main Hand</span>
+              ${weapon.twoHanded ? '<span class="sheet-mini-tag">2H</span>' : ''}
+            </div>
+            <div class="sheet-equip-name">${esc(weaponLabel)}</div>
+            <div class="sheet-equip-sub">${weapon.damageDice}d${weapon.damageSides}${weapon.range > 1 ? ` · Rng ${weapon.range}` : ' · Melee'} · ATK ${formatMod(getMemberAttackBonus(member, false, holdingTorch))}</div>
+          </div>
+          <div class="sheet-equip-actions">
+            <button type="button" class="btn btn-sm" data-action="swap-weapon" data-member-id="${member.id}" ${!backup ? 'disabled' : ''}>Swap [Q]</button>
+            <button type="button" class="btn btn-sm" data-action="unequip-slot" data-slot="weapon" data-member-id="${member.id}" ${!backup ? 'disabled' : ''} title="Move main weapon to Pack &amp; draw backup">To Pack</button>
+          </div>
         </div>
-        <div class="order-btns">
-          <button type="button" class="btn btn-sm" data-action="swap-weapon" data-member-id="${member.id}" ${!backup ? 'disabled' : ''}>Swap [Q]</button>
-          <button type="button" class="btn btn-sm" data-action="unequip-slot" data-slot="weapon" data-member-id="${member.id}" ${!backup ? 'disabled' : ''} title="Move main weapon to Pack &amp; draw backup">To Pack</button>
+
+        <div class="sheet-equip-slot ${shieldStowedByTorch || shieldStowedBy2H ? 'warn' : shieldActive ? 'active-glow' : ''}">
+          <div>
+            <div class="sheet-equip-kicker">
+              <span>Off Hand</span>
+              ${shieldBadge}
+            </div>
+            <div class="sheet-equip-name ${!holdingTorch && !member.hasShield ? 'empty' : ''}">${holdingTorch && !member.hasShield ? 'Lit Torch' : member.hasShield ? esc(shieldLabel) : 'Empty'}</div>
+            <div class="sheet-equip-sub">${
+              shieldActive
+                ? `Active (+${shieldBonusTotal} AC).`
+                : shieldStowedByTorch
+                  ? 'Shield stowed while holding torch!'
+                  : holdingTorch
+                    ? `Carrying party torch${weapon.twoHanded ? ' (-2 ATK on 2H!)' : ''}.`
+                    : shieldStowedBy2H
+                      ? 'Stowed while wielding 2H weapon.'
+                      : member.heroClass && !CLASS_META[member.heroClass].canUseShield
+                        ? `${CLASS_META[member.heroClass].label} cannot use shields.`
+                        : 'Equip a shield or carry the torch.'
+            }</div>
+          </div>
+          <div class="sheet-equip-actions">
+            ${
+              member.kind === 'hero' && !this.controller.hasActiveTorchbearer() && !holdingTorch && !designatedTorchCarrier
+                ? `<button type="button" class="btn btn-sm ${hasAnyTorch ? 'btn-gold' : ''}" data-action="set-torch-carrier" data-member-id="${member.id}" ${hasAnyTorch ? '' : 'disabled'} title="${hasAnyTorch ? `Have ${esc(member.name)} carry the party torch in their off-hand` : 'No torches available'}">Hold Torch</button>`
+                : ''
+            }
+            ${member.hasShield ? `<button type="button" class="btn btn-sm" data-action="unequip-slot" data-slot="shield" data-member-id="${member.id}">Unequip</button>` : ''}
+          </div>
+        </div>
+
+        <div class="sheet-equip-slot">
+          <div>
+            <div class="sheet-equip-kicker"><span>Backup [Q]</span></div>
+            <div class="sheet-equip-name ${!backupLabel ? 'empty' : ''}">${backupLabel ? esc(backupLabel) : 'Empty'}</div>
+            <div class="sheet-equip-sub">${backup ? `${backup.damageDice}d${backup.damageSides}${backup.twoHanded ? ' · 2-Handed' : ' · 1-Handed'}` : 'Quick-swap weapon slot.'}</div>
+          </div>
+          ${backup ? `<div class="sheet-equip-actions"><button type="button" class="btn btn-sm" data-action="unequip-slot" data-slot="backup" data-member-id="${member.id}">To Pack</button></div>` : ''}
+        </div>
+
+        <div class="sheet-equip-slot ${member.armorId !== 'unarmored' ? 'active-glow' : ''}">
+          <div>
+            <div class="sheet-equip-kicker">
+              <span>Armor</span>
+              ${member.armorId !== 'unarmored' ? `<span class="sheet-mini-tag" style="color:var(--accent-green);border-color:var(--accent-green)">AC ${armor.baseAc + (member.armorMagicBonus ?? 0)}</span>` : ''}
+            </div>
+            <div class="sheet-equip-name">${esc(armorLabel)}</div>
+            <div class="sheet-equip-sub">${armor.weightCn} cn${member.armorId === 'plate' ? ' · Heavy (3 MV)' : ''}</div>
+          </div>
+          ${member.armorId !== 'unarmored' ? `<div class="sheet-equip-actions"><button type="button" class="btn btn-sm" data-action="unequip-slot" data-slot="armor" data-member-id="${member.id}">Unequip</button></div>` : ''}
+        </div>
+
+        <div class="sheet-equip-slot">
+          <div>
+            <div class="sheet-equip-kicker">
+              <span>Ring</span>
+              ${ringLabel && (member.ringBonusAc ?? 0) > 0 ? `<span class="sheet-mini-tag magic">+${member.ringBonusAc} AC</span>` : ''}
+            </div>
+            <div class="sheet-equip-name ${!ringLabel ? 'empty' : ''}">${ringLabel ? esc(ringLabel) : 'Empty'}</div>
+            <div class="sheet-equip-sub">${ringLabel ? 'Actively attuned.' : 'Equip magical rings from Pack.'}</div>
+          </div>
+          ${ringLabel ? `<div class="sheet-equip-actions"><button type="button" class="btn btn-sm" data-action="unequip-slot" data-slot="ring" data-member-id="${member.id}">Unequip</button></div>` : ''}
+        </div>
+
+        <div class="sheet-equip-slot">
+          <div>
+            <div class="sheet-equip-kicker">
+              <span>Boots / Relic</span>
+              ${trinketLabel && (member.trinketBonusAc ?? 0) > 0 ? `<span class="sheet-mini-tag magic">+${member.trinketBonusAc} AC</span>` : ''}
+            </div>
+            <div class="sheet-equip-name ${!trinketLabel ? 'empty' : ''}">${trinketLabel ? esc(trinketLabel) : 'Empty'}</div>
+            <div class="sheet-equip-sub">${trinketLabel ? esc(trinketTraitNote) : 'Utility relics &amp; boots.'}</div>
+          </div>
+          ${trinketLabel ? `<div class="sheet-equip-actions"><button type="button" class="btn btn-sm" data-action="unequip-slot" data-slot="trinket" data-member-id="${member.id}">Unequip</button></div>` : ''}
         </div>
       </div>
-      <div class="town-row">
-        <div class="town-row-info">
-          <span class="town-row-title">OFF HAND: ${holdingTorch && !member.hasShield ? 'Lit Torch' : member.hasShield ? esc(shieldLabel) : 'Empty'} ${shieldBadge}</span>
-          <span class="town-row-sub">${
-            shieldActive
-              ? `Equipped and actively granting +${shieldBonusTotal} AC.`
-              : shieldStowedByTorch
-                ? `Stowed because ${esc(member.name)} is holding the off-hand torch! Hand the torch to another hero or hire a Torchbearer.`
-                : holdingTorch
-                  ? `Holding the party's torch (no Torchbearer hired${weapon.twoHanded ? ' · -2 ATK on 2H weapon!' : ''}).`
-                  : shieldStowedBy2H
-                    ? `Carried on back — swap to a 1-handed weapon to gain +${shieldBonusTotal} AC!`
-                    : member.heroClass && !CLASS_META[member.heroClass].canUseShield
-                      ? `${CLASS_META[member.heroClass].label} cannot use shields.`
-                      : 'Equip a shield from Outfitter or Pack for +1 AC.'
-          }</span>
-        </div>
-        <div class="order-btns">
-          ${
-            member.kind === 'hero' && !this.controller.hasActiveTorchbearer() && !holdingTorch && !designatedTorchCarrier
-              ? `<button type="button" class="btn btn-sm ${hasAnyTorch ? 'btn-gold' : ''}" data-action="set-torch-carrier" data-member-id="${member.id}" ${hasAnyTorch ? '' : 'disabled'} title="${hasAnyTorch ? `Have ${esc(member.name)} carry the party torch in their off-hand` : 'No torches available — buy torches at a Town Outfitter'}">Hold Torch</button>`
-              : ''
-          }
-          ${member.hasShield ? `<button type="button" class="btn btn-sm" data-action="unequip-slot" data-slot="shield" data-member-id="${member.id}">Unequip</button>` : ''}
-        </div>
+      ${
+        member.kind === 'hero' && member.heroClass
+          ? `<div class="sheet-mastery-inline">
+              <span><strong>Equipped Mastery:</strong> ${esc(WEAPONS[equippedMasteryKey]?.name ?? weapon.name)} — ${esc(equippedMastery.rankName)}${equippedMastery.rank > 0 ? ` (+${equippedMastery.hitBonus} Hit/+${equippedMastery.dmgBonus} Dmg${equippedMastery.critMinRoll === 19 ? ', Crit 19–20' : ''}${equippedMastery.acParryBonus ? ', +1 AC' : ''})` : ''}</span>
+              ${masteryPts > 0 ? `<button type="button" class="btn btn-sm btn-gold" data-action="sheet-hero-tab" data-tab="stats">Spend ${masteryPts} Pt →</button>` : `<button type="button" class="btn btn-sm" data-action="sheet-hero-tab" data-tab="stats">All Stats →</button>`}
+            </div>`
+          : ''
+      }
+    `;
+
+    // Stats & Train tab HTML
+    const thiefSkillsHtml =
+      member.heroClass === 'thief'
+        ? (() => {
+            const hasTools = Boolean(state.supplies.hasThievesTools);
+            const onPoint = this.controller.getLeader()?.id === member.id;
+            const sk = getThiefSkills(member, hasTools, onPoint);
+            return `
+              <div class="section-title">Classic B/X Thief Skills ${hasTools ? '<span class="pill-badge">TOOLS +15%</span>' : '<span class="pill-badge">NO TOOLS</span>'}${onPoint ? ' <span class="pill-badge">ON POINT</span>' : ''}</div>
+              <div class="stat-grid">
+                <div class="stat-box"><div class="k">OPEN LOCKS</div><div class="v" style="color:var(--accent-cyan)">${sk.openLocksPct}%</div></div>
+                <div class="stat-box"><div class="k">TRAPS</div><div class="v" style="color:var(--accent-gold)">${sk.findRemoveTrapsPct}%</div></div>
+                <div class="stat-box"><div class="k">STEALTH [X]</div><div class="v" style="color:#c89bff">${sk.stealthPct}%</div></div>
+                <div class="stat-box"><div class="k">PICK POCKET</div><div class="v" style="color:var(--accent-gold)">${sk.pickPocketsPct}%</div></div>
+                <div class="stat-box"><div class="k">HEAR NOISE</div><div class="v">${sk.hearNoiseIn6}-in-6</div></div>
+                <div class="stat-box"><div class="k">BACKSTAB</div><div class="v" style="color:var(--accent-orange)">×${sk.backstabMult} DMG</div></div>
+              </div>
+            `;
+          })()
+        : '';
+
+    const statsTabHtml = `
+      <div class="section-title">1981 B/X Ability Scores</div>
+      <div class="stat-grid">
+        <div class="stat-box"><div class="k">STR</div><div class="v">${member.abilities.str} (${formatMod(abilityMod(member.abilities.str))})</div></div>
+        <div class="stat-box"><div class="k">INT</div><div class="v">${member.abilities.int} (${formatMod(abilityMod(member.abilities.int))})</div></div>
+        <div class="stat-box"><div class="k">WIS</div><div class="v">${member.abilities.wis} (${formatMod(abilityMod(member.abilities.wis))})</div></div>
+        <div class="stat-box"><div class="k">CON</div><div class="v">${member.abilities.con} (${formatMod(abilityMod(member.abilities.con))})</div></div>
+        <div class="stat-box"><div class="k">DEX</div><div class="v">${member.abilities.dex} (${formatMod(abilityMod(member.abilities.dex))})</div></div>
+        <div class="stat-box"><div class="k">CHA</div><div class="v">${member.abilities.cha} (${formatMod(abilityMod(member.abilities.cha))})</div></div>
       </div>
-      <div class="town-row">
-        <div class="town-row-info">
-          <span class="town-row-title">BACKUP: ${backupLabel ? esc(backupLabel) : 'Empty'}</span>
-          <span class="town-row-sub">${backup ? `${backup.damageDice}d${backup.damageSides}${backup.twoHanded ? ' · 2-Handed' : ' · 1-Handed'}` : 'Quick-swap weapon slot [Q].'}</span>
-        </div>
-        ${backup ? `<button type="button" class="btn btn-sm" data-action="unequip-slot" data-slot="backup" data-member-id="${member.id}">To Pack</button>` : ''}
+
+      <div class="section-title">5 Classic Saving Throws (d20 &gt;= target)</div>
+      <div class="save-grid">
+        <div class="save-box"><div class="k">POISON</div><div class="v">${saves.deathPoison}</div></div>
+        <div class="save-box"><div class="k">WANDS</div><div class="v">${saves.wands}</div></div>
+        <div class="save-box"><div class="k">PARALYZE</div><div class="v">${saves.paralysisStone}</div></div>
+        <div class="save-box"><div class="k">BREATH</div><div class="v">${saves.breath}</div></div>
+        <div class="save-box"><div class="k">SPELLS</div><div class="v">${saves.spells}</div></div>
       </div>
-      <div class="town-row">
-        <div class="town-row-info">
-          <span class="town-row-title">ARMOR: ${esc(armorLabel)} ${member.armorId !== 'unarmored' ? `<span class="pill-badge" style="color:var(--accent-green);border-color:var(--accent-green)">BASE AC ${armor.baseAc + (member.armorMagicBonus ?? 0)}</span>` : ''}</span>
-          <span class="town-row-sub">${armor.weightCn} cn${member.armorId === 'plate' ? ' · Heavy (3 MV)' : ''}</span>
+
+      ${thiefSkillsHtml}
+      ${masteryHtml}
+    `;
+
+    // Origin, Bio & Personal Chronicle tab HTML
+    const originTabHtml = hasOriginTab
+      ? (() => {
+          const origDef = getBackstoryDef(member.backstoryId);
+          const bondStatus = this.controller.getHeroBondStatus(member);
+          const isEditingBio = this.editingBioMemberId === member.id;
+          const bioSection = isEditingBio
+            ? `
+              <textarea id="hero-bio-editor" class="title-textarea" rows="3" maxlength="240" placeholder="Write this hero's backstory...">${esc(member.bio ?? '')}</textarea>
+              <div style="display:flex;gap:5px;justify-content:flex-end;">
+                <button type="button" class="btn btn-sm" data-action="sheet-reroll-bio" data-member-id="${member.id}" title="Roll a fresh OSR backstory for this origin">🎲 Reroll</button>
+                <button type="button" class="btn btn-sm" data-action="sheet-cancel-bio">Cancel</button>
+                <button type="button" class="btn btn-sm btn-gold" data-action="sheet-save-bio" data-member-id="${member.id}">Save Bio</button>
+              </div>`
+            : `<div style="font-size:12px;color:#e6d7b0;font-style:italic;line-height:1.45;">“${esc(member.bio ?? 'A frontier adventurer testing their luck against the dark.')}”</div>`;
+
+          const bondHtml = bondStatus
+            ? (() => {
+                const pct = Math.min(100, Math.round((bondStatus.current / Math.max(1, bondStatus.target)) * 100));
+                return `
+                  <div class="sheet-bond-box">
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:11px;">
+                      <span style="font-weight:700;color:${bondStatus.fulfilled ? '#69e38a' : '#ffd859'};">${bondStatus.def.icon} Ambition: ${esc(bondStatus.def.title)}</span>
+                      <span class="pill-badge" style="${bondStatus.fulfilled ? 'border-color:#69e38a;color:#9ef2b4;' : ''}">${bondStatus.fulfilled ? '★ FULFILLED' : `${bondStatus.current} / ${bondStatus.target}`}</span>
+                    </div>
+                    <div class="sheet-bond-bar"><div class="sheet-bond-fill ${bondStatus.fulfilled ? 'done' : ''}" style="inline-size:${pct}%;"></div></div>
+                    <div style="font-size:10.5px;color:#9fb6d4;">${esc(bondStatus.def.description)}</div>
+                  </div>`;
+              })()
+            : '';
+
+          const chronEntries = member.chronicle ?? [];
+          const chronHtml =
+            chronEntries.length > 0
+              ? `
+                <div style="margin-top:4px;">
+                  <div class="section-title">Personal Chronicle (${chronEntries.length})</div>
+                  <div class="sheet-chronicle-list" style="max-block-size:160px;">
+                    ${[...chronEntries]
+                      .reverse()
+                      .map((c) => `<div><span style="color:#ffd859;">Day ${c.day}:</span> ${esc(c.text)}</div>`)
+                      .join('')}
+                  </div>
+                </div>`
+              : `<div class="town-row-sub">No major chronicle deeds recorded yet.</div>`;
+
+          return `
+            <div class="sheet-origin-card">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;">
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                  <span style="font-weight:700;font-size:12.5px;color:#ffd859;">${origDef ? `${origDef.icon} ${esc(origDef.title)}` : '📜 Frontier Origin'}</span>
+                  ${origDef ? `<span class="pill-badge" title="Active Origin Perk">${esc(origDef.perkSummary)}</span>` : ''}
+                </div>
+                ${
+                  !isEditingBio
+                    ? `<div style="display:flex;gap:4px;">
+                        <button type="button" class="btn btn-sm" data-action="sheet-reroll-bio" data-member-id="${member.id}" title="Roll another backstory for this origin">🎲</button>
+                        <button type="button" class="btn btn-sm" data-action="sheet-edit-bio" data-member-id="${member.id}">Edit Bio</button>
+                      </div>`
+                    : ''
+                }
+              </div>
+              ${bioSection}
+              ${bondHtml}
+              <div class="town-row-sub" style="color:#b8d4f0;">Delves Survived: ${member.delvesSurvived ?? 0}${member.bossKills ? ` · Bosses Felled: ${member.bossKills}` : ''}${member.scars && member.scars.length > 0 ? ` · Scars: ${esc(member.scars.join(', '))}` : ''}</div>
+              ${member.heroClass ? `<div class="town-row-sub">${esc(CLASS_META[member.heroClass].signatureSummary)}</div>` : ''}
+            </div>
+            ${chronHtml}
+          `;
+        })()
+      : '';
+
+    // Supplies tab grid + compact persistent summary footer
+    const torchCap = getMaxTorchCapacity(state);
+    const s = state.supplies;
+    const holyVials = s.holyWaterVials ?? 0;
+    const supplyActionBtns = (
+      kind: 'torch' | 'rations' | 'oil' | 'spikes' | 'holy_water',
+      count: number
+    ): string => {
+      if (count <= 0) return '';
+      if (isTown) {
+        const p1 = this.controller.getSupplySellPrice(kind, 1);
+        const p5 = count >= 5 ? this.controller.getSupplySellPrice(kind, 5) : 0;
+        return `
+          <button type="button" class="btn btn-sm" data-action="sell-supply" data-supply="${kind}" data-qty="1">Sell -1 (+${p1}g)</button>
+          ${count >= 5 ? `<button type="button" class="btn btn-sm" data-action="sell-supply" data-supply="${kind}" data-qty="5">Sell -5 (+${p5}g)</button>` : ''}
+        `;
+      }
+      return `
+        <button type="button" class="btn btn-sm btn-danger" data-action="drop-supply" data-supply="${kind}" data-qty="1">Drop -1</button>
+        ${count >= 5 ? `<button type="button" class="btn btn-sm btn-danger" data-action="drop-supply" data-supply="${kind}" data-qty="5">Drop -5</button>` : ''}
+      `;
+    };
+    const tools: string[] = [];
+    if (s.hasTenFootPole) tools.push('10\' Pole (40 cn)');
+    if (s.hasThievesTools) tools.push("Thieves' Tools (10 cn)");
+    if (s.hasCrowbar) tools.push('Crowbar (20 cn)');
+
+    const suppliesGridHtml = `
+      <div class="sheet-supplies-grid">
+        <div class="sheet-supply-card ${s.torches > torchCap ? 'warn' : ''}">
+          <div>
+            <div class="town-row-title">🔥 Torches: ${s.torches}/${torchCap}${s.torches > torchCap ? ' (OVER)' : ''}</div>
+            <div class="town-row-sub">${s.torches * 30} cn · Lit: ${s.torchTurnsLeft}T</div>
+          </div>
+          <div class="sheet-equip-actions">${supplyActionBtns('torch', s.torches)}</div>
         </div>
-        ${member.armorId !== 'unarmored' ? `<button type="button" class="btn btn-sm" data-action="unequip-slot" data-slot="armor" data-member-id="${member.id}">Unequip</button>` : ''}
-      </div>
-      <div class="town-row">
-        <div class="town-row-info">
-          <span class="town-row-title">RING: ${ringLabel ? `${esc(ringLabel)} <span class="pill-badge magic">+${member.ringBonusAc} AC</span>` : 'Empty'}</span>
-          <span class="town-row-sub">${ringLabel ? 'Actively attuned.' : 'Equip magical rings from Expedition Pack.'}</span>
+        <div class="sheet-supply-card">
+          <div>
+            <div class="town-row-title">🍖 Iron Rations: ${s.rations}</div>
+            <div class="town-row-sub">For [C] Field Camps &amp; Travel (0 cn)</div>
+          </div>
+          <div class="sheet-equip-actions">${supplyActionBtns('rations', s.rations)}</div>
         </div>
-        ${ringLabel ? `<button type="button" class="btn btn-sm" data-action="unequip-slot" data-slot="ring" data-member-id="${member.id}">Unequip</button>` : ''}
-      </div>
-      <div class="town-row">
-        <div class="town-row-info">
-          <span class="town-row-title">BOOTS / GEAR: ${trinketLabel ? `${esc(trinketLabel)}${(member.trinketBonusAc ?? 0) > 0 ? ` <span class="pill-badge magic">+${member.trinketBonusAc} AC</span>` : ''}` : 'Empty'}</span>
-          <span class="town-row-sub">${trinketLabel ? esc(trinketTraitNote) : 'Equip utility relics (Boots of Elvenkind, Lantern of Revealing) from Pack.'}</span>
+        <div class="sheet-supply-card">
+          <div>
+            <div class="town-row-title">🫙 Oil Flasks: ${s.oilFlasks}</div>
+            <div class="town-row-sub">${s.oilFlasks * 10} cn (10 cn each)</div>
+          </div>
+          <div class="sheet-equip-actions">${supplyActionBtns('oil', s.oilFlasks)}</div>
         </div>
-        ${trinketLabel ? `<button type="button" class="btn btn-sm" data-action="unequip-slot" data-slot="trinket" data-member-id="${member.id}">Unequip</button>` : ''}
+        <div class="sheet-supply-card">
+          <div>
+            <div class="town-row-title">📌 Iron Spikes: ${s.ironSpikes}</div>
+            <div class="town-row-sub">${s.ironSpikes * 5} cn (5 cn each)</div>
+          </div>
+          <div class="sheet-equip-actions">${supplyActionBtns('spikes', s.ironSpikes)}</div>
+        </div>
+        ${
+          holyVials > 0
+            ? `<div class="sheet-supply-card">
+                <div>
+                  <div class="town-row-title">💧 Holy Water: ${holyVials}</div>
+                  <div class="town-row-sub">${holyVials * 10} cn (vs Undead)</div>
+                </div>
+                <div class="sheet-equip-actions">${supplyActionBtns('holy_water', holyVials)}</div>
+              </div>`
+            : ''
+        }
+        ${
+          (s.heartyRations ?? 0) > 0
+            ? `<div class="sheet-supply-card warn">
+                <div class="town-row-title">🥧 Hearty Rations: ${s.heartyRations}</div>
+                <div class="town-row-sub">Auto-used on Camp (+1d6+1 HP · 0 cn)</div>
+              </div>`
+            : ''
+        }
+        ${
+          (s.waterproofPitchCharges ?? 0) > 0
+            ? `<div class="sheet-supply-card warn">
+                <div class="town-row-title">🕯️ Torch Pitch: ${s.waterproofPitchCharges}</div>
+                <div class="town-row-sub">Protects lit torch from water/pits (0 cn)</div>
+              </div>`
+            : ''
+        }
+        ${
+          s.hasPackMule
+            ? `<div class="sheet-supply-card accent">
+                <div class="town-row-title">🐴 Pack Mule (Active)</div>
+                <div class="town-row-sub">+350 cn carry cap &amp; +2 torch cap</div>
+              </div>`
+            : ''
+        }
+        ${
+          tools.length > 0
+            ? `<div class="sheet-supply-card" style="grid-column:1 / -1;">
+                <div class="town-row-title">🧰 Delving Tools</div>
+                <div class="town-row-sub">${esc(tools.join(' · '))}</div>
+              </div>`
+            : ''
+        }
       </div>
     `;
 
-    const prevDialogScroll = this.dialogEl.open ? this.dialogEl.scrollTop : 0;
-    const prevBodyScroll = this.dialogEl.open
-      ? (this.dialogEl.querySelector<HTMLElement>('.dialog-body')?.scrollTop ?? 0)
+    const totalRations = s.rations + (s.heartyRations ?? 0);
+    const suppliesFooterHtml =
+      this.sheetPackFilter !== 'supplies'
+        ? `
+          <div class="sheet-supplies-footer">
+            <div class="sheet-supplies-chips">
+              <span class="sheet-supply-chip ${s.torches === 0 && s.torchTurnsLeft === 0 ? 'danger' : s.torches > torchCap ? 'warn' : ''}">🔥 ${s.torches}/${torchCap} (${s.torchTurnsLeft}T)</span>
+              <span class="sheet-supply-chip ${totalRations === 0 ? 'danger' : totalRations <= living.length ? 'warn' : ''}">🍖 ${totalRations} Rations</span>
+              <span class="sheet-supply-chip">🫙 ${s.oilFlasks} Oil</span>
+              <span class="sheet-supply-chip">📌 ${s.ironSpikes} Spikes</span>
+              ${holyVials > 0 ? `<span class="sheet-supply-chip">💧 ${holyVials} Holy</span>` : ''}
+              ${tools.length > 0 ? `<span class="sheet-supply-chip">🧰 ${tools.length} Tools</span>` : ''}
+            </div>
+            <button type="button" class="btn btn-sm" data-action="sheet-pack-filter" data-filter="supplies">${isTown ? 'Sell / Manage →' : 'Manage →'}</button>
+          </div>
+        `
+        : '';
+
+    // Active Hero Vitals Card (HP bar + XP bar + Level-Up CTA + 4 Combat Stat Pills)
+    const memberHpPct = Math.max(0, Math.min(100, Math.round((member.hp / Math.max(1, member.maxHp)) * 100)));
+    const memberHpCls = hpBarClass(member.hp, member.maxHp);
+    const memberXp = xpProgressFor(member);
+    const activeAc = getMemberAc(member, false, 0, holdingTorch);
+    const activeAtk = formatMod(getMemberAttackBonus(member, false, holdingTorch));
+    const dmgSummary = `${weapon.damageDice}d${weapon.damageSides}${member.weaponMagicBonus ? `+${member.weaponMagicBonus}` : ''}`;
+
+    const levelUpBannerHtml = memberXp.ready
+      ? isTown
+        ? `<div class="sheet-lvl-banner">
+            <span><strong>★ Ready for Level ${member.level + 1}!</strong> Train now to roll HD &amp; unlock new abilities.</span>
+            <button type="button" class="btn btn-sm btn-gold" data-action="level-up" data-member-id="${member.id}">★ LEVEL UP NOW!</button>
+          </div>`
+        : `<div class="sheet-lvl-banner">
+            <span><strong>★ Level ${member.level + 1} Ready!</strong> Return to any Town to train and level up.</span>
+            <span class="pill-badge">TOWN ONLY</span>
+          </div>`
+      : '';
+
+    const heroVitalsHtml = `
+      <div class="sheet-vitals-card">
+        <div class="sheet-vitals-top">
+          <img class="sheet-vitals-portrait" src="${this.portraitFor(member)}" alt="${esc(member.name)}" />
+          <div class="sheet-vitals-head">
+            <div class="sheet-vitals-title">
+              <span>${esc(member.name)}${member.epithet ? ` <span style="color:#ffd859;">${esc(member.epithet)}</span>` : ''}</span>
+              ${member.blessedDelve ? '<span class="sheet-mini-tag gold">BLESSED</span>' : ''}
+              ${member.poisoned ? '<span class="sheet-mini-tag danger">POISONED</span>' : ''}
+              ${member.diseased ? '<span class="sheet-mini-tag danger">DISEASED</span>' : ''}
+            </div>
+            <div class="sheet-vitals-sub">${esc(getClassTitle(member))} · Level ${member.level}${holdingTorch ? ' · 🔥 Holding Torch' : ''}</div>
+          </div>
+        </div>
+        <div class="sheet-bars-stack">
+          <div class="sheet-bar-group">
+            <div class="sheet-bar-label">
+              <span>HP</span>
+              <strong>${member.hp} / ${member.maxHp}</strong>
+            </div>
+            <div class="sheet-bar-track"><div class="sheet-bar-fill ${memberHpCls}" style="inline-size:${memberHpPct}%"></div></div>
+          </div>
+          <div class="sheet-bar-group">
+            <div class="sheet-bar-label">
+              <span>${member.kind === 'hero' ? 'XP' : 'LOYALTY'}</span>
+              <strong style="color:${memberXp.ready ? '#ffe370' : '#d5e4f7'};">${member.kind === 'hero' ? (memberXp.max ? 'MAX LV' : `${member.xp.toLocaleString()} / ${member.nextLevelXp.toLocaleString()}`) : `${member.morale ?? 8} / 12`}</strong>
+            </div>
+            <div class="sheet-bar-track"><div class="sheet-bar-fill ${memberXp.ready ? 'xp-ready' : 'xp'}" style="inline-size:${member.kind === 'hero' ? memberXp.pct : Math.min(100, Math.round(((member.morale ?? 8) / 12) * 100))}%"></div></div>
+          </div>
+        </div>
+        ${levelUpBannerHtml}
+        <div class="sheet-stat-pills">
+          <div class="sheet-stat-pill"><div class="k">AC</div><div class="v">${activeAc}</div></div>
+          <div class="sheet-stat-pill"><div class="k">ATK</div><div class="v">${activeAtk}</div></div>
+          <div class="sheet-stat-pill"><div class="k">DMG</div><div class="v">${dmgSummary}</div></div>
+          <div class="sheet-stat-pill"><div class="k">MV</div><div class="v">${member.maxMoves}</div></div>
+        </div>
+      </div>
+    `;
+
+    const activeLeftTabHtml =
+      this.sheetHeroTab === 'gear'
+        ? equipmentGridHtml
+        : this.sheetHeroTab === 'stats'
+          ? statsTabHtml
+          : this.sheetHeroTab === 'spells'
+            ? spellbookHtml
+            : originTabHtml;
+
+    const prevLeftScroll = this.dialogEl.open
+      ? (this.dialogEl.querySelector<HTMLElement>('.sheet-pane-left .sheet-pane-scroll')?.scrollTop ?? 0)
       : 0;
+    const prevRightScroll = this.dialogEl.open
+      ? (this.dialogEl.querySelector<HTMLElement>('.sheet-pane-right .sheet-pane-scroll')?.scrollTop ?? 0)
+      : 0;
+
+    const bankedGp = state.bankedGp ?? 0;
+    const goldDisplay = isTown && bankedGp > 0
+      ? `${state.carriedGp.toLocaleString()}g (+${bankedGp.toLocaleString()}g bank)`
+      : `${(state.carriedGp + state.treasuryGp).toLocaleString()}g`;
 
     this.dialogEl.innerHTML = `
       <div class="dialog-shell">
-        <div class="panel-header">
+        <div class="panel-header sheet-header">
           <span>CHARACTER SHEET &amp; EXPEDITION PACK</span>
-          <div style="display:flex;gap:6px;align-items:center;">
-            ${canLevelUp(member) ? (isTown ? `<button type="button" class="btn btn-sm btn-gold" data-action="level-up" data-member-id="${member.id}">★ LEVEL UP READY!</button>` : `<span class="pill-badge" title="Return to a Town to train and level up">★ LVL READY (Town Only)</span>`) : ''}
+          <div class="sheet-header-right">
+            <div class="sheet-load-pill ${encTierCls}" title="Party Encumbrance (${enc.tier.toUpperCase()}): 1 GP = 1 cn">
+              <span>Load ${enc.loadCn}/${enc.capacityCn} cn</span>
+              <div class="sheet-load-bar"><div class="sheet-load-fill ${encTierCls}" style="inline-size:${encPct}%"></div></div>
+              <span style="color:#ffd859;">${goldDisplay}</span>
+            </div>
+            ${dropExcessGpBtn}
             <button type="button" class="btn btn-sm" data-action="close-sheet">Close [Esc]</button>
           </div>
         </div>
-        <div style="padding:8px 12px;background:#121824;border-block-end:1px solid var(--border-stone);display:flex;flex-wrap:wrap;gap:4px;">
-          ${pickerHtml}
+
+        <div class="sheet-roster-strip">
+          ${rosterHtml}
         </div>
+
         ${noticeHtml}
-        <div class="dialog-body">
-          <div style="display:flex;flex-direction:column;gap:8px;">
-            <div class="town-row">
-              <div style="display:flex;gap:10px;align-items:center;">
-                <img class="portrait" src="${this.portraitFor(member)}" alt="${esc(member.name)}" />
-                <div class="town-row-info">
-                  <span class="town-row-title">${esc(member.name)}${member.epithet ? ` <span style="color:#ffd859;">${esc(member.epithet)}</span>` : ''} — ${esc(getClassTitle(member))} (Lv ${member.level}) ${member.blessedDelve ? '<span class="pill-badge">BLESSED</span>' : ''}</span>
-                  <span class="town-row-sub">HP ${member.hp}/${member.maxHp} · AC ${getMemberAc(member, false, 0, holdingTorch)} · ATK ${formatMod(getMemberAttackBonus(member, false, holdingTorch))} · MV ${member.maxMoves}</span>
-                  ${member.heroClass ? `<span class="town-row-sub">${esc(CLASS_META[member.heroClass].signatureSummary)}</span>` : ''}
-                  <span class="town-row-sub" style="color:#b8d4f0;">Delves Survived: ${member.delvesSurvived ?? 0}${member.bossKills ? ` · Bosses Felled: ${member.bossKills}` : ''}${member.scars && member.scars.length > 0 ? ` · Scars: ${esc(member.scars.join(', '))}` : ''}</span>
-                </div>
-              </div>
+
+        <div class="sheet-workspace">
+          <div class="sheet-pane sheet-pane-left">
+            ${heroVitalsHtml}
+            <div class="sheet-subtabs" role="tablist">
+              <button type="button" class="sheet-subtab ${this.sheetHeroTab === 'gear' ? 'active' : ''}" data-action="sheet-hero-tab" data-tab="gear">⚔ Gear</button>
+              <button type="button" class="sheet-subtab ${this.sheetHeroTab === 'stats' ? 'active' : ''}" data-action="sheet-hero-tab" data-tab="stats">📊 Stats &amp; Train${masteryPts > 0 ? ` <span class="sheet-mini-tag gold">+${masteryPts}</span>` : ''}</button>
+              ${hasSpellsTab ? `<button type="button" class="sheet-subtab ${this.sheetHeroTab === 'spells' ? 'active' : ''}" data-action="sheet-hero-tab" data-tab="spells">✨ Spells (${member.spellsRemaining.length}/${maxSlots})</button>` : ''}
+              ${hasOriginTab ? `<button type="button" class="sheet-subtab ${this.sheetHeroTab === 'origin' ? 'active' : ''}" data-action="sheet-hero-tab" data-tab="origin">📜 Origin &amp; Bio</button>` : ''}
             </div>
-
-            ${
-              member.kind === 'hero'
-                ? (() => {
-                    const origDef = getBackstoryDef(member.backstoryId);
-                    const bondStatus = this.controller.getHeroBondStatus(member);
-                    const isEditingBio = this.editingBioMemberId === member.id;
-                    const bioSection = isEditingBio
-                      ? `
-                        <textarea id="hero-bio-editor" class="title-textarea" rows="2" maxlength="240" placeholder="Write this hero's backstory...">${esc(member.bio ?? '')}</textarea>
-                        <div style="display:flex;gap:5px;justify-content:flex-end;">
-                          <button type="button" class="btn btn-sm" data-action="sheet-reroll-bio" data-member-id="${member.id}" title="Roll a fresh OSR backstory for this origin">🎲 Reroll</button>
-                          <button type="button" class="btn btn-sm" data-action="sheet-cancel-bio">Cancel</button>
-                          <button type="button" class="btn btn-sm btn-gold" data-action="sheet-save-bio" data-member-id="${member.id}">Save Bio</button>
-                        </div>`
-                      : `<div style="font-size:11.5px;color:#e6d7b0;font-style:italic;line-height:1.4;">“${esc(member.bio ?? 'A frontier adventurer testing their luck against the dark.')}”</div>`;
-
-                    const bondHtml = bondStatus
-                      ? (() => {
-                          const pct = Math.min(100, Math.round((bondStatus.current / Math.max(1, bondStatus.target)) * 100));
-                          return `
-                            <div class="sheet-bond-box">
-                              <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:11px;">
-                                <span style="font-weight:700;color:${bondStatus.fulfilled ? '#69e38a' : '#ffd859'};">${bondStatus.def.icon} Ambition: ${esc(bondStatus.def.title)}</span>
-                                <span class="pill-badge" style="${bondStatus.fulfilled ? 'border-color:#69e38a;color:#9ef2b4;' : ''}">${bondStatus.fulfilled ? '★ FULFILLED' : `${bondStatus.current} / ${bondStatus.target}`}</span>
-                              </div>
-                              <div class="sheet-bond-bar"><div class="sheet-bond-fill ${bondStatus.fulfilled ? 'done' : ''}" style="inline-size:${pct}%;"></div></div>
-                              <div style="font-size:10.5px;color:#9fb6d4;">${esc(bondStatus.def.description)}</div>
-                            </div>`;
-                        })()
-                      : '';
-
-                    const chronEntries = member.chronicle ?? [];
-                    const chronHtml =
-                      chronEntries.length > 0
-                        ? `
-                          <div style="margin-top:2px;">
-                            <div style="font-size:10px;letter-spacing:0.08em;color:#8fa6c9;text-transform:uppercase;margin-bottom:3px;">Personal Chronicle (${chronEntries.length})</div>
-                            <div class="sheet-chronicle-list">
-                              ${[...chronEntries]
-                                .reverse()
-                                .map((c) => `<div><span style="color:#ffd859;">Day ${c.day}:</span> ${esc(c.text)}</div>`)
-                                .join('')}
-                            </div>
-                          </div>`
-                        : '';
-
-                    return `
-                      <div class="sheet-origin-card">
-                        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;">
-                          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                            <span style="font-weight:700;font-size:12px;color:#ffd859;">${origDef ? `${origDef.icon} ${esc(origDef.title)}` : '📜 Frontier Origin'}</span>
-                            ${origDef ? `<span class="pill-badge" title="Active Origin Perk">${esc(origDef.perkSummary)}</span>` : ''}
-                          </div>
-                          ${
-                            !isEditingBio
-                              ? `<div style="display:flex;gap:4px;">
-                                  <button type="button" class="btn btn-sm" data-action="sheet-reroll-bio" data-member-id="${member.id}" title="Roll another backstory for this origin">🎲</button>
-                                  <button type="button" class="btn btn-sm" data-action="sheet-edit-bio" data-member-id="${member.id}">Edit Bio</button>
-                                </div>`
-                              : ''
-                          }
-                        </div>
-                        ${bioSection}
-                        ${bondHtml}
-                        ${chronHtml}
-                      </div>`;
-                  })()
-                : ''
-            }
-
-            <div class="section-title">1981 B/X Ability Scores</div>
-            <div class="stat-grid">
-              <div class="stat-box"><div class="k">STR</div><div class="v">${member.abilities.str} (${formatMod(abilityMod(member.abilities.str))})</div></div>
-              <div class="stat-box"><div class="k">INT</div><div class="v">${member.abilities.int} (${formatMod(abilityMod(member.abilities.int))})</div></div>
-              <div class="stat-box"><div class="k">WIS</div><div class="v">${member.abilities.wis} (${formatMod(abilityMod(member.abilities.wis))})</div></div>
-              <div class="stat-box"><div class="k">CON</div><div class="v">${member.abilities.con} (${formatMod(abilityMod(member.abilities.con))})</div></div>
-              <div class="stat-box"><div class="k">DEX</div><div class="v">${member.abilities.dex} (${formatMod(abilityMod(member.abilities.dex))})</div></div>
-              <div class="stat-box"><div class="k">CHA</div><div class="v">${member.abilities.cha} (${formatMod(abilityMod(member.abilities.cha))})</div></div>
+            <div class="sheet-pane-scroll">
+              ${activeLeftTabHtml}
             </div>
-
-            <div class="section-title">5 Classic Saving Throws (d20 &gt;= target)</div>
-            <div class="save-grid">
-              <div class="save-box"><div class="k">POISON</div><div class="v">${saves.deathPoison}</div></div>
-              <div class="save-box"><div class="k">WANDS</div><div class="v">${saves.wands}</div></div>
-              <div class="save-box"><div class="k">PARALYZE</div><div class="v">${saves.paralysisStone}</div></div>
-              <div class="save-box"><div class="k">BREATH</div><div class="v">${saves.breath}</div></div>
-              <div class="save-box"><div class="k">SPELLS</div><div class="v">${saves.spells}</div></div>
-            </div>
-
-            ${
-              member.heroClass === 'thief'
-                ? (() => {
-                    const hasTools = Boolean(state.supplies.hasThievesTools);
-                    const onPoint = this.controller.getLeader()?.id === member.id;
-                    const sk = getThiefSkills(member, hasTools, onPoint);
-                    return `
-                      <div class="section-title">Classic B/X Thief Skills ${hasTools ? '<span class="pill-badge">TOOLS +15%</span>' : '<span class="pill-badge">NO TOOLS</span>'}${onPoint ? ' <span class="pill-badge">ON POINT</span>' : ''}</div>
-                      <div class="stat-grid">
-                        <div class="stat-box"><div class="k">OPEN LOCKS</div><div class="v" style="color:var(--accent-cyan)">${sk.openLocksPct}%</div></div>
-                        <div class="stat-box"><div class="k">TRAPS</div><div class="v" style="color:var(--accent-gold)">${sk.findRemoveTrapsPct}%</div></div>
-                        <div class="stat-box"><div class="k">STEALTH [X]</div><div class="v" style="color:#c89bff">${sk.stealthPct}%</div></div>
-                        <div class="stat-box"><div class="k">PICK POCKET</div><div class="v" style="color:var(--accent-gold)">${sk.pickPocketsPct}%</div></div>
-                        <div class="stat-box"><div class="k">HEAR NOISE</div><div class="v">${sk.hearNoiseIn6}-in-6</div></div>
-                        <div class="stat-box"><div class="k">BACKSTAB</div><div class="v" style="color:var(--accent-orange)">×${sk.backstabMult} DMG</div></div>
-                      </div>
-                    `;
-                  })()
-                : ''
-            }
-
-            ${equipmentSlotsHtml}
           </div>
 
-          <div style="display:flex;flex-direction:column;gap:8px;">
-            ${spellbookHtml}
-            ${masteryHtml}
-            ${(() => {
-              const enc = computePartyEncumbrance(state);
-              const excess = Math.max(0, enc.loadCn - enc.capacityCn);
-              const looseCoins = state.carriedGp + state.treasuryGp;
-              if (!isTown && enc.tier === 'overloaded' && looseCoins > 0) {
-                const toDrop = Math.min(looseCoins, excess);
-                return `
-                  <div class="town-row" style="border-color:var(--accent-red);background:#33181d">
-                    <div class="town-row-info">
-                      <span class="town-row-title" style="color:#ff9c9c">OVERLOADED (${enc.loadCn}/${enc.capacityCn} cn)</span>
-                      <span class="town-row-sub">2x Torch burn &amp; wandering checks · -2 MV · -1 Init · -1 AC · Retreat drops 20% GP.</span>
-                    </div>
-                    <button type="button" class="btn btn-sm btn-danger" data-action="drop-excess-gold">Drop ${toDrop} GP</button>
-                  </div>
-                `;
-              }
-              return '';
-            })()}
-            <div class="section-title">Expedition Supplies (Shared Bundle)</div>
-            ${(() => {
-              const torchCap = getMaxTorchCapacity(state);
-              const s = state.supplies;
-              const holyVials = s.holyWaterVials ?? 0;
-              const actionBtns = (
-                kind: 'torch' | 'rations' | 'oil' | 'spikes' | 'holy_water',
-                count: number
-              ): string => {
-                if (count <= 0) return '';
-                if (isTown) {
-                  const p1 = this.controller.getSupplySellPrice(kind, 1);
-                  const p5 = count >= 5 ? this.controller.getSupplySellPrice(kind, 5) : 0;
-                  return `
-                    <button type="button" class="btn btn-sm" data-action="sell-supply" data-supply="${kind}" data-qty="1">Sell -1 (+${p1} GP)</button>
-                    ${count >= 5 ? `<button type="button" class="btn btn-sm" data-action="sell-supply" data-supply="${kind}" data-qty="5">Sell -5 (+${p5} GP)</button>` : ''}
-                  `;
-                }
-                return `
-                  <button type="button" class="btn btn-sm btn-danger" data-action="drop-supply" data-supply="${kind}" data-qty="1">Drop -1</button>
-                  ${count >= 5 ? `<button type="button" class="btn btn-sm btn-danger" data-action="drop-supply" data-supply="${kind}" data-qty="5">Drop -5</button>` : ''}
-                `;
-              };
-              const tools: string[] = [];
-              if (s.hasTenFootPole) tools.push('10-Foot Pole (40 cn)');
-              if (s.hasThievesTools) tools.push("Thieves' Tools (10 cn)");
-              if (s.hasCrowbar) tools.push('Iron Crowbar (20 cn)');
-              return `
-                <div class="town-row" ${s.torches > torchCap ? 'style="border-color:var(--accent-gold);"' : ''}>
-                  <div class="town-row-info">
-                    <span class="town-row-title">Torches: ${s.torches}/${torchCap}${s.torches > torchCap ? ' (OVER CAP)' : ''}</span>
-                    <span class="town-row-sub">${s.torches * 30} cn total (30 cn each · 60T/torch · Lit: ${s.torchTurnsLeft}T)</span>
-                  </div>
-                  <div style="display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end;">${actionBtns('torch', s.torches)}</div>
-                </div>
-                <div class="town-row">
-                  <div class="town-row-info">
-                    <span class="town-row-title">Iron Rations: ${s.rations}</span>
-                    <span class="town-row-sub">For [C] Field Camps (0 cn)</span>
-                  </div>
-                  <div style="display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end;">${actionBtns('rations', s.rations)}</div>
-                </div>
-                <div class="town-row">
-                  <div class="town-row-info">
-                    <span class="town-row-title">Oil Flasks: ${s.oilFlasks}</span>
-                    <span class="town-row-sub">${s.oilFlasks * 10} cn total (10 cn each)</span>
-                  </div>
-                  <div style="display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end;">${actionBtns('oil', s.oilFlasks)}</div>
-                </div>
-                <div class="town-row">
-                  <div class="town-row-info">
-                    <span class="town-row-title">Iron Spikes: ${s.ironSpikes}</span>
-                    <span class="town-row-sub">${s.ironSpikes * 5} cn total (5 cn each)</span>
-                  </div>
-                  <div style="display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end;">${actionBtns('spikes', s.ironSpikes)}</div>
-                </div>
-                ${
-                  s.hasPackMule
-                    ? `<div class="town-row" style="border-color:var(--accent-cyan);">
-                        <div class="town-row-info">
-                          <span class="town-row-title">Borderland Pack Mule (Active)</span>
-                          <span class="town-row-sub">Permanent +350 cn carrying capacity &amp; +2 torch carry cap</span>
-                        </div>
-                      </div>`
-                    : ''
-                }
-                ${
-                  (s.heartyRations ?? 0) > 0
-                    ? `<div class="town-row" style="border-color:#d99a2b;">
-                        <div class="town-row-info">
-                          <span class="town-row-title">Hearty Trail Rations: ${s.heartyRations}</span>
-                          <span class="town-row-sub">Auto-used on [C] Field Camp (+1d6+1 HP each · 0 cn)</span>
-                        </div>
-                      </div>`
-                    : ''
-                }
-                ${
-                  (s.waterproofPitchCharges ?? 0) > 0
-                    ? `<div class="town-row" style="border-color:#d99a2b;">
-                        <div class="town-row-info">
-                          <span class="town-row-title">Waterproof Torch Pitch: ${s.waterproofPitchCharges}</span>
-                          <span class="town-row-sub">Prevents water &amp; pit falls from dousing your lit torch (0 cn)</span>
-                        </div>
-                      </div>`
-                    : ''
-                }
-                ${
-                  holyVials > 0
-                    ? `<div class="town-row">
-                        <div class="town-row-info">
-                          <span class="town-row-title">Holy Water Vials: ${holyVials}</span>
-                          <span class="town-row-sub">${holyVials * 10} cn total (10 cn each)</span>
-                        </div>
-                        <div style="display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end;">${actionBtns('holy_water', holyVials)}</div>
-                      </div>`
-                    : ''
-                }
-                ${
-                  tools.length > 0
-                    ? `<div class="town-row">
-                        <div class="town-row-info">
-                          <span class="town-row-title">Delving Tools</span>
-                          <span class="town-row-sub">${esc(tools.join(' · '))}</span>
-                        </div>
-                      </div>`
-                    : ''
-                }
-              `;
-            })()}
-            <div class="section-title">Expedition Pack (Applies to ${esc(member.name)})</div>
-            ${packHtml}
+          <div class="sheet-pane sheet-pane-right">
+            <div class="sheet-pack-top">
+              <div class="sheet-pack-title-row">
+                <span class="sheet-pack-title">${this.sheetPackFilter === 'supplies' ? 'Expedition Supplies' : 'Expedition Pack'}</span>
+                <span class="sheet-pack-context">${this.sheetPackFilter === 'supplies' ? (isTown ? 'Sell extra supplies or check tools' : 'Drop heavy supplies to shed load') : `Applies to ${esc(member.name)}${memberWounded ? ' · Wounded!' : ''}`}</span>
+              </div>
+              <div class="sheet-pack-filters">
+                <button type="button" class="sheet-filter-pill ${this.sheetPackFilter === 'all' ? 'active' : ''}" data-action="sheet-pack-filter" data-filter="all">All (${packCounts.all})</button>
+                <button type="button" class="sheet-filter-pill ${this.sheetPackFilter === 'gear' ? 'active' : ''}" data-action="sheet-pack-filter" data-filter="gear">Gear (${packCounts.gear})</button>
+                <button type="button" class="sheet-filter-pill ${this.sheetPackFilter === 'potions' ? 'active' : ''}" data-action="sheet-pack-filter" data-filter="potions">Potions (${packCounts.potions})</button>
+                <button type="button" class="sheet-filter-pill ${this.sheetPackFilter === 'scrolls' ? 'active' : ''}" data-action="sheet-pack-filter" data-filter="scrolls">Scrolls (${packCounts.scrolls})</button>
+                <button type="button" class="sheet-filter-pill ${this.sheetPackFilter === 'relics' ? 'active' : ''}" data-action="sheet-pack-filter" data-filter="relics">Relics (${packCounts.relics})</button>
+                <button type="button" class="sheet-filter-pill ${this.sheetPackFilter === 'supplies' ? 'active' : ''}" data-action="sheet-pack-filter" data-filter="supplies">Supplies</button>
+              </div>
+            </div>
+            <div class="sheet-pane-scroll">
+              ${this.sheetPackFilter === 'supplies' ? suppliesGridHtml : packHtml}
+            </div>
+            ${suppliesFooterHtml}
           </div>
         </div>
       </div>
     `;
 
-    if (prevBodyScroll > 0) {
-      const nextBody = this.dialogEl.querySelector<HTMLElement>('.dialog-body');
-      if (nextBody) nextBody.scrollTop = prevBodyScroll;
+    if (prevLeftScroll > 0) {
+      const nextLeft = this.dialogEl.querySelector<HTMLElement>('.sheet-pane-left .sheet-pane-scroll');
+      if (nextLeft) nextLeft.scrollTop = prevLeftScroll;
     }
-    if (prevDialogScroll > 0) {
-      this.dialogEl.scrollTop = prevDialogScroll;
+    if (prevRightScroll > 0) {
+      const nextRight = this.dialogEl.querySelector<HTMLElement>('.sheet-pane-right .sheet-pane-scroll');
+      if (nextRight) nextRight.scrollTop = prevRightScroll;
     }
   }
 
@@ -7712,10 +8027,38 @@ export class HudController {
         case 'sheet-pick':
           if (target.dataset.memberId) {
             this.sheetHeroId = target.dataset.memberId;
+            this.sheetShowAllMastery = false;
             this.editingBioMemberId = null;
             this.sheetNotice = null;
             this.renderSheetDialog();
           }
+          break;
+        case 'sheet-hero-tab': {
+          const tab = target.dataset.tab as 'gear' | 'stats' | 'spells' | 'origin' | undefined;
+          if (tab) {
+            this.sheetHeroTab = tab;
+            this.renderSheetDialog();
+          }
+          break;
+        }
+        case 'sheet-pack-filter': {
+          const filter = target.dataset.filter as
+            | 'all'
+            | 'gear'
+            | 'potions'
+            | 'scrolls'
+            | 'relics'
+            | 'supplies'
+            | undefined;
+          if (filter) {
+            this.sheetPackFilter = filter;
+            this.renderSheetDialog();
+          }
+          break;
+        }
+        case 'sheet-toggle-mastery-all':
+          this.sheetShowAllMastery = !this.sheetShowAllMastery;
+          this.renderSheetDialog();
           break;
         case 'sheet-edit-bio':
           if (target.dataset.memberId) {
@@ -8626,6 +8969,14 @@ export class HudController {
           }
           break;
         }
+        case 'cast-explore-opener': {
+          const sp = target.dataset.spell as SpellId | undefined;
+          if (sp) this.controller.beginExploreSpellCast(sp);
+          break;
+        }
+        case 'cancel-explore-aim':
+          this.controller.cancelExploreSpellAim();
+          break;
         case 'close-door':
           this.controller.closeAdjacentDoor();
           break;

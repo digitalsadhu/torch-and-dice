@@ -238,6 +238,34 @@ export interface EndedTurnSnapshot {
   prevGuarding: boolean;
 }
 
+export interface CombatMoveSnapshot {
+  kind: 'move';
+  memberId: string;
+  memberName: string;
+  prevX: number;
+  prevY: number;
+  prevFacing?: FacingDir;
+  prevMovesRemaining: number;
+  prevHasMoved: boolean;
+  swappedUnit?: {
+    kind: 'party' | 'monster';
+    id: string;
+    prevX: number;
+    prevY: number;
+  };
+  pushedObject?: {
+    kind: 'prop' | 'brazier';
+    id?: string;
+    brazierIndex?: number;
+    prevX: number;
+    prevY: number;
+  };
+}
+
+export type CombatUndoEntry =
+  | (EndedTurnSnapshot & { kind: 'end_turn' })
+  | CombatMoveSnapshot;
+
 export interface SleepTransitionInfo {
   locationName: string;
   kicker?: string;
@@ -423,6 +451,7 @@ export class GameController {
   public vfx = new VfxSystem();
   public awaitingRoundEndConfirm = false;
   public activeDialogue: ActiveDialogueState | null = null;
+  public exploreSpellAim: { casterId: string; spellId: SpellId; mode: CombatActionMode } | null = null;
   public townAutoPath: Array<{ x: number; y: number }> = [];
   public dungeonAutoPath: Array<{ x: number; y: number }> = [];
   public overworldAutoPath: Array<{ q: number; r: number }> = [];
@@ -464,7 +493,7 @@ export class GameController {
   private lastDungeonStepAt = 0;
   private overworldWalkTimer: number | null = null;
   private lastTownPlacedKey = '';
-  private endedTurnUndoStack: EndedTurnSnapshot[] = [];
+  private combatUndoStack: CombatUndoEntry[] = [];
   private nextFxId = 1;
   private listeners: Array<() => void> = [];
   private monsterTurnTimer: number | null = null;
@@ -12603,16 +12632,37 @@ export class GameController {
     }
 
     // Interactive POI prop on target tile:
-    // Only un-used Oil Barrels physically block walking; notes & key caches are walkable floor items!
+    // Unused Oil Casks can be rolled/pushed 1 tile forward if unobstructed; notes & key caches are walkable floor items!
     const propAtTarget = (floor.props ?? []).find((p) => p.x === nx && p.y === ny && !p.used);
     if (propAtTarget) {
       if (propAtTarget.kind === 'oil_barrel') {
-        this.addLog(
-          'Volatile Oil Cask blocks the tile — click it from 2-4 tiles away (or attack/throw oil in combat) to detonate a 3x3 fire blast!',
-          'warn'
-        );
-        this.emit();
-        return;
+        const pushX = nx + dx;
+        const pushY = ny + dy;
+        if (this.canPushObjectTo(floor, pushX, pushY)) {
+          propAtTarget.x = pushX;
+          propAtTarget.y = pushY;
+          sfx.play('step');
+          this.spawnFloat(pushX, pushY, 'ROLLED', '#e8b86d');
+          this.addLog(`${leader.name} rolls the ${propAtTarget.name} forward.`, 'normal');
+          const fireAtDest = (floor.hazards ?? []).some(
+            (h) => h.kind === 'fire' && h.x === pushX && h.y === pushY
+          );
+          if (fireAtDest) {
+            this.detonateOilBarrel(floor, propAtTarget, `${leader.name} rolling it into flames`);
+            this.advanceExplorationTurn(floor);
+            this.recomputeVisibility();
+            if (!this.isPartyWiped()) this.checkForCombatTrigger();
+            this.emit();
+            return;
+          }
+        } else {
+          this.addLog(
+            'Volatile Oil Cask cannot be rolled further (blocked behind it) — step back and click from 2–4 tiles away to detonate a 3x3 fire blast!',
+            'warn'
+          );
+          this.emit();
+          return;
+        }
       }
       if (
         propAtTarget.kind === 'lever' ||
@@ -12630,6 +12680,21 @@ export class GameController {
       // Notes & Key Caches trigger on step AND allow walking straight onto the tile!
       if (propAtTarget.kind === 'note' || propAtTarget.kind === 'key_cache') {
         this.interactWithAdjacentProp(nx, ny);
+      }
+    }
+
+    // Iron Coal Brazier on target tile: shove it 1 tile forward if unobstructed (shifting light & igniting webs!)
+    const brazierAtTarget = floor.braziers.find((b) => b.x === nx && b.y === ny);
+    if (brazierAtTarget && this.canPushObjectTo(floor, nx + dx, ny + dy)) {
+      brazierAtTarget.x = nx + dx;
+      brazierAtTarget.y = ny + dy;
+      this.spawnFloat(brazierAtTarget.x, brazierAtTarget.y, 'SLID', '#ffb86b');
+      this.addLog(`${leader.name} slides the iron coal brazier forward, shifting the firelight.`, 'normal');
+      const webAtDest = (floor.hazards ?? []).some(
+        (h) => h.kind === 'web' && h.x === brazierAtTarget.x && h.y === brazierAtTarget.y
+      );
+      if (webAtDest) {
+        this.igniteConnectedWebs(floor, brazierAtTarget.x, brazierAtTarget.y, 'Iron Coal Brazier', 1);
       }
     }
 
@@ -12666,6 +12731,7 @@ export class GameController {
     }
 
     // Advance party in Marching Order
+    this.exploreSpellAim = null;
     this.pendingBarrelConfirmId = null;
     sfx.play('step');
     const living = this.getLivingParty();
@@ -12919,12 +12985,12 @@ export class GameController {
     floor: DungeonFloor,
     member: PartyMember,
     allowInstinctDodge = false
-  ): void {
-    if (!member.alive) return;
+  ): boolean {
+    if (!member.alive) return false;
     const trap = floor.traps.find(
       (t) => !t.disarmed && (t.kind === 'pit' || !t.triggered) && t.x === member.x && t.y === member.y
     );
-    if (!trap) return;
+    if (!trap) return false;
 
     // Pit traps remain an open physical hazard until disarmed/bridged — stepping onto one ALWAYS deals fall damage!
     if (trap.kind !== 'pit') {
@@ -12938,7 +13004,7 @@ export class GameController {
             'good'
           );
         }
-        return;
+        return false;
       }
 
       if (
@@ -12950,7 +13016,7 @@ export class GameController {
         trap.detected = true;
         this.spawnFloat(trap.x, trap.y, 'TRAP!', '#f5c542');
         this.addLog(`${member.name}'s instincts spot a hidden trap just in time!`, 'gold');
-        return;
+        return false;
       }
     }
 
@@ -13031,17 +13097,18 @@ export class GameController {
         this.douseActiveTorch('Tumbling into the pit trap');
       }
     }
+    return true;
   }
 
   private runPassiveClassSenses(floor: DungeonFloor, x: number, y: number): void {
     const leader = this.getLeader();
 
-    // Lantern of Revealing / Red Glass Wand: automatically exposes hidden traps & secret doors within 3 tiles!
+    // Lantern of Revealing / Red Glass Wand: automatically exposes hidden traps & secret doors within 3 tiles (with LOS)!
     if (this.hasPartyTrait('revealing') || this.hasPartyTrait('divination_wand')) {
       const relicLabel = this.hasPartyTrait('divination_wand') ? 'Red Glass Wand' : 'Lantern of Revealing';
       for (const trap of floor.traps) {
         if (trap.detected || trap.triggered || trap.disarmed) continue;
-        if (Math.hypot(trap.x - x, trap.y - y) <= 3.2) {
+        if (Math.hypot(trap.x - x, trap.y - y) <= 3.2 && hasLineOfSight(floor, x, y, trap.x, trap.y)) {
           trap.detected = true;
           this.spawnFloat(trap.x, trap.y, 'REVEALED!', '#62e5ff');
           this.addLog(`The ${relicLabel} exposes a hidden trap in the stonework!`, 'magic');
@@ -13051,6 +13118,7 @@ export class GameController {
         for (let dx = -3; dx <= 3; dx++) {
           const sx = x + dx;
           const sy = y + dy;
+          if (!hasLineOfSight(floor, x, y, sx, sy)) continue;
           if (floor.tiles[sy]?.[sx] === 'door_secret' || floor.tiles[sy]?.[sx] === 'door_secret_oneway') {
             floor.tiles[sy][sx] = 'door_secret_open';
             floor.explored[sy][sx] = true;
@@ -13069,7 +13137,7 @@ export class GameController {
       }
     }
 
-    // OSR Thief Passive Scouting: works from ANY slot (with an extra bonus when leading on Point!)
+    // OSR Thief Passive Scouting: works from ANY slot (with an extra bonus when leading on Point!) — requires LOS!
     const thief = this.getLivingHeroes().find((m) => m.heroClass === 'thief');
     if (thief) {
       const onPoint = leader?.id === thief.id;
@@ -13077,7 +13145,11 @@ export class GameController {
       const trapSpotChance = Math.min(0.88, (onPoint ? 0.58 : 0.42) + (thief.level - 1) * 0.06);
       for (const trap of floor.traps) {
         if (trap.detected || trap.triggered || trap.disarmed) continue;
-        if (Math.abs(trap.x - x) + Math.abs(trap.y - y) <= 2 && Math.random() < trapSpotChance) {
+        if (
+          Math.abs(trap.x - x) + Math.abs(trap.y - y) <= 2 &&
+          hasLineOfSight(floor, x, y, trap.x, trap.y) &&
+          Math.random() < trapSpotChance
+        ) {
           trap.detected = true;
           this.spawnFloat(trap.x, trap.y, 'TRAP SPOTTED!', '#ffd859');
           this.addLog(
@@ -13087,10 +13159,14 @@ export class GameController {
         }
       }
 
-      // Spot trapped treasure chests nearby!
+      // Spot trapped treasure chests nearby (requires LOS)!
       for (const chest of floor.chests) {
         if (chest.opened || !chest.trapped || chest.trapDisarmed || chest.trapDetected) continue;
-        if (Math.abs(chest.x - x) + Math.abs(chest.y - y) <= 2 && Math.random() < trapSpotChance) {
+        if (
+          Math.abs(chest.x - x) + Math.abs(chest.y - y) <= 2 &&
+          hasLineOfSight(floor, x, y, chest.x, chest.y) &&
+          Math.random() < trapSpotChance
+        ) {
           chest.trapDetected = true;
           this.spawnFloat(chest.x, chest.y, 'TRAPPED CHEST!', '#ff9447');
           this.addLog(
@@ -13105,6 +13181,7 @@ export class GameController {
         for (let dx = -2; dx <= 2; dx++) {
           const sx = x + dx;
           const sy = y + dy;
+          if (!hasLineOfSight(floor, x, y, sx, sy)) continue;
           if ((floor.tiles[sy]?.[sx] === 'door_secret' || floor.tiles[sy]?.[sx] === 'door_secret_oneway') && Math.random() < secretSpotChance) {
             floor.tiles[sy][sx] = 'door_secret_open';
             floor.explored[sy][sx] = true;
@@ -13123,6 +13200,7 @@ export class GameController {
         for (let dx = -2; dx <= 2; dx++) {
           const sx = x + dx;
           const sy = y + dy;
+          if (!hasLineOfSight(floor, x, y, sx, sy)) continue;
           if ((floor.tiles[sy]?.[sx] === 'door_secret' || floor.tiles[sy]?.[sx] === 'door_secret_oneway') && Math.random() < 0.5) {
             floor.tiles[sy][sx] = 'door_secret_open';
             floor.explored[sy][sx] = true;
@@ -13144,7 +13222,11 @@ export class GameController {
     if (dwarf) {
       for (const trap of floor.traps) {
         if (trap.detected || trap.triggered || trap.disarmed) continue;
-        if (Math.abs(trap.x - x) + Math.abs(trap.y - y) <= 2 && Math.random() < 0.55) {
+        if (
+          Math.abs(trap.x - x) + Math.abs(trap.y - y) <= 2 &&
+          hasLineOfSight(floor, x, y, trap.x, trap.y) &&
+          Math.random() < 0.55
+        ) {
           trap.detected = true;
           this.spawnFloat(trap.x, trap.y, 'TRAP!', '#ffd859');
           this.addLog(`${dwarf.name} spots telltale dwarven stonework — hidden trap marked!`, 'gold');
@@ -13156,6 +13238,7 @@ export class GameController {
         for (let dx = -3; dx <= 3; dx++) {
           const sx = x + dx;
           const sy = y + dy;
+          if (!hasLineOfSight(floor, x, y, sx, sy)) continue;
           if (floor.tiles[sy]?.[sx] === 'wall_cracked' && Math.random() < 0.78) {
             floor.tiles[sy][sx] = 'rubble_wall';
             floor.explored[sy][sx] = true;
@@ -14215,7 +14298,11 @@ export class GameController {
 
     for (const trap of floor.traps) {
       if (trap.detected || trap.triggered || trap.disarmed) continue;
-      if (Math.hypot(trap.x - leader.x, trap.y - leader.y) <= trapRadius && Math.random() < trapChance) {
+      if (
+        Math.hypot(trap.x - leader.x, trap.y - leader.y) <= trapRadius &&
+        hasLineOfSight(floor, leader.x, leader.y, trap.x, trap.y) &&
+        Math.random() < trapChance
+      ) {
         trap.detected = true;
         foundTraps += 1;
         this.spawnFloat(trap.x, trap.y, 'TRAP!', '#ffd859');
@@ -14224,7 +14311,11 @@ export class GameController {
 
     for (const chest of floor.chests) {
       if (chest.opened || !chest.trapped || chest.trapDisarmed || chest.trapDetected) continue;
-      if (Math.hypot(chest.x - leader.x, chest.y - leader.y) <= trapRadius && Math.random() < trapChance) {
+      if (
+        Math.hypot(chest.x - leader.x, chest.y - leader.y) <= trapRadius &&
+        hasLineOfSight(floor, leader.x, leader.y, chest.x, chest.y) &&
+        Math.random() < trapChance
+      ) {
         chest.trapDetected = true;
         foundTraps += 1;
         this.spawnFloat(chest.x, chest.y, 'TRAPPED CHEST!', '#ff9447');
@@ -14235,6 +14326,7 @@ export class GameController {
       for (let dx = -3; dx <= 3; dx++) {
         const sx = leader.x + dx;
         const sy = leader.y + dy;
+        if (!hasLineOfSight(floor, leader.x, leader.y, sx, sy)) continue;
         if ((floor.tiles[sy]?.[sx] === 'door_secret' || floor.tiles[sy]?.[sx] === 'door_secret_oneway') && Math.random() < secretChance) {
           floor.tiles[sy][sx] = 'door_secret_open';
           floor.explored[sy][sx] = true;
@@ -15240,6 +15332,32 @@ export class GameController {
     return false;
   }
 
+  private canPushObjectTo(floor: DungeonFloor, destX: number, destY: number): boolean {
+    const tile = floor.tiles[destY]?.[destX];
+    if (!tile || !isWalkableTile(tile)) return false;
+    if (tile === 'stairs_up' || tile === 'stairs_down' || tile === 'chasm') return false;
+    if (floor.cartPad && floor.cartPad.x === destX && floor.cartPad.y === destY) return false;
+    if (this.getLivingParty().some((p) => p.x === destX && p.y === destY)) return false;
+    if (floor.monsters.some((m) => m.alive && m.x === destX && m.y === destY)) return false;
+    if ((floor.npcs ?? []).some((n) => !n.removed && n.x === destX && n.y === destY)) return false;
+    if (floor.chests.some((c) => !c.opened && c.x === destX && c.y === destY)) return false;
+    if ((floor.portals ?? []).some((p) => p.x === destX && p.y === destY)) return false;
+    if (floor.braziers.some((b) => b.x === destX && b.y === destY)) return false;
+    if (
+      (floor.props ?? []).some(
+        (p) =>
+          !p.used &&
+          p.x === destX &&
+          p.y === destY &&
+          p.kind !== 'note' &&
+          p.kind !== 'key_cache'
+      )
+    ) {
+      return false;
+    }
+    return true;
+  }
+
   private detonateOilBarrel(floor: DungeonFloor, barrel: PropEntity, triggerName?: string): void {
     if (barrel.used) return;
     barrel.used = true;
@@ -15253,12 +15371,46 @@ export class GameController {
     );
 
     if (!floor.hazards) floor.hazards = [];
+    let destroyedDoors = 0;
+    let shatteredFalseDoors = 0;
+    let breachedWalls = 0;
     for (let dy = -1; dy <= 1; dy++) {
       for (let dx = -1; dx <= 1; dx++) {
         const bx = barrel.x + dx;
         const by = barrel.y + dy;
-        const tile = floor.tiles[by]?.[bx];
-        if (!tile || !isWalkableTile(tile)) continue;
+        let tile = floor.tiles[by]?.[bx];
+        if (!tile) continue;
+
+        if (
+          tile === 'door_closed' ||
+          tile === 'door_locked' ||
+          tile === 'door_spiked' ||
+          tile === 'door_open'
+        ) {
+          floor.tiles[by][bx] = 'floor';
+          tile = 'floor';
+          if (floor.jammedDoors) {
+            floor.jammedDoors = floor.jammedDoors.filter((k) => k !== `${bx},${by}`);
+          }
+          if (floor.explored[by]) floor.explored[by][bx] = true;
+          this.spawnFloat(bx, by, 'DOOR BLASTED!', '#ff9d3b');
+          destroyedDoors += 1;
+        } else if (tile === 'door_false') {
+          floor.tiles[by][bx] = 'wall';
+          tile = 'wall';
+          if (floor.explored[by]) floor.explored[by][bx] = true;
+          this.spawnFloat(bx, by, 'FALSE DOOR!', '#d6c4a8');
+          shatteredFalseDoors += 1;
+        } else if (tile === 'rubble_wall' || tile === 'wall_cracked') {
+          floor.tiles[by][bx] = 'floor';
+          tile = 'floor';
+          if (floor.explored[by]) floor.explored[by][bx] = true;
+          this.getCodex().stats.crackedWallsBreached += 1;
+          this.spawnFloat(bx, by, 'WALL BREACHED!', '#ff9d3b');
+          breachedWalls += 1;
+        }
+
+        if (!isWalkableTile(tile)) continue;
         const existingFire = floor.hazards.find((h) => h.x === bx && h.y === by && h.kind === 'fire');
         if (existingFire) {
           existingFire.roundsLeft = Math.max(existingFire.roundsLeft, 4);
@@ -15266,6 +15418,25 @@ export class GameController {
           floor.hazards.push({ x: bx, y: by, kind: 'fire', roundsLeft: 4 });
         }
       }
+    }
+
+    if (destroyedDoors > 0) {
+      this.addLog(
+        `KA-BOOM! The blast blows ${destroyedDoors === 1 ? 'the adjacent door' : `${destroyedDoors} adjacent doors`} clean off its hinges!`,
+        'gold'
+      );
+    }
+    if (shatteredFalseDoors > 0) {
+      this.addLog(
+        'The blast splinters a false wooden door — solid dungeon stone stands behind it!',
+        'normal'
+      );
+    }
+    if (breachedWalls > 0) {
+      this.addLog(
+        'CRACK-BOOM! The explosion blasts straight through weakened masonry, tearing open a breach!',
+        'gold'
+      );
     }
 
     // Damage all living monsters in 3x3 blast (2d6 fire, x2 vs fire-weak oozes!)
@@ -15321,6 +15492,7 @@ export class GameController {
     this.igniteConnectedWebs(floor, barrel.x, barrel.y, triggerName ?? barrel.name, 2);
 
     this.emitDungeonNoise(floor, barrel.x, barrel.y, 10);
+    this.recomputeVisibility();
   }
 
   private igniteConnectedWebs(
@@ -15790,7 +15962,10 @@ export class GameController {
       let revealed = 0;
       for (const t of floor.traps) {
         if (t.triggered || t.disarmed) continue;
-        if (Math.hypot(t.x - leader.x, t.y - leader.y) <= 6.5) {
+        if (
+          Math.hypot(t.x - leader.x, t.y - leader.y) <= 6.5 &&
+          hasLineOfSight(floor, leader.x, leader.y, t.x, t.y)
+        ) {
           if (!t.detected) revealed += 1;
           t.detected = true;
           this.spawnFloat(t.x, t.y, 'TRAP!', '#ffe98a');
@@ -16625,7 +16800,7 @@ export class GameController {
       p.guarding = false;
       p.chargeAcPenalty = false;
     }
-    this.endedTurnUndoStack = [];
+    this.combatUndoStack = [];
     this.awaitingRoundEndConfirm = false;
     this.state.combat = {
       active: false,
@@ -17281,7 +17456,7 @@ export class GameController {
     if (!floor) return;
 
     this.state.combat.round += 1;
-    this.endedTurnUndoStack = [];
+    this.combatUndoStack = [];
     this.awaitingRoundEndConfirm = false;
 
     // Combat rounds burn 1 turn of active torchlight / Light spell on underground floors!
@@ -17760,7 +17935,7 @@ export class GameController {
         member.movesRemaining = 0;
         member.hasActed = true;
       }
-      this.endedTurnUndoStack = [];
+      this.combatUndoStack = [];
       this.awaitingRoundEndConfirm = false;
       this.state.combat.phase = 'monsters';
       this.state.combat.activeMemberId = null;
@@ -17903,34 +18078,102 @@ export class GameController {
     this.emit();
   }
 
+  private clearCombatMoveUndo(): void {
+    this.combatUndoStack = this.combatUndoStack.filter((e) => e.kind !== 'move');
+  }
+
+  public getLastUndoableCombatAction(): CombatUndoEntry | null {
+    if (!this.state.combat.active || this.state.combat.phase !== 'party') return null;
+    return this.combatUndoStack[this.combatUndoStack.length - 1] ?? null;
+  }
+
   public getLastUndoableEndedTurn(): EndedTurnSnapshot | null {
     if (!this.state.combat.active || this.state.combat.phase !== 'party') return null;
-    return this.endedTurnUndoStack[this.endedTurnUndoStack.length - 1] ?? null;
+    for (let i = this.combatUndoStack.length - 1; i >= 0; i--) {
+      const entry = this.combatUndoStack[i];
+      if (entry.kind === 'end_turn') return entry;
+    }
+    return null;
   }
 
   public canUndoEndedTurnForMember(memberId: string): boolean {
     if (!this.state.combat.active || this.state.combat.phase !== 'party') return false;
-    return this.endedTurnUndoStack.some((s) => s.memberId === memberId);
+    return this.combatUndoStack.some((s) => s.kind === 'end_turn' && s.memberId === memberId);
   }
 
   public undoEndedTurn(memberId?: string): void {
     if (!this.state.combat.active || this.state.combat.phase !== 'party') return;
-    if (this.endedTurnUndoStack.length === 0) return;
+    if (this.combatUndoStack.length === 0) return;
 
     const idx = memberId
-      ? this.endedTurnUndoStack.findIndex((s) => s.memberId === memberId)
-      : this.endedTurnUndoStack.length - 1;
+      ? this.combatUndoStack.findIndex((s) => s.kind === 'end_turn' && s.memberId === memberId)
+      : this.combatUndoStack.length - 1;
     if (idx === -1) return;
 
-    const [snap] = this.endedTurnUndoStack.splice(idx, 1);
-    const member = this.state.party.find((p) => p.id === snap.memberId && p.alive && !p.fleeing);
+    const [entry] = this.combatUndoStack.splice(idx, 1);
+    const member = this.state.party.find((p) => p.id === entry.memberId && p.alive && !p.fleeing);
     if (!member) return;
 
     this.awaitingRoundEndConfirm = false;
-    member.movesRemaining = snap.prevMovesRemaining;
-    member.hasMoved = snap.prevHasMoved;
-    member.hasActed = snap.prevHasActed;
-    member.guarding = snap.prevGuarding;
+
+    if (entry.kind === 'move') {
+      const floor = getCurrentFloor(this.state);
+      member.x = entry.prevX;
+      member.y = entry.prevY;
+      member.facing = entry.prevFacing;
+      member.movesRemaining = entry.prevMovesRemaining;
+      member.hasMoved = entry.prevHasMoved;
+
+      if (entry.swappedUnit && floor) {
+        if (entry.swappedUnit.kind === 'party') {
+          const ally = this.state.party.find((p) => p.id === entry.swappedUnit!.id);
+          if (ally) {
+            ally.x = entry.swappedUnit.prevX;
+            ally.y = entry.swappedUnit.prevY;
+          }
+        } else {
+          const mon = floor.monsters.find((m) => m.id === entry.swappedUnit!.id);
+          if (mon) {
+            mon.x = entry.swappedUnit.prevX;
+            mon.y = entry.swappedUnit.prevY;
+          }
+        }
+      }
+
+      if (entry.pushedObject && floor) {
+        if (entry.pushedObject.kind === 'prop' && entry.pushedObject.id) {
+          const prop = (floor.props ?? []).find((p) => p.id === entry.pushedObject!.id);
+          if (prop) {
+            prop.x = entry.pushedObject.prevX;
+            prop.y = entry.pushedObject.prevY;
+          }
+        } else if (
+          entry.pushedObject.kind === 'brazier' &&
+          entry.pushedObject.brazierIndex !== undefined
+        ) {
+          const br = floor.braziers[entry.pushedObject.brazierIndex];
+          if (br) {
+            br.x = entry.pushedObject.prevX;
+            br.y = entry.pushedObject.prevY;
+          }
+        }
+      }
+
+      this.state.combat.activeMemberId = member.id;
+      this.state.combat.actionMode = 'move_or_attack';
+      this.recomputeVisibility();
+      this.addLog(
+        `Undid move — ${member.name} steps back (${member.movesRemaining} MV left).`,
+        'good'
+      );
+      this.emit();
+      return;
+    }
+
+    member.movesRemaining = entry.prevMovesRemaining;
+    member.hasMoved = entry.prevHasMoved;
+    member.hasActed = entry.prevHasActed;
+    member.guarding = entry.prevGuarding;
     this.state.combat.activeMemberId = member.id;
     this.state.combat.actionMode = 'move_or_attack';
     this.addLog(`Undid End Turn — ${member.name} is ready to act again!`, 'good');
@@ -17940,7 +18183,7 @@ export class GameController {
   public confirmEndPartyPhase(): void {
     if (!this.state.combat.active || this.state.combat.phase !== 'party') return;
     this.awaitingRoundEndConfirm = false;
-    this.endedTurnUndoStack = [];
+    this.combatUndoStack = [];
     if (this.state.combat.partyInitiative >= this.state.combat.monsterInitiative) {
       this.state.combat.phase = 'monsters';
       this.scheduleMonsterPhase(false);
@@ -18199,7 +18442,8 @@ export class GameController {
     if (!this.state.combat.active || this.state.combat.phase !== 'party') return;
     const actor = this.getActiveCombatMember();
     if (!actor) return;
-    this.endedTurnUndoStack.push({
+    this.combatUndoStack.push({
+      kind: 'end_turn',
       memberId: actor.id,
       memberName: actor.name,
       prevMovesRemaining: actor.movesRemaining,
@@ -18255,7 +18499,8 @@ export class GameController {
     const actor = this.getActiveCombatMember();
     if (!actor) return;
     if (!actor.hasActed || actor.movesRemaining > 0) {
-      this.endedTurnUndoStack.push({
+      this.combatUndoStack.push({
+        kind: 'end_turn',
         memberId: actor.id,
         memberName: actor.name,
         prevMovesRemaining: actor.movesRemaining,
@@ -18272,6 +18517,7 @@ export class GameController {
   }
 
   private markMemberActed(actor: PartyMember): void {
+    this.clearCombatMoveUndo();
     actor.hasActed = true;
     if (actor.heroClass !== 'thief') {
       actor.movesRemaining = 0;
@@ -18288,11 +18534,14 @@ export class GameController {
     const floor = getCurrentFloor(this.state);
     if (!actor || !floor || actor.movesRemaining <= 0) return { tiles };
 
-    const blockedMonsters = new Set(
-      floor.monsters
+    const blockedMonsters = new Set([
+      ...floor.monsters
         .filter((m) => m.alive && m.disposition !== 'truce' && m.disposition !== 'surrendered')
-        .map((m) => `${m.x},${m.y}`)
-    );
+        .map((m) => `${m.x},${m.y}`),
+      ...(floor.props ?? [])
+        .filter((p) => !p.used && p.kind === 'oil_barrel')
+        .map((p) => `${p.x},${p.y}`),
+    ]);
     const passableOccupied = new Set([
       ...this.getLivingParty()
         .filter((p) => p.id !== actor.id)
@@ -18396,14 +18645,122 @@ export class GameController {
     return { tiles, hitsAlly };
   }
 
+  public cancelExploreSpellAim(): void {
+    if (!this.exploreSpellAim) return;
+    this.exploreSpellAim = null;
+    this.addLog('Cancelled spell targeting.', 'normal');
+    this.emit();
+  }
+
+  public beginExploreSpellCast(spellId: SpellId): void {
+    if (this.state.combat.active) return;
+    const floor = getCurrentFloor(this.state);
+    const leader = this.getLeader();
+    if (!floor || !leader) return;
+
+    if (this.exploreSpellAim?.spellId === spellId) {
+      this.cancelExploreSpellAim();
+      return;
+    }
+
+    const caster = this.getLivingHeroes().find(
+      (h) => h.spellsRemaining.includes(spellId) || h.scrolls.includes(spellId)
+    );
+    if (!caster) {
+      this.addLog(`No living hero has ${SPELLS[spellId]?.name ?? spellId} memorized or on a scroll!`, 'warn');
+      this.emit();
+      return;
+    }
+
+    // Instant pre-combat buff spells
+    if (spellId === 'shield') {
+      this.exploreSpellAim = null;
+      this.performCastShield(caster);
+      return;
+    }
+    if (spellId === 'mirror-image') {
+      this.exploreSpellAim = null;
+      this.performCastMirrorImage(caster);
+      return;
+    }
+    if (spellId === 'bless') {
+      this.exploreSpellAim = null;
+      this.performCastBless(caster);
+      return;
+    }
+    if (spellId === 'haste') {
+      this.exploreSpellAim = null;
+      this.performCastHaste(caster);
+      return;
+    }
+    if (spellId === 'protection-from-evil') {
+      this.exploreSpellAim = null;
+      this.performCastProtEvil(caster, leader);
+      return;
+    }
+    if (spellId === 'prot-normal-missiles') {
+      this.exploreSpellAim = null;
+      this.performCastProtNormalMissiles(caster, leader);
+      return;
+    }
+    if (spellId === 'striking') {
+      this.exploreSpellAim = null;
+      this.performCastStriking(caster, leader);
+      return;
+    }
+
+    const modeMap: Partial<Record<SpellId, CombatActionMode>> = {
+      sleep: 'cast_sleep',
+      'magic-missile': 'cast_mm',
+      web: 'cast_web',
+      fireball: 'cast_fireball',
+      'lightning-bolt': 'cast_lightning',
+      'charm-person': 'cast_charm',
+      'hold-person': 'cast_hold',
+      'dispel-magic': 'cast_dispel',
+    };
+    const mode = modeMap[spellId];
+    if (!mode) return;
+
+    this.exploreSpellAim = { casterId: caster.id, spellId, mode };
+    const spName = SPELLS[spellId]?.name ?? spellId;
+    const targets = this.getTargetableTilesForActive();
+    if (targets.size === 0) {
+      this.exploreSpellAim = null;
+      this.addLog(
+        `No valid target in sight for ${spName} (requires visible target within 6 tiles & clear line of sight)!`,
+        'warn'
+      );
+      this.emit();
+      return;
+    }
+    this.addLog(
+      `AIMING ${spName.toUpperCase()} (${caster.name}) — click a highlighted tile/foe to open the fight with a surprise spell, or press [Esc] to cancel!`,
+      'magic'
+    );
+    this.emit();
+  }
+
   public getTargetableTilesForActive(): Set<string> {
     const targets = new Set<string>();
-    if (!this.state.combat.active || this.state.combat.phase !== 'party') return targets;
-    const actor = this.getActiveCombatMember();
     const floor = getCurrentFloor(this.state);
-    if (!actor || !floor || actor.hasActed) return targets;
+    if (!floor) return targets;
 
-    const mode = this.state.combat.actionMode;
+    let actor: PartyMember | null = null;
+    let mode: CombatActionMode = 'move_or_attack';
+
+    if (this.state.combat.active) {
+      if (this.state.combat.phase !== 'party') return targets;
+      actor = this.getActiveCombatMember();
+      if (!actor || actor.hasActed) return targets;
+      mode = this.state.combat.actionMode;
+    } else if (this.exploreSpellAim) {
+      actor = this.state.party.find((m) => m.id === this.exploreSpellAim!.casterId && m.alive) ?? null;
+      if (!actor) return targets;
+      mode = this.exploreSpellAim.mode;
+    } else {
+      return targets;
+    }
 
     if (mode === 'charge') {
       for (const key of this.getChargeTargetsForActive().keys()) {
@@ -18595,6 +18952,80 @@ export class GameController {
     if (!this.state.combat.active) {
       const leader = this.getLeader();
       if (!leader) return;
+
+      // Out-of-combat Fight-Opener Spell Targeting!
+      if (this.exploreSpellAim) {
+        const aim = this.exploreSpellAim;
+        const caster = this.state.party.find((m) => m.id === aim.casterId && m.alive);
+        const key = `${tx},${ty}`;
+        const targetables = this.getTargetableTilesForActive();
+        if (!caster) {
+          this.exploreSpellAim = null;
+          this.emit();
+          return;
+        }
+        if (!targetables.has(key)) {
+          const spName = SPELLS[aim.spellId]?.name ?? aim.spellId;
+          this.addLog(
+            `Cannot cast ${spName} there — click a highlighted tile/foe in range & line of sight, or press [Esc] to cancel.`,
+            'warn'
+          );
+          this.emit();
+          return;
+        }
+        this.exploreSpellAim = null;
+        if (aim.mode === 'cast_sleep') {
+          this.performCastSleep(caster, tx, ty);
+        } else if (aim.mode === 'cast_web') {
+          this.performCastWeb(caster, tx, ty);
+        } else if (aim.mode === 'cast_fireball') {
+          this.performCastFireball(caster, tx, ty);
+        } else if (aim.mode === 'cast_lightning') {
+          this.performCastLightningBolt(caster, tx, ty);
+        } else if (aim.mode === 'cast_dispel') {
+          this.performCastDispelMagic(caster, tx, ty);
+        } else {
+          const mon = floor.monsters.find((m) => m.alive && m.x === tx && m.y === ty);
+          if (aim.mode === 'cast_mm') {
+            if (mon) {
+              this.performCastMagicMissile(caster, mon);
+            } else {
+              const barrel = (floor.props ?? []).find((p) => p.kind === 'oil_barrel' && !p.used && p.x === tx && p.y === ty);
+              if (barrel) {
+                const src = this.consumeSpellOrScroll(caster, 'magic-missile');
+                if (src) {
+                  this.spawnEffect('spell_arc', caster.x, caster.y, tx, ty, '#c89bff', 260);
+                  this.detonateOilBarrel(floor, barrel, caster.name);
+                }
+              }
+            }
+          } else if (aim.mode === 'cast_charm' && mon) {
+            this.performCastCharmPerson(caster, mon);
+          } else if (aim.mode === 'cast_hold' && mon) {
+            this.performCastHoldPerson(caster, mon);
+          }
+        }
+        // Alert surviving foes near the spell impact & start combat if any remain hostile!
+        for (const m of floor.monsters) {
+          if (!m.alive || m.asleep || m.fleeing || m.disposition === 'truce' || m.disposition === 'surrendered') continue;
+          if (Math.hypot(m.x - tx, m.y - ty) <= 6 && hasLineOfSight(floor, tx, ty, m.x, m.y)) {
+            m.alerted = true;
+            m.disposition = 'hostile';
+          }
+        }
+        this.recomputeVisibility();
+        if (!this.isPartyWiped()) {
+          const wasInCombat = this.state.combat.active;
+          this.checkForCombatTrigger();
+          if (!wasInCombat && this.state.combat.active && this.state.combat.phase === 'party') {
+            caster.hasActed = true;
+            caster.movesRemaining = 0;
+            this.checkCombatEndOrAdvance();
+          }
+        }
+        this.emit();
+        return;
+      }
       // Clicking directly on your parked Expedition Cart on the Floor 0 Staging Clearing opens the Cart Manifest!
       if (
         floor.isExteriorClearing &&
@@ -18847,12 +19278,27 @@ export class GameController {
       const stepCost = reachable.get(key);
       if (stepCost !== undefined) {
         this.pendingBarrelConfirmId = null;
+        const moveSnap: CombatMoveSnapshot = {
+          kind: 'move',
+          memberId: actor.id,
+          memberName: actor.name,
+          prevX: actor.x,
+          prevY: actor.y,
+          prevFacing: actor.facing,
+          prevMovesRemaining: actor.movesRemaining,
+          prevHasMoved: actor.hasMoved,
+        };
         actor.facing = this.computeFacing(actor.x, actor.y, tx, ty, actor.facing);
         actor.x = tx;
         actor.y = ty;
         actor.movesRemaining = Math.max(0, actor.movesRemaining - stepCost);
         actor.hasMoved = actor.movesRemaining <= 0;
-        this.checkAndTriggerPartyTrap(floor, actor, false);
+        const trapFired = this.checkAndTriggerPartyTrap(floor, actor, false);
+        if (trapFired) {
+          this.clearCombatMoveUndo();
+        } else {
+          this.combatUndoStack.push(moveSnap);
+        }
         this.recomputeVisibility();
         this.checkCombatEndOrAdvance();
         this.emit();
@@ -19014,22 +19460,142 @@ export class GameController {
     }
 
     if (actor.movesRemaining > 0) {
-      const reachable = this.getReachableTilesForActive().tiles;
-      const stepCost = reachable.get(`${nx},${ny}`);
-      if (stepCost !== undefined) {
+      // Pushable Volatile Oil Cask on adjacent tile (costs 1 MV, undoable with [Z] unless detonated!)
+      const barrelAtTarget = (floor.props ?? []).find(
+        (p) => p.kind === 'oil_barrel' && !p.used && p.x === nx && p.y === ny
+      );
+      if (barrelAtTarget) {
+        const pushX = nx + dx;
+        const pushY = ny + dy;
+        if (this.canPushObjectTo(floor, pushX, pushY)) {
+          const moveSnap: CombatMoveSnapshot = {
+            kind: 'move',
+            memberId: actor.id,
+            memberName: actor.name,
+            prevX: actor.x,
+            prevY: actor.y,
+            prevFacing: actor.facing,
+            prevMovesRemaining: actor.movesRemaining,
+            prevHasMoved: actor.hasMoved,
+            pushedObject: { kind: 'prop', id: barrelAtTarget.id, prevX: nx, prevY: ny },
+          };
+          barrelAtTarget.x = pushX;
+          barrelAtTarget.y = pushY;
+          actor.facing = this.computeFacing(actor.x, actor.y, nx, ny, actor.facing);
+          sfx.play('step');
+          this.spawnFloat(pushX, pushY, 'ROLLED', '#e8b86d');
+          this.addLog(`${actor.name} rolls the ${barrelAtTarget.name} forward!`, 'normal');
+
+          const fireAtDest = (floor.hazards ?? []).some(
+            (h) => h.kind === 'fire' && h.x === pushX && h.y === pushY
+          );
+          if (fireAtDest) {
+            actor.movesRemaining = Math.max(0, actor.movesRemaining - 1);
+            actor.hasMoved = actor.movesRemaining <= 0;
+            this.clearCombatMoveUndo();
+            this.detonateOilBarrel(floor, barrelAtTarget, `${actor.name} rolling it into flames`);
+            this.checkCombatEndOrAdvance();
+            this.emit();
+            return;
+          }
+
+          actor.x = nx;
+          actor.y = ny;
+          actor.movesRemaining = Math.max(0, actor.movesRemaining - 1);
+          actor.hasMoved = actor.movesRemaining <= 0;
+          const trapFired = this.checkAndTriggerPartyTrap(floor, actor, false);
+          if (trapFired) {
+            this.clearCombatMoveUndo();
+          } else {
+            this.combatUndoStack.push(moveSnap);
+          }
+          this.recomputeVisibility();
+          this.checkCombatEndOrAdvance();
+          this.emit();
+          return;
+        }
+        this.addLog(
+          `Cannot push ${barrelAtTarget.name} further — blocked behind it! Click it with ranged/Oil/Magic Missile to detonate.`,
+          'warn'
+        );
+        this.emit();
+        return;
+      }
+
+      // Pushable Iron Coal Brazier on adjacent tile (slides 1 tile if unobstructed; otherwise step past it!)
+      const brazierIdx = floor.braziers.findIndex((b) => b.x === nx && b.y === ny);
+      if (brazierIdx !== -1 && this.canPushObjectTo(floor, nx + dx, ny + dy)) {
+        const brazier = floor.braziers[brazierIdx];
+        const moveSnap: CombatMoveSnapshot = {
+          kind: 'move',
+          memberId: actor.id,
+          memberName: actor.name,
+          prevX: actor.x,
+          prevY: actor.y,
+          prevFacing: actor.facing,
+          prevMovesRemaining: actor.movesRemaining,
+          prevHasMoved: actor.hasMoved,
+          pushedObject: { kind: 'brazier', brazierIndex: brazierIdx, prevX: nx, prevY: ny },
+        };
+        brazier.x = nx + dx;
+        brazier.y = ny + dy;
         actor.facing = this.computeFacing(actor.x, actor.y, nx, ny, actor.facing);
         actor.x = nx;
         actor.y = ny;
-        actor.movesRemaining = Math.max(0, actor.movesRemaining - stepCost);
+        actor.movesRemaining = Math.max(0, actor.movesRemaining - 1);
         actor.hasMoved = actor.movesRemaining <= 0;
-        this.checkAndTriggerPartyTrap(floor, actor, false);
+        sfx.play('step');
+        this.spawnFloat(brazier.x, brazier.y, 'SLID', '#ffb86b');
+        this.addLog(`${actor.name} slides the iron coal brazier forward!`, 'normal');
+        const webAtDest = (floor.hazards ?? []).some(
+          (h) => h.kind === 'web' && h.x === brazier.x && h.y === brazier.y
+        );
+        if (webAtDest) {
+          this.igniteConnectedWebs(floor, brazier.x, brazier.y, 'Iron Coal Brazier', 1);
+        }
+        const trapFired = this.checkAndTriggerPartyTrap(floor, actor, false);
+        if (trapFired || webAtDest) {
+          this.clearCombatMoveUndo();
+        } else {
+          this.combatUndoStack.push(moveSnap);
+        }
         this.recomputeVisibility();
         this.checkCombatEndOrAdvance();
         this.emit();
         return;
       }
 
-      // If bumping an adjacent party ally OR Truce/Surrendered monster in a tight corridor: leapfrog past them, OR swap places for 1 MV!
+      const reachable = this.getReachableTilesForActive().tiles;
+      const stepCost = reachable.get(`${nx},${ny}`);
+      if (stepCost !== undefined) {
+        const moveSnap: CombatMoveSnapshot = {
+          kind: 'move',
+          memberId: actor.id,
+          memberName: actor.name,
+          prevX: actor.x,
+          prevY: actor.y,
+          prevFacing: actor.facing,
+          prevMovesRemaining: actor.movesRemaining,
+          prevHasMoved: actor.hasMoved,
+        };
+        actor.facing = this.computeFacing(actor.x, actor.y, nx, ny, actor.facing);
+        actor.x = nx;
+        actor.y = ny;
+        actor.movesRemaining = Math.max(0, actor.movesRemaining - stepCost);
+        actor.hasMoved = actor.movesRemaining <= 0;
+        const trapFired = this.checkAndTriggerPartyTrap(floor, actor, false);
+        if (trapFired) {
+          this.clearCombatMoveUndo();
+        } else {
+          this.combatUndoStack.push(moveSnap);
+        }
+        this.recomputeVisibility();
+        this.checkCombatEndOrAdvance();
+        this.emit();
+        return;
+      }
+
+      // Bumping an immediately adjacent party ally OR Truce/Surrendered monster swaps places with them (1 tile, 1 MV)
       const allyAtTarget = this.getLivingParty().find(
         (p) => p.id !== actor.id && p.x === nx && p.y === ny
       );
@@ -19042,39 +19608,24 @@ export class GameController {
       );
       const friendlyBlocker = allyAtTarget ?? truceAtTarget;
       if (friendlyBlocker) {
-        // 1. Try leapfrogging straight past the friendly line if we have enough MV
-        let lx = nx + dx;
-        let ly = ny + dy;
-        const isFriendlyOccupied = (x: number, y: number) =>
-          this.getLivingParty().some((p) => p.id !== actor.id && p.x === x && p.y === y) ||
-          floor.monsters.some(
-            (m) =>
-              m.alive &&
-              m.x === x &&
-              m.y === y &&
-              (m.disposition === 'truce' || m.disposition === 'surrendered')
-          );
-        while (isFriendlyOccupied(lx, ly)) {
-          lx += dx;
-          ly += dy;
-        }
-        const leapCost = reachable.get(`${lx},${ly}`);
-        if (leapCost !== undefined) {
-          actor.facing = this.computeFacing(actor.x, actor.y, lx, ly, actor.facing);
-          actor.x = lx;
-          actor.y = ly;
-          actor.movesRemaining = Math.max(0, actor.movesRemaining - leapCost);
-          actor.hasMoved = actor.movesRemaining <= 0;
-          this.checkAndTriggerPartyTrap(floor, actor, false);
-          this.recomputeVisibility();
-          this.checkCombatEndOrAdvance();
-          this.emit();
-          return;
-        }
-
-        // 2. Otherwise trade places with the adjacent friendly unit (costs 1 MV — keeps frontline tanks unstuck!)
         const oldX = actor.x;
         const oldY = actor.y;
+        const moveSnap: CombatMoveSnapshot = {
+          kind: 'move',
+          memberId: actor.id,
+          memberName: actor.name,
+          prevX: oldX,
+          prevY: oldY,
+          prevFacing: actor.facing,
+          prevMovesRemaining: actor.movesRemaining,
+          prevHasMoved: actor.hasMoved,
+          swappedUnit: {
+            kind: allyAtTarget ? 'party' : 'monster',
+            id: friendlyBlocker.id,
+            prevX: friendlyBlocker.x,
+            prevY: friendlyBlocker.y,
+          },
+        };
         actor.facing = this.computeFacing(actor.x, actor.y, friendlyBlocker.x, friendlyBlocker.y, actor.facing);
         actor.x = friendlyBlocker.x;
         actor.y = friendlyBlocker.y;
@@ -19082,10 +19633,13 @@ export class GameController {
         friendlyBlocker.y = oldY;
         actor.movesRemaining = Math.max(0, actor.movesRemaining - 1);
         actor.hasMoved = actor.movesRemaining <= 0;
-        this.addLog(`${actor.name} slips past ${friendlyBlocker.name}!`, 'normal');
-        this.checkAndTriggerPartyTrap(floor, actor, false);
-        if (allyAtTarget) {
-          this.checkAndTriggerPartyTrap(floor, allyAtTarget, false);
+        this.addLog(`${actor.name} swaps places with ${friendlyBlocker.name}!`, 'normal');
+        const actorTrap = this.checkAndTriggerPartyTrap(floor, actor, false);
+        const allyTrap = allyAtTarget ? this.checkAndTriggerPartyTrap(floor, allyAtTarget, false) : false;
+        if (actorTrap || allyTrap) {
+          this.clearCombatMoveUndo();
+        } else {
+          this.combatUndoStack.push(moveSnap);
         }
         this.recomputeVisibility();
         this.checkCombatEndOrAdvance();
@@ -21643,6 +22197,8 @@ export class GameController {
       return;
     }
 
+    if (!this.state.combat.active) return;
+
     const activeFoes = this.getEngagedMonsters(floor);
     if (activeFoes.length === 0) {
       const spoils = this.pendingBattleSpoils;
@@ -21711,18 +22267,18 @@ export class GameController {
     }
 
     if (!this.selectNextReadyPartyMember()) {
-      if (fromManualEndTurn && this.endedTurnUndoStack.length > 0) {
+      const lastEnded = this.getLastUndoableEndedTurn();
+      if (fromManualEndTurn && lastEnded) {
         this.awaitingRoundEndConfirm = true;
         this.state.combat.activeMemberId = null;
-        const last = this.endedTurnUndoStack[this.endedTurnUndoStack.length - 1];
         this.addLog(
-          `Ended ${last.memberName}'s turn with unused actions — press [Z] to Undo or [5] Finish Round.`,
+          `Ended ${lastEnded.memberName}'s turn with unused actions — press [Z] to Undo or [5] Finish Round.`,
           'warn'
         );
         return;
       }
       this.awaitingRoundEndConfirm = false;
-      this.endedTurnUndoStack = [];
+      this.combatUndoStack = [];
       if (this.state.combat.partyInitiative >= this.state.combat.monsterInitiative) {
         this.state.combat.phase = 'monsters';
         this.scheduleMonsterPhase(false);
