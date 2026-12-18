@@ -616,7 +616,7 @@ export const CLASSIC_6_NPCS: Record<string, NpcDefinition> = {
       },
       active: {
         id: 'active',
-        text: '“High Cleric Abramo has corrupted the Temple of Merikka (Floor 1 of Against the Cult of the Reptile God). Stop him and free any captives!”',
+        text: '“High Cleric Abramo has corrupted the Temple of Merikka right atop Orlane’s northeast hill—or slip through the Golden Grain cellar trapdoor! Stop Abramo and free any captives!”',
         choices: [{ label: 'On our way.' }],
       },
       cult_turnin: {
@@ -634,17 +634,17 @@ export const CLASSIC_6_NPCS: Record<string, NpcDefinition> = {
       },
       offer_naga: {
         id: 'offer_naga',
-        text: '“Only slaying Explictica Defilus in her sunken Rushmoors lair (Floors 2–3) will break her permanent charm over my townsfolk! Bring her down for 1,000 GP and the Ring of Free Action!”',
+        text: '“Only slaying Explictica Defilus in her sunken Rushmoors lair will break her permanent charm over my townsfolk! Pack rations and march overland 5 hexes east of Orlane—past the Dim Forest and deep into the Rushmoors swamp (20,7). Bring her down for 1,000 GP and the Ring of Free Action!”',
         choices: [
           {
-            label: 'We’ll wade into the Rushmoors and slay the Reptile God!',
+            label: 'Mark the Rushmoors Lair (20,7) on our atlas—we’ll march east and slay the Reptile God!',
             tag: 'Accept Quest',
             tone: 'gold',
             condition: { questStatus: { questId: 'quest_n1_reptile_god', status: 'available' } },
             effects: [{ type: 'accept_quest', questId: 'quest_n1_reptile_god' }],
             nextNodeId: 'naga_active',
           },
-          { label: 'We’ll buy antitoxins first.' },
+          { label: 'We’ll stock rations & antitoxins before marching into the swamp.' },
         ],
       },
       naga_active: {

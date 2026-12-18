@@ -322,8 +322,12 @@ export function migrateCampaignState(parsed: CampaignState): CampaignState | nul
           if (qDef.recommendedLevel) {
             parsed.world.quests[qid].recommendedLevel = qDef.recommendedLevel;
           }
-          if (qid === 'quest_n1_orlane_cult' || qid === 'quest_n1_reptile_god') {
+          if (qid === 'quest_n1_orlane_cult') {
             parsed.world.quests[qid].townId = 'orlane';
+            parsed.world.quests[qid].dungeonId = 'orlane_cult_hq';
+          } else if (qid === 'quest_n1_reptile_god') {
+            parsed.world.quests[qid].townId = 'orlane';
+            parsed.world.quests[qid].dungeonId = 'reptile_god_cult';
           }
         }
       }
@@ -403,7 +407,26 @@ export function migrateCampaignState(parsed: CampaignState): CampaignState | nul
       } else {
         const ed = parsed.world.dungeons[did];
         ed.subtitle ??= dDef.subtitle;
-        if (did === 'reptile_god_cult') ed.connectedTownId = dDef.connectedTownId;
+        if (did === 'reptile_god_cult') {
+          ed.connectedTownId = dDef.connectedTownId;
+          ed.name = dDef.name;
+          ed.subtitle = dDef.subtitle;
+          // Migrate legacy 3-floor reptile_god_cult (F1=Orlane HQ, F2=Dike, F3=Lair) to 2-floor overland Rushmoors Lair!
+          if (ed.maxDepth === 3) {
+            const shifted: Record<number, DungeonFloor> = {};
+            if (ed.floors[2]) {
+              ed.floors[2].depth = 1;
+              shifted[1] = ed.floors[2];
+            }
+            if (ed.floors[3]) {
+              ed.floors[3].depth = 2;
+              shifted[2] = ed.floors[3];
+            }
+            ed.floors = shifted;
+            ed.maxDepth = 2;
+            ed.floorSpecs = dDef.floorSpecs;
+          }
+        }
         ed.difficulty ??= dDef.difficulty;
         ed.mapX = dDef.mapX;
         ed.mapY = dDef.mapY;

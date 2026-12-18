@@ -49,7 +49,7 @@ export const N1_X2_I1_BLUEPRINTS: Record<string, FloorBlueprint> = {
     notes: [
       'Golden Grain Cellar (N1): "Refuse Bertram’s drugged ale! Pull the cellar torch-socket to find the secret kidnapping tunnels and the ivory Naga statue."',
       'Temple of Merikka (Rooms 10–18): "Pressing right palm to forehead pacifies the temple skeletons—behind Abramo’s secret desk switch lies caged Cirilli Finla!"',
-      'Temple Cellar Maze (Rooms 20–22): "A starved Ogre and four stench-ridden Troglodytes guard the smugglers’ marsh road into the Rushmoors!"',
+      'Temple Cellar Map (Rooms 20–22): "A starved Ogre and four Troglodytes guard a mud-stained swamp map pinning the Reptile God’s Sunken Lair 5 leagues east of Orlane—past the Dim Forest and deep inside the Rushmoors swamp (20,7)!"',
     ],
     rows: [
       '####################################',
@@ -61,7 +61,7 @@ export const N1_X2_I1_BLUEPRINTS: Record<string, FloorBlueprint> = {
       '#..C..B..+..P..K...+..s..N..+..r..r#',
       '#........#..C......#..g..g..#..C...#',
       '####+#########+#########+######+####',
-      '#..8..C..#..7..6..6#..r..X..S..?..>#',
+      '#..8..C..#..7..6..6#..r..X..S..?.. #'.replace(' #', '.#'),
       '#..N..B..+..6..6..*+..B..*..#..K..F#',
       '#........#..K......#..C.....#......#',
       '####################################',

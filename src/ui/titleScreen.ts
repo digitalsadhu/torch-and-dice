@@ -67,12 +67,13 @@ export class TitleScreenController {
     const emptySlot = SAVE_SLOT_IDS.find((s) => !this.slots[s]);
     this.setupSlot = emptySlot ?? saveStore.getActiveSlot();
     this.el.classList.remove('hidden');
+    music.setTitleScreenActive(true);
     this.render();
   }
 
   public hide(): void {
     this.el.classList.add('hidden');
-    music.syncToGameState(this.controller.state);
+    music.setTitleScreenActive(false, this.controller.state);
     ambience.syncToGameState(this.controller.state);
     this.onEnterGame();
   }

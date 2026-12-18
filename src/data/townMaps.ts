@@ -2073,19 +2073,19 @@ const ORLANE_LAYOUT: TownMapLayout = {
   ],
   portals: [
     {
-      dungeonId: 'reptile_god_cult',
+      dungeonId: 'orlane_cult_hq',
       depth: 1,
       x: 15,
       y: 14,
-      label: 'Golden Grain Cellar Trapdoor (N1 F1)',
+      label: 'Golden Grain Cellar Trapdoor (N1)',
       sublabel: 'Sneak down into Bertram & Snigrot’s kidnapping tunnels beneath the Golden Grain Inn!',
     },
     {
-      dungeonId: 'reptile_god_cult',
+      dungeonId: 'orlane_cult_hq',
       depth: 1,
       x: 26,
       y: 5,
-      label: 'Temple of Merikka Sanctum (N1 F1)',
+      label: 'Temple of Merikka Sanctum (N1)',
       sublabel: 'Confront High Cleric Abramo & Misha Devi inside the corrupted hill temple!',
     },
   ],

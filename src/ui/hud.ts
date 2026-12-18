@@ -1682,7 +1682,7 @@ export class HudController {
         </div>
         <div class="top-group top-actions">
           <button type="button" class="btn btn-sm" data-action="open-sheet">Pack (${state.pack.length})</button>
-          <button type="button" class="btn btn-sm ${!music.muted ? 'active' : ''}" data-action="toggle-bgm" title="8-Bit Chiptune Music (${music.muted ? 'OFF' : 'ON'} · ${esc(music.getCurrentTrackLabel())})">BGM</button>
+          <button type="button" class="btn btn-sm ${!music.muted ? 'active' : ''}" data-action="toggle-bgm" title="Fantasy Soundtrack (${music.muted ? 'OFF' : 'ON'} · ${esc(music.getCurrentTrackLabel())})">BGM</button>
           <button type="button" class="btn btn-sm ${!sfx.muted ? 'active' : ''}" data-action="toggle-sfx" title="Sound Effects (${sfx.muted ? 'OFF' : 'ON'})">SFX</button>
           <button type="button" class="btn btn-sm ${this.isCrtEnabled?.() ? 'active' : ''}" data-action="toggle-crt">CRT</button>
           <button type="button" class="btn btn-sm" data-action="open-manual" title="Adventurer's Field Manual & Hotkeys [?]">?</button>
@@ -1748,7 +1748,7 @@ export class HudController {
         <div class="top-group top-actions">
           <button type="button" class="btn btn-sm ${this.townView.kind === 'map' ? 'active' : ''}" data-action="town-view" data-view="map">Map</button>
           <button type="button" class="btn btn-sm" data-action="open-sheet">Pack (${state.pack.length})</button>
-          <button type="button" class="btn btn-sm ${!music.muted ? 'active' : ''}" data-action="toggle-bgm" title="8-Bit Chiptune Music (${music.muted ? 'OFF' : 'ON'} · ${esc(music.getCurrentTrackLabel())})">BGM</button>
+          <button type="button" class="btn btn-sm ${!music.muted ? 'active' : ''}" data-action="toggle-bgm" title="Fantasy Soundtrack (${music.muted ? 'OFF' : 'ON'} · ${esc(music.getCurrentTrackLabel())})">BGM</button>
           <button type="button" class="btn btn-sm ${!sfx.muted ? 'active' : ''}" data-action="toggle-sfx" title="Sound Effects (${sfx.muted ? 'OFF' : 'ON'})">SFX</button>
           <button type="button" class="btn btn-sm ${this.isShaderFxEnabled?.() ? 'active' : ''}" data-action="toggle-glsl" title="Toggle WebGL2 GLSL Shaders (Mist, Heat Shimmer, Bloom, Bayer Dither)">GLSL</button>
           <button type="button" class="btn btn-sm ${this.isCrtEnabled?.() ? 'active' : ''}" data-action="toggle-crt">CRT</button>
@@ -1891,7 +1891,7 @@ export class HudController {
         <span class="top-stat"><span class="label">OIL</span> ${state.supplies.oilFlasks}</span>
         ${(state.supplies.holyWaterVials ?? 0) > 0 ? `<span class="top-stat" title="Consecrated Holy Water vials — throw in combat for 1d8 radiant damage + 1d4 splash vs Undead!"><span class="label">HOLY</span> <span class="val-gold">${state.supplies.holyWaterVials}</span></span>` : ''}
         <span class="top-stat"><span class="label">SPK</span> ${state.supplies.ironSpikes}</span>
-        <button type="button" class="btn btn-sm ${!music.muted ? 'active' : ''}" data-action="toggle-bgm" title="8-Bit Chiptune Music (${music.muted ? 'OFF' : 'ON'} · ${esc(music.getCurrentTrackLabel())})">BGM</button>
+        <button type="button" class="btn btn-sm ${!music.muted ? 'active' : ''}" data-action="toggle-bgm" title="Fantasy Soundtrack (${music.muted ? 'OFF' : 'ON'} · ${esc(music.getCurrentTrackLabel())})">BGM</button>
         <button type="button" class="btn btn-sm ${!sfx.muted ? 'active' : ''}" data-action="toggle-sfx" title="Sound Effects (${sfx.muted ? 'OFF' : 'ON'})">SFX</button>
         <button type="button" class="btn btn-sm ${this.isShaderFxEnabled?.() ? 'active' : ''}" data-action="toggle-glsl" title="Toggle WebGL2 GLSL Shaders (Mist, Heat Shimmer, Bloom, Bayer Dither)">GLSL</button>
         <button type="button" class="btn btn-sm ${this.isCrtEnabled?.() ? 'active' : ''}" data-action="toggle-crt">CRT</button>

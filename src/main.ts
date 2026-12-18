@@ -168,9 +168,11 @@ async function bootstrap(): Promise<void> {
   };
   const heldDirStack: string[] = [];
   let lastHoldStepAt = 0;
+  let holdInitialDelayPending = false;
   let lastHoldSceneKey = '';
   const clearHeldDirs = () => {
     heldDirStack.length = 0;
+    holdInitialDelayPending = false;
   };
   window.addEventListener('blur', clearHeldDirs);
   window.addEventListener('keyup', (e) => {
@@ -205,17 +207,22 @@ async function bootstrap(): Promise<void> {
     ) {
       const topKey = heldDirStack[heldDirStack.length - 1];
       const vec = dirKeys[topKey];
-        const stepIntervalMs = loc.kind === 'town' ? 120 : loc.kind === 'overworld' ? 220 : 135;
-        if (vec && now - lastHoldStepAt >= stepIntervalMs) {
-          lastHoldStepAt = now;
-          if (loc.kind === 'town') {
-            controller.moveTownInput(vec[0], vec[1]);
-          } else if (loc.kind === 'overworld') {
-            controller.moveOverworldDirection(vec[0], vec[1]);
-          } else {
-            controller.moveInput(vec[0], vec[1]);
-          }
+      // Tactile initial hold delay (285ms) prevents accidental 2-tile double-moves on single taps!
+      const repeatIntervalMs = loc.kind === 'town' ? 125 : loc.kind === 'overworld' ? 230 : 140;
+      const requiredWaitMs = holdInitialDelayPending
+        ? Math.max(285, repeatIntervalMs)
+        : repeatIntervalMs;
+      if (vec && now - lastHoldStepAt >= requiredWaitMs) {
+        lastHoldStepAt = now;
+        holdInitialDelayPending = false;
+        if (loc.kind === 'town') {
+          controller.moveTownInput(vec[0], vec[1]);
+        } else if (loc.kind === 'overworld') {
+          controller.moveOverworldDirection(vec[0], vec[1]);
+        } else {
+          controller.moveInput(vec[0], vec[1]);
         }
+      }
     }
     requestAnimationFrame(holdWalkTick);
   };
@@ -298,6 +305,7 @@ async function bootstrap(): Promise<void> {
         if (existingIdx !== -1) heldDirStack.splice(existingIdx, 1);
         heldDirStack.push(key);
         lastHoldStepAt = performance.now();
+        holdInitialDelayPending = true;
       }
       if (loc.kind === 'town') {
         controller.moveTownInput(dirVec[0], dirVec[1]);
