@@ -709,15 +709,53 @@ export class GameController {
     return this.getHeroTorchCarrier()?.id === member.id;
   }
 
-  public setHeroTorchCarrier(memberId: string): void {
+  public setHeroTorchCarrier(
+    memberId: string
+  ): { ok: boolean; message: string; tone: 'good' | 'warn' | 'magic' } {
     const hero = this.getLivingHeroes().find((h) => h.id === memberId);
-    if (!hero) return;
+    if (!hero) return { ok: false, message: 'Hero not found.', tone: 'warn' };
+    if (this.hasActiveTorchbearer()) {
+      const msg = 'Your Torchbearer hireling is already carrying the party torch!';
+      this.addLog(msg, 'normal');
+      this.emit();
+      return { ok: false, message: msg, tone: 'warn' };
+    }
+    const hasLitTorch = this.state.supplies.torchTurnsLeft > 0;
+    const hasSpareTorch = this.state.supplies.torches > 0;
+    if (!hasLitTorch && !hasSpareTorch) {
+      const msg = 'No torches available! Buy torches at a Town Outfitter or cast Light.';
+      this.addLog(msg, 'warn');
+      this.emit();
+      return { ok: false, message: msg, tone: 'warn' };
+    }
+
     this.state.torchCarrierId = hero.id;
+    const inUndergroundDungeon =
+      this.state.world.currentLocation.kind === 'dungeon' && !this.isFloorSunlit();
+    let litNote = '';
+    if (
+      inUndergroundDungeon &&
+      !hasLitTorch &&
+      hasSpareTorch &&
+      (this.state.supplies.lightSpellTurns ?? 0) <= 0 &&
+      !this.hasPartyTrait('revealing') &&
+      !this.hasPartyTrait('glowing_light')
+    ) {
+      this.state.supplies.torches -= 1;
+      this.state.supplies.torchTurnsLeft = 60;
+      litNote = ' and lights a fresh torch (60 turns)';
+    }
+
+    const activelyHolding = this.isMemberHoldingOffhandTorch(hero);
     const shieldWarn = hero.hasShield ? ' (Shield stowed while holding torch!)' : '';
     const twoHandWarn = getMemberWeapon(hero).twoHanded ? ' (-2 ATK with 2H weapon while holding torch!)' : '';
-    this.addLog(`${hero.name} takes the party torch in their off-hand.${shieldWarn}${twoHandWarn}`, 'gold');
+    const msg = activelyHolding
+      ? `${hero.name} takes the party torch in their off-hand${litNote}.${shieldWarn}${twoHandWarn}`
+      : `${hero.name} is designated as the party’s torch carrier when underground.${shieldWarn}${twoHandWarn}`;
+    this.addLog(msg, 'gold');
     this.recomputeVisibility();
     this.emit();
+    return { ok: true, message: msg, tone: 'good' };
   }
 
   public getTorchLightRadius(): number {

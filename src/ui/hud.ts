@@ -5818,7 +5818,14 @@ export class HudController {
     const shieldLabel =
       member.shieldDisplayName ??
       ((member.shieldMagicBonus ?? 0) > 0 ? `Shield +${member.shieldMagicBonus}` : 'Shield');
+    const hasAnyTorch = state.supplies.torchTurnsLeft > 0 || state.supplies.torches > 0;
     const holdingTorch = this.controller.isMemberHoldingOffhandTorch(member);
+    const designatedTorchCarrier =
+      !holdingTorch &&
+      hasAnyTorch &&
+      member.kind === 'hero' &&
+      !this.controller.hasActiveTorchbearer() &&
+      state.torchCarrierId === member.id;
     const shieldActive = member.hasShield && !weapon.twoHanded && !holdingTorch;
     const shieldStowedBy2H = member.hasShield && Boolean(weapon.twoHanded);
     const shieldStowedByTorch = member.hasShield && !weapon.twoHanded && holdingTorch;
@@ -5829,14 +5836,16 @@ export class HudController {
     const trinketTraitNote = member.trinketTrait ? getItemTraitLabel(member.trinketTrait) : 'Actively equipped.';
 
     const shieldBadge = shieldActive
-      ? `<span class="pill-badge" style="color:var(--accent-green);border-color:var(--accent-green)">ACTIVE (+${shieldBonusTotal} AC)</span>`
+      ? `<span class="pill-badge" style="color:var(--accent-green);border-color:var(--accent-green)">ACTIVE (+${shieldBonusTotal} AC)</span>${designatedTorchCarrier ? ' <span class="pill-badge">TORCH CARRIER</span>' : ''}`
       : shieldStowedByTorch
         ? `<span class="pill-badge danger">STOWED (HOLDING TORCH!)</span>`
         : shieldStowedBy2H
-          ? `<span class="pill-badge danger">STOWED (2H WEAPON!)</span>`
+          ? `<span class="pill-badge danger">STOWED (2H WEAPON!)</span>${designatedTorchCarrier ? ' <span class="pill-badge">TORCH CARRIER</span>' : ''}`
           : holdingTorch
             ? `<span class="pill-badge">HOLDING TORCH</span>`
-            : '';
+            : designatedTorchCarrier
+              ? `<span class="pill-badge">TORCH CARRIER (UNDERGROUND)</span>`
+              : '';
 
     const equipmentSlotsHtml = `
       <div class="section-title">Equipment Slots (AC Breakdown: ${getMemberAc(member)})</div>
@@ -5868,7 +5877,11 @@ export class HudController {
           }</span>
         </div>
         <div class="order-btns">
-          ${member.kind === 'hero' && !this.controller.hasActiveTorchbearer() && !holdingTorch ? `<button type="button" class="btn btn-sm btn-gold" data-action="set-torch-carrier" data-member-id="${member.id}" title="Have ${esc(member.name)} carry the party torch in their off-hand">Hold Torch</button>` : ''}
+          ${
+            member.kind === 'hero' && !this.controller.hasActiveTorchbearer() && !holdingTorch && !designatedTorchCarrier
+              ? `<button type="button" class="btn btn-sm ${hasAnyTorch ? 'btn-gold' : ''}" data-action="set-torch-carrier" data-member-id="${member.id}" ${hasAnyTorch ? '' : 'disabled'} title="${hasAnyTorch ? `Have ${esc(member.name)} carry the party torch in their off-hand` : 'No torches available — buy torches at a Town Outfitter'}">Hold Torch</button>`
+              : ''
+          }
           ${member.hasShield ? `<button type="button" class="btn btn-sm" data-action="unequip-slot" data-slot="shield" data-member-id="${member.id}">Unequip</button>` : ''}
         </div>
       </div>
@@ -6532,7 +6545,8 @@ export class HudController {
           break;
         case 'set-torch-carrier':
           if (target.dataset.memberId) {
-            this.controller.setHeroTorchCarrier(target.dataset.memberId);
+            const res = this.controller.setHeroTorchCarrier(target.dataset.memberId);
+            this.sheetNotice = { text: res.message, tone: res.tone };
             this.renderSheetDialog();
           }
           break;

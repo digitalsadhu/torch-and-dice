@@ -69,6 +69,9 @@ This directory documents every mechanical, content, and technical subsystem in *
 - [Complete 23-Dungeon & Classic TSR Module Atlas](world-and-modules.md#complete-module--dungeon-catalog)
 - [Known Wiring Notes for Contributors & AI](world-and-modules.md#known-wiring-notes)
 
+### Roadmap
+- **[Engine Decoupling & Campaign Starter Repo Plan](engine-extraction-plan.md)** — 3-stage plan for extracting the generic B/X engine into a reusable `CampaignPack` starter template.
+
 ---
 
 ## Visual Mockups
