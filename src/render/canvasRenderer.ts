@@ -2279,7 +2279,7 @@ export class CanvasRenderer {
             ? `${prop.name} (Examined)`
             : `${prop.name}${prop.oddityProbed ? ' [TESTED]' : ''} — Click or Bump [E] to investigate!`;
         } else if (prop.kind === 'oil_barrel' && !prop.used) {
-          text = `${prop.name} — Bump (WASD/Arrows) to roll · Click (range 4) or Attack/Oil to detonate (3×3 blast blows open adjacent doors!)`;
+          text = `${prop.name} — Bump to roll · Shift+Move to pull out of corners · Click (range 4) to detonate (blasts open adjacent doors!)`;
         } else if (prop.kind === 'lever') {
           text = prop.used
             ? `${prop.name} (Pulled — Shortcut Portcullis Raised)`
@@ -2313,7 +2313,7 @@ export class CanvasRenderer {
     if (!text) {
       const brazier = floor.braziers.find((b) => b.x === x && b.y === y);
       if (brazier) {
-        text = 'Iron Coal Brazier — Bump (WASD/Arrows) to slide forward, shifting firelight or igniting webs!';
+        text = 'Iron Coal Brazier — Bump to slide forward · Shift+Move to pull back, shifting firelight or igniting webs!';
       }
     }
 

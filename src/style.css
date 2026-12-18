@@ -8,6 +8,9 @@
   --border-stone: #3d4b66;
   --border-gold: #c99a3b;
   --accent-gold: #ffd859;
+  --accent-quest: #38e8b8;
+  --accent-quest-bg: #0d2824;
+  --accent-quest-text: #a6ffea;
   --accent-orange: #ff8e3c;
   --accent-cyan: #67dcff;
   --accent-magic: #c89bff;
@@ -624,6 +627,65 @@ body {
 
 .btn.btn-gold:hover:not(:disabled) {
   background: linear-gradient(180deg, #ebb952 0%, #bc8727 100%);
+}
+
+.btn.btn-quest {
+  background: var(--accent-quest-bg);
+  border-color: var(--accent-quest);
+  color: var(--accent-quest-text);
+}
+
+.btn.btn-quest:hover:not(:disabled),
+.btn.btn-quest:focus-visible {
+  background: #133b35;
+}
+
+.dialogue-choice-btn:focus-visible,
+#loot-dialog button:focus-visible {
+  outline: 2px solid var(--accent-gold);
+  outline-offset: 1px;
+  box-shadow: 0 0 0 2px rgba(255, 216, 89, 0.25);
+}
+
+.dialogue-resources-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 5px 12px;
+  background: #101724;
+  border-block-end: 1px solid var(--border-stone);
+  font-size: 11px;
+  color: #bfd1e8;
+}
+
+.dialogue-resource-chip {
+  padding: 2px 7px;
+  background: #162032;
+  border: 1px solid #30415e;
+  color: #e6eefc;
+}
+
+.dialogue-resource-chip.gold {
+  border-color: #8c7026;
+  color: #ffe28a;
+}
+
+.dialogue-resource-chip.quest {
+  border-color: var(--accent-quest);
+  background: var(--accent-quest-bg);
+  color: var(--accent-quest-text);
+}
+
+.pill-badge.quest {
+  border-color: var(--accent-quest);
+  background: var(--accent-quest-bg);
+  color: var(--accent-quest-text);
+}
+
+.quest-item-row {
+  border-color: var(--accent-quest) !important;
+  border-inline-start: 3px solid var(--accent-quest) !important;
+  background: #0e2220 !important;
 }
 
 .btn.btn-danger {
@@ -2084,9 +2146,9 @@ body {
 }
 
 .quest-chip.active {
-  border-color: var(--accent-gold);
-  background: rgba(255, 216, 89, 0.16);
-  color: #ffe896;
+  border-color: var(--accent-quest);
+  background: rgba(56, 232, 184, 0.16);
+  color: var(--accent-quest-text);
 }
 
 .quest-prog-bar {
@@ -2099,11 +2161,11 @@ body {
 
 .quest-prog-fill {
   block-size: 100%;
-  background: linear-gradient(90deg, #4f9be8, #7ce2ff);
+  background: linear-gradient(90deg, #1ea885, var(--accent-quest));
 }
 
 .quest-prog-fill.ready {
-  background: linear-gradient(90deg, #3ea85c, #69e38a);
+  background: linear-gradient(90deg, var(--accent-quest), #b8ffed);
 }
 
 .quest-pin-strip {
@@ -2113,19 +2175,19 @@ body {
   gap: 6px;
   padding: 5px 8px;
   margin-block-end: 6px;
-  background: rgba(18, 29, 44, 0.94);
-  border: 1px solid #3c5478;
-  border-inline-start: 3px solid var(--accent-gold);
+  background: rgba(12, 34, 31, 0.94);
+  border: 1px solid #266b5e;
+  border-inline-start: 3px solid var(--accent-quest);
   font-size: 11px;
-  color: #dbe8f8;
+  color: #d6fff4;
 }
 
 .quest-badge-claim {
   display: inline-block;
   padding: 0 4px;
-  border: 1px solid #69e38a;
-  background: #0d261c;
-  color: #fff099;
+  border: 1px solid var(--accent-quest);
+  background: #14473d;
+  color: #ffffff;
   font-weight: 700;
   font-size: 10px;
 }
@@ -2133,9 +2195,9 @@ body {
 .quest-badge-avail {
   display: inline-block;
   padding: 0 4px;
-  border: 1px solid #ffd859;
-  background: #151923;
-  color: #ffd859;
+  border: 1px solid var(--accent-quest);
+  background: var(--accent-quest-bg);
+  color: var(--accent-quest);
   font-weight: 700;
   font-size: 10px;
 }
@@ -2923,5 +2985,153 @@ body {
   .sheet-equip-grid,
   .sheet-supplies-grid {
     grid-template-columns: 1fr;
+  }
+}
+
+/* ============================================================================
+   Town Building / Shopkeeper Service Modal (#service-dialog)
+   ============================================================================ */
+
+#service-dialog.retro-dialog {
+  inline-size: min(1000px, 95vw);
+  max-block-size: 90dvb;
+}
+
+#service-dialog .dialog-shell {
+  max-block-size: 89dvb;
+  block-size: min(800px, 89dvb);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.service-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  background: linear-gradient(180deg, #1d2638 0%, #151c2a 100%);
+  border-block-end: 1px solid var(--border-stone);
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+.service-speaker {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-inline-size: 0;
+}
+
+.service-portrait {
+  inline-size: 40px;
+  block-size: 40px;
+  image-rendering: pixelated;
+  border: 2px solid var(--border-gold);
+  background: #0d121d;
+  flex-shrink: 0;
+}
+
+.service-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #ffe49c;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.service-subtitle {
+  font-size: 11px;
+  color: #9cb3d1;
+}
+
+.service-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.service-workspace {
+  flex: 1;
+  min-block-size: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(260px, 0.85fr);
+  overflow: hidden;
+}
+
+.service-workspace.single-col {
+  grid-template-columns: 1fr;
+}
+
+.service-main-pane {
+  min-block-size: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+  padding: 10px 12px 14px;
+  background: #131a27;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.service-side-pane {
+  min-block-size: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+  padding: 10px 12px 14px;
+  background: #101622;
+  border-inline-start: 1px solid var(--border-stone);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.service-mini-party {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.service-mini-hero {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 7px;
+  background: #161f2f;
+  border: 1px solid #2b3a55;
+  font-size: 11px;
+}
+
+.service-mini-hero img {
+  inline-size: 26px;
+  block-size: 26px;
+  image-rendering: pixelated;
+  border: 1px solid #3a4c6e;
+  flex-shrink: 0;
+}
+
+@media (max-width: 820px) {
+  #service-dialog .dialog-shell {
+    block-size: auto;
+    max-block-size: 90dvb;
+    overflow-y: auto;
+  }
+  .service-workspace {
+    grid-template-columns: 1fr;
+    overflow: visible;
+  }
+  .service-main-pane,
+  .service-side-pane {
+    overflow: visible;
+  }
+  .service-side-pane {
+    border-inline-start: none;
+    border-block-start: 1px solid var(--border-stone);
   }
 }

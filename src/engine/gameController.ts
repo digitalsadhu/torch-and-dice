@@ -130,6 +130,7 @@ import {
   getBuildingInterior,
   isInteriorExitTile,
   isInteriorTileWalkable,
+  isProprietorNpc,
   PlacedInteriorNpc,
   placeInteriorNpcs,
 } from '../data/buildingInteriors';
@@ -432,6 +433,203 @@ export interface DiscoveryModalInfo {
   tone?: 'gold' | 'good' | 'magic' | 'warn';
 }
 
+export interface ActiveServiceDialogState {
+  buildingId: BuildingId;
+  stationId: InteriorStationId | null;
+  speakerNpcId?: string | null;
+  speakerName?: string | null;
+  speakerTitle?: string | null;
+  speakerSprite?: string | null;
+}
+
+interface BuildingServiceChoiceMeta {
+  label: string;
+  tag: string;
+  stationId?: InteriorStationId | null;
+}
+
+interface BuildingServiceMeta {
+  choices: BuildingServiceChoiceMeta[];
+  defaultProprietor: {
+    name: string;
+    title: string;
+    sprite: string;
+    greeting: (buildingName: string, townName: string) => string;
+  };
+}
+
+const BUILDING_SERVICE_META: Partial<Record<BuildingId, BuildingServiceMeta>> = {
+  tavern: {
+    choices: [
+      { label: '"A room for the night & hot ale."', tag: 'Inn & Bar', stationId: 'tavern_bar' },
+      { label: '"Anyone here looking for delving work?"', tag: 'Hirelings', stationId: 'tavern_recruits' },
+    ],
+    defaultProprietor: {
+      name: 'Innkeeper',
+      title: 'Tavern Keeper',
+      sprite: 'dwarf',
+      greeting: (bName, tName) =>
+        `"Welcome to ${bName}, travelers! Pull up a stool by the hearth — hot stew, dry beds, and stout hirelings await in ${tName}."`,
+    },
+  },
+  outfitter: {
+    choices: [
+      { label: '"Show me your wares."', tag: 'Supplies & Arms', stationId: 'outfitter_supplies' },
+    ],
+    defaultProprietor: {
+      name: 'Quartermaster',
+      title: 'Town Outfitter',
+      sprite: 'dwarf',
+      greeting: (bName) =>
+        `"Welcome to ${bName}! Fresh steel, dry torches, iron rations, and sturdy armor — everything a delver needs to come back alive."`,
+    },
+  },
+  temple: {
+    choices: [
+      { label: '"We seek healing, blessings, or identification."', tag: 'Altar & Sage', stationId: 'temple_altar' },
+    ],
+    defaultProprietor: {
+      name: 'Curate',
+      title: 'Chapel Keeper',
+      sprite: 'cleric',
+      greeting: (bName) =>
+        `"Peace be upon your band within ${bName}. Our altar mends wounds, cleanses poison, and unveils the true nature of strange relics."`,
+    },
+  },
+  emporium: {
+    choices: [
+      { label: '"Show me your curios & scrolls."', tag: 'Curios & Scribe', stationId: 'emporium_curios' },
+    ],
+    defaultProprietor: {
+      name: 'Arcane Keeper',
+      title: 'Curio Merchant & Scribe',
+      sprite: 'elf',
+      greeting: (bName) =>
+        `"Ah, seekers of rare arcana! Welcome to ${bName} — browse our enchanted curios or commission a fresh spell scroll."`,
+    },
+  },
+  bank: {
+    choices: [
+      { label: '"I\'d like to access our vault."', tag: 'Bank Vault', stationId: 'bank_teller' },
+    ],
+    defaultProprietor: {
+      name: 'Vault Teller',
+      title: 'Guild Banker',
+      sprite: 'halfling',
+      greeting: (bName) =>
+        `"Good day at ${bName}. Your coin is weightless and safe behind iron bars here — deposit, withdraw, or claim your interest."`,
+    },
+  },
+  watch: {
+    choices: [
+      { label: '"Let me inspect the garrison ledger & bounties."', tag: 'Watch', stationId: 'watch_table' },
+    ],
+    defaultProprietor: {
+      name: 'Watch Captain',
+      title: 'Garrison Commander',
+      sprite: 'fighter',
+      greeting: (bName, tName) =>
+        `"Stand tall, adventurers. ${bName} keeps ${tName} standing — check our patrol orders, warhounds, and frontier threat reports."`,
+    },
+  },
+  apothecary: {
+    choices: [
+      { label: '"What potions & tonics have you brewed?"', tag: 'Apothecary', stationId: 'apothecary_counter' },
+    ],
+    defaultProprietor: {
+      name: 'Master Apothecary',
+      title: 'Herbalist & Alchemist',
+      sprite: 'magic-user',
+      greeting: (bName) =>
+        `"Mind the bubbling alembics! Welcome to ${bName} — healing draughts, antidotes, and potent battle philters freshly stoppered."`,
+    },
+  },
+  blacksmith: {
+    choices: [
+      { label: '"Show me what\'s fresh off the anvil."', tag: 'Forge & Arms', stationId: 'forge_anvil' },
+    ],
+    defaultProprietor: {
+      name: 'Master Smith',
+      title: 'Town Blacksmith',
+      sprite: 'dwarf',
+      greeting: (bName) =>
+        `"Hear the hammer ring! ${bName} forges silvered steel, masterwork blades, and trophy arms — show me what you need tempered."`,
+    },
+  },
+  bakery: {
+    choices: [
+      { label: '"What warm rations & supplies do you have?"', tag: 'Bakery', stationId: 'bakery_counter' },
+    ],
+    defaultProprietor: {
+      name: 'Master Baker',
+      title: 'Town Baker',
+      sprite: 'halfling',
+      greeting: (bName) =>
+        `"Fresh from the brick ovens of ${bName}! Hearty trail loaves for camp healing and waterproof pitch to keep your torches burning."`,
+    },
+  },
+  stables: {
+    choices: [
+      { label: '"Let\'s talk pack mules, carts, and wagons."', tag: 'Stables', stationId: 'stables_yard' },
+    ],
+    defaultProprietor: {
+      name: 'Stablemaster',
+      title: 'Master of Horse & Cart',
+      sprite: 'porter',
+      greeting: (bName) =>
+        `"Steady there! Welcome to ${bName} — outfit your expedition with a sturdy Mule Cart or Ironbound Wagon to haul treasure home."`,
+    },
+  },
+  carpenter: {
+    choices: [
+      { label: '"I\'d like to review timber contracts & crafts."', tag: 'Carpenter', stationId: 'carpenter_bench' },
+    ],
+    defaultProprietor: {
+      name: 'Master Carpenter',
+      title: 'Guild Wright',
+      sprite: 'dwarf',
+      greeting: (bName) =>
+        `"Sawdust and seasoned oak at ${bName}! Let's talk workshop orders, town timber improvements, and expedition gear."`,
+    },
+  },
+  mason: {
+    choices: [
+      { label: '"Let\'s discuss stonework & fortifications."', tag: 'Mason', stationId: 'mason_desk' },
+    ],
+    defaultProprietor: {
+      name: 'Master Mason',
+      title: 'Stonewright',
+      sprite: 'dwarf',
+      greeting: (bName) =>
+        `"Good dressed stone outlasts every goblin raid! Welcome to ${bName} — inspect our civic works and masonry contracts."`,
+    },
+  },
+  mage_tower: {
+    choices: [
+      { label: '"May I study your arcane archives?"', tag: 'Mage Tower', stationId: 'mage_study' },
+    ],
+    defaultProprietor: {
+      name: 'Tower Archmage',
+      title: 'Keeper of the Arcane Spire',
+      sprite: 'magic-user',
+      greeting: (bName) =>
+        `"Step lightly around the chalk circles of ${bName}. Arcane casters may transcribe spells from our shelves free of ink cost."`,
+    },
+  },
+  market_hall: {
+    choices: [
+      { label: '"Show me the caravan contracts & stalls."', tag: 'Market Hall', stationId: 'market_counter' },
+    ],
+    defaultProprietor: {
+      name: 'Guild Factor',
+      title: 'Market Hall Master',
+      sprite: 'halfling',
+      greeting: (bName, tName) =>
+        `"Trade is the lifeblood of ${tName}! Welcome to ${bName} — inspect caravan charters, bulk goods, and civic trade ledgers."`,
+    },
+  },
+};
+
 export type TownPanelAction =
   | { kind: 'building'; buildingId: BuildingId; stationId?: InteriorStationId | null }
   | { kind: 'station'; buildingId: BuildingId; stationId: InteriorStationId | null }
@@ -451,6 +649,7 @@ export class GameController {
   public vfx = new VfxSystem();
   public awaitingRoundEndConfirm = false;
   public activeDialogue: ActiveDialogueState | null = null;
+  public activeServiceDialog: ActiveServiceDialogState | null = null;
   public exploreSpellAim: { casterId: string; spellId: SpellId; mode: CombatActionMode } | null = null;
   public townAutoPath: Array<{ x: number; y: number }> = [];
   public dungeonAutoPath: Array<{ x: number; y: number }> = [];
@@ -612,6 +811,7 @@ export class GameController {
     if (slot) saveStore.setActiveSlot(slot);
     this.state = loaded;
     this.activeDialogue = null;
+    this.activeServiceDialog = null;
     this.dungeonAutoPath = [];
     this.townAutoPath = [];
     this.overworldAutoPath = [];
@@ -680,6 +880,7 @@ export class GameController {
     if (slot === 1) clearSavedCampaign();
     this.state = createNewCampaign(customSeed, options);
     this.activeDialogue = null;
+    this.activeServiceDialog = null;
     this.dungeonAutoPath = [];
     this.townAutoPath = [];
     this.overworldAutoPath = [];
@@ -2460,10 +2661,47 @@ export class GameController {
     return true;
   }
 
+  private buildSyntheticProprietorNpc(townId: string, buildingId: BuildingId): NpcDefinition | null {
+    const town = this.state.world.towns[townId];
+    const bState = town?.buildings[buildingId];
+    const meta = BUILDING_SERVICE_META[buildingId];
+    if (!town || !bState || bState.level <= 0 || !meta) return null;
+    const id = `__proprietor__:${townId}:${buildingId}`;
+    return {
+      id,
+      townId,
+      buildingId,
+      name: meta.defaultProprietor.name,
+      title: `${meta.defaultProprietor.title} · ${bState.name}`,
+      sprite: meta.defaultProprietor.sprite,
+      attitude: 'Friendly',
+      nodes: {
+        root: {
+          id: 'root',
+          text: meta.defaultProprietor.greeting(bState.name, town.name),
+          choices: [
+            { label: 'Farewell for now.' },
+          ],
+        },
+      },
+    };
+  }
+
+  private resolveNpcDef(npcId: string): NpcDefinition | null {
+    if (NPCS[npcId]) return NPCS[npcId];
+    if (npcId.startsWith('__proprietor__:')) {
+      const parts = npcId.split(':');
+      if (parts.length === 3) {
+        return this.buildSyntheticProprietorNpc(parts[1], parts[2] as BuildingId);
+      }
+    }
+    return null;
+  }
+
   public getNpcsForBuilding(townId: string, buildingId: BuildingId): NpcDefinition[] {
     const town = this.state.world.towns[townId];
     if (!town) return [];
-    return ALL_NPCS.filter((npc) => {
+    const list = ALL_NPCS.filter((npc) => {
       if (npc.townId !== townId) return false;
       if (!this.evaluateDialogueCondition(npc.appearCondition)) return false;
       const primaryBuilt = npc.buildingId
@@ -2474,6 +2712,54 @@ export class GameController {
         : (npc.fallbackBuildingId ?? npc.buildingId);
       return effectiveBuilding === buildingId;
     });
+    const bState = town.buildings[buildingId];
+    if (bState && bState.level > 0 && BUILDING_SERVICE_META[buildingId] && !list.some(isProprietorNpc)) {
+      const synth = this.buildSyntheticProprietorNpc(townId, buildingId);
+      if (synth) list.unshift(synth);
+    }
+    return list;
+  }
+
+  public openServiceDialog(
+    buildingId: BuildingId,
+    stationId: InteriorStationId | null = null,
+    speakerNpcId: string | null = null
+  ): void {
+    const town = getCurrentTown(this.state);
+    if (!town) return;
+    const def = speakerNpcId ? this.resolveNpcDef(speakerNpcId) : null;
+    this.activeDialogue = null;
+    this.activeInteriorStationId = stationId;
+    this.activeServiceDialog = {
+      buildingId,
+      stationId,
+      speakerNpcId: def?.id ?? speakerNpcId ?? null,
+      speakerName: def?.name ?? null,
+      speakerTitle: def?.title ?? null,
+      speakerSprite: def?.sprite ?? null,
+    };
+    this.emit();
+  }
+
+  public setServiceDialogStation(stationId: InteriorStationId | null): void {
+    if (!this.activeServiceDialog) return;
+    this.activeInteriorStationId = stationId;
+    this.activeServiceDialog = {
+      ...this.activeServiceDialog,
+      stationId,
+    };
+    this.emit();
+  }
+
+  public closeServiceDialog(returnToDialogue = false): void {
+    if (!this.activeServiceDialog) return;
+    const prevSpeaker = this.activeServiceDialog.speakerNpcId ?? null;
+    this.activeServiceDialog = null;
+    if (returnToDialogue && prevSpeaker) {
+      this.startNpcDialogue(prevSpeaker);
+      return;
+    }
+    this.emit();
   }
 
   public getAttackPreview(
@@ -2775,8 +3061,9 @@ export class GameController {
     npcId: string,
     opts?: { monsterId?: string; dungeonNpcId?: string; propId?: string }
   ): void {
-    const def = NPCS[npcId];
+    const def = this.resolveNpcDef(npcId);
     if (!def) return;
+    this.activeServiceDialog = null;
     let entryId = 'root';
     for (const rule of def.entryRules ?? []) {
       if (this.evaluateDialogueCondition(rule.condition)) {
@@ -2825,6 +3112,21 @@ export class GameController {
     this.emit();
   }
 
+  private getProprietorServiceBuilding(def: NpcDefinition): BuildingId | null {
+    const town = getCurrentTown(this.state);
+    if (!town || def.townId !== town.id) return null;
+    const curBid = this.getCurrentBuildingId();
+    const candidateBid = curBid ?? def.buildingId ?? null;
+    if (!candidateBid) return null;
+    const bState = town.buildings[candidateBid];
+    if (!bState || bState.level <= 0 || !BUILDING_SERVICE_META[candidateBid]) return null;
+    if (def.id.startsWith('__proprietor__:')) return candidateBid;
+    const placed = this.getPlacedInteriorNpcs(candidateBid);
+    const primary = placed[0]?.npc;
+    if (primary && primary.id === def.id && isProprietorNpc(def)) return candidateBid;
+    return null;
+  }
+
   public getActiveDialogueView(): {
     state: ActiveDialogueState;
     text: string;
@@ -2861,12 +3163,13 @@ export class GameController {
       return { state: this.activeDialogue, text: promptText, choices };
     }
 
-    const def = NPCS[this.activeDialogue.npcId];
+    const def = this.resolveNpcDef(this.activeDialogue.npcId);
     const node = def?.nodes[this.activeDialogue.nodeId];
     if (!def || !node) return null;
     const choices: Array<{ index: number; choice: DialogueChoice }> = [];
     const coveredClaimIds = new Set<string>();
     const coveredAcceptIds = new Set<string>();
+    let hasExplicitServiceChoice = false;
     node.choices.forEach((choice, idx) => {
       if (!this.evaluateDialogueCondition(choice.condition)) return;
       // Enforce one-at-a-time easiest-first quest pacing on hand-written accept_quest dialogue choices too!
@@ -2881,8 +3184,26 @@ export class GameController {
       for (const eff of choice.effects ?? []) {
         if (eff.type === 'claim_quest') coveredClaimIds.add(eff.questId);
         if (eff.type === 'accept_quest') coveredAcceptIds.add(eff.questId);
+        if (eff.type === 'open_service') hasExplicitServiceChoice = true;
       }
     });
+
+    // Inject in-character Service choice(s) (e.g. "Show me your wares.") at the top of Proprietor dialogues!
+    const serviceBid = !hasExplicitServiceChoice ? this.getProprietorServiceBuilding(def) : null;
+    if (serviceBid) {
+      const meta = BUILDING_SERVICE_META[serviceBid];
+      if (meta && meta.choices.length > 0) {
+        const svcInjected = meta.choices.map((sc, i) => ({
+          index: 20000 + i,
+          choice: {
+            label: sc.label,
+            tag: sc.tag,
+            tone: 'gold' as const,
+          },
+        }));
+        choices.unshift(...svcInjected);
+      }
+    }
 
     // Multi-quest NPC safety net: if this NPC has any completed or unlocked available quest
     // not directly offered on the current dialogue node, inject a direct Turn-In / Accept choice
@@ -2940,11 +3261,22 @@ export class GameController {
       return;
     }
 
-    const def = NPCS[this.activeDialogue.npcId];
+    const def = this.resolveNpcDef(this.activeDialogue.npcId);
     const node = def?.nodes[this.activeDialogue.nodeId];
     if (!def || !node) {
       this.activeDialogue = null;
       this.emit();
+      return;
+    }
+
+    // Handle synthetic Proprietor Service choice ("Show me your wares.", etc.)
+    if (choiceIdx >= 20000) {
+      const serviceBid = this.getProprietorServiceBuilding(def);
+      const meta = serviceBid ? BUILDING_SERVICE_META[serviceBid] : null;
+      const picked = meta?.choices[choiceIdx - 20000];
+      if (serviceBid && picked) {
+        this.openServiceDialog(serviceBid, picked.stationId ?? null, def.id);
+      }
       return;
     }
 
@@ -3007,6 +3339,9 @@ export class GameController {
     switch (eff.type) {
       case 'set_flag':
         this.setWorldFlag(eff.key, eff.value);
+        break;
+      case 'open_service':
+        this.openServiceDialog(eff.buildingId, eff.stationId ?? null, dlg.npcId);
         break;
       case 'teach_spell': {
         const spDef = SPELLS[eff.spellId];
@@ -4304,6 +4639,7 @@ export class GameController {
     }
     const dungeon = this.state.world.dungeons[dungeonId];
     this.activeDialogue = null;
+    this.activeServiceDialog = null;
     this.dungeonAutoPath = [];
     this.resetCombatState();
     this.state.partyDisguise = null;
@@ -6115,15 +6451,14 @@ export class GameController {
     this.townAutoPath = [];
     this.townPendingAction = null;
 
-    // Unbuilt plots stay outside in town so the player can commission construction!
+    // Unbuilt plots stay outside in town and open the Construction Service Modal cleanly!
     if (bState.level === 0) {
       if (this.getCurrentBuildingId()) {
         this.state.world.currentLocation = { kind: 'town', townId: town.id };
         this.activeInteriorStationId = null;
         this.state.townInteriorPos = undefined;
       }
-      this.emit();
-      this.onTownPanelAction?.({ kind: 'building', buildingId, stationId: null });
+      this.openServiceDialog(buildingId, null, null);
       return;
     }
 
@@ -6153,6 +6488,7 @@ export class GameController {
 
     this.state.world.currentLocation = { kind: 'town', townId: town.id, buildingId };
     this.activeInteriorStationId = initialStationId;
+    this.activeServiceDialog = null;
     this.ensureTownPartyPositions(true);
     sfx.play('door');
     this.emit();
@@ -6167,6 +6503,7 @@ export class GameController {
     this.townAutoPath = [];
     this.townPendingAction = null;
     this.activeInteriorStationId = null;
+    this.activeServiceDialog = null;
     this.state.townInteriorPos = undefined;
     this.state.world.currentLocation = { kind: 'town', townId: town.id };
 
@@ -6190,6 +6527,7 @@ export class GameController {
     const st = stationId ? layout.stations.find((s) => s.id === stationId) : undefined;
     if (st?.dungeonPortal) {
       this.activeInteriorStationId = null;
+      this.activeServiceDialog = null;
       this.state.townInteriorPos = undefined;
       this.townAutoPath = [];
       this.townPendingAction = null;
@@ -6199,18 +6537,20 @@ export class GameController {
     }
     this.activeInteriorStationId = stationId;
     if (stationId) {
-      const leader = this.getLeader();
-      if (leader && st && (leader.x !== st.standX || leader.y !== st.standY)) {
-        const placed = this.getPlacedInteriorNpcs(bid);
-        const path = findInteriorPath(layout, placed, leader.x, leader.y, st.standX, st.standY, false);
-        if (path && path.length > 0) {
-          this.townAutoPath = path;
-          this.townPendingAction = null;
-        }
+      const placed = this.getPlacedInteriorNpcs(bid);
+      // For proprietor-staffed buildings, interacting with any service counter goes through the proprietor's dialogue first!
+      const proprietor = BUILDING_SERVICE_META[bid]
+        ? (placed.find((pn) => isProprietorNpc(pn.npc)) ?? placed[0])
+        : undefined;
+      if (proprietor) {
+        this.startNpcDialogue(proprietor.npc.id);
+        return;
       }
+      // Self-service buildings (Player House, Cottages, Graveyard): open the Service Modal directly!
+      this.openServiceDialog(bid, stationId, null);
+      return;
     }
     this.emit();
-    this.onTownPanelAction?.({ kind: 'building', buildingId: bid, stationId });
   }
 
   private findTownGateArrivalTile(townId: string): { x: number; y: number } | undefined {
@@ -6552,7 +6892,7 @@ export class GameController {
 
   public moveTownInput(dx: number, dy: number): void {
     const town = getCurrentTown(this.state);
-    if (!town || this.activeDialogue) return;
+    if (!town || this.activeDialogue || this.activeServiceDialog) return;
     const leader = this.getLeader();
     if (!leader) return;
 
@@ -6667,19 +7007,12 @@ export class GameController {
       return;
     }
 
-    // 5. Stepping onto a station's standing spot focuses that activity cleanly in the right-hand pane!
-    const stoodStation = layout.stations.find((s) => s.standX === nx && s.standY === ny);
-    if (stoodStation) {
-      this.selectInteriorStation(stoodStation.id);
-      return;
-    }
-
     this.emit();
   }
 
   public handleTownTileClick(tx: number, ty: number): void {
     const town = getCurrentTown(this.state);
-    if (!town || this.activeDialogue) return;
+    if (!town || this.activeDialogue || this.activeServiceDialog) return;
     const leader = this.getLeader();
     if (!leader) return;
 
@@ -6910,7 +7243,7 @@ export class GameController {
   }
 
   public tickTownAutoWalk(now: number): void {
-    if (this.state.world.currentLocation.kind !== 'town' || this.activeDialogue) {
+    if (this.state.world.currentLocation.kind !== 'town' || this.activeDialogue || this.activeServiceDialog) {
       this.townAutoPath = [];
       this.townPendingAction = null;
       return;
@@ -10610,7 +10943,13 @@ export class GameController {
         }
       }
       for (const t of floor.traps) {
-        if (!t.triggered && !t.disarmed && Math.hypot(t.x - member.x, t.y - member.y) <= 10) {
+        if (
+          !t.triggered &&
+          !t.disarmed &&
+          Math.hypot(t.x - member.x, t.y - member.y) <= 10 &&
+          this.visibility.visible.has(`${t.x},${t.y}`) &&
+          hasLineOfSight(floor, member.x, member.y, t.x, t.y)
+        ) {
           t.detected = true;
           this.spawnFloat(t.x, t.y, 'TRAP!', '#ffd859');
         }
@@ -12007,6 +12346,7 @@ export class GameController {
       owRet.partyHex = { q: TOWN_HEXES[townId].q, r: TOWN_HEXES[townId].r };
     }
     this.activeDialogue = null;
+    this.activeServiceDialog = null;
     this.dungeonAutoPath = [];
     this.townAutoPath = [];
     this.overworldAutoPath = [];
@@ -12452,7 +12792,7 @@ export class GameController {
     }
   }
 
-  public moveInput(dx: number, dy: number, fromAutoWalk = false): void {
+  public moveInput(dx: number, dy: number, fromAutoWalk = false, pullObject = false): void {
     if (!fromAutoWalk) {
       this.dungeonAutoPath = [];
     }
@@ -12460,7 +12800,7 @@ export class GameController {
     if (this.isPartyWiped()) return;
 
     if (this.state.combat.active) {
-      this.handleCombatDirectionalInput(dx, dy);
+      this.handleCombatDirectionalInput(dx, dy, pullObject);
       return;
     }
 
@@ -12657,7 +12997,7 @@ export class GameController {
           }
         } else {
           this.addLog(
-            'Volatile Oil Cask cannot be rolled further (blocked behind it) — step back and click from 2–4 tiles away to detonate a 3x3 fire blast!',
+            'Volatile Oil Cask is against a wall/corner — hold [Shift] + move away (or click Pull) to drag it back out, or click from 2–4 tiles away to detonate!',
             'warn'
           );
           this.emit();
@@ -12730,20 +13070,62 @@ export class GameController {
       return;
     }
 
-    // Advance party in Marching Order
+    // Advance party in Marching Order (or Shift+Move to PULL an adjacent barrel/brazier out of a corner!)
     this.exploreSpellAim = null;
     this.pendingBarrelConfirmId = null;
     sfx.play('step');
     const living = this.getLivingParty();
     const prevPositions = living.map((m) => ({ x: m.x, y: m.y }));
+    const behindX = living[0].x - dx;
+    const behindY = living[0].y - dy;
+    const pullBarrel = pullObject
+      ? (floor.props ?? []).find(
+          (p) => p.kind === 'oil_barrel' && !p.used && p.x === behindX && p.y === behindY
+        )
+      : undefined;
+    const pullBrazier =
+      pullObject && !pullBarrel
+        ? floor.braziers.find((b) => b.x === behindX && b.y === behindY)
+        : undefined;
+    const pulled = Boolean(pullBarrel || pullBrazier);
+
     living[0].facing = this.computeFacing(living[0].x, living[0].y, nx, ny, living[0].facing);
     living[0].x = nx;
     living[0].y = ny;
 
-    for (let i = 1; i < living.length; i++) {
-      living[i].facing = this.computeFacing(living[i].x, living[i].y, prevPositions[i - 1].x, prevPositions[i - 1].y, living[i].facing);
-      living[i].x = prevPositions[i - 1].x;
-      living[i].y = prevPositions[i - 1].y;
+    if (pulled) {
+      const destX = prevPositions[0].x;
+      const destY = prevPositions[0].y;
+      // Keep followers off the vacated tile so the pulled object lands cleanly without overlapping!
+      if (pullBarrel) {
+        pullBarrel.x = destX;
+        pullBarrel.y = destY;
+        this.spawnFloat(destX, destY, 'PULLED', '#e8b86d');
+        this.addLog(`${leader.name} drags the ${pullBarrel.name} out behind them!`, 'normal');
+        const fireAtDest = (floor.hazards ?? []).some(
+          (h) => h.kind === 'fire' && h.x === destX && h.y === destY
+        );
+        if (fireAtDest) {
+          this.detonateOilBarrel(floor, pullBarrel, `${leader.name} dragging it into flames`);
+        }
+      } else if (pullBrazier) {
+        pullBrazier.x = destX;
+        pullBrazier.y = destY;
+        this.spawnFloat(destX, destY, 'PULLED', '#ffb86b');
+        this.addLog(`${leader.name} drags the iron coal brazier behind them, pulling the firelight along.`, 'normal');
+        const webAtDest = (floor.hazards ?? []).some(
+          (h) => h.kind === 'web' && h.x === destX && h.y === destY
+        );
+        if (webAtDest) {
+          this.igniteConnectedWebs(floor, destX, destY, 'Iron Coal Brazier', 1);
+        }
+      }
+    } else {
+      for (let i = 1; i < living.length; i++) {
+        living[i].facing = this.computeFacing(living[i].x, living[i].y, prevPositions[i - 1].x, prevPositions[i - 1].y, living[i].facing);
+        living[i].x = prevPositions[i - 1].x;
+        living[i].y = prevPositions[i - 1].y;
+      }
     }
 
     // B6 Heroic Escort: Simion Torenescu actively trails behind your vanguard through Lantern Alley!
@@ -13108,7 +13490,11 @@ export class GameController {
       const relicLabel = this.hasPartyTrait('divination_wand') ? 'Red Glass Wand' : 'Lantern of Revealing';
       for (const trap of floor.traps) {
         if (trap.detected || trap.triggered || trap.disarmed) continue;
-        if (Math.hypot(trap.x - x, trap.y - y) <= 3.2 && hasLineOfSight(floor, x, y, trap.x, trap.y)) {
+        if (
+          Math.hypot(trap.x - x, trap.y - y) <= 3.2 &&
+          this.visibility.visible.has(`${trap.x},${trap.y}`) &&
+          hasLineOfSight(floor, x, y, trap.x, trap.y)
+        ) {
           trap.detected = true;
           this.spawnFloat(trap.x, trap.y, 'REVEALED!', '#62e5ff');
           this.addLog(`The ${relicLabel} exposes a hidden trap in the stonework!`, 'magic');
@@ -13147,6 +13533,7 @@ export class GameController {
         if (trap.detected || trap.triggered || trap.disarmed) continue;
         if (
           Math.abs(trap.x - x) + Math.abs(trap.y - y) <= 2 &&
+          this.visibility.visible.has(`${trap.x},${trap.y}`) &&
           hasLineOfSight(floor, x, y, trap.x, trap.y) &&
           Math.random() < trapSpotChance
         ) {
@@ -13164,6 +13551,7 @@ export class GameController {
         if (chest.opened || !chest.trapped || chest.trapDisarmed || chest.trapDetected) continue;
         if (
           Math.abs(chest.x - x) + Math.abs(chest.y - y) <= 2 &&
+          this.visibility.visible.has(`${chest.x},${chest.y}`) &&
           hasLineOfSight(floor, x, y, chest.x, chest.y) &&
           Math.random() < trapSpotChance
         ) {
@@ -13224,6 +13612,7 @@ export class GameController {
         if (trap.detected || trap.triggered || trap.disarmed) continue;
         if (
           Math.abs(trap.x - x) + Math.abs(trap.y - y) <= 2 &&
+          this.visibility.visible.has(`${trap.x},${trap.y}`) &&
           hasLineOfSight(floor, x, y, trap.x, trap.y) &&
           Math.random() < 0.55
         ) {
@@ -14222,7 +14611,11 @@ export class GameController {
     for (const trap of floor.traps) {
       if (trap.detected || trap.triggered) continue;
       const dist = Math.abs(trap.x - leader.x) + Math.abs(trap.y - leader.y);
-      if (dist <= 3 && hasLineOfSight(floor, leader.x, leader.y, trap.x, trap.y)) {
+      if (
+        dist <= 3 &&
+        this.visibility.visible.has(`${trap.x},${trap.y}`) &&
+        hasLineOfSight(floor, leader.x, leader.y, trap.x, trap.y)
+      ) {
         trap.detected = true;
         found += 1;
         this.spawnFloat(trap.x, trap.y, 'TRAP FOUND!', '#ffd859');
@@ -14300,6 +14693,7 @@ export class GameController {
       if (trap.detected || trap.triggered || trap.disarmed) continue;
       if (
         Math.hypot(trap.x - leader.x, trap.y - leader.y) <= trapRadius &&
+        this.visibility.visible.has(`${trap.x},${trap.y}`) &&
         hasLineOfSight(floor, leader.x, leader.y, trap.x, trap.y) &&
         Math.random() < trapChance
       ) {
@@ -18785,16 +19179,33 @@ export class GameController {
       return targets;
     }
 
+    const isExploreAim = !this.state.combat.active && Boolean(this.exploreSpellAim);
+    const leader = this.getLeader();
+    const maxSpellRange = isExploreAim ? 7 : 6;
+    const canSpellReach = (tx: number, ty: number): boolean => {
+      if (!this.visibility.visible.has(`${tx},${ty}`)) return false;
+      if (
+        Math.hypot(tx - actor!.x, ty - actor!.y) <= maxSpellRange &&
+        hasLineOfSight(floor, actor!.x, actor!.y, tx, ty)
+      ) {
+        return true;
+      }
+      // Out of combat, allow casters in the rear marching slots to aim over the vanguard's shoulder!
+      if (
+        isExploreAim &&
+        leader &&
+        Math.hypot(tx - leader.x, ty - leader.y) <= maxSpellRange &&
+        hasLineOfSight(floor, leader.x, leader.y, tx, ty)
+      ) {
+        return true;
+      }
+      return false;
+    };
+
     if (mode === 'cast_fireball') {
       for (let y = 0; y < floor.height; y++) {
         for (let x = 0; x < floor.width; x++) {
-          const dist = Math.hypot(x - actor.x, y - actor.y);
-          if (
-            dist <= 6 &&
-            this.visibility.visible.has(`${x},${y}`) &&
-            isWalkableTile(floor.tiles[y][x]) &&
-            hasLineOfSight(floor, actor.x, actor.y, x, y)
-          ) {
+          if (isWalkableTile(floor.tiles[y][x]) && canSpellReach(x, y)) {
             const blast = this.getFireballBlastTiles(floor, x, y);
             if (!blast.hitsAlly) {
               targets.add(`${x},${y}`);
@@ -18806,17 +19217,12 @@ export class GameController {
     }
 
     if (mode === 'cast_lightning') {
+      const origin = isExploreAim && leader ? leader : actor;
       for (let y = 0; y < floor.height; y++) {
         for (let x = 0; x < floor.width; x++) {
-          if (x === actor.x && y === actor.y) continue;
-          const dist = Math.hypot(x - actor.x, y - actor.y);
-          if (
-            dist <= 6 &&
-            this.visibility.visible.has(`${x},${y}`) &&
-            isWalkableTile(floor.tiles[y][x]) &&
-            hasLineOfSight(floor, actor.x, actor.y, x, y)
-          ) {
-            const bolt = this.getLightningLineTiles(floor, actor.x, actor.y, x, y);
+          if (x === origin.x && y === origin.y) continue;
+          if (isWalkableTile(floor.tiles[y][x]) && canSpellReach(x, y)) {
+            const bolt = this.getLightningLineTiles(floor, origin.x, origin.y, x, y);
             if (bolt.tiles.length > 0 && !bolt.hitsAlly) {
               targets.add(`${x},${y}`);
             }
@@ -18829,13 +19235,7 @@ export class GameController {
     if (mode === 'cast_sleep' || mode === 'cast_web' || mode === 'cast_dispel') {
       for (let y = 0; y < floor.height; y++) {
         for (let x = 0; x < floor.width; x++) {
-          const dist = Math.hypot(x - actor.x, y - actor.y);
-          if (
-            dist <= 6 &&
-            this.visibility.visible.has(`${x},${y}`) &&
-            isWalkableTile(floor.tiles[y][x]) &&
-            hasLineOfSight(floor, actor.x, actor.y, x, y)
-          ) {
+          if (isWalkableTile(floor.tiles[y][x]) && canSpellReach(x, y)) {
             targets.add(`${x},${y}`);
           }
         }
@@ -18851,20 +19251,14 @@ export class GameController {
           const fac = this.getMonsterFaction(m);
           if (m.undead || m.boss || (fac !== 'goblinoid' && fac !== 'giant' && fac !== 'humanoid')) continue;
         }
-        const dist = Math.hypot(m.x - actor.x, m.y - actor.y);
-        if (
-          dist <= 6 &&
-          this.visibility.visible.has(`${m.x},${m.y}`) &&
-          hasLineOfSight(floor, actor.x, actor.y, m.x, m.y)
-        ) {
+        if (canSpellReach(m.x, m.y)) {
           targets.add(`${m.x},${m.y}`);
         }
       }
       if (mode === 'cast_mm') {
         for (const p of floor.props ?? []) {
           if (p.kind !== 'oil_barrel' || p.used) continue;
-          const dist = Math.hypot(p.x - actor.x, p.y - actor.y);
-          if (dist <= 6 && this.visibility.visible.has(`${p.x},${p.y}`) && hasLineOfSight(floor, actor.x, actor.y, p.x, p.y)) {
+          if (canSpellReach(p.x, p.y)) {
             targets.add(`${p.x},${p.y}`);
           }
         }
@@ -19418,7 +19812,56 @@ export class GameController {
     this.emit();
   }
 
-  private handleCombatDirectionalInput(dx: number, dy: number): void {
+  public getAdjacentPullableMovable(): { label: string; dx: number; dy: number } | null {
+    if (this.state.world.currentLocation.kind !== 'dungeon') return null;
+    const floor = getCurrentFloor(this.state);
+    const mover = this.state.combat.active ? this.getActiveCombatMember() : this.getLeader();
+    if (!floor || !mover) return null;
+    if (this.state.combat.active && mover.movesRemaining <= 0) return null;
+    for (const [bx, by] of [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ]) {
+      const ox = mover.x + bx;
+      const oy = mover.y + by;
+      const barrel = (floor.props ?? []).find(
+        (p) => p.kind === 'oil_barrel' && !p.used && p.x === ox && p.y === oy
+      );
+      const brazier = !barrel ? floor.braziers.find((b) => b.x === ox && b.y === oy) : undefined;
+      if (!barrel && !brazier) continue;
+      // Can step away in (-bx, -by) to drag the object into (mover.x, mover.y)
+      const stepX = mover.x - bx;
+      const stepY = mover.y - by;
+      const stepTile = floor.tiles[stepY]?.[stepX];
+      if (!stepTile || !isWalkableTile(stepTile)) continue;
+      const blockedByMonster = floor.monsters.some(
+        (m) => m.alive && m.x === stepX && m.y === stepY && m.disposition !== 'truce' && m.disposition !== 'surrendered'
+      );
+      const blockedByBarrel = (floor.props ?? []).some(
+        (p) => p.kind === 'oil_barrel' && !p.used && p.x === stepX && p.y === stepY
+      );
+      const blockedByAlly =
+        this.state.combat.active &&
+        this.getLivingParty().some((p) => p.id !== mover.id && p.x === stepX && p.y === stepY);
+      if (blockedByMonster || blockedByBarrel || blockedByAlly) continue;
+      return {
+        label: barrel ? barrel.name : 'Iron Brazier',
+        dx: -bx,
+        dy: -by,
+      };
+    }
+    return null;
+  }
+
+  public pullAdjacentMovable(): void {
+    const pullable = this.getAdjacentPullableMovable();
+    if (!pullable) return;
+    this.moveInput(pullable.dx, pullable.dy, false, true);
+  }
+
+  private handleCombatDirectionalInput(dx: number, dy: number, pullObject = false): void {
     if (this.state.combat.phase !== 'party') return;
     const actor = this.getActiveCombatMember();
     const floor = getCurrentFloor(this.state);
@@ -19568,23 +20011,66 @@ export class GameController {
       const reachable = this.getReachableTilesForActive().tiles;
       const stepCost = reachable.get(`${nx},${ny}`);
       if (stepCost !== undefined) {
+        const behindX = actor.x - dx;
+        const behindY = actor.y - dy;
+        const pullBarrel = pullObject
+          ? (floor.props ?? []).find(
+              (p) => p.kind === 'oil_barrel' && !p.used && p.x === behindX && p.y === behindY
+            )
+          : undefined;
+        const pullBrazierIdx =
+          pullObject && !pullBarrel
+            ? floor.braziers.findIndex((b) => b.x === behindX && b.y === behindY)
+            : -1;
+        const oldX = actor.x;
+        const oldY = actor.y;
         const moveSnap: CombatMoveSnapshot = {
           kind: 'move',
           memberId: actor.id,
           memberName: actor.name,
-          prevX: actor.x,
-          prevY: actor.y,
+          prevX: oldX,
+          prevY: oldY,
           prevFacing: actor.facing,
           prevMovesRemaining: actor.movesRemaining,
           prevHasMoved: actor.hasMoved,
+          ...(pullBarrel
+            ? { pushedObject: { kind: 'prop' as const, id: pullBarrel.id, prevX: behindX, prevY: behindY } }
+            : pullBrazierIdx !== -1
+              ? { pushedObject: { kind: 'brazier' as const, brazierIndex: pullBrazierIdx, prevX: behindX, prevY: behindY } }
+              : {}),
         };
         actor.facing = this.computeFacing(actor.x, actor.y, nx, ny, actor.facing);
         actor.x = nx;
         actor.y = ny;
         actor.movesRemaining = Math.max(0, actor.movesRemaining - stepCost);
         actor.hasMoved = actor.movesRemaining <= 0;
+
+        let irreversible = false;
+        if (pullBarrel) {
+          pullBarrel.x = oldX;
+          pullBarrel.y = oldY;
+          sfx.play('step');
+          this.spawnFloat(oldX, oldY, 'PULLED', '#e8b86d');
+          this.addLog(`${actor.name} drags the ${pullBarrel.name} behind them!`, 'normal');
+          if ((floor.hazards ?? []).some((h) => h.kind === 'fire' && h.x === oldX && h.y === oldY)) {
+            irreversible = true;
+            this.detonateOilBarrel(floor, pullBarrel, `${actor.name} dragging it into flames`);
+          }
+        } else if (pullBrazierIdx !== -1) {
+          const br = floor.braziers[pullBrazierIdx];
+          br.x = oldX;
+          br.y = oldY;
+          sfx.play('step');
+          this.spawnFloat(oldX, oldY, 'PULLED', '#ffb86b');
+          this.addLog(`${actor.name} drags the iron coal brazier behind them!`, 'normal');
+          if ((floor.hazards ?? []).some((h) => h.kind === 'web' && h.x === oldX && h.y === oldY)) {
+            irreversible = true;
+            this.igniteConnectedWebs(floor, oldX, oldY, 'Iron Coal Brazier', 1);
+          }
+        }
+
         const trapFired = this.checkAndTriggerPartyTrap(floor, actor, false);
-        if (trapFired) {
+        if (trapFired || irreversible) {
           this.clearCombatMoveUndo();
         } else {
           this.combatUndoStack.push(moveSnap);

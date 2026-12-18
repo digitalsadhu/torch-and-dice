@@ -135,8 +135,8 @@ export class TitleScreenController {
 
     const persistBadge =
       saveStore.persistentGranted === true
-        ? '🛡️ IndexedDB Persistent Storage Active'
-        : '💾 IndexedDB Multi-Slot Storage + Safe-Town Auto-Backup';
+        ? 'IndexedDB Persistent Storage Active'
+        : 'IndexedDB Multi-Slot Storage + Safe-Town Auto-Backup';
 
     let panelHtml = '';
 
@@ -161,17 +161,17 @@ export class TitleScreenController {
               <div class="title-party-line">${esc(activeSummary.partySummary)}</div>
               <div class="title-sub-line">${esc(activeSummary.dateLabel)} · ${esc(activeSummary.locationLabel)} · <strong>${activeSummary.totalGp.toLocaleString()} GP</strong> · Dungeons Cleared: ${activeSummary.bossesCleared}/${activeSummary.totalDungeons}</div>
             </div>
-            <button type="button" class="btn btn-gold title-primary-btn" data-ts-action="continue-slot" data-slot="${activeSummary.slot}">⚔️ Continue Adventure (Slot ${activeSummary.slot})</button>
+            <button type="button" class="btn btn-gold title-primary-btn" data-ts-action="continue-slot" data-slot="${activeSummary.slot}">Continue Adventure (Slot ${activeSummary.slot})</button>
           </div>`
         : '';
 
       panelHtml = `
         ${continueHtml}
         <div class="title-menu-grid">
-          <button type="button" class="btn ${activeSummary ? '' : 'btn-gold title-primary-btn'}" data-ts-action="open-new">🔥 New Campaign</button>
-          <button type="button" class="btn" data-ts-action="open-slots">💾 Save Slots &amp; Backups (${SAVE_SLOT_IDS.filter((s) => Boolean(this.slots[s])).length}/3)</button>
-          <button type="button" class="btn" data-ts-action="open-import-code">📋 Import Save / Code</button>
-          <button type="button" class="btn" data-ts-action="open-manual">📖 How to Play (1981 B/X)</button>
+          <button type="button" class="btn ${activeSummary ? '' : 'btn-gold title-primary-btn'}" data-ts-action="open-new">New Campaign</button>
+          <button type="button" class="btn" data-ts-action="open-slots">Save Slots &amp; Backups (${SAVE_SLOT_IDS.filter((s) => Boolean(this.slots[s])).length}/3)</button>
+          <button type="button" class="btn" data-ts-action="open-import-code">Import Save / Code</button>
+          <button type="button" class="btn" data-ts-action="open-manual">How to Play (1981 B/X)</button>
         </div>
       `;
     } else if (this.mode === 'new_game') {
@@ -188,10 +188,10 @@ export class TitleScreenController {
             (cls) => `<option value="${cls}" ${p.heroClass === cls ? 'selected' : ''}>${esc(CLASS_META[cls].label)}</option>`
           ).join('');
           const originOpts = selectableOrigins.map(
-            (b) => `<option value="${b.id}" ${p.backstoryId === b.id ? 'selected' : ''}>${b.icon} ${esc(b.title)}</option>`
+            (b) => `<option value="${b.id}" ${p.backstoryId === b.id ? 'selected' : ''}>${esc(b.title)}</option>`
           ).join('');
           const bondOpts = allBonds.map(
-            (bd) => `<option value="${bd.id}" ${p.bondId === bd.id ? 'selected' : ''}>${bd.icon} ${esc(bd.title)}</option>`
+            (bd) => `<option value="${bd.id}" ${p.bondId === bd.id ? 'selected' : ''}>${esc(bd.title)}</option>`
           ).join('');
           const origDef = getBackstoryDef(p.backstoryId);
           const bondDef = getDelveBondDef(p.bondId);
@@ -201,7 +201,7 @@ export class TitleScreenController {
                 <img class="portrait" style="inline-size:30px;block-size:30px;flex-shrink:0;" src="${atlas.portraitUrls[p.heroClass] ?? atlas.portraitUrls.fighter}" alt="${p.heroClass}" />
                 <input type="text" class="title-input" data-hero-name-idx="${idx}" value="${esc(p.name)}" maxlength="18" placeholder="Hero Name" />
                 <select class="title-select" data-hero-class-idx="${idx}">${opts}</select>
-                <button type="button" class="btn btn-sm" data-ts-action="reroll-hero-origin" data-hero-idx="${idx}" title="Reroll Origin, Ambition &amp; Backstory">🎲</button>
+                <button type="button" class="btn btn-sm" data-ts-action="reroll-hero-origin" data-hero-idx="${idx}" title="Reroll Origin, Ambition &amp; Backstory">Reroll</button>
               </div>
               <div class="title-hero-meta">
                 <select class="title-select" data-hero-origin-idx="${idx}" title="Past Trade / Origin">${originOpts}</select>
@@ -219,23 +219,23 @@ export class TitleScreenController {
       panelHtml = `
         <div class="title-subpanel">
           <div class="title-subhead">
-            <span>🔥 NEW BORDERLANDS CAMPAIGN</span>
+            <span>NEW BORDERLANDS CAMPAIGN</span>
             <button type="button" class="btn btn-sm" data-ts-action="back-main">&larr; Back</button>
           </div>
 
           <div class="section-title">1. Choose Rules Mode</div>
           <div class="title-mode-row">
             <button type="button" class="btn ${!this.setupForgiving ? 'btn-gold active' : ''}" data-ts-action="set-mode" data-forgiving="0" style="flex:1;text-align:left;padding:8px;">
-              <strong>⚔️ Classic 1981 B/X</strong><br/><span style="font-size:10px;opacity:0.85;">0 HP is permanent death (unless Shield Splinters).</span>
+              <strong>Classic 1981 B/X</strong><br/><span style="font-size:10px;opacity:0.85;">0 HP is permanent death (unless Shield Splinters).</span>
             </button>
             <button type="button" class="btn ${this.setupForgiving ? 'btn-gold active' : ''}" data-ts-action="set-mode" data-forgiving="1" style="flex:1;text-align:left;padding:8px;">
-              <strong>🛡️ Learning Mode (Death’s Door)</strong><br/><span style="font-size:10px;opacity:0.85;">0 HP heroes fall Unconscious &amp; recover in Town.</span>
+              <strong>Learning Mode (Death’s Door)</strong><br/><span style="font-size:10px;opacity:0.85;">0 HP heroes fall Unconscious &amp; recover in Town.</span>
             </button>
           </div>
 
           <div class="section-title" style="display:flex;align-items:center;justify-content:space-between;">
             <span>2. Starting 4-Hero Band, Origins &amp; Ambitions (+ Tom)</span>
-            <button type="button" class="btn btn-sm" data-ts-action="reroll-all-origins" title="Randomize Origins, Ambitions &amp; Bios for all 4 heroes">🎲 Reroll All Origins</button>
+            <button type="button" class="btn btn-sm" data-ts-action="reroll-all-origins" title="Randomize Origins, Ambitions &amp; Bios for all 4 heroes">Reroll All Origins</button>
           </div>
           <div class="title-party-editor">${partyRows}</div>
 
@@ -247,7 +247,7 @@ export class TitleScreenController {
 
           <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px;">
             <button type="button" class="btn" data-ts-action="back-main">Cancel</button>
-            <button type="button" class="btn btn-gold" data-ts-action="launch-new">⚔️ Begin Expedition (Slot ${this.setupSlot})</button>
+            <button type="button" class="btn btn-gold" data-ts-action="launch-new">Begin Expedition (Slot ${this.setupSlot})</button>
           </div>
         </div>
       `;
@@ -321,7 +321,7 @@ export class TitleScreenController {
       <div class="title-card">
         <div class="title-logo-wrap">
           <div class="title-eyebrow">1981 BASIC / EXPERT BORDERLANDS CRAWLER</div>
-          <h1 class="title-logo">🔥 TORCH &amp; DICE 🎲</h1>
+          <h1 class="title-logo">TORCH &amp; DICE</h1>
           <div class="title-tagline">19 Handcrafted Classic Adventures · 6 Living Settlements · Hexcrawl &amp; Sea of Dread</div>
         </div>
         ${this.noticeText ? `<div class="title-notice">${esc(this.noticeText)}</div>` : ''}

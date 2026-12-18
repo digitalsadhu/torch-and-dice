@@ -55,6 +55,8 @@ export function hasLineOfSight(
   let err = dx - dy;
 
   while (!(cx === x1 && cy === y1)) {
+    const prevX = cx;
+    const prevY = cy;
     const e2 = 2 * err;
     if (e2 > -dy) {
       err -= dy;
@@ -63,6 +65,14 @@ export function hasLineOfSight(
     if (e2 < dx) {
       err += dx;
       cy += sy;
+    }
+    // Block diagonal corner-peeking across two solid orthogonal walls/doors!
+    if (cx !== prevX && cy !== prevY) {
+      const sideA = floor.tiles[prevY]?.[cx];
+      const sideB = floor.tiles[cy]?.[prevX];
+      if ((!sideA || isOpaqueTile(sideA)) && (!sideB || isOpaqueTile(sideB))) {
+        return false;
+      }
     }
     if (cx === x1 && cy === y1) return true;
     const tile = floor.tiles[cy]?.[cx];

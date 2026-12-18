@@ -183,8 +183,66 @@ async function bootstrap(): Promise<void> {
     ArrowRight: 'right',
     KeyD: 'right',
   };
-  const resolveDirId = (e: KeyboardEvent): DirId | null =>
-    keyToDir[e.key.toLowerCase()] ?? codeToDir[e.code] ?? null;
+  const resolveDirId = (e: KeyboardEvent): DirId | null => {
+    const lower = e.key.toLowerCase();
+    if (keyToDir[lower]) return keyToDir[lower];
+    // Respect actual keyboard layout (AZERTY, QWERTZ, Dvorak): never let physical QWERTY scan codes
+    // hijack printed ASCII letters (e.g., French 'Q' is on KeyA and must Swap Weapons, not move left!).
+    if (/^[a-z]$/.test(lower)) return null;
+    return codeToDir[e.code] ?? null;
+  };
+
+  /** Keyboard ArrowUp/ArrowDown/Enter navigation for choice dialogs & modals */
+  const handleDialogChoiceArrows = (
+    dialogEl: HTMLElement,
+    e: KeyboardEvent,
+    buttonSelector = 'button:not(:disabled)'
+  ): boolean => {
+    const btns = Array.from(dialogEl.querySelectorAll<HTMLButtonElement>(buttonSelector)).filter(
+      (b) => b.offsetParent !== null && !b.disabled
+    );
+    if (btns.length === 0) return false;
+    const activeIdx = btns.indexOf(document.activeElement as HTMLButtonElement);
+    if (e.key === 'ArrowDown' || e.key === 'ArrowRight') {
+      e.preventDefault();
+      const next = activeIdx === -1 ? 0 : (activeIdx + 1) % btns.length;
+      btns[next].focus();
+      btns[next].scrollIntoView({ block: 'nearest' });
+      return true;
+    }
+    if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') {
+      e.preventDefault();
+      const prev = activeIdx <= 0 ? btns.length - 1 : activeIdx - 1;
+      btns[prev].focus();
+      btns[prev].scrollIntoView({ block: 'nearest' });
+      return true;
+    }
+    if ((e.key === 'Enter' || e.key === ' ') && activeIdx !== -1) {
+      e.preventDefault();
+      btns[activeIdx].click();
+      return true;
+    }
+    return false;
+  };
+
+  const handleScrollableDialogArrows = (
+    dialogEl: HTMLElement,
+    e: KeyboardEvent,
+    scrollSelector: string
+  ): boolean => {
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && e.key !== 'PageDown' && e.key !== 'PageUp') {
+      return false;
+    }
+    const scroller =
+      dialogEl.querySelector<HTMLElement>(scrollSelector) ??
+      dialogEl.querySelector<HTMLElement>('.dialog-body') ??
+      dialogEl;
+    const delta =
+      e.key === 'PageDown' ? 240 : e.key === 'PageUp' ? -240 : e.key === 'ArrowDown' ? 68 : -68;
+    e.preventDefault();
+    scroller.scrollBy({ top: delta, behavior: 'auto' });
+    return true;
+  };
 
   const heldDirStack: DirId[] = [];
   let lastHoldStepAt = 0;
@@ -223,6 +281,7 @@ async function bootstrap(): Promise<void> {
     }
 
     const dialog = document.getElementById('sheet-dialog') as HTMLDialogElement | null;
+    const serviceDialog = document.getElementById('service-dialog') as HTMLDialogElement | null;
     const chronicleDialog = document.getElementById('chronicle-dialog') as HTMLDialogElement | null;
     const levelUpDialog = document.getElementById('levelup-dialog') as HTMLDialogElement | null;
     const lootDialog = document.getElementById('loot-dialog') as HTMLDialogElement | null;
@@ -231,11 +290,13 @@ async function bootstrap(): Promise<void> {
       heldDirStack.length > 0 &&
       !titleScreen.isOpen() &&
       !dialog?.open &&
+      !serviceDialog?.open &&
       !chronicleDialog?.open &&
       !levelUpDialog?.open &&
       !lootDialog?.open &&
       !questsDialog?.open &&
       !controller.activeDialogue &&
+      !controller.activeServiceDialog &&
       !controller.state.combat.active &&
       !(loc.kind === 'town' && hud.getTownView().kind === 'map')
     ) {
@@ -279,13 +340,18 @@ async function bootstrap(): Promise<void> {
     if (titleScreen.isOpen()) return;
 
     const chronicleDialog = document.getElementById('chronicle-dialog') as HTMLDialogElement | null;
-    if (chronicleDialog?.open) return;
+    if (chronicleDialog?.open) {
+      handleScrollableDialogArrows(chronicleDialog, e, '.dialog-body');
+      return;
+    }
 
     const questsDialog = document.getElementById('quests-dialog') as HTMLDialogElement | null;
     if (questsDialog?.open) {
       if (e.key === 'Escape' || e.key.toLowerCase() === 'j') {
         e.preventDefault();
         questsDialog.close();
+      } else {
+        handleScrollableDialogArrows(questsDialog, e, '.dialog-body');
       }
       return;
     }
@@ -295,15 +361,47 @@ async function bootstrap(): Promise<void> {
       if (e.key === 'Escape' || e.key.toLowerCase() === 'b') {
         e.preventDefault();
         codexDialog.close();
+      } else {
+        handleScrollableDialogArrows(codexDialog, e, '.dialog-body');
       }
       return;
     }
 
     const dialog = document.getElementById('sheet-dialog') as HTMLDialogElement | null;
-    if (dialog?.open) return;
+    if (dialog?.open) {
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        const cards = Array.from(dialog.querySelectorAll<HTMLButtonElement>('.sheet-roster-card'));
+        if (cards.length > 1) {
+          const curIdx = cards.findIndex((c) => c.classList.contains('active'));
+          const nextIdx =
+            e.key === 'ArrowRight'
+              ? (curIdx + 1) % cards.length
+              : (curIdx - 1 + cards.length) % cards.length;
+          e.preventDefault();
+          cards[nextIdx].click();
+          return;
+        }
+      }
+      handleScrollableDialogArrows(dialog, e, '.sheet-pane-right .sheet-pane-scroll');
+      return;
+    }
+
+    const serviceDialog = document.getElementById('service-dialog') as HTMLDialogElement | null;
+    if (serviceDialog?.open) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        controller.closeServiceDialog(false);
+      } else {
+        handleScrollableDialogArrows(serviceDialog, e, '.service-main-pane');
+      }
+      return;
+    }
 
     const levelUpDialog = document.getElementById('levelup-dialog') as HTMLDialogElement | null;
-    if (levelUpDialog?.open) return;
+    if (levelUpDialog?.open) {
+      handleScrollableDialogArrows(levelUpDialog, e, '.dialog-body');
+      return;
+    }
 
     const lootDialog = document.getElementById('loot-dialog') as HTMLDialogElement | null;
     if (lootDialog?.open) {
@@ -317,6 +415,8 @@ async function bootstrap(): Promise<void> {
           delete lootDialog.dataset.mode;
           lootDialog.close();
           controller.attemptRetreat();
+        } else {
+          handleDialogChoiceArrows(lootDialog, e);
         }
         return;
       }
@@ -330,6 +430,8 @@ async function bootstrap(): Promise<void> {
           delete lootDialog.dataset.mode;
           lootDialog.close();
           controller.useStairs(false, true);
+        } else {
+          handleDialogChoiceArrows(lootDialog, e);
         }
         return;
       }
@@ -338,7 +440,7 @@ async function bootstrap(): Promise<void> {
           e.preventDefault();
           delete lootDialog.dataset.mode;
           lootDialog.close();
-        } else {
+        } else if (!handleDialogChoiceArrows(lootDialog, e, '[data-action="lock-choose"]')) {
           const num = Number(e.key);
           if (num >= 1 && num <= 6) {
             e.preventDefault();
@@ -352,7 +454,7 @@ async function bootstrap(): Promise<void> {
           e.preventDefault();
           delete lootDialog.dataset.mode;
           lootDialog.close();
-        } else {
+        } else if (!handleDialogChoiceArrows(lootDialog, e, '[data-action="oddity-choose"]')) {
           const num = Number(e.key);
           if (num >= 1 && num <= 6) {
             e.preventDefault();
@@ -368,19 +470,25 @@ async function bootstrap(): Promise<void> {
         e.preventDefault();
         lootDialog.close();
         hud.openCharacterSheet(controller.getActiveCombatMember()?.id);
+      } else {
+        handleScrollableDialogArrows(lootDialog, e, '.dialog-body');
       }
       return;
     }
 
-    // While NPC Dialogue is open, Esc closes it and [1]-[6] pick numbered dialogue responses!
+    // While NPC Dialogue is open: Esc closes, ArrowUp/ArrowDown + Enter navigate choices, [1]-[9] pick directly!
     if (controller.activeDialogue) {
+      const dialogueEl = document.getElementById('dialogue-dialog');
       if (e.key === 'Escape') {
         e.preventDefault();
         controller.closeDialogue();
         return;
       }
+      if (dialogueEl && handleDialogChoiceArrows(dialogueEl, e, '.dialogue-choice-btn')) {
+        return;
+      }
       const num = Number(e.key);
-      if (num >= 1 && num <= 6) {
+      if (num >= 1 && num <= 9) {
         const view = controller.getActiveDialogueView();
         const picked = view?.choices[num - 1];
         if (picked) {
@@ -424,7 +532,7 @@ async function bootstrap(): Promise<void> {
       // Ignore OS key-repeat so our smooth RAF loop handles held movement without jitter (and combat stays 1-tile-per-press!)
       if (e.repeat) return;
       const dirVec = dirVectors[dirId];
-      if (!controller.state.combat.active) {
+      if (!controller.state.combat.active && !e.shiftKey) {
         const existingIdx = heldDirStack.indexOf(dirId);
         if (existingIdx !== -1) heldDirStack.splice(existingIdx, 1);
         heldDirStack.push(dirId);
@@ -436,7 +544,7 @@ async function bootstrap(): Promise<void> {
       } else if (loc.kind === 'overworld') {
         controller.moveOverworldDirection(dirVec[0], dirVec[1]);
       } else if (loc.kind === 'dungeon') {
-        controller.moveInput(dirVec[0], dirVec[1]);
+        controller.moveInput(dirVec[0], dirVec[1], false, e.shiftKey);
       }
       return;
     }
@@ -508,6 +616,10 @@ async function bootstrap(): Promise<void> {
       else if (key === 't') controller.lightFreshTorch();
       else if (key === 'x') controller.toggleThiefStealth();
       else if (key === 'v') controller.attemptPickPocket();
+      else if (key === 'q') {
+        const leader = controller.getLeader();
+        if (leader) controller.swapMemberWeapon(leader.id);
+      }
       else if (key === 'e' || key === 'enter') {
         const nearbyNpc = controller.getNearbyDungeonNpc();
         const nearbyProp = controller.getNearbyInteractiveProp();

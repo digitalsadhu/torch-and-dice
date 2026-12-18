@@ -68,22 +68,22 @@ export function drawQuestIndicatorBadges(
 
   for (const kind of badges) {
     if (kind === 'claim') {
-      // Turn-in ready (?): glowing emerald-dark plaque + bright emerald border + gold-white '?'
-      ctx.fillStyle = '#0d261c';
+      // Turn-in ready (?): luminous Quest Jade plaque + bright jade border + crisp white '?'
+      ctx.fillStyle = '#14473d';
       ctx.fillRect(bx, by, w, h);
-      ctx.strokeStyle = '#69e38a';
+      ctx.strokeStyle = '#38e8b8';
       ctx.lineWidth = 1.75;
       ctx.strokeRect(bx, by, w, h);
-      ctx.fillStyle = '#fff099';
+      ctx.fillStyle = '#ffffff';
       ctx.fillText('?', bx + w / 2, by + h / 2 + 0.5);
     } else {
-      // New quest available (!): dark charcoal plaque + bright gold border + bold gold '!'
-      ctx.fillStyle = '#151923';
+      // New quest available (!): deep jade plaque + Quest Jade border + bright jade '!'
+      ctx.fillStyle = '#0d2824';
       ctx.fillRect(bx, by, w, h);
-      ctx.strokeStyle = '#ffd859';
+      ctx.strokeStyle = '#38e8b8';
       ctx.lineWidth = 1.75;
       ctx.strokeRect(bx, by, w, h);
-      ctx.fillStyle = '#ffd859';
+      ctx.fillStyle = '#8ffce0';
       ctx.fillText('!', bx + w / 2, by + h / 2 + 0.5);
     }
     bx += w + gap;

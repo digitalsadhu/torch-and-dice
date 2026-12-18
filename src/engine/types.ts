@@ -1564,6 +1564,7 @@ export interface DialogueCondition {
 
 export type DialogueEffect =
   | { type: 'set_flag'; key: string; value: boolean | number | string }
+  | { type: 'open_service'; buildingId: BuildingId; stationId?: InteriorStationId | null }
   | { type: 'teach_spell'; spellId: SpellId }
   | { type: 'accept_quest'; questId: string }
   | { type: 'claim_quest'; questId: string }

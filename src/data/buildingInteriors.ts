@@ -1276,6 +1276,14 @@ export interface PlacedInteriorNpc {
   acrossCounterY?: number;
 }
 
+/** Returns true when an NPC's name or title marks them as a building's proprietor/keeper. */
+export function isProprietorNpc(n: NpcDefinition): boolean {
+  if (n.id.startsWith('__proprietor__:')) return true;
+  return /innkeeper|barkeep|keeper|armorer|outfitter|curate|priest|cleric|castellan|captain|warden|duke|vintner|baron|baker|banker|teller|blacksmith|smith|apothecary|alchemist|stablemaster|carpenter|mason|archmage|merchant|quartermaster|proprietor|master/i.test(
+    `${n.name} ${n.title}`
+  );
+}
+
 /** Places all NPCs belonging to a town's building onto its interior seats/bar slots cleanly. */
 export function placeInteriorNpcs(
   layout: BuildingInteriorLayout,
@@ -1285,16 +1293,11 @@ export function placeInteriorNpcs(
   const usedSeats = new Set<number>();
 
   // Prioritize proprietors/innkeepers/keepers on preferProprietor slots
-  const isProprietor = (n: NpcDefinition) =>
-    /innkeeper|barkeep|keeper|armorer|curate|castellan|duke|vintner|baron/i.test(
-      `${n.name} ${n.title}`
-    );
-
-  const ordered = [...buildingNpcs].sort((a, b) => Number(isProprietor(b)) - Number(isProprietor(a)));
+  const ordered = [...buildingNpcs].sort((a, b) => Number(isProprietorNpc(b)) - Number(isProprietorNpc(a)));
 
   for (const npc of ordered) {
     let seatIdx = -1;
-    if (isProprietor(npc)) {
+    if (isProprietorNpc(npc)) {
       seatIdx = layout.npcSeats.findIndex((s, i) => !usedSeats.has(i) && s.preferProprietor);
     }
     if (seatIdx === -1) {

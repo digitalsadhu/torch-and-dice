@@ -16,6 +16,8 @@
 
 All 7 settlements are walkable 2D street maps (`src/data/townMaps.ts`) with BFS click-to-walk and 21 dedicated building interior layouts (`src/data/buildingInteriors.ts`, plus `GOLDEN_GRAIN_INTERIOR` for Orlane's infiltrated `#6 Golden Grain Inn` trapdoor).
 
+- **Dialogue-First Shopkeepers & Service Modal (`#service-dialog`)**: Clicking or bumping any building proprietor (or their counter) opens their **Dialogue Modal** first, with contextual in-character service choices (e.g., `[1] "Show me your wares."`, `"A room for the night & hot ale."`, `"I'd like to access our vault."`) powered by the generic `open_service` dialogue effect. Built service buildings without a bespoke named NPC automatically seat a local town proprietor behind their counter (`buildSyntheticProprietorNpc`). Selecting a service opens the spacious 2-pane **Service Modal** (building wares/services + station tabs on the left; live Party Status, Supplies, and Quick-Sell Pack loot on the right, plus `← Talk` to return to dialogue). Self-service locations (Player Estate, Cottages, Graveyard) and unbuilt plots open the Service Modal directly, keeping the right-hand Town sidebar focused on Party Status, People Inside, Quests, and the World Map.
+
 | Town ID | Name | Hex | Style | Map | Economic Specialty | In-Town Dungeon Access |
 |---|---|---|---|---|---|---|
 | `oakhaven` | Oakhaven | `(5,8)` Port | `village` | 38×25 | `-15%` Outfitter | `rusty_torch_cellar` |

@@ -36,7 +36,7 @@ import {
 } from '../engine/bxRules';
 import { getCurrentDungeon, getCurrentFloor, getCurrentTown } from '../engine/world';
 import { ArtisanId, BuildingId, BuildingState, CartTier, CodexBestiaryEntry, CombatActionMode, InteriorStationId, MapPinIcon, PartyMember, SpellId } from '../engine/types';
-import { getBuildingInterior } from '../data/buildingInteriors';
+import { getBuildingInterior, isProprietorNpc } from '../data/buildingInteriors';
 import { NAMED_ITEMS } from '../data/items';
 import { BIOMES, getFloorEnvironment } from '../data/biomes';
 import { getCalendarDate, SEASON_META } from '../data/calendar';
@@ -152,6 +152,7 @@ export class HudController {
   private actionBarEl = document.getElementById('action-bar')!;
   private dialogEl = document.getElementById('sheet-dialog') as HTMLDialogElement;
   private dialogueEl = document.getElementById('dialogue-dialog') as HTMLDialogElement;
+  private serviceEl = document.getElementById('service-dialog') as HTMLDialogElement;
   private levelUpEl = document.getElementById('levelup-dialog') as HTMLDialogElement;
   private lootEl = document.getElementById('loot-dialog') as HTMLDialogElement;
   private chronicleEl = document.getElementById('chronicle-dialog') as HTMLDialogElement;
@@ -761,6 +762,7 @@ export class HudController {
       this.renderSheetDialog();
     }
     this.renderDialogueDialog();
+    this.renderServiceDialog();
   }
 
   private openLevelUpDialog(report: LevelUpReport): void {
@@ -2467,6 +2469,14 @@ export class HudController {
       return;
     }
 
+    const state = this.controller.state;
+    const isTown = state.world.currentLocation.kind === 'town';
+    const availGp = isTown
+      ? this.controller.getAvailableTownGp()
+      : state.carriedGp + state.treasuryGp;
+    const totalRations = state.supplies.rations + (state.supplies.heartyRations ?? 0);
+    const totalTorches = state.supplies.torches;
+
     const { state: dlg, text, choices } = view;
     const attClass =
       dlg.attitude === 'Friendly'
@@ -2475,17 +2485,78 @@ export class HudController {
           ? 'danger'
           : 'magic';
 
+    let mentionsGold = false;
+    let mentionsRations = false;
+    let mentionsTorches = false;
+    const mentionedItemIds = new Set<string>();
+
     const choiceHtml = choices
       .map((entry, visIdx) => {
         const c = entry.choice;
-        const toneClass =
-          c.tone === 'gold'
+        const effs = c.effects ?? [];
+        const isQuestChoice =
+          (entry.index >= 10000 && entry.index < 20000) ||
+          effs.some((ef) => ef.type === 'accept_quest' || ef.type === 'claim_quest');
+
+        // Detect any resource cost or trade requirement on this dialogue choice!
+        const costHints: string[] = [];
+        let choiceUsesGold = false;
+        let choiceUsesRations = false;
+        let choiceUsesTorches = false;
+
+        for (const ef of effs) {
+          if (ef.type === 'spend_gold') {
+            choiceUsesGold = true;
+            mentionsGold = true;
+          } else if (ef.type === 'gamble_wheel') {
+            choiceUsesGold = true;
+            mentionsGold = true;
+          } else if (ef.type === 'spend_rations') {
+            choiceUsesRations = true;
+            mentionsRations = true;
+          } else if (ef.type === 'consume_item') {
+            mentionedItemIds.add(ef.itemId);
+            const hasIt =
+              state.pack.some((i) => i.templateId === ef.itemId || i.id === ef.itemId) ||
+              (state.keys ?? []).some((k) => k.id === ef.itemId);
+            costHints.push(hasIt ? 'Have Item ✓' : 'Missing Item');
+          }
+        }
+        if (c.condition?.minGold) {
+          choiceUsesGold = true;
+          mentionsGold = true;
+        }
+        if (c.condition?.hasItem) {
+          mentionedItemIds.add(c.condition.hasItem);
+        }
+        const combinedText = `${c.label} ${c.tag ?? ''}`;
+        if (!choiceUsesGold && /\b\d+\s*(?:gp|gold)\b/i.test(combinedText) && !isQuestChoice) {
+          choiceUsesGold = true;
+          mentionsGold = true;
+        }
+        if (!choiceUsesRations && /\bration/i.test(combinedText)) {
+          choiceUsesRations = true;
+          mentionsRations = true;
+        }
+        if (!choiceUsesTorches && /\btorch/i.test(combinedText)) {
+          choiceUsesTorches = true;
+          mentionsTorches = true;
+        }
+
+        if (choiceUsesGold) costHints.push(`Have ${availGp.toLocaleString()} GP`);
+        if (choiceUsesRations) costHints.push(`Have ${totalRations} Rations`);
+        if (choiceUsesTorches) costHints.push(`Have ${totalTorches} Torches`);
+
+        const toneClass = isQuestChoice
+          ? 'btn-quest'
+          : c.tone === 'gold'
             ? 'btn-gold'
             : c.tone === 'danger'
               ? 'btn-danger'
               : '';
-        const tagHtml = c.tag
-          ? `<span class="dialogue-choice-tag">${esc(c.tag)}</span>`
+        const mergedTag = [c.tag, ...costHints].filter(Boolean).join(' · ');
+        const tagHtml = mergedTag
+          ? `<span class="dialogue-choice-tag">${esc(mergedTag)}</span>`
           : '';
         return `
           <button type="button" class="btn dialogue-choice-btn ${toneClass}" data-action="dialogue-choice" data-choice-idx="${entry.index}">
@@ -2495,6 +2566,30 @@ export class HudController {
         `;
       })
       .join('');
+
+    const resourceChips: string[] = [];
+    if (mentionsGold) {
+      resourceChips.push(`<span class="dialogue-resource-chip gold">Purse: ${availGp.toLocaleString()} GP</span>`);
+    }
+    if (mentionsRations) {
+      resourceChips.push(`<span class="dialogue-resource-chip">Rations: ${totalRations}</span>`);
+    }
+    if (mentionsTorches) {
+      resourceChips.push(`<span class="dialogue-resource-chip">Torches: ${totalTorches}</span>`);
+    }
+    for (const itemId of mentionedItemIds) {
+      const packItem = state.pack.find((i) => i.templateId === itemId || i.id === itemId);
+      const keyItem = (state.keys ?? []).find((k) => k.id === itemId);
+      const label = packItem?.name ?? keyItem?.name ?? NAMED_ITEMS[itemId]?.name ?? itemId;
+      const owned = Boolean(packItem || keyItem);
+      resourceChips.push(
+        `<span class="dialogue-resource-chip ${owned ? 'quest' : ''}">${esc(label)}: ${owned ? 'Carried ✓' : 'None'}</span>`
+      );
+    }
+    const resourcesBarHtml =
+      resourceChips.length > 0
+        ? `<div class="dialogue-resources-bar">${resourceChips.join('')}</div>`
+        : '';
 
     this.dialogueEl.innerHTML = `
       <div class="dialogue-shell">
@@ -2506,6 +2601,7 @@ export class HudController {
           </div>
           <button type="button" class="btn btn-sm" data-action="dialogue-close">Close [Esc]</button>
         </div>
+        ${resourcesBarHtml}
         <div class="dialogue-text">${esc(text)}</div>
         <div class="dialogue-choices">
           ${choiceHtml}
@@ -2527,6 +2623,210 @@ export class HudController {
 
     if (!this.dialogueEl.open) {
       this.dialogueEl.showModal();
+    }
+    const firstBtn = this.dialogueEl.querySelector<HTMLButtonElement>('.dialogue-choice-btn');
+    if (firstBtn) firstBtn.focus();
+  }
+
+  private renderServiceDialog(): void {
+    const svc = this.controller.activeServiceDialog;
+    const state = this.controller.state;
+    const town = getCurrentTown(state);
+    if (!svc || !town) {
+      if (this.serviceEl.open) this.serviceEl.close();
+      return;
+    }
+
+    const bState = town.buildings[svc.buildingId];
+    if (!bState) {
+      if (this.serviceEl.open) this.serviceEl.close();
+      return;
+    }
+
+    const layout = getBuildingInterior(svc.buildingId, town.id);
+    const serviceStations = layout.stations.filter((st) => !st.dungeonPortal);
+    const showTabs = bState.level > 0 && serviceStations.length > 1;
+    const activeStationId = svc.stationId ?? serviceStations[0]?.id ?? null;
+
+    const enc = computePartyEncumbrance(state);
+    const encPct = Math.min(100, Math.round((enc.loadCn / Math.max(1, enc.capacityCn)) * 100));
+    const encTierCls = enc.tier === 'overloaded' ? 'overloaded' : enc.tier === 'heavy' ? 'heavy' : '';
+    const availGp = this.controller.getAvailableTownGp();
+    const bankedGp = state.bankedGp ?? 0;
+    const purseText =
+      bankedGp > 0
+        ? `${availGp.toLocaleString()}g (${state.carriedGp.toLocaleString()}g + ${bankedGp.toLocaleString()}g bank)`
+        : `${availGp.toLocaleString()}g`;
+
+    const tabsHtml = showTabs
+      ? `
+        <div class="sheet-subtabs" role="tablist">
+          ${serviceStations
+            .map(
+              (st) =>
+                `<button type="button" class="sheet-subtab ${activeStationId === st.id ? 'active' : ''}" data-action="service-station-tab" data-station-id="${st.id}">${esc(st.shortLabel)}</button>`
+            )
+            .join('')}
+        </div>
+      `
+      : '';
+
+    const mainBodyHtml = this.renderBuildingServiceBody(svc.buildingId, activeStationId);
+
+    // Companion right pane for built buildings: live party vitals + supplies summary + quick-sell pack
+    const showCompanionPane = bState.level > 0;
+    let companionHtml = '';
+    if (showCompanionPane) {
+      const living = this.controller.getLivingParty();
+      const miniPartyHtml = living
+        .map((m) => {
+          const hpPct = Math.max(0, Math.min(100, Math.round((m.hp / Math.max(1, m.maxHp)) * 100)));
+          const hpCls = hpPct <= 30 ? 'hp-low' : hpPct <= 60 ? 'hp-warn' : 'hp-good';
+          const lvlReady = canLevelUp(m);
+          return `
+            <div class="service-mini-hero">
+              <img src="${this.portraitFor(m)}" alt="${esc(m.name)}" />
+              <div style="flex:1;min-inline-size:0;display:flex;flex-direction:column;gap:2px;">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;">
+                  <span style="font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(m.name)} <span style="color:#8da6c9;font-weight:500;font-size:10px;">${esc(getRoleShortLabel(m))}${m.kind === 'hero' ? ` ${m.level}` : ''}</span></span>
+                  <span style="font-size:10px;color:#b8cbe3;">${m.hp}/${m.maxHp}</span>
+                </div>
+                <div class="sheet-mini-bar"><div class="sheet-mini-bar-fill ${hpCls}" style="inline-size:${hpPct}%"></div></div>
+              </div>
+              ${lvlReady ? `<button type="button" class="btn btn-sm btn-gold" data-action="level-up" data-member-id="${m.id}" title="Level up ${esc(m.name)}">★ LVL</button>` : ''}
+            </div>
+          `;
+        })
+        .join('');
+
+      const s = state.supplies;
+      const torchCap = getMaxTorchCapacity(state);
+      const totalRations = s.rations + (s.heartyRations ?? 0);
+      const idCost = this.controller.getIdentifyCost();
+      const sellablePack = state.pack.filter(
+        (item) =>
+          !item.questId &&
+          (item.category !== 'relic' || item.trait === 'heavy_idol' || Boolean(item.spellbookSpells?.length))
+      );
+
+      const quickSellHtml =
+        sellablePack.length > 0
+          ? sellablePack
+              .map((item) => {
+                const displayName = item.identified
+                  ? item.name
+                  : `${item.unidentifiedName ?? 'Mysterious Relic'} (?)`;
+                const sellVal = item.trait === 'heavy_idol'
+                  ? `${item.valueGp}g + XP`
+                  : `${Math.max(1, Math.floor(item.valueGp * 0.5))}g`;
+                return `
+                  <div class="town-row" style="padding:5px 7px;">
+                    <div class="town-row-info">
+                      <span class="town-row-title" style="font-size:11px;">${esc(displayName)} ${!item.identified ? '<span class="pill-badge magic">?</span>' : ''}</span>
+                      <span class="town-row-sub" style="font-size:10px;">${item.category.toUpperCase()} · ${item.weightCn} cn</span>
+                    </div>
+                    <div class="order-btns">
+                      ${!item.identified ? `<button type="button" class="btn btn-sm" data-action="identify-item" data-item-id="${item.id}" ${availGp < idCost ? 'disabled' : ''}>ID ${idCost}g</button>` : ''}
+                      <button type="button" class="btn btn-sm ${item.trait === 'heavy_idol' ? 'btn-gold' : ''}" data-action="sell-pack-item" data-item-id="${item.id}">Sell (${sellVal})</button>
+                    </div>
+                  </div>
+                `;
+              })
+              .join('')
+          : `<div class="town-row-sub">No loose loot to sell in Expedition Pack.</div>`;
+
+      companionHtml = `
+        <div class="service-side-pane">
+          <div class="section-title" style="margin-top:0;">Active Party</div>
+          <div class="service-mini-party">${miniPartyHtml}</div>
+
+          <div class="section-title">Supplies &amp; Load</div>
+          <div class="sheet-supplies-chips">
+            <span class="sheet-supply-chip ${s.torches > torchCap ? 'warn' : ''}">🔥 ${s.torches}/${torchCap} Torches</span>
+            <span class="sheet-supply-chip ${totalRations === 0 ? 'danger' : ''}">🍖 ${totalRations} Rations</span>
+            <span class="sheet-supply-chip">🫙 ${s.oilFlasks} Oil</span>
+            <span class="sheet-supply-chip">📌 ${s.ironSpikes} Spikes</span>
+            ${(s.holyWaterVials ?? 0) > 0 ? `<span class="sheet-supply-chip">💧 ${s.holyWaterVials} Holy</span>` : ''}
+          </div>
+          <button type="button" class="btn btn-sm" data-action="open-sheet">Open Full Pack &amp; Gear [I]</button>
+
+          <div class="section-title">Quick-Sell Pack Loot (${sellablePack.length})</div>
+          ${quickSellHtml}
+        </div>
+      `;
+    }
+
+    const prevMainScroll = this.serviceEl.open
+      ? (this.serviceEl.querySelector<HTMLElement>('.service-main-pane')?.scrollTop ?? 0)
+      : 0;
+    const prevSideScroll = this.serviceEl.open
+      ? (this.serviceEl.querySelector<HTMLElement>('.service-side-pane')?.scrollTop ?? 0)
+      : 0;
+
+    const levelBadge =
+      bState.level === 0
+        ? '<span class="pill-badge magic">UNBUILT PLOT</span>'
+        : `<span class="pill-badge">LV ${bState.level}/${bState.maxLevel}</span>`;
+    const speakerSub = svc.speakerName
+      ? `${svc.speakerName}${svc.speakerTitle ? ` · ${svc.speakerTitle}` : ''} · ${town.name}`
+      : `${town.name} · ${bState.description}`;
+
+    this.serviceEl.setAttribute('aria-label', bState.name);
+    this.serviceEl.innerHTML = `
+      <div class="dialog-shell">
+        <div class="service-header">
+          <div class="service-speaker">
+            ${svc.speakerSprite ? '<canvas class="service-portrait" width="16" height="16"></canvas>' : ''}
+            <div>
+              <div class="service-title">${esc(bState.name)} ${levelBadge}</div>
+              <div class="service-subtitle">${esc(speakerSub)}</div>
+            </div>
+          </div>
+          <div class="service-header-actions">
+            <div class="sheet-load-pill ${encTierCls}" title="Town Available Gold &amp; Party Load">
+              <span>${enc.loadCn}/${enc.capacityCn} cn</span>
+              <div class="sheet-load-bar"><div class="sheet-load-fill ${encTierCls}" style="inline-size:${encPct}%"></div></div>
+              <span style="color:#ffd859;">${purseText}</span>
+            </div>
+            ${svc.speakerNpcId ? `<button type="button" class="btn btn-sm" data-action="service-back-dialogue">&larr; Talk</button>` : ''}
+            <button type="button" class="btn btn-sm" data-action="service-close">Close [Esc]</button>
+          </div>
+        </div>
+        ${tabsHtml}
+        <div class="service-workspace ${showCompanionPane ? '' : 'single-col'}">
+          <div class="service-main-pane">
+            ${mainBodyHtml}
+          </div>
+          ${companionHtml}
+        </div>
+      </div>
+    `;
+
+    if (svc.speakerSprite) {
+      const portrait = this.serviceEl.querySelector<HTMLCanvasElement>('.service-portrait');
+      if (portrait) {
+        const pctx = portrait.getContext('2d');
+        const atlas = getSpriteAtlas();
+        const spKey = (svc.speakerSprite in atlas.canvases ? svc.speakerSprite : 'fighter') as keyof typeof atlas.canvases;
+        if (pctx && atlas.canvases[spKey]) {
+          pctx.imageSmoothingEnabled = false;
+          pctx.clearRect(0, 0, 16, 16);
+          pctx.drawImage(atlas.canvases[spKey], 0, 0, 16, 16);
+        }
+      }
+    }
+
+    if (!this.serviceEl.open) {
+      this.serviceEl.showModal();
+    }
+
+    if (prevMainScroll > 0) {
+      const nextMain = this.serviceEl.querySelector<HTMLElement>('.service-main-pane');
+      if (nextMain) nextMain.scrollTop = prevMainScroll;
+    }
+    if (prevSideScroll > 0) {
+      const nextSide = this.serviceEl.querySelector<HTMLElement>('.service-side-pane');
+      if (nextSide) nextSide.scrollTop = prevSideScroll;
     }
   }
 
@@ -3458,6 +3758,7 @@ export class HudController {
           : '';
 
       const canCloseDoor = Boolean(this.controller.getAdjacentCloseableDoor());
+      const pullableObj = this.controller.getAdjacentPullableMovable();
       const currentRoomNarr = this.controller.getCurrentRoomNarration();
 
       this.actionBarEl.classList.remove('combat-grid');
@@ -3467,6 +3768,7 @@ export class HudController {
         <button type="button" class="btn ${nearDoor ? 'btn-gold' : ''}" data-action="listen-door" ${!nearDoor ? 'disabled' : ''} title="Listen at an adjacent closed door or portcullis before opening it (Thief on Point = 4-in-6)!">[L] Listen</button>
         <button type="button" class="btn ${canCloseDoor ? 'btn-gold' : ''}" data-action="close-door" ${!canCloseDoor ? 'disabled' : ''} title="Shut an adjacent empty open doorway to block line of sight or prepare to spike it!">[O] Close Door</button>
         <button type="button" class="btn" data-action="spike-door" ${state.supplies.ironSpikes <= 0 ? 'disabled' : ''}>[K] Spike Door</button>
+        ${pullableObj ? `<button type="button" class="btn btn-gold" data-action="pull-movable" title="Drag ${esc(pullableObj.label)} out behind you (or hold Shift + Arrow/WASD away)">Pull ${esc(pullableObj.label)}</button>` : ''}
         <button type="button" class="btn" data-action="field-camp" ${!canCamp ? 'disabled' : ''} title="Heal 1d3 HP each (or 1d6+1 w/ Hearty Rations) without losing Delve Streak! Costs ${heroCount} Rations + 10T Light. Spike a door first for 0% ambush risk!">[C] Camp (${state.supplies.rations + (state.supplies.heartyRations ?? 0)}r)</button>
         <button type="button" class="btn" data-action="open-sheet">[I] Pack (${state.pack.length})</button>
         ${currentRoomNarr ? `<button type="button" class="btn" data-action="reopen-room-narration" title="Re-read the DM’s boxed-text description for ${esc(currentRoomNarr.title)}">📖 Room</button>` : ''}
@@ -4737,35 +5039,38 @@ export class HudController {
     `;
   }
 
-  private renderInteriorStationNav(buildingId: BuildingId, activeStation: InteriorStationId | null): string {
-    const insideBid = this.controller.getCurrentBuildingId();
-    const town = getCurrentTown(this.controller.state);
-    if (insideBid !== buildingId || !town) return '';
-    const layout = getBuildingInterior(buildingId, town.id);
-    const pills = layout.stations
-      .map(
-        (st) =>
-          `<button type="button" class="btn btn-sm ${st.dungeonPortal ? 'btn-danger' : activeStation === st.id ? 'btn-gold active' : ''}" data-action="select-station" data-station-id="${st.id}">${esc(st.shortLabel)}</button>`
-      )
-      .join('');
-    return `
-      <div class="town-row" style="background:#131b2c;border-color:var(--accent-gold);flex-direction:column;align-items:stretch;gap:6px;">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
-          <span class="town-row-title" style="color:var(--accent-gold)">Inside Building · Locations</span>
-          <button type="button" class="btn btn-sm" data-action="exit-building">&larr; Exit [Esc]</button>
-        </div>
-        <div style="display:flex;flex-wrap:wrap;gap:5px;">
-          ${pills}
-        </div>
-      </div>
-    `;
-  }
-
   private renderInteriorLobbyGuide(buildingId: BuildingId): string {
-    const town = getCurrentTown(this.controller.state)!;
+    const state = this.controller.state;
+    const town = getCurrentTown(state)!;
     const bState = town.buildings[buildingId];
     const layout = getBuildingInterior(buildingId, town.id);
-    const stationRows = layout.stations
+    const placedNpcs = this.controller.getPlacedInteriorNpcs(buildingId);
+
+    const npcRows = placedNpcs
+      .map((pn) => {
+        const npc = pn.npc;
+        const ind = this.controller.getNpcQuestIndicator(npc);
+        const isProp = isProprietorNpc(npc);
+        const badges: string[] = [];
+        if (ind.hasClaimable) badges.push('<span class="pill-badge quest">? TURN IN</span>');
+        if (ind.hasAvailable) badges.push('<span class="pill-badge quest">! QUEST</span>');
+        if (isProp) badges.push('<span class="pill-badge">PROPRIETOR</span>');
+        return `
+          <div class="town-row">
+            <div class="town-row-info">
+              <span class="town-row-title">${esc(npc.name)} ${badges.join(' ')}</span>
+              <span class="town-row-sub">${esc(npc.title)}</span>
+            </div>
+            <button type="button" class="btn btn-sm btn-gold" data-action="talk-npc" data-npc-id="${npc.id}">Talk</button>
+          </div>
+        `;
+      })
+      .join('');
+
+    // Show direct station buttons for Dungeon Portals (e.g., Cellar Trapdoor) AND self-service buildings with no proprietor!
+    const hasProprietor = placedNpcs.some((pn) => isProprietorNpc(pn.npc));
+    const directStations = layout.stations.filter((st) => Boolean(st.dungeonPortal) || !hasProprietor);
+    const stationRows = directStations
       .map(
         (st) => `
           <div class="town-row">
@@ -4773,16 +5078,32 @@ export class HudController {
               <span class="town-row-title" style="color:${st.dungeonPortal ? '#ff9f68' : 'var(--accent-gold)'}">${esc(st.shortLabel)}</span>
               <span class="town-row-sub">${esc(st.label)}</span>
             </div>
-            <button type="button" class="btn btn-sm ${st.dungeonPortal ? 'btn-danger' : 'btn-gold'}" data-action="select-station" data-station-id="${st.id}">${st.dungeonPortal ? 'Descend' : 'Go Here'}</button>
+            <button type="button" class="btn btn-sm ${st.dungeonPortal ? 'btn-danger' : 'btn-gold'}" data-action="select-station" data-station-id="${st.id}">${st.dungeonPortal ? 'Descend' : 'Open'}</button>
           </div>
         `
       )
       .join('');
+
+    const partyCards = state.party
+      .map((m, idx) => this.renderMemberCard(m, idx, true, true))
+      .join('');
+    const heroCount = this.controller.getLivingHeroes().length;
+    const hireCount = this.controller.getLivingHirelings().length;
+
     return `
       ${this.renderBuildingHeader(bState)}
-      <div class="section-title">Walk Up to a Station Inside</div>
-      <div class="town-row-sub" style="padding:2px 4px 6px;">Walk up to any counter, table, altar, or seated NPC on the map — or pick a location below.</div>
-      ${stationRows}
+      ${
+        npcRows
+          ? `<div class="section-title">People Inside (Click or Walk Up to Talk)</div>${npcRows}`
+          : ''
+      }
+      ${
+        stationRows
+          ? `<div class="section-title">${hasProprietor ? 'Passages &amp; Entrances' : 'Facilities Inside'}</div>${stationRows}`
+          : ''
+      }
+      <div class="section-title">Active Party (${heroCount}/4 Heroes, ${hireCount}/2 Hirelings)</div>
+      ${partyCards}
     `;
   }
 
@@ -4790,13 +5111,18 @@ export class HudController {
     const town = getCurrentTown(this.controller.state);
     const bState = town?.buildings[buildingId];
     const insideHere = this.controller.getCurrentBuildingId() === buildingId && (bState?.level ?? 0) > 0;
-    const navHtml = insideHere ? this.renderInteriorStationNav(buildingId, stationId) : '';
 
-    // When you first walk inside a building (no station focused yet), show the Lobby Guide & seated NPCs!
-    if (insideHere && !stationId) {
-      return `${navHtml}${this.renderInteriorLobbyGuide(buildingId)}`;
+    // Inside a built building: keep the right-hand sidebar clean (People Inside, Passages & Live Party Roster);
+    // actual shops, inns, banks, chapels & workshops open in the spacious Service Modal via Dialogue!
+    if (insideHere) {
+      return this.renderInteriorLobbyGuide(buildingId);
     }
 
+    // Outside or unbuilt fallback (e.g. if sidebar building view is ever opened directly)
+    return this.renderBuildingServiceBody(buildingId, stationId);
+  }
+
+  private renderBuildingServiceBody(buildingId: BuildingId, stationId: InteriorStationId | null = null): string {
     let content = '';
     switch (buildingId) {
       case 'tavern':
@@ -4857,7 +5183,7 @@ export class HudController {
         content = this.renderWallsBuilding();
         break;
     }
-    return `${navHtml}${content}`;
+    return content;
   }
 
   private renderQuestsTab(): string {
@@ -6993,6 +7319,30 @@ export class HudController {
               `<button type="button" class="btn btn-sm btn-gold" data-action="cast-explore-utility" data-spell="remove-curse">Remove Curse</button>`
             );
           }
+          if (!isTown) {
+            const openerList: Array<{ id: SpellId; label: string }> = [
+              { id: 'sleep', label: 'Aim Sleep' },
+              { id: 'magic-missile', label: 'Aim M.Missile' },
+              { id: 'web', label: 'Aim Web' },
+              { id: 'fireball', label: 'Aim Fireball' },
+              { id: 'lightning-bolt', label: 'Aim Lightning' },
+              { id: 'charm-person', label: 'Aim Charm' },
+              { id: 'hold-person', label: 'Aim Hold' },
+              { id: 'shield', label: 'Pre-Cast Shield' },
+              { id: 'mirror-image', label: 'Pre-Cast Mirrors' },
+              { id: 'bless', label: 'Pre-Cast Bless' },
+              { id: 'protection-from-evil', label: 'Pre-Cast Prot.Evil' },
+              { id: 'haste', label: 'Pre-Cast Haste' },
+              { id: 'striking', label: 'Pre-Cast Striking' },
+            ];
+            for (const op of openerList) {
+              if (hasReady(op.id)) {
+                utilityCastButtons.push(
+                  `<button type="button" class="btn btn-sm btn-gold" data-action="sheet-cast-opener" data-spell="${op.id}">${op.label}</button>`
+                );
+              }
+            }
+          }
         }
 
         const l1Count = slotLevels.filter((lv) => lv === 1).length;
@@ -7199,8 +7549,12 @@ export class HudController {
                     })()
                   : '';
 
+              const isQuestItem =
+                Boolean(item.questId) ||
+                (item.category === 'relic' && item.trait !== 'heavy_idol' && !isCapturedBook);
               const rowClasses = [
                 'town-row',
+                isQuestItem ? 'quest-item-row' : '',
                 !canSelectedUse && item.category !== 'relic' ? 'sheet-pack-row-blocked' : '',
                 memberWounded && isHealPotion ? 'sheet-pack-row-heal' : '',
               ]
@@ -7210,7 +7564,7 @@ export class HudController {
               return `
                 <div class="${rowClasses}">
                   <div class="town-row-info">
-                    <span class="town-row-title">${memberWounded && isHealPotion ? '🧪 ' : ''}${esc(displayName)} ${!item.identified ? '<span class="pill-badge magic">?</span>' : item.cursed ? '<span class="pill-badge danger">CURSED</span>' : ''}</span>
+                    <span class="town-row-title">${memberWounded && isHealPotion ? '🧪 ' : ''}${esc(displayName)} ${isQuestItem ? '<span class="pill-badge quest">QUEST ITEM</span>' : !item.identified ? '<span class="pill-badge magic">?</span>' : item.cursed ? '<span class="pill-badge danger">CURSED</span>' : ''}</span>
                     <span class="town-row-sub">${item.category.toUpperCase()} · ${item.weightCn} cn · ${item.identified ? `Val ${item.valueGp.toLocaleString()} GP` : 'Unappraised (ID at Chapel)'}${traitNote}${allowedHint}</span>
                   </div>
                   <div class="order-btns">
@@ -7836,6 +8190,11 @@ export class HudController {
       this.controller.closeDialogue();
     });
 
+    this.serviceEl.addEventListener('cancel', (e) => {
+      e.preventDefault();
+      this.controller.closeServiceDialog(false);
+    });
+
     document.addEventListener('click', (e) => {
       const target = (e.target as HTMLElement).closest<HTMLElement>('[data-action]');
       if (!target) return;
@@ -8024,6 +8383,19 @@ export class HudController {
         case 'dialogue-close':
           this.controller.closeDialogue();
           break;
+        case 'service-close':
+          this.controller.closeServiceDialog(false);
+          break;
+        case 'service-back-dialogue':
+          this.controller.closeServiceDialog(true);
+          break;
+        case 'service-station-tab': {
+          const sid = target.dataset.stationId as InteriorStationId | undefined;
+          if (sid) {
+            this.controller.setServiceDialogStation(sid);
+          }
+          break;
+        }
         case 'sheet-pick':
           if (target.dataset.memberId) {
             this.sheetHeroId = target.dataset.memberId;
@@ -8974,6 +9346,17 @@ export class HudController {
           if (sp) this.controller.beginExploreSpellCast(sp);
           break;
         }
+        case 'sheet-cast-opener': {
+          const sp = target.dataset.spell as SpellId | undefined;
+          if (sp) {
+            if (this.dialogEl.open) this.dialogEl.close();
+            this.controller.beginExploreSpellCast(sp);
+          }
+          break;
+        }
+        case 'pull-movable':
+          this.controller.pullAdjacentMovable();
+          break;
         case 'cancel-explore-aim':
           this.controller.cancelExploreSpellAim();
           break;
