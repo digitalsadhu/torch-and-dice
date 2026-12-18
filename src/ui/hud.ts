@@ -2846,12 +2846,47 @@ export class HudController {
     }
   }
 
+  private renderTopBarActions(opts?: { extraPrefixHtml?: string; hidePack?: boolean }): string {
+    const state = this.controller.state;
+    const extra = opts?.extraPrefixHtml ?? '';
+    const saveWarn =
+      state.world.day >= 10 && state.world.day - saveStore.getLastExportDay() >= 10 ? 'btn-gold' : '';
+    return `
+      <div class="top-group top-actions">
+        ${extra}
+        ${this.renderTopBarQuestBtn()}
+        ${this.renderTopBarCodexBtn()}
+        ${opts?.hidePack ? '' : `<button type="button" class="btn btn-sm" data-action="open-sheet">Pack (${state.pack.length})</button>`}
+        <button type="button" class="btn btn-sm ${!music.muted ? 'active' : ''}" data-action="toggle-bgm" title="Fantasy Soundtrack (${music.muted ? 'OFF' : 'ON'} · ${esc(music.getCurrentTrackLabel())})">BGM</button>
+        <button type="button" class="btn btn-sm ${!sfx.muted ? 'active' : ''}" data-action="toggle-sfx" title="Sound Effects (${sfx.muted ? 'OFF' : 'ON'})">SFX</button>
+        <button type="button" class="btn btn-sm ${this.isShaderFxEnabled?.() ? 'active' : ''}" data-action="toggle-glsl" title="Toggle WebGL2 GLSL Shaders (Mist, Heat Shimmer, Bloom, Bayer Dither)">GLSL</button>
+        <button type="button" class="btn btn-sm ${this.isCrtEnabled?.() ? 'active' : ''}" data-action="toggle-crt">CRT</button>
+        <button type="button" class="btn btn-sm" data-action="open-manual" title="Adventurer's Field Manual & Hotkeys [?]">?</button>
+        <button type="button" class="btn btn-sm ${saveWarn}" data-action="open-save-manager" title="Save Slots (Slot ${saveStore.getActiveSlot()}), Safe-Town Backups, .JSON Export &amp; Save Codes">💾 S${saveStore.getActiveSlot()}</button>
+        <button type="button" class="btn btn-sm" data-action="open-title" title="Return to Title Screen">Title</button>
+      </div>
+    `;
+  }
+
   private renderTopBar(): void {
     const state = this.controller.state;
     const locKind = state.world.currentLocation.kind;
     const isTown = locKind === 'town';
     const isOverworld = locKind === 'overworld';
     this.topBarEl.classList.toggle('combat-active', state.combat.active);
+
+    const enc = computePartyEncumbrance(state);
+    const encClass =
+      enc.tier === 'overloaded' ? 'val-red' : enc.tier === 'heavy' ? 'val-orange' : 'val-cyan';
+    const encBreakdown = `Equipped ${enc.equippedCn} + Pack ${enc.packCn} + Supplies ${enc.suppliesCn} + Coins ${enc.goldCn} cn`;
+    const encLabel = enc.tier === 'overloaded' ? ' OVERLOAD!' : enc.tier === 'heavy' ? ' HEAVY' : '';
+    const loadTip =
+      enc.tier === 'overloaded'
+        ? `OVERLOADED (>100% — ${encBreakdown}): 2x Torch burn & wandering checks, -2 MV, -1 Init, -1 AC, Retreat drops 20% GP! Drop excess gold in [I] Pack or deposit at a Town Bank.`
+        : enc.tier === 'heavy'
+          ? `HEAVY (>70% — ${encBreakdown}): -1 Combat MV. Keep load under 100% to avoid Overload.`
+          : `LIGHT LOAD (${encBreakdown}): No penalties (1 GP = 1 cn; banked gold weighs 0 cn).`;
+    const loadStatHtml = `<span class="top-stat" title="${esc(loadTip)}${state.supplies.floatingDiscActive ? ' · Floating Disc (+500 cn) active!' : ''}"><span class="label">LOAD</span> <span class="${encClass}">${enc.loadCn}/${enc.capacityCn}${encLabel}${state.supplies.floatingDiscActive ? ' [DISC]' : ''}</span></span>`;
 
     if (isOverworld) {
       const ow = this.controller.getOverworldState();
@@ -2861,7 +2896,6 @@ export class HudController {
       const celPill = cel
         ? `<span class="top-stat" title="${esc(cel.label)}: ${esc(cel.effectText)}"><span class="tod-pill" style="color:${cel.color};border-color:${cel.color};">${cel.icon} ${cel.shortLabel}</span></span>`
         : '';
-      const enc = computePartyEncumbrance(state);
       const terrain = TERRAIN_META[getHexTerrain(ow.partyHex.q, ow.partyHex.r)];
       const boatBadge = ow.hasBoat
         ? `<span class="top-stat" style="border-color:var(--accent-cyan);"><span class="val-cyan">⚓ SKIFF</span></span>`
@@ -2895,41 +2929,32 @@ export class HudController {
           : `${rs.standard}${rs.hearty > 0 ? `+${rs.hearty}★` : ''}${rs.cartRations > 0 ? `+${rs.cartRations}🛒` : ''} (~${rs.daysLeft.toFixed(1)}d)`;
       const rationTip = `Road Food: ${rs.standard} Iron · ${rs.hearty} Hearty${rs.cartRations > 0 ? ` · ${rs.cartRations} in Cart` : ''} = ${rs.total} total (${rs.dailyBurn}/day${rs.extraWeatherRation > 0 ? ' incl. +1 harsh weather' : ''} → ~${rs.daysLeft.toFixed(1)}d left).`;
       this.topBarEl.innerHTML = `
-        <div class="top-group">
+        <div class="top-group top-location">
           <span class="top-stat"><span class="val-gold">HEXCRAWL ATLAS</span> <span class="label" style="margin-left:4px;color:var(--accent-cyan);">· ${esc(terrain.label.toUpperCase())}</span></span>
           <span class="top-stat"><span class="val-cyan">${cal.seasonIcon} ${esc(cal.formattedDate)}</span></span>
           <span class="top-stat" title="${esc(wm.label)}: ${esc(wm.flavor)}"><span class="tod-pill" style="color:${wm.color};border-color:${wm.color};">${wm.icon} ${wm.shortLabel}</span></span>
           ${celPill}
-          <span class="${rationStatClass}" title="${esc(rationTip)}"><span class="label">RATIONS</span> <span class="${rationValClass}">${rationDaysStr}</span></span>
-          ${starveBadge}
-          <span class="top-stat"><span class="label">PURSE</span> <span class="val-gold">${state.treasuryGp} GP</span></span>
-          ${
-            state.carriedGp > 0 || state.delveMonsterXp > 0
-              ? `<span class="top-stat" style="border-color:var(--accent-gold);background:rgba(255,216,89,0.12);" title="Carried Dungeon Haul — march safely into any settlement to bank gold &amp; convert to 1:1 XP!"><span class="label">HAUL</span> <span class="val-gold">${state.carriedGp} GP</span></span>`
-              : ''
-          }
-          <span class="top-stat"><span class="label">LOAD</span> <span class="${enc.tier === 'overloaded' ? 'val-red' : enc.tier === 'heavy' ? 'val-orange' : 'val-cyan'}">${enc.loadCn}/${enc.capacityCn} cn</span></span>
           ${boatBadge}
           ${carBadge}
         </div>
-        <div class="top-group top-actions">
-          ${this.renderTopBarQuestBtn()}
-          ${this.renderTopBarCodexBtn()}
-          <button type="button" class="btn btn-sm" data-action="open-sheet">Pack (${state.pack.length})</button>
-          <button type="button" class="btn btn-sm ${!music.muted ? 'active' : ''}" data-action="toggle-bgm" title="Fantasy Soundtrack (${music.muted ? 'OFF' : 'ON'} · ${esc(music.getCurrentTrackLabel())})">BGM</button>
-          <button type="button" class="btn btn-sm ${!sfx.muted ? 'active' : ''}" data-action="toggle-sfx" title="Sound Effects (${sfx.muted ? 'OFF' : 'ON'})">SFX</button>
-          <button type="button" class="btn btn-sm ${this.isCrtEnabled?.() ? 'active' : ''}" data-action="toggle-crt">CRT</button>
-          <button type="button" class="btn btn-sm" data-action="open-manual" title="Adventurer's Field Manual & Hotkeys [?]">?</button>
-          <button type="button" class="btn btn-sm ${state.world.day >= 10 && state.world.day - saveStore.getLastExportDay() >= 10 ? 'btn-gold' : ''}" data-action="open-save-manager" title="Save Slots (Slot ${saveStore.getActiveSlot()}), Safe-Town Backups, .JSON Export &amp; Save Codes">💾 S${saveStore.getActiveSlot()}</button>
-          <button type="button" class="btn btn-sm" data-action="open-title" title="Return to Title Screen">Title</button>
+        <div class="top-group top-resources">
+          <span class="top-stat" title="Carried Purse coins (1 cn per GP)"><span class="label">GP</span> <span class="val-gold">${state.treasuryGp}</span></span>
+          ${
+            state.carriedGp > 0 || state.delveMonsterXp > 0
+              ? `<span class="top-stat" style="border-color:var(--accent-gold);background:rgba(255,216,89,0.12);" title="Carried Dungeon Haul — march safely into any settlement to bank gold &amp; convert to 1:1 XP!"><span class="label">HAUL</span> <span class="val-gold">${state.carriedGp}</span></span>`
+              : ''
+          }
+          ${loadStatHtml}
+          <span class="${rationStatClass}" title="${esc(rationTip)}"><span class="label">RAT</span> <span class="${rationValClass}">${rationDaysStr}</span></span>
+          ${starveBadge}
         </div>
+        ${this.renderTopBarActions()}
       `;
       return;
     }
 
     if (isTown) {
       const town = getCurrentTown(state);
-      const enc = computePartyEncumbrance(state);
       const tod = this.controller.getTimeOfDay();
       const todIcon =
         tod === 'dawn' ? '☀' : tod === 'day' ? '☀' : tod === 'dusk' ? '◑' : '☾';
@@ -2945,9 +2970,6 @@ export class HudController {
         tod === 'night'
           ? 'Wait until Dawn (advances to next Day — ticks construction, bank interest & Threat)'
           : 'Pass time to the next phase of the day (Dawn → Day → Dusk → Night)';
-      const activeQuests = Object.values(state.world.quests).filter(
-        (q) => q.status === 'active' || q.status === 'completed'
-      ).length;
       const cal = getCalendarDate(state.world.day);
       const wm = WEATHER_META[this.controller.getWeather()];
       const celTown = getCelestialAlignment(state.world.day);
@@ -2963,9 +2985,11 @@ export class HudController {
       const tierTip = tierInfo
         ? `${tierInfo.label} (Pop ${tierInfo.population})${tierInfo.nextTierLabel ? ` — Next: ${tierInfo.nextTierLabel} at Pop ${tierInfo.nextPopNeeded}` : ' — Highest Settlement Tier!'}${tierInfo.weeklyIncomeGp > 0 ? ` · Weekly Housing Rent: +${tierInfo.weeklyIncomeGp} GP / 7d` : ''}`
         : '';
+      const totalRations = state.supplies.rations + (state.supplies.heartyRations ?? 0);
+      const townMapBtn = `<button type="button" class="btn btn-sm ${this.townView.kind === 'map' ? 'active' : ''}" data-action="town-view" data-view="map">Map</button>`;
       this.topBarEl.innerHTML = `
-        <div class="top-group">
-          <span class="top-stat"><span class="val-gold">${esc(town?.name ?? 'OAKHAVEN')}</span>${tierInfo ? ` <span class="label" title="${esc(tierTip)}" style="color:var(--accent-cyan);">· ${esc(tierInfo.label.toUpperCase())} (${tierInfo.population})</span>` : ''}</span>
+        <div class="top-group top-location">
+          <span class="top-stat"><span class="val-gold">${esc(town?.name ?? 'TOWN')}</span>${tierInfo ? ` <span class="label" title="${esc(tierTip)}" style="color:var(--accent-cyan);">· ${esc(tierInfo.label.toUpperCase())} (${tierInfo.population})</span>` : ''}</span>
           <span class="top-stat" title="${esc(calTip)}">
             <span class="val-cyan">${cal.seasonIcon} ${esc(cal.formattedDate)}</span>
             <span class="tod-pill tod-${tod}" title="${todTip}">${todIcon} ${tod.toUpperCase()}</span>
@@ -2974,23 +2998,14 @@ export class HudController {
             <button type="button" class="btn btn-sm" data-action="pass-time" title="${waitTip}">Wait</button>
           </span>
           ${festPill}
+        </div>
+        <div class="top-group top-resources">
           <span class="top-stat" title="Unbanked Purse coins weigh 1 cn per GP! Deposit at the Bank to drop weight to 0 cn."><span class="label">GP</span> <span class="val-gold">${state.treasuryGp}</span></span>
           <span class="top-stat" title="Bank Vault reserves (0 cn weight — spent automatically by town shops if Purse is empty)"><span class="label">BANK</span> <span class="val-cyan">${(state.bankedGp ?? 0).toLocaleString()}</span></span>
-          <span class="top-stat" title="Equipped ${enc.equippedCn} + Pack ${enc.packCn} + Supplies ${enc.suppliesCn} + Unbanked Coins ${enc.goldCn} cn (Deposit Purse at Bank to cut coin weight!)"><span class="label">LOAD</span> <span class="${enc.tier === 'overloaded' ? 'val-red' : enc.tier === 'heavy' ? 'val-orange' : 'val-cyan'}">${enc.loadCn}/${enc.capacityCn}</span></span>
-          <button type="button" class="btn btn-sm ${this.townView.kind === 'quests' ? 'active' : ''}" data-action="town-view" data-view="quests" title="${activeQuests} Active / Ready Quests — Open Quest Journal [J]">[J] Q: ${activeQuests}</button>
+          ${loadStatHtml}
+          <span class="top-stat" title="Carried Rations (${state.supplies.rations} Iron${(state.supplies.heartyRations ?? 0) > 0 ? ` + ${state.supplies.heartyRations} Hearty` : ''}) for overland travel &amp; field camps"><span class="label">RAT</span> <span class="${totalRations === 0 ? 'val-red' : 'val-gold'}">${totalRations}</span></span>
         </div>
-        <div class="top-group top-actions">
-          ${this.renderTopBarCodexBtn()}
-          <button type="button" class="btn btn-sm ${this.townView.kind === 'map' ? 'active' : ''}" data-action="town-view" data-view="map">Map</button>
-          <button type="button" class="btn btn-sm" data-action="open-sheet">Pack (${state.pack.length})</button>
-          <button type="button" class="btn btn-sm ${!music.muted ? 'active' : ''}" data-action="toggle-bgm" title="Fantasy Soundtrack (${music.muted ? 'OFF' : 'ON'} · ${esc(music.getCurrentTrackLabel())})">BGM</button>
-          <button type="button" class="btn btn-sm ${!sfx.muted ? 'active' : ''}" data-action="toggle-sfx" title="Sound Effects (${sfx.muted ? 'OFF' : 'ON'})">SFX</button>
-          <button type="button" class="btn btn-sm ${this.isShaderFxEnabled?.() ? 'active' : ''}" data-action="toggle-glsl" title="Toggle WebGL2 GLSL Shaders (Mist, Heat Shimmer, Bloom, Bayer Dither)">GLSL</button>
-          <button type="button" class="btn btn-sm ${this.isCrtEnabled?.() ? 'active' : ''}" data-action="toggle-crt">CRT</button>
-          <button type="button" class="btn btn-sm" data-action="open-manual" title="Adventurer's Field Manual & Hotkeys [?]">?</button>
-          <button type="button" class="btn btn-sm ${state.world.day >= 10 && state.world.day - saveStore.getLastExportDay() >= 10 ? 'btn-gold' : ''}" data-action="open-save-manager" title="Save Slots (Slot ${saveStore.getActiveSlot()}), Safe-Town Backups, .JSON Export &amp; Save Codes">💾 S${saveStore.getActiveSlot()}</button>
-          <button type="button" class="btn btn-sm" data-action="open-title" title="Return to Title Screen">Title</button>
-        </div>
+        ${this.renderTopBarActions({ extraPrefixHtml: townMapBtn })}
       `;
       return;
     }
@@ -3001,14 +3016,6 @@ export class HudController {
     if (state.combat.active) {
       const activeMember = this.controller.getActiveCombatMember();
       const inDark = this.controller.isPartyInDarkness();
-      const enc = computePartyEncumbrance(state);
-      const breakdown = `Equipped ${enc.equippedCn} + Pack ${enc.packCn} + Supplies ${enc.suppliesCn} + Coins ${enc.goldCn} cn`;
-      const encBadge =
-        enc.tier === 'overloaded'
-          ? `<span class="top-stat" title="OVERLOADED (${enc.loadCn}/${enc.capacityCn} cn — ${breakdown}): -2 Combat MV, -1 AC, -1 Init! Open [I] Pack to drop excess gold or stash gear in Town."><span class="val-red">OVERLOAD! (-2 MV, -1 AC)</span></span>`
-          : enc.tier === 'heavy'
-            ? `<span class="top-stat" title="HEAVY LOAD (${enc.loadCn}/${enc.capacityCn} cn — ${breakdown}): -1 Combat MV."><span class="val-orange">HEAVY (-1 MV)</span></span>`
-            : '';
       const moveTip = activeMember
         ? (() => {
             const baseMv =
@@ -3024,45 +3031,34 @@ export class HudController {
               enc.movePenalty > 0
                 ? ` - ${enc.movePenalty} (${enc.tier === 'overloaded' ? 'OVERLOAD' : 'Heavy'})`
                 : '';
-            return `Base ${baseMv} MV${armorNote}${encNote} = ${activeMember.maxMoves} MV (Tip: bump an adjacent ally with WASD/Arrows to leapfrog or swap for 1 MV!)`;
+            return `Base ${baseMv} MV${armorNote}${encNote} = ${activeMember.maxMoves} MV (Tip: bump an adjacent ally with WASD/Arrows to swap for 1 MV!)`;
           })()
         : '';
       const who =
         state.combat.phase === 'party'
-          ? `PARTY INITIATIVE (${state.combat.partyInitiative} vs ${state.combat.monsterInitiative})`
-          : `MONSTER PHASE (${state.combat.monsterInitiative} vs ${state.combat.partyInitiative})`;
+          ? `PARTY INIT (${state.combat.partyInitiative} vs ${state.combat.monsterInitiative})`
+          : `FOES ACTING (${state.combat.monsterInitiative} vs ${state.combat.partyInitiative})`;
       this.topBarEl.innerHTML = `
-        <div class="top-group">
+        <div class="top-group top-location">
           <span class="top-stat"><span class="val-red">COMBAT — R${state.combat.round}</span></span>
           <span class="top-stat">${who}</span>
-          ${encBadge}
           ${inDark ? `<span class="top-stat" title="Pitch Darkness: -4 Attack & -2 AC! Cast Light or light a torch!"><span class="val-red">DARK (-4 ATK / -2 AC)</span></span>` : ''}
         </div>
-        <div class="top-group">
-          ${this.renderTopBarQuestBtn()}
+        <div class="top-group top-resources">
           <span class="top-stat">
-            <span class="label">ACTIVE:</span>
-            <span class="val-gold">${activeMember ? `${esc(activeMember.name)} (${getRoleShortLabel(activeMember)})` : 'FOES ACTING...'}</span>
+            <span class="label">ACTIVE</span>
+            <span class="val-gold">${activeMember ? `${esc(activeMember.name)} (${getRoleShortLabel(activeMember)})` : 'FOES...'}</span>
           </span>
-          ${activeMember ? `<span class="top-stat" title="${moveTip}"><span class="label">MOVE</span> <span class="${enc.tier === 'overloaded' ? 'val-red' : enc.tier === 'heavy' ? 'val-orange' : 'val-cyan'}">${activeMember.movesRemaining}/${activeMember.maxMoves}</span></span>` : ''}
+          ${activeMember ? `<span class="top-stat" title="${moveTip}"><span class="label">MV</span> <span class="${encClass}">${activeMember.movesRemaining}/${activeMember.maxMoves}</span></span>` : ''}
+          ${loadStatHtml}
         </div>
+        ${this.renderTopBarActions({ hidePack: true })}
       `;
       return;
     }
 
     const inDark = this.controller.isPartyInDarkness();
     const torchPct = Math.round((state.supplies.torchTurnsLeft / 60) * 100);
-    const enc = computePartyEncumbrance(state);
-    const encClass =
-      enc.tier === 'overloaded' ? 'val-red' : enc.tier === 'heavy' ? 'val-orange' : 'val-cyan';
-    const breakdown = `Equipped ${enc.equippedCn} + Pack ${enc.packCn} + Supplies ${enc.suppliesCn} + Haul ${enc.goldCn} cn`;
-    const encTip =
-      enc.tier === 'overloaded'
-        ? `OVERLOADED (>100% — ${breakdown}): 2x Torch burn & wandering checks, -2 MV, -1 Init, -1 AC, Retreat drops 20% GP! Drop excess gold in [I] Pack or stash spare gear at the Town Bank.`
-        : enc.tier === 'heavy'
-          ? `HEAVY (>70% — ${breakdown}): -1 Combat MV. Keep load under 100% to avoid Overload.`
-          : `LIGHT LOAD (${breakdown}): No penalties (1 GP = 1 cn).`;
-    const encLabel = enc.tier === 'overloaded' ? ' OVERLOAD!' : enc.tier === 'heavy' ? ' HEAVY' : '';
     const mom = getDelveMomentum(state.delveStreak ?? 0);
     const momClass = mom.tier >= 4 ? 'val-orange' : mom.tier >= 2 ? 'val-gold' : 'val-cyan';
     const keyCount = state.keys?.length ?? 0;
@@ -3092,7 +3088,7 @@ export class HudController {
     const isSunlitOutdoor = this.controller.isFloorSunlit(floor);
     const darkLabel = hasInfra ? 'INFRAVISION (DARK -4 ATK/-2 AC)' : 'PITCH DARK (-4 ATK/-2 AC)';
     const lightStatHtml = isSunlitOutdoor
-      ? `<span class="top-stat" title="Open-Sky Daylight (${cal.seasonLabel} · ${this.controller.getTimeOfDay().toUpperCase()}): Full natural visibility, 0 torch burn!"><span class="val-gold">${cal.seasonIcon} SUNLIT</span> <span class="label">(${state.supplies.torches} Torches saved)</span></span>`
+      ? `<span class="top-stat" title="Open-Sky Daylight (${cal.seasonLabel} · ${this.controller.getTimeOfDay().toUpperCase()}): Full natural visibility, 0 torch burn!"><span class="val-gold">${cal.seasonIcon} SUNLIT</span> <span class="label">(${state.supplies.torches} Torches)</span></span>`
       : inDark
       ? `<span class="top-stat" title="1981 B/X Darkness${hasInfra ? ' (Dwarf/Elf Thermal Infravision: cold blue-gray stone + red heat signatures on living foes; undead & oozes stay cold!)' : ''}: -4 ATK, -2 AC, -2 Init, no ranged attacks, cannot Search or read clues!"><span class="val-red">${darkLabel}</span>${state.supplies.torches > 0 ? `<button type="button" class="btn btn-sm btn-gold" data-action="light-torch">[T] Torch (${state.supplies.torches})</button>` : ''}</span>`
       : state.supplies.torchTurnsLeft <= 0 && (hasRevealing || hasGlowingSword)
@@ -3113,29 +3109,21 @@ export class HudController {
         : '';
 
     this.topBarEl.innerHTML = `
-      <div class="top-group">
+      <div class="top-group top-location">
         <span class="top-stat" title="${esc(floorEnv.biomeRuleLabel)}"><span class="val-gold">${esc(dungeon?.name ?? 'DUNGEON')} — ${floor?.isExteriorClearing ? 'OUTSIDE STAGING CAMP' : `FL ${floor?.depth ?? 1}`}</span></span>
         ${lightStatHtml}
         ${floor?.isExteriorClearing ? '' : `<span class="top-stat" title="Delve Momentum: Clear rooms, open chests & descend deeper in one run to boost XP tally, chest gold & rare loot odds!"><span class="label">STREAK</span> <span class="${momClass}">${mom.label}</span></span>`}
       </div>
-      <div class="top-group top-actions">
-        ${cartTopBtn}
-        ${this.renderTopBarQuestBtn()}
-        ${this.renderTopBarCodexBtn()}
-        <span class="top-stat"><span class="label">HAUL</span> <span class="val-gold">${state.carriedGp} GP</span></span>
-        <span class="top-stat" title="${encTip}${state.supplies.floatingDiscActive ? ' · Floating Disc (+500 cn) active!' : ''}"><span class="label">LOAD</span> <span class="${encClass}">${enc.loadCn}/${enc.capacityCn}${encLabel}${state.supplies.floatingDiscActive ? ' [DISC]' : ''}</span></span>
-        ${keyCount > 0 ? `<span class="top-stat" title="Carried Dungeon Keys (unlock locked doors silently): ${esc(keyNames)}"><span class="label">KEYS</span> <span class="val-gold">${keyCount}</span></span>` : ''}
-        <span class="top-stat" title="Iron Rations for [C] Field Camp"><span class="label">RAT</span> ${state.supplies.rations}</span>
+      <div class="top-group top-resources">
+        <span class="top-stat" title="Carried Dungeon Haul — return safely to any Town to bank gold &amp; convert to 1:1 XP!"><span class="label">HAUL</span> <span class="val-gold">${state.carriedGp}</span></span>
+        ${loadStatHtml}
+        <span class="top-stat" title="Iron Rations for [C] Field Camp"><span class="label">RAT</span> <span class="${state.supplies.rations === 0 ? 'val-red' : ''}">${state.supplies.rations}</span></span>
         <span class="top-stat"><span class="label">OIL</span> ${state.supplies.oilFlasks}</span>
-        ${(state.supplies.holyWaterVials ?? 0) > 0 ? `<span class="top-stat" title="Consecrated Holy Water vials — throw in combat for 1d8 radiant damage + 1d4 splash vs Undead!"><span class="label">HOLY</span> <span class="val-gold">${state.supplies.holyWaterVials}</span></span>` : ''}
         <span class="top-stat"><span class="label">SPK</span> ${state.supplies.ironSpikes}</span>
-        <button type="button" class="btn btn-sm ${!music.muted ? 'active' : ''}" data-action="toggle-bgm" title="Fantasy Soundtrack (${music.muted ? 'OFF' : 'ON'} · ${esc(music.getCurrentTrackLabel())})">BGM</button>
-        <button type="button" class="btn btn-sm ${!sfx.muted ? 'active' : ''}" data-action="toggle-sfx" title="Sound Effects (${sfx.muted ? 'OFF' : 'ON'})">SFX</button>
-        <button type="button" class="btn btn-sm ${this.isShaderFxEnabled?.() ? 'active' : ''}" data-action="toggle-glsl" title="Toggle WebGL2 GLSL Shaders (Mist, Heat Shimmer, Bloom, Bayer Dither)">GLSL</button>
-        <button type="button" class="btn btn-sm ${this.isCrtEnabled?.() ? 'active' : ''}" data-action="toggle-crt">CRT</button>
-        <button type="button" class="btn btn-sm" data-action="open-manual" title="Adventurer's Field Manual & Hotkeys [?]">?</button>
-        <button type="button" class="btn btn-sm" data-action="open-save-manager" title="Save Slots (Slot ${saveStore.getActiveSlot()}), Safe-Town Backups, .JSON Export &amp; Save Codes">💾 S${saveStore.getActiveSlot()}</button>
+        ${keyCount > 0 ? `<span class="top-stat" title="Carried Dungeon Keys (unlock locked doors silently): ${esc(keyNames)}"><span class="label">KEYS</span> <span class="val-gold">${keyCount}</span></span>` : ''}
+        ${(state.supplies.holyWaterVials ?? 0) > 0 ? `<span class="top-stat" title="Consecrated Holy Water vials — throw in combat for 1d8 radiant damage + 1d4 splash vs Undead!"><span class="label">HOLY</span> <span class="val-gold">${state.supplies.holyWaterVials}</span></span>` : ''}
       </div>
+      ${this.renderTopBarActions({ extraPrefixHtml: cartTopBtn })}
     `;
   }
 
