@@ -101,6 +101,9 @@
 ## Points of Interest & Caravan Contracts
 
 - **16 Overworld POIs (`OVERWORLD_POIS`)**: Includes healing shrines/oases/hot springs/elven glades (full HP + rations), watchtowers/hermit huts (3-hex reveal + dungeon discovery), standing stones (spell restore), bandit/orc camps (tactical combat + threat reduction), river ferries/wrecks, and **4 Sea of Dread Sloop Atolls** (Smuggler Atoll, Wyrm Wreck, Storm Beacon charting rows 13–15, Coral Vault).
+- **Hex Surveying & Uncharted Micro-Landmarks (`[V] Survey Hex`, `src/data/overworldSurveys.ts`)**: Spend `0.5` days on any non-town hex (once per hex) to map a `2–3` hex sweep and roll a seeded terrain-appropriate micro-landmark (Ruined Watch-Cairn, Hidden Trapper's Cache, Overgrown Wayshrine, Weathered Survey Obelisk, Sunken Frontier Barrow, Monster Spoor Tier-3 Bestiary unlock, Hidden Spring `+2` Hearty Rations, Coastal Flotsam, or Ranger Trail Blazes). Scouts (Thief/Elf/Halfling/`Frontier Poacher`/`Mountain Miner`) sharply reduce empty-vista odds.
+- **Cartographer's Guild Milestones (`25% / 50% / 75% / 100%` Charted)**: Claimable from the Overworld sidebar or **Field Codex `[B]` → Atlas** for escalating GP (`150` → `1,200 GP`), per-hero XP (`100` → `800 XP`), and faction reputation.
+- **Personal Atlas Map Pins (`[N] Pin Hex`)**: Drop custom labeled notes with icons (`☠`, `💎`, `🗝`, `🏕`, `★`) on any Overworld hex — drawn directly on the Hexcrawl Atlas with hover labels and listed in the Overworld sidebar with one-click `March`.
 - **Caravan Escort Contracts**: Offered at towns to all other 6 towns (cargo rotates every 4 days). Pays `round(55 + dist * 16)` GP, `round(40 + dist * 14)` XP/hero, `+15` Merchants & `+5` Crown rep on reaching the destination town. Triggers `1` (or `2` if `dist >= 8`) ambushes at `34%`/hex along the route.
 
 ---

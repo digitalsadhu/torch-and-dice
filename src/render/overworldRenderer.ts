@@ -18,6 +18,7 @@ import {
 } from '../data/overworldMap';
 import { getCalendarDate } from '../data/calendar';
 import { OVERWORLD_TREASURE_MAPS } from '../data/treasureMaps';
+import { MAP_PIN_META } from '../data/overworldSurveys';
 import { getSpriteAtlas, SpriteKey } from './sprites';
 
 const SQRT3 = Math.sqrt(3);
@@ -534,6 +535,51 @@ export class OverworldRenderer {
       ctx.restore();
     }
 
+    // 5d. EX-2 Surveyed Uncharted Micro-Landmarks (subtle compass cairn marker + hover label)
+    for (const lm of ow.surveyedLandmarks ?? []) {
+      const { x: lx, y: ly } = this.hexToPixel(lm.q, lm.r, r, ox, oy);
+      ctx.save();
+      ctx.fillStyle = 'rgba(14, 22, 34, 0.85)';
+      ctx.beginPath();
+      ctx.arc(lx, ly + 2, 6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#9ef2b4';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+      ctx.fillStyle = '#9ef2b4';
+      ctx.font = 'bold 8px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText('✦', lx, ly + 5);
+      const hovered = hoverHex?.q === lm.q && hoverHex?.r === lm.r;
+      if (hovered) {
+        this.drawPill(ctx, lx, ly - r * 0.68, lm.name, '#9ef2b4');
+      }
+      ctx.restore();
+    }
+
+    // 5e. EX-2 Custom Player Map Pins (colored note badge + label on hover)
+    for (const pin of ow.mapPins ?? []) {
+      const { x: pxPin, y: pyPin } = this.hexToPixel(pin.q, pin.r, r, ox, oy);
+      const pm = MAP_PIN_META[pin.icon] ?? MAP_PIN_META.star;
+      ctx.save();
+      ctx.fillStyle = '#101622';
+      ctx.beginPath();
+      ctx.arc(pxPin - r * 0.36, pyPin - r * 0.34, 7.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = pm.color;
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+      ctx.fillStyle = pm.color;
+      ctx.font = 'bold 10px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(pm.glyph, pxPin - r * 0.36, pyPin - r * 0.34 + 3.5);
+      const hovered = hoverHex?.q === pin.q && hoverHex?.r === pin.r;
+      if (hovered) {
+        this.drawPill(ctx, pxPin, pyPin - r * 0.78, `📌 ${pin.label}`, pm.color);
+      }
+      ctx.restore();
+    }
+
     // 5b. Living World Roamers (Wandering Tinker, Marching Raiders, Monster Bounties, Rival Bands)
     for (const rm of ow.roamers ?? []) {
       if (rm.resolved) continue;
@@ -817,15 +863,23 @@ export class OverworldRenderer {
     if (!isExp && t !== 'deep_sea') {
       stripText = `Uncharted Frontier (${inspectHex.q},${inspectHex.r}) — Click or march with WASD to scout!`;
     } else {
+      const surveyedLm = (ow.surveyedLandmarks ?? []).find((l) => l.q === inspectHex.q && l.r === inspectHex.r);
+      const customPin = (ow.mapPins ?? []).find((p) => p.q === inspectHex.q && p.r === inspectHex.r);
+      const isSurveyed = Boolean(ow.surveyedHexes?.includes(inspectKey));
       const feature = tId
         ? `Settlement: ${world.towns[tId]?.name}`
         : dId && discoveredSet.has(dId)
           ? `Dungeon: ${world.dungeons[dId]?.name}`
           : poi
             ? `Landmark: ${poi.name}${visitedPoiSet.has(poi.id) ? ' (Visited)' : ''}`
-            : meta.flavor;
+            : surveyedLm
+              ? `Surveyed: ${surveyedLm.name} (${surveyedLm.summary})`
+              : isSurveyed
+                ? `${meta.flavor} (Surveyed)`
+                : meta.flavor;
+      const pinNote = customPin ? ` · 📌 ${customPin.label}` : '';
       const boatTag = meta.requiresBoat && !meta.impassable ? (ow.hasBoat ? ' · Sailing by Boat!' : ' · Needs River Skiff!') : '';
-      stripText = `${meta.label} (${meta.baseDays}d/hex${meta.lostChance > 0 ? ` · ${Math.round(meta.lostChance * 100)}% Lost` : ''}${boatTag}) — ${feature}`;
+      stripText = `${meta.label} (${meta.baseDays}d/hex${meta.lostChance > 0 ? ` · ${Math.round(meta.lostChance * 100)}% Lost` : ''}${boatTag}) — ${feature}${pinNote}`;
     }
 
     ctx.fillStyle = 'rgba(10, 15, 24, 0.92)';

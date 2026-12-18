@@ -474,6 +474,10 @@ async function bootstrap(): Promise<void> {
         hud.openCampDialog();
       } else if (key === 'f') {
         controller.overworldForage();
+      } else if (key === 'v') {
+        controller.overworldSurveyHex();
+      } else if (key === 'n') {
+        hud.openMapPinDialog();
       } else if (key === 'escape') {
         controller.cancelOverworldAutoPath();
       } else if (key === 'e' || key === 'enter') {

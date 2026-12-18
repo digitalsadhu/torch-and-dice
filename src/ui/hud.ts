@@ -35,13 +35,14 @@ import {
   WEAPONS,
 } from '../engine/bxRules';
 import { getCurrentDungeon, getCurrentFloor, getCurrentTown } from '../engine/world';
-import { ArtisanId, BuildingId, BuildingState, CartTier, CodexBestiaryEntry, CombatActionMode, InteriorStationId, PartyMember, SpellId } from '../engine/types';
+import { ArtisanId, BuildingId, BuildingState, CartTier, CodexBestiaryEntry, CombatActionMode, InteriorStationId, MapPinIcon, PartyMember, SpellId } from '../engine/types';
 import { getBuildingInterior } from '../data/buildingInteriors';
 import { NAMED_ITEMS } from '../data/items';
 import { BIOMES, getFloorEnvironment } from '../data/biomes';
 import { getCalendarDate, SEASON_META } from '../data/calendar';
 import { WEATHER_META } from '../data/weather';
 import { getCompassBearing, OVERWORLD_TREASURE_MAPS } from '../data/treasureMaps';
+import { CARTOGRAPHY_MILESTONES, MAP_PIN_META } from '../data/overworldSurveys';
 import { getCelestialAlignment } from '../data/livingMagic';
 import { OnboardingTipDef } from '../data/onboardingTips';
 import { RoomNarration } from '../data/roomNarrations';
@@ -183,6 +184,7 @@ export class HudController {
   private tipTimer: number | null = null;
   private dmBannerTimer: number | null = null;
   private manualTab: 'controls' | 'combat' | 'survival' | 'classes' = 'controls';
+  private selectedPinIcon: MapPinIcon = 'danger';
 
   constructor(
     private controller: GameController,
@@ -1647,6 +1649,30 @@ export class HudController {
           <div class="town-row" style="background:#121926;padding:7px 9px;"><div class="town-row-info"><span class="town-row-title" style="color:#dcc2ff;">${s.librariesStudied}</span><span class="town-row-sub">Libraries Studied</span></div></div>
           <div class="town-row" style="background:#121926;padding:7px 9px;"><div class="town-row-info"><span class="town-row-title" style="color:#ffae66;">${s.shrinesExamined}</span><span class="town-row-sub">Shrines Examined</span></div></div>
           <div class="town-row" style="background:#121926;padding:7px 9px;"><div class="town-row-info"><span class="town-row-title" style="color:#9ef2b4;">${s.odditiesExplored ?? 0}</span><span class="town-row-sub">Oddities Explored</span></div></div>
+          <div class="town-row" style="background:#121926;padding:7px 9px;"><div class="town-row-info"><span class="town-row-title" style="color:#ffd859;">${s.hexesSurveyed ?? 0}</span><span class="town-row-sub">Hexes Surveyed</span></div></div>
+        </div>
+        <div class="section-title">Cartographer’s Guild Milestones</div>
+        <div style="display:flex;flex-direction:column;gap:5px;">
+          ${CARTOGRAPHY_MILESTONES.map((m) => {
+            const owState = this.controller.getOverworldState();
+            const claimed = Boolean(owState.claimedCartographyTiers?.includes(m.pct));
+            const reached = atlasSummary.mappedPct >= m.pct;
+            return `
+              <div class="town-row" style="background:#121926;border-left:3px solid ${claimed ? '#69e38a' : reached ? '#ffd859' : '#354768'};">
+                <div class="town-row-info">
+                  <span class="town-row-title" style="color:${claimed ? '#8cf2a7' : reached ? '#ffd859' : '#b8c9e0'};">${m.pct}% — ${esc(m.title)}</span>
+                  <span class="town-row-sub">+${m.rewardGp} GP · +${m.rewardXpEach} XP/hero · +${m.rangerRep} Rangers · +${m.crownRep} Crown</span>
+                </div>
+                ${
+                  claimed
+                    ? '<span class="pill-badge" style="color:#8cf2a7;border-color:#69e38a;">CLAIMED ✓</span>'
+                    : reached
+                      ? `<button type="button" class="btn btn-sm btn-gold" data-action="codex-claim-cartography" data-pct="${m.pct}">Claim Bounty</button>`
+                      : `<span class="pill-badge">${atlasSummary.mappedPct}/${m.pct}%</span>`
+                }
+              </div>
+            `;
+          }).join('')}
         </div>
         <div class="section-title">Discovered Biomes (${codex.discoveredBiomes.length}/${Object.keys(BIOMES).length})</div>
         <div style="display:flex;flex-direction:column;gap:5px;">${biomesHtml}</div>
@@ -3705,13 +3731,56 @@ export class HudController {
       : 'Cannot forage on barren Desert or Deep Sea — march to green land or a Town!';
 
     this.actionBarEl.classList.remove('combat-grid');
+    const surveyCheck = this.controller.canSurveyCurrentHex();
+    const surveyBtnLabel = surveyCheck.alreadySurveyed ? 'Surveyed ✓' : '[V] Survey Hex (0.5d)';
+    const surveyBtnTitle = surveyCheck.ok
+      ? 'Spend 0.5 days scouting this hex for uncharted ruins, shrines, supply caches, monster tracks & a wider map sweep (Thief/Elf/Halfling/Poacher bonus!)'
+      : surveyCheck.reason ?? 'Cannot survey this hex';
     this.actionBarEl.innerHTML = `
       ${primaryBtn}
+      <button type="button" class="btn ${surveyCheck.ok ? 'btn-gold' : ''}" data-action="ow-survey" ${surveyCheck.ok ? '' : 'disabled'} title="${esc(surveyBtnTitle)}">${surveyBtnLabel}</button>
       <button type="button" class="btn" data-action="ow-camp" title="Camp in the wilds (-1 ration/hero, +1 day, heals 1d4 HP or 1d6+1 with Hearty Rations & restores spells!)">[C] Wilderness Camp</button>
       <button type="button" class="${forageBtnClass}" data-action="ow-forage" ${rs.canForageHere ? '' : 'disabled'} title="${esc(forageTitle)}">${forageLabel}</button>
+      <button type="button" class="btn" data-action="ow-open-pin" title="Drop or edit a custom personal note pin on hex (${ow.partyHex.q}, ${ow.partyHex.r})">[N] Pin Hex</button>
       ${autoPath.length > 0 ? `<button type="button" class="btn btn-danger" data-action="ow-stop-march">Stop March (${autoPath.length} hexes)</button>` : ''}
       <button type="button" class="btn" data-action="open-sheet">[I] Pack (${state.pack.length})</button>
     `;
+  }
+
+  public openMapPinDialog(): void {
+    const ow = this.controller.getOverworldState();
+    const { q, r } = ow.partyHex;
+    const existing = (ow.mapPins ?? []).find((p) => p.q === q && p.r === r);
+    if (existing) this.selectedPinIcon = existing.icon;
+    const terrain = TERRAIN_META[getHexTerrain(q, r)];
+
+    const iconBtns = (Object.keys(MAP_PIN_META) as MapPinIcon[])
+      .map((ik) => {
+        const pm = MAP_PIN_META[ik];
+        const active = this.selectedPinIcon === ik;
+        return `<button type="button" class="btn btn-sm ${active ? 'active btn-gold' : ''}" data-action="ow-pin-pick-icon" data-icon="${ik}" style="border-color:${active ? pm.color : '#3a4c6b'};color:${pm.color};">${pm.glyph} ${esc(pm.label)}</button>`;
+      })
+      .join('');
+
+    this.chronicleEl.setAttribute('aria-label', 'Pin Overworld Hex Note');
+    this.chronicleEl.innerHTML = `
+      <div class="dialog-shell" style="max-inline-size:480px;">
+        <div class="panel-header">
+          <span>📌 PIN ATLAS NOTE — ${esc(terrain.label.toUpperCase())} (${q}, ${r})</span>
+          <button type="button" class="btn btn-sm" data-action="close-chronicle">[Esc]</button>
+        </div>
+        <div class="dialog-body" style="display:flex;flex-direction:column;gap:10px;">
+          <div style="font-size:12px;color:#b8d4ff;">Mark this hex on your Hexcrawl Atlas with an icon and a short personal reminder:</div>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;">${iconBtns}</div>
+          <input id="ow-pin-input" type="text" maxlength="42" value="${esc(existing?.label ?? '')}" placeholder="e.g. Too deadly — return at Lv 4" style="width:100%;padding:8px 10px;background:#0c1322;border:1px solid #41587d;color:#f2f6ff;font-family:inherit;font-size:12.5px;" />
+        </div>
+        <div class="lu-footer" style="justify-content:space-between;">
+          ${existing ? `<button type="button" class="btn btn-danger" data-action="ow-pin-remove" data-pin-id="${esc(existing.id)}">Remove Pin</button>` : `<button type="button" class="btn" data-action="close-chronicle">Cancel</button>`}
+          <button type="button" class="btn btn-gold" data-action="ow-pin-save">Save Map Pin</button>
+        </div>
+      </div>
+    `;
+    if (!this.chronicleEl.open) this.chronicleEl.showModal();
   }
 
   private renderOverworldSidebar(): void {
@@ -4014,20 +4083,59 @@ export class HudController {
       `;
     }
 
+    const readyCarto = this.controller.getClaimableCartographyMilestones();
+    const cartoBanner =
+      readyCarto.length > 0
+        ? `<div class="town-row" style="border-color:#ffd859;background:#262010;margin-bottom:6px;">
+            <div class="town-row-info">
+              <span class="town-row-title" style="color:#ffd859;">🗺 Cartographer’s Bounty Ready (${readyCarto[0].pct}% Charted!)</span>
+              <span class="town-row-sub">${esc(readyCarto[0].title)}: +${readyCarto[0].rewardGp} GP, +${readyCarto[0].rewardXpEach} XP/hero &amp; Rangers rep!</span>
+            </div>
+            <button type="button" class="btn btn-sm btn-gold" data-action="codex-claim-cartography" data-pct="${readyCarto[0].pct}">Claim</button>
+          </div>`
+        : '';
+
+    const pinsHtml =
+      (ow.mapPins ?? []).length > 0
+        ? `
+          <div class="section-title">📌 Personal Atlas Pins (${ow.mapPins!.length})</div>
+          ${ow.mapPins!
+            .map((pin) => {
+              const pm = MAP_PIN_META[pin.icon] ?? MAP_PIN_META.star;
+              const dist = hexDistance(q, r, pin.q, pin.r);
+              return `
+                <div class="town-row" style="border-left:3px solid ${pm.color};">
+                  <div class="town-row-info">
+                    <span class="town-row-title" style="color:${pm.color};">${pm.glyph} ${esc(pin.label)}</span>
+                    <span class="town-row-sub">Hex (${pin.q}, ${pin.r}) · ${dist === 0 ? 'Here' : `${dist} hexes away`}</span>
+                  </div>
+                  <div style="display:flex;gap:4px;">
+                    ${dist > 0 ? `<button type="button" class="btn btn-sm" data-action="ow-march-to" data-q="${pin.q}" data-r="${pin.r}">March</button>` : ''}
+                    <button type="button" class="btn btn-sm" data-action="ow-pin-remove" data-pin-id="${esc(pin.id)}" title="Remove Pin">×</button>
+                  </div>
+                </div>
+              `;
+            })
+            .join('')}
+        `
+        : '';
+
     this.sidePanelEl.innerHTML = `
       <div class="scroll-region" style="padding:10px;">
         ${this.renderPinnedQuestStrip('overworld')}
+        ${cartoBanner}
         <div class="town-row" style="background:#141d2e;border-color:#3a567a;margin-bottom:6px;">
           <div class="town-row-info">
             <span class="town-row-title" style="color:var(--accent-gold);">${esc(terrain.label)} (${q}, ${r})</span>
             <span class="town-row-sub">${esc(terrain.flavor)}</span>
-            <span class="town-row-sub">Hexes Charted: ${ow.exploredHexes.length} · Ruins Discovered: ${ow.discoveredDungeons.filter((did) => Boolean(DUNGEON_HEXES[did])).length}/${Object.keys(DUNGEON_HEXES).length}</span>
+            <span class="town-row-sub">Hexes Charted: ${ow.exploredHexes.length} · Surveyed: ${(ow.surveyedHexes ?? []).length} · Ruins: ${ow.discoveredDungeons.filter((did) => Boolean(DUNGEON_HEXES[did])).length}/${Object.keys(DUNGEON_HEXES).length}</span>
           </div>
         </div>
         ${caravanBanner}
         ${cartBanner}
         ${townServicesHtml}
         ${currentFeatureHtml}
+        ${pinsHtml}
         ${treasureMapsHtml}
         ${roamersSectionHtml}
         <div class="section-title">Known Settlements (Click to Auto-March)</div>
@@ -7777,6 +7885,43 @@ export class HudController {
         case 'ow-forage':
           this.controller.overworldForage();
           break;
+        case 'ow-survey':
+          this.controller.overworldSurveyHex();
+          break;
+        case 'ow-open-pin':
+          this.openMapPinDialog();
+          break;
+        case 'ow-pin-pick-icon': {
+          const ik = target.dataset.icon as MapPinIcon | undefined;
+          if (ik) {
+            this.selectedPinIcon = ik;
+            const curVal = (document.getElementById('ow-pin-input') as HTMLInputElement | null)?.value ?? '';
+            this.openMapPinDialog();
+            const inp = document.getElementById('ow-pin-input') as HTMLInputElement | null;
+            if (inp) inp.value = curVal;
+          }
+          break;
+        }
+        case 'ow-pin-save': {
+          const ow = this.controller.getOverworldState();
+          const val = (document.getElementById('ow-pin-input') as HTMLInputElement | null)?.value ?? '';
+          if (this.chronicleEl.open) this.chronicleEl.close();
+          this.controller.setOverworldMapPin(ow.partyHex.q, ow.partyHex.r, this.selectedPinIcon, val);
+          break;
+        }
+        case 'ow-pin-remove': {
+          const pid = target.dataset.pinId;
+          if (this.chronicleEl.open) this.chronicleEl.close();
+          if (pid) this.controller.removeOverworldMapPin(pid);
+          break;
+        }
+        case 'codex-claim-cartography': {
+          const pct = Number(target.dataset.pct ?? 0);
+          if (pct > 0 && this.controller.claimCartographyMilestone(pct) && this.codexEl.open) {
+            this.renderFieldCodexModal();
+          }
+          break;
+        }
         case 'ow-stop-march':
           this.controller.cancelOverworldAutoPath();
           this.render();

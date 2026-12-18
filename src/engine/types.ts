@@ -1398,6 +1398,27 @@ export interface WildernessSkirmishContext {
   floor: DungeonFloor;
 }
 
+export interface SurveyedLandmark {
+  id: string;
+  q: number;
+  r: number;
+  icon: string;
+  name: string;
+  summary: string;
+  day: number;
+}
+
+export type MapPinIcon = 'danger' | 'loot' | 'return' | 'camp' | 'star';
+
+export interface OverworldMapPin {
+  id: string;
+  q: number;
+  r: number;
+  icon: MapPinIcon;
+  label: string;
+  day: number;
+}
+
 export interface OverworldState {
   partyHex: { q: number; r: number };
   /** Fractional day accumulator for half-day road/river hexes (advances world day every 1.0!) */
@@ -1405,6 +1426,14 @@ export interface OverworldState {
   exploredHexes: string[];
   discoveredDungeons: string[];
   visitedPois: string[];
+  /** Hex keys ("q,r") already surveyed via [V] Survey Hex. */
+  surveyedHexes?: string[];
+  /** Discovered uncharted wilderness micro-landmarks plotted onto the Hexcrawl Atlas. */
+  surveyedLandmarks?: SurveyedLandmark[];
+  /** Custom player-placed map pins & field notes on Overworld hexes. */
+  mapPins?: OverworldMapPin[];
+  /** Claimed Cartographer's Guild world-mapping milestone percentages (25, 50, 75, 100). */
+  claimedCartographyTiers?: number[];
   /** Owns a River Skiff / Coastal Sloop for 2x water travel along rivers & Bay of Specularum! */
   hasBoat?: boolean;
   /** Owns a Coastal Sloop purchased at Specularum Harbor to sail Deep Sea islands! */
@@ -1786,6 +1815,7 @@ export interface CodexDiscoveryStats {
   librariesStudied: number;
   shrinesExamined: number;
   odditiesExplored?: number;
+  hexesSurveyed?: number;
 }
 
 export interface FieldCodexState {

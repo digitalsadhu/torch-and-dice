@@ -26,6 +26,7 @@ import {
   InteriorStationId,
   InventoryItem,
   LogTone,
+  MapPinIcon,
   MonsterEntity,
   MonsterKind,
   NpcDefinition,
@@ -69,6 +70,12 @@ import {
 } from './backstoryRegistry';
 import { runDungeonEcologyOnEntry } from '../data/dungeonEcology';
 import { DUNGEON_ODDITIES_BY_ID } from '../data/dungeonOddities';
+import {
+  CARTOGRAPHY_MILESTONES,
+  CartographyMilestoneDef,
+  MAP_PIN_META,
+  rollHexSurveyDiscovery,
+} from '../data/overworldSurveys';
 import { OVERWORLD_TREASURE_MAPS } from '../data/treasureMaps';
 import { getCelestialAlignment, getSentientBladeWhisper } from '../data/livingMagic';
 import { ONBOARDING_TIPS, OnboardingTipDef, OnboardingTipId } from '../data/onboardingTips';
@@ -5629,6 +5636,336 @@ export class GameController {
       'good'
     );
     this.emit();
+  }
+
+  public canSurveyCurrentHex(): { ok: boolean; reason?: string; alreadySurveyed?: boolean } {
+    if (this.state.world.currentLocation.kind !== 'overworld') {
+      return { ok: false, reason: 'Only available on the Overworld Hexcrawl.' };
+    }
+    const ow = this.getOverworldState();
+    if (ow.pendingEncounter) {
+      return { ok: false, reason: 'Resolve the current encounter first!' };
+    }
+    const { q, r } = ow.partyHex;
+    if (findTownAtHex(q, r)) {
+      return { ok: false, reason: 'Settlement hexes are already mapped.' };
+    }
+    const key = hexKey(q, r);
+    if (ow.surveyedHexes?.includes(key)) {
+      return { ok: false, alreadySurveyed: true, reason: 'This hex has already been surveyed.' };
+    }
+    return { ok: true };
+  }
+
+  public overworldSurveyHex(): void {
+    const check = this.canSurveyCurrentHex();
+    if (!check.ok) {
+      if (check.reason) this.addLog(check.reason, 'normal');
+      this.emit();
+      return;
+    }
+    const ow = this.getOverworldState();
+    const { q, r } = ow.partyHex;
+    const key = hexKey(q, r);
+    const terrain = getHexTerrain(q, r);
+    const living = this.getLivingHeroes();
+
+    // Advance 0.5 days (triggers daily world tick if >= 1.0 day)
+    ow.dayProgress = (ow.dayProgress ?? 0) + 0.5;
+    if (ow.dayProgress >= 1.0) {
+      ow.dayProgress -= 1.0;
+      this.advanceWorldDay();
+    }
+
+    if (!ow.surveyedHexes) ow.surveyedHexes = [];
+    ow.surveyedHexes.push(key);
+    if (!ow.surveyedLandmarks) ow.surveyedLandmarks = [];
+
+    const hasScout =
+      living.some((h) => h.heroClass === 'thief' || h.heroClass === 'elf' || h.heroClass === 'halfling') ||
+      this.hasPartyBackstoryPerk('forage_bonus') ||
+      this.hasPartyBackstoryPerk('stone_sense');
+
+    const disc = rollHexSurveyDiscovery(this.state.world.seed, q, r, terrain, hasScout);
+    const rng = new SeededRng(hashSeed(this.state.world.seed, `survey_res:${q}:${r}`));
+    const codex = this.getCodex();
+    codex.stats.hexesSurveyed = (codex.stats.hexesSurveyed ?? 0) + 1;
+
+    const effects: string[] = [];
+    let summaryNote = disc.name;
+    let newlyFoundDungeons = this.revealAroundHex(q, r, disc.kind === 'vantage_cairn' ? 3 : 2);
+    const awardPartyXp = (xpEach: number) => {
+      for (const h of living) {
+        h.xp += Math.max(1, Math.round(xpEach * getPrimeReqXpMultiplier(h)));
+      }
+      effects.push(`+${xpEach} XP per hero`);
+    };
+
+    const revealOneUnchartedDungeon = (): string | null => {
+      const uncharted = Object.entries(DUNGEON_HEXES).filter(
+        ([did]) => !ow.discoveredDungeons.includes(did) && Boolean(this.state.world.dungeons[did])
+      );
+      if (uncharted.length === 0) return null;
+      uncharted.sort(
+        (a, b) => hexDistance(q, r, a[1].q, a[1].r) - hexDistance(q, r, b[1].q, b[1].r)
+      );
+      const [did, pos] = uncharted[0];
+      const extra = this.revealAroundHex(pos.q, pos.r, 1);
+      newlyFoundDungeons = [...newlyFoundDungeons, ...extra];
+      return this.state.world.dungeons[did]?.name ?? did;
+    };
+
+    switch (disc.kind) {
+      case 'vantage_cairn': {
+        effects.push('Charted a sweeping 3-hex radius panorama');
+        awardPartyXp(25);
+        const dun = revealOneUnchartedDungeon();
+        if (dun) effects.push(`Spotted uncharted ruin in the distance: ${dun}!`);
+        summaryNote = `3-hex panorama${dun ? ` · Spotted ${dun}` : ''}`;
+        break;
+      }
+      case 'trapper_cache': {
+        const gp = rng.int(18, 46);
+        const rat = rng.int(2, 3);
+        const torches = rng.int(1, 2);
+        this.state.treasuryGp += gp;
+        this.state.supplies.rations += rat;
+        this.state.supplies.torches += torches;
+        this.state.supplies.ironSpikes += 1;
+        effects.push(`+${gp} GP`, `+${rat} Rations, +${torches} Torch(es) & +1 Iron Spike`);
+        awardPartyXp(20);
+        summaryNote = `Salvaged +${gp} GP & supplies`;
+        break;
+      }
+      case 'wild_shrine': {
+        const heal = rollDie(6) + 1;
+        for (const m of this.getLivingParty()) {
+          m.hp = Math.min(m.maxHp, m.hp + heal);
+          m.poisoned = false;
+        }
+        for (const h of living) {
+          h.blessedDelve = true;
+        }
+        effects.push(`+${heal} HP restored & Poison purged`, '+1 ATK & Saves on next delve');
+        awardPartyXp(20);
+        summaryNote = 'Ancient wayshrine blessing';
+        break;
+      }
+      case 'map_milestone': {
+        const dun = revealOneUnchartedDungeon();
+        const unfoundMaps = OVERWORLD_TREASURE_MAPS.filter(
+          (tm) => !(ow.foundTreasureMaps ?? []).includes(tm.id) && !(ow.dugTreasureMaps ?? []).includes(tm.id)
+        );
+        if (unfoundMaps.length > 0 && rng.next() < 0.45) {
+          const pickedMap = rng.pick(unfoundMaps);
+          if (!ow.foundTreasureMaps) ow.foundTreasureMaps = [];
+          ow.foundTreasureMaps.push(pickedMap.id);
+          effects.push(`Found Weathered Treasure Map: ${pickedMap.title}!`);
+          summaryNote = `Recovered Treasure Map: ${pickedMap.title}`;
+        } else if (dun) {
+          effects.push(`Charted route to uncharted dungeon: ${dun}!`);
+          summaryNote = `Charted ${dun}`;
+        } else {
+          this.revealAroundHex(q, r, 3);
+          effects.push('Charted 3-hex survey sweep');
+          summaryNote = '3-hex survey chart';
+        }
+        awardPartyXp(25);
+        break;
+      }
+      case 'sunken_barrow': {
+        const gp = rng.int(45, 105);
+        this.state.carriedGp += gp;
+        effects.push(`+${gp} GP (carried haul — 1:1 XP when banked in Town!)`);
+        if (rng.next() < 0.45) {
+          const item = createLootItem(rng, 'minor');
+          this.state.pack.push(item);
+          effects.push(`Recovered ${item.identified ? item.name : item.unidentifiedName ?? 'ancient relic'}`);
+        }
+        awardPartyXp(25);
+        summaryNote = `Unearthed +${gp} GP barrow cache`;
+        break;
+      }
+      case 'monster_spoor': {
+        const candidates = (disc.regionalMonsters ?? ['owlbear', 'troll', 'ogre']).filter(
+          (k) => (codex.bestiary[k]?.tier ?? 0) < 3
+        );
+        const kind = candidates.length > 0 ? rng.pick(candidates) : 'owlbear';
+        this.recordBestiarySighting(kind, `${TERRAIN_META[terrain].label} (${q},${r})`);
+        const entry = codex.bestiary[kind]!;
+        entry.tier = 3;
+        entry.weaknessesKnown = true;
+        codex.unreadCount += 1;
+        const mName = MONSTER_TEMPLATES[kind]?.name ?? kind;
+        effects.push(`Mastered ${mName} (Tier 3 Bestiary in Codex [B])`);
+        awardPartyXp(25);
+        summaryNote = `Tracked ${mName} (Tier 3 Bestiary)`;
+        break;
+      }
+      case 'rich_spring': {
+        this.state.supplies.heartyRations = (this.state.supplies.heartyRations ?? 0) + 2;
+        ow.starvationDays = 0;
+        const heal = rollDie(4);
+        for (const m of this.getLivingParty()) {
+          m.hp = Math.min(m.maxHp, m.hp + heal);
+        }
+        effects.push('+2 Hearty Trail Rations', `+${heal} HP refreshed & starvation cleared`);
+        awardPartyXp(20);
+        summaryNote = 'Fresh spring & +2 Hearty Rations';
+        break;
+      }
+      case 'coastal_flotsam': {
+        const gp = rng.int(40, 95);
+        this.state.treasuryGp += gp;
+        this.state.supplies.oilFlasks += 1;
+        this.revealAroundHex(q, r, 3);
+        effects.push(`+${gp} GP salvaged & +1 Oil Flask`, 'Spyglass sweep charted 3-hex waters');
+        awardPartyXp(25);
+        summaryNote = `Salvaged +${gp} GP wreck`;
+        break;
+      }
+      case 'ranger_blazes': {
+        this.adjustReputation('rangers', 8, 'Charted frontier ranger blazes');
+        const dun = revealOneUnchartedDungeon();
+        effects.push('+8 Rangers’ Lodge reputation');
+        if (dun) effects.push(`Revealed hidden ruin: ${dun}`);
+        awardPartyXp(20);
+        summaryNote = dun ? `Ranger route → ${dun}` : 'Ranger trail marker';
+        break;
+      }
+      default: {
+        effects.push('Charted surrounding 2-hex radius cleanly');
+        awardPartyXp(10);
+        summaryNote = 'Charted surrounding terrain';
+        break;
+      }
+    }
+
+    if (newlyFoundDungeons.length > 0) {
+      const names = newlyFoundDungeons
+        .map((id) => this.state.world.dungeons[id]?.name ?? id)
+        .filter((v, idx, arr) => arr.indexOf(v) === idx);
+      effects.push(`Discovered on Atlas: ${names.join(', ')}`);
+    }
+
+    if (disc.kind !== 'quiet_vista') {
+      ow.surveyedLandmarks.push({
+        id: makeId('lmk'),
+        q,
+        r,
+        icon: disc.icon,
+        name: disc.name,
+        summary: summaryNote,
+        day: this.state.world.day,
+      });
+    }
+
+    this.recordCodexLore({
+      id: `survey_${q}_${r}`,
+      category: 'landmark',
+      title: disc.name,
+      body: `${disc.description} (${summaryNote})`,
+      locationLabel: `${TERRAIN_META[terrain].label} (${q},${r})`,
+    });
+
+    const readyMilestones = this.getClaimableCartographyMilestones();
+    if (readyMilestones.length > 0) {
+      effects.push(`★ Cartographer's Guild Bounty READY (${readyMilestones[0].pct}% Charted — claim in [B] Codex → Atlas)!`);
+    }
+
+    sfx.play('quest');
+    this.addLog(
+      `SURVEYED HEX (${q},${r}) — ${disc.name}: ${effects.join(' · ')}`,
+      disc.kind === 'quiet_vista' ? 'normal' : 'gold'
+    );
+    this.onDiscoveryModal?.({
+      icon: disc.icon,
+      eyebrow: `HEX SURVEYED (${TERRAIN_META[terrain].label.toUpperCase()} · ${q},${r})`,
+      title: disc.name,
+      body: disc.description,
+      effects,
+      tone: disc.kind === 'quiet_vista' ? 'good' : 'gold',
+    });
+    this.emit();
+  }
+
+  public setOverworldMapPin(q: number, r: number, icon: MapPinIcon, rawLabel: string): void {
+    const ow = this.getOverworldState();
+    if (!ow.mapPins) ow.mapPins = [];
+    const label = rawLabel.trim().slice(0, 42) || MAP_PIN_META[icon].label;
+    const existing = ow.mapPins.find((p) => p.q === q && p.r === r);
+    if (existing) {
+      existing.icon = icon;
+      existing.label = label;
+      existing.day = this.state.world.day;
+    } else {
+      ow.mapPins.push({
+        id: makeId('pin'),
+        q,
+        r,
+        icon,
+        label,
+        day: this.state.world.day,
+      });
+    }
+    sfx.play('step');
+    this.addLog(`Pinned hex (${q},${r}) on Atlas: ${MAP_PIN_META[icon].glyph} "${label}"`, 'gold');
+    this.emit();
+  }
+
+  public removeOverworldMapPin(pinId: string): void {
+    const ow = this.getOverworldState();
+    if (!ow.mapPins) return;
+    const before = ow.mapPins.length;
+    ow.mapPins = ow.mapPins.filter((p) => p.id !== pinId);
+    if (ow.mapPins.length < before) {
+      sfx.play('step');
+      this.addLog('Removed custom Atlas map pin.', 'normal');
+      this.emit();
+    }
+  }
+
+  public getClaimableCartographyMilestones(): CartographyMilestoneDef[] {
+    const ow = this.getOverworldState();
+    const claimed = ow.claimedCartographyTiers ?? [];
+    const mappedPct = this.getCodexAtlasSummary().mappedPct;
+    return CARTOGRAPHY_MILESTONES.filter((m) => mappedPct >= m.pct && !claimed.includes(m.pct));
+  }
+
+  public claimCartographyMilestone(pct: number): boolean {
+    const def = CARTOGRAPHY_MILESTONES.find((m) => m.pct === pct);
+    if (!def) return false;
+    const ow = this.getOverworldState();
+    if (!ow.claimedCartographyTiers) ow.claimedCartographyTiers = [];
+    if (ow.claimedCartographyTiers.includes(pct)) return false;
+    const summary = this.getCodexAtlasSummary();
+    if (summary.mappedPct < pct) return false;
+
+    ow.claimedCartographyTiers.push(pct);
+    this.state.treasuryGp += def.rewardGp;
+    for (const h of this.getLivingHeroes()) {
+      h.xp += Math.max(1, Math.round(def.rewardXpEach * getPrimeReqXpMultiplier(h)));
+    }
+    this.adjustReputation('rangers', def.rangerRep, `Cartographer's Guild (${pct}% Atlas)`);
+    this.adjustReputation('crown', def.crownRep);
+    if (pct >= 100) {
+      this.adjustReputation('merchants', 20);
+      this.adjustReputation('dawn_church', 20);
+      this.adjustReputation('arcane_collegium', 20);
+      this.adjustReputation('sylvan_elves', 20);
+      this.recordChronicle(
+        'world',
+        `Atlas Complete! Named "${def.title}"`,
+        `Charted 100% of the known frontier, earning the highest honors of the Cartographer's Guild.`
+      );
+    }
+    sfx.play('levelup');
+    this.addLog(
+      `🗺 CARTOGRAPHER'S BOUNTY CLAIMED (${pct}% — ${def.title}): +${def.rewardGp} GP, +${def.rewardXpEach} XP/hero, +${def.rangerRep} Rangers & +${def.crownRep} Crown rep!`,
+      'gold'
+    );
+    this.emit();
+    return true;
   }
 
   public buyOverworldBoat(): void {
