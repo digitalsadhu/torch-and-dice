@@ -433,6 +433,23 @@ export class OverworldRenderer {
       }
     }
 
+    // Precompute active/ready quest markers for Dungeons and Towns on the World Map!
+    const allWorldQuests = Object.values(world.quests);
+    const activeQuestDungeonIds = new Set<string>();
+    const readyQuestTownIds = new Set<string>();
+    const activeInTownQuestTownIds = new Set<string>();
+    for (const q of allWorldQuests) {
+      if (q.status === 'completed') {
+        readyQuestTownIds.add(q.townId);
+      } else if (q.status === 'active') {
+        if (q.dungeonId && DUNGEON_HEXES[q.dungeonId]) {
+          activeQuestDungeonIds.add(q.dungeonId);
+        } else {
+          activeInTownQuestTownIds.add(q.townId);
+        }
+      }
+    }
+
     // 5. Discovered Dungeons
     for (const [did, pos] of Object.entries(DUNGEON_HEXES)) {
       if (!discoveredSet.has(did)) continue;
@@ -441,8 +458,16 @@ export class OverworldRenderer {
       const { x: dx, y: dy } = this.hexToPixel(pos.q, pos.r, r, ox, oy);
       const isPacified = Boolean(d.bossDefeated);
       const highThreat = !isPacified && (d.threat ?? 0) >= 60;
+      const hasActiveQuest = activeQuestDungeonIds.has(did);
 
-      if (highThreat) {
+      if (hasActiveQuest) {
+        const qPulse = 0.55 + 0.4 * Math.sin(now * 0.008 + pos.q);
+        ctx.strokeStyle = `rgba(255, 216, 89, ${qPulse.toFixed(2)})`;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(dx, dy, r * 0.64, 0, Math.PI * 2);
+        ctx.stroke();
+      } else if (highThreat) {
         const pulse = 0.4 + 0.35 * Math.sin(now * 0.008);
         ctx.strokeStyle = `rgba(255, 86, 86, ${pulse.toFixed(2)})`;
         ctx.lineWidth = 2;
@@ -459,7 +484,7 @@ export class OverworldRenderer {
       ctx.lineTo(dx - r * 0.36, dy + r * 0.32);
       ctx.closePath();
       ctx.fill();
-      ctx.strokeStyle = isPacified ? '#66e088' : '#ff6b57';
+      ctx.strokeStyle = hasActiveQuest ? '#ffd859' : isPacified ? '#66e088' : '#ff6b57';
       ctx.lineWidth = 2;
       ctx.stroke();
 
@@ -468,9 +493,24 @@ export class OverworldRenderer {
       ctx.textAlign = 'center';
       ctx.fillText(isPacified ? '✓' : '⚔', dx, dy + 5);
 
+      if (hasActiveQuest) {
+        const bob = Math.round(Math.sin(now * 0.007 + pos.q) * 1.5);
+        ctx.fillStyle = '#101622';
+        ctx.beginPath();
+        ctx.arc(dx + r * 0.36, dy - r * 0.38 + bob, 7, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#ffd859';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.fillStyle = '#ffd859';
+        ctx.font = 'bold 10px monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText('★', dx + r * 0.36, dy - r * 0.38 + 3.5 + bob);
+      }
+
       const hovered = hoverHex?.q === pos.q && hoverHex?.r === pos.r;
-      if (hovered || (ow.partyHex.q === pos.q && ow.partyHex.r === pos.r)) {
-        this.drawPill(ctx, dx, dy + r * 0.72, d.name, isPacified ? '#66e088' : '#ffb8a8');
+      if (hovered || hasActiveQuest || (ow.partyHex.q === pos.q && ow.partyHex.r === pos.r)) {
+        this.drawPill(ctx, dx, dy + r * 0.72, d.name, hasActiveQuest ? '#ffd859' : isPacified ? '#66e088' : '#ffb8a8');
       }
     }
 
@@ -567,6 +607,24 @@ export class OverworldRenderer {
       ctx.strokeStyle = '#ffd859';
       ctx.lineWidth = 1.5;
       ctx.strokeRect(tx - 9, ty - 6, 18, 13);
+
+      const hasTurnIn = readyQuestTownIds.has(tid);
+      const hasLocalQuest = activeInTownQuestTownIds.has(tid);
+      if (hasTurnIn || hasLocalQuest) {
+        const bob = Math.round(Math.sin(now * 0.007 + pos.q) * 1.5);
+        const badgeColor = hasTurnIn ? '#69e38a' : '#ffd859';
+        ctx.fillStyle = '#101622';
+        ctx.beginPath();
+        ctx.arc(tx + 12, ty - 11 + bob, 7.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = badgeColor;
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+        ctx.fillStyle = badgeColor;
+        ctx.font = 'bold 11px monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(hasTurnIn ? '?' : '★', tx + 12, ty - 7.5 + bob);
+      }
 
       const portMark = pos.isPort ? ' ⚓' : '';
       this.drawPill(

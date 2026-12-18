@@ -488,7 +488,7 @@ export class CanvasRenderer {
         const sy = y * TILE_PX - camY;
 
         let spriteKey: SpriteKey = 'floor_0';
-        const isWallTile = tile === 'wall' || tile === 'door_secret' || tile === 'door_secret_oneway' || tile === 'rubble_wall';
+        const isWallTile = tile === 'wall' || tile === 'door_secret' || tile === 'door_secret_oneway' || tile === 'rubble_wall' || tile === 'wall_cracked';
 
         let customTileCanvas: HTMLCanvasElement | null = null;
         if (tile === 'rubble_wall') {
@@ -671,6 +671,7 @@ export class CanvasRenderer {
         }
         continue;
       }
+      if (trap.disarmed && trap.kind === 'pit') continue;
       const sp = trap.triggered || trap.disarmed ? 'trap_triggered' : 'trap_detected';
       if (trap.disarmed) {
         ctx.save();
@@ -692,6 +693,56 @@ export class CanvasRenderer {
       if (prop.used && (prop.kind === 'oil_barrel' || prop.kind === 'key_cache' || prop.kind === 'toan_egg' || prop.kind === 'obstacle')) continue;
       const sx = prop.x * TILE_PX - camX;
       const sy = prop.y * TILE_PX - camY;
+      if (prop.kind === 'vault_seal') {
+        ctx.save();
+        // Carved stone rune plinth
+        ctx.fillStyle = '#3b4254';
+        ctx.fillRect(sx + 10, sy + 14, TILE_PX - 20, TILE_PX - 18);
+        ctx.fillStyle = '#5c667d';
+        ctx.fillRect(sx + 12, sy + 10, TILE_PX - 24, TILE_PX - 22);
+        ctx.fillStyle = '#252a38';
+        ctx.fillRect(sx + 15, sy + 15, TILE_PX - 30, TILE_PX - 30);
+        // Glowing rune sigil (gold when unlit, bright cyan once awakened!)
+        const pulse = 0.65 + 0.35 * Math.sin(now * 0.006 + prop.x);
+        ctx.globalAlpha = prop.used ? 1 : pulse;
+        ctx.fillStyle = prop.used ? '#62e5ff' : '#ffd859';
+        ctx.fillRect(sx + 21, sy + 17, 6, 3);
+        ctx.fillRect(sx + 22, sy + 20, 4, 9);
+        ctx.fillRect(sx + 19, sy + 23, 10, 3);
+        ctx.restore();
+        continue;
+      }
+
+      if (prop.kind === 'shortcut_shaft') {
+        ctx.save();
+        // Stone shaft rim
+        ctx.fillStyle = '#474e5e';
+        ctx.fillRect(sx + 6, sy + 6, TILE_PX - 12, TILE_PX - 12);
+        ctx.fillStyle = '#0d111a';
+        ctx.fillRect(sx + 10, sy + 10, TILE_PX - 20, TILE_PX - 20);
+        if (!prop.used) {
+          // Bolted iron grate bars
+          ctx.fillStyle = '#8b95a8';
+          ctx.fillRect(sx + 15, sy + 10, 3, TILE_PX - 20);
+          ctx.fillRect(sx + 22, sy + 10, 3, TILE_PX - 20);
+          ctx.fillRect(sx + 30, sy + 10, 3, TILE_PX - 20);
+          ctx.fillStyle = '#ffd859';
+          ctx.fillRect(sx + 20, sy + 21, 8, 5);
+        } else {
+          // Unbolted rope-ladder rungs descending into the shaft!
+          ctx.fillStyle = '#c89b54';
+          ctx.fillRect(sx + 17, sy + 10, 2, TILE_PX - 20);
+          ctx.fillRect(sx + 29, sy + 10, 2, TILE_PX - 20);
+          for (let ry = sy + 14; ry < sy + TILE_PX - 12; ry += 6) {
+            ctx.fillRect(sx + 17, ry, 14, 2);
+          }
+          ctx.fillStyle = '#62e5ff';
+          ctx.fillRect(sx + 8, sy + 8, 4, 4);
+        }
+        ctx.restore();
+        continue;
+      }
+
       let sp: SpriteKey = 'prop_note';
       if (prop.kind === 'lever') sp = prop.used ? 'prop_lever_on' : 'prop_lever_off';
       else if (prop.kind === 'oil_barrel') sp = 'prop_oil_barrel';
@@ -1214,7 +1265,8 @@ export class CanvasRenderer {
       } else if (m.fleeing) {
         ctx.font = 'bold 11px monospace';
         ctx.fillStyle = '#ffd859';
-        ctx.fillText('FLEE', sx + 8, sy + 11);
+        const isTurned = (m.turnedRounds ?? 0) > 0;
+        ctx.fillText(isTurned ? `TURN ${m.turnedRounds}` : 'FLEE', sx + (isTurned ? 2 : 8), sy + 11);
       } else if ((m.tauntedRounds ?? 0) > 0) {
         ctx.font = 'bold 10px monospace';
         ctx.fillStyle = '#ff6e52';
@@ -1910,7 +1962,7 @@ export class CanvasRenderer {
         if (tile === 'void') continue;
 
         let color = ts.minimapFloor;
-        if (tile === 'wall' || tile === 'door_secret' || tile === 'door_secret_oneway' || tile === 'rubble_wall') color = ts.minimapWall;
+        if (tile === 'wall' || tile === 'door_secret' || tile === 'door_secret_oneway' || tile === 'rubble_wall' || tile === 'wall_cracked') color = ts.minimapWall;
         else if (tile === 'chasm' || tile === 'bridge_closed') color = '#1c0f2b';
         else if (tile === 'bridge_open') color = '#966338';
         else if (tile === 'acid') color = '#3ab54a';
@@ -1989,7 +2041,7 @@ export class CanvasRenderer {
       if ((mon.channelingRounds ?? 0) > 0) traits.push('CHANTING (Hit to Interrupt!)');
       if (mon.asleep) traits.push('ASLEEP');
       if ((mon.heldRounds ?? 0) > 0) traits.push('HELD');
-      if (mon.fleeing) traits.push('FLEEING');
+      if (mon.fleeing) traits.push((mon.turnedRounds ?? 0) > 0 ? `TURNED (${mon.turnedRounds}r)` : 'FLEEING');
       let previewSuffix = '';
       if (this.controller.state.combat.active && this.controller.state.combat.phase === 'party') {
         const activeHero = this.controller.getActiveCombatMember();
@@ -2030,7 +2082,10 @@ export class CanvasRenderer {
 
     if (!text) {
       const prop = (floor.props ?? []).find(
-        (p) => p.x === x && p.y === y && (!p.used || p.kind === 'note' || p.kind === 'lever' || p.kind === 'shrine')
+        (p) =>
+          p.x === x &&
+          p.y === y &&
+          (!p.used || p.kind === 'note' || p.kind === 'lever' || p.kind === 'shrine' || p.kind === 'vault_seal' || p.kind === 'shortcut_shaft' || p.kind === 'library')
       );
       if (prop) {
         if (prop.kind === 'oil_barrel' && !prop.used) {
@@ -2038,17 +2093,29 @@ export class CanvasRenderer {
         } else if (prop.kind === 'lever') {
           text = prop.used
             ? `${prop.name} (Pulled — Shortcut Portcullis Raised)`
-            : `${prop.name} — Click or Bump [F] to raise barred shortcut portcullis`;
+            : `${prop.name} — Click or Bump [E] to raise barred shortcut portcullis`;
+        } else if (prop.kind === 'vault_seal') {
+          text = prop.used
+            ? `${prop.name} (Activated — Runes Glowing)`
+            : `${prop.name} — Click or Bump to activate this Vault Rune Seal!`;
+        } else if (prop.kind === 'shortcut_shaft') {
+          text = prop.used
+            ? `${prop.name} (Unlocked — Fast-Descent Rope-Shaft Ready from Floor 1)`
+            : `${prop.name} — Click or Bump to unbolt permanent vertical shortcut (+35 XP)!`;
+        } else if (prop.kind === 'library') {
+          text = prop.used
+            ? `${prop.name} (Studied)`
+            : `${prop.name} — Click or Bump to research arcane spells & Bestiary lore!`;
         } else if (prop.kind === 'note') {
-          text = `${prop.name} — Click or Bump [F] to read clue`;
+          text = `${prop.name} — Click or Bump to read & record in Field Codex [B]`;
         } else if (prop.kind === 'key_cache' && !prop.used) {
-          text = `${prop.name} — Click or Bump [F] to take ${prop.keyName ?? 'Iron Key'}`;
+          text = `${prop.name} — Click or Bump to take ${prop.keyName ?? 'Iron Key'}`;
         } else if (prop.kind === 'toan_egg' && !prop.used) {
-          text = `${prop.name} — Click or Bump [F] to smash before a Yellow Priest hatches it!`;
+          text = `${prop.name} — Click or Bump to smash before a Yellow Priest hatches it!`;
         } else if (prop.kind === 'obstacle' && !prop.used) {
           text = `${prop.name} — Click or Bump to inspect crossing options!`;
         } else if (prop.kind === 'shrine') {
-          text = prop.used ? `${prop.name} (Spent)` : `${prop.name} — Click or Bump [F] to inspect`;
+          text = prop.used ? `${prop.name} (Spent)` : `${prop.name} — Click or Bump to inspect`;
         }
       }
     }
@@ -2062,13 +2129,15 @@ export class CanvasRenderer {
           : 'Needs Thief to Disarm';
         text = trap.disarmed
           ? 'Disarmed Trap (Safe)'
-          : trap.triggered
-            ? 'Triggered Trap'
-            : trap.kind === 'poison_needle'
-              ? `Detected Poison Needle Trap — ${disarmHint}`
-              : trap.kind === 'gas_vent'
-                ? `Detected Gas Vent Trap — ${disarmHint}`
-                : `Detected Pit Trap — ${disarmHint}`;
+          : trap.kind === 'pit' && trap.triggered
+            ? `Open Pit Trap (1d${trap.damageSides} dmg if stepped on!) — ${disarmHint}`
+            : trap.triggered
+              ? 'Triggered Trap'
+              : trap.kind === 'poison_needle'
+                ? `Detected Poison Needle Trap — ${disarmHint}`
+                : trap.kind === 'gas_vent'
+                  ? `Detected Gas Vent Trap — ${disarmHint}`
+                  : `Detected Pit Trap (1d${trap.damageSides} dmg if stepped on!) — ${disarmHint}`;
       }
     }
 

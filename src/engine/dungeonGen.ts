@@ -547,7 +547,237 @@ export function generateDungeonFloor(
     tiles[cand.y][cand.x] = prevTile;
   }
 
-  // Seed 1 actionable Clue Note in or near the entry room!
+  // EX-5: Carve hidden side-alcoves (Hidden Cracked Masonry Cache + Multi-Step Sealed Reliquary Vault!)
+  const describeDir = (tx: number, ty: number): string => {
+    const ns = ty < stairsUp.y - 2 ? 'northern' : ty > stairsUp.y + 2 ? 'southern' : 'central';
+    const ew = tx < stairsUp.x - 3 ? 'western' : tx > stairsUp.x + 3 ? 'eastern' : 'mid';
+    if (ns === 'central' && ew === 'mid') return 'central';
+    if (ns === 'central') return ew;
+    if (ew === 'mid') return ns;
+    return `${ns}-${ew}`;
+  };
+
+  const carveHiddenAlcove = (
+    entryTile: 'wall_cracked' | 'gate_closed',
+    excludeRoomIndices: Set<number>
+  ): { doorX: number; doorY: number; chestX: number; chestY: number; roomIdx: number } | null => {
+    const candidateIdxs: number[] = [];
+    for (let i = 1; i < rooms.length; i++) {
+      if (!excludeRoomIndices.has(i)) candidateIdxs.push(i);
+    }
+    // Shuffle deterministically
+    for (let i = candidateIdxs.length - 1; i > 0; i--) {
+      const j = rng.int(0, i);
+      [candidateIdxs[i], candidateIdxs[j]] = [candidateIdxs[j], candidateIdxs[i]];
+    }
+
+    const dirs: Array<'N' | 'S' | 'W' | 'E'> = ['N', 'S', 'W', 'E'];
+    for (const rIdx of candidateIdxs) {
+      const r = rooms[rIdx];
+      for (const dir of dirs) {
+        let doorX = r.cx;
+        let doorY = r.cy;
+        let ax = 0;
+        let ay = 0;
+        let aw = 3;
+        let ah = 2;
+        let chestX = 0;
+        let chestY = 0;
+
+        if (dir === 'N') {
+          doorX = r.cx;
+          doorY = r.y - 1;
+          ax = doorX - 1;
+          ay = doorY - 2;
+          aw = 3;
+          ah = 2;
+          chestX = doorX;
+          chestY = ay;
+        } else if (dir === 'S') {
+          doorX = r.cx;
+          doorY = r.y + r.h;
+          ax = doorX - 1;
+          ay = doorY + 1;
+          aw = 3;
+          ah = 2;
+          chestX = doorX;
+          chestY = ay + ah - 1;
+        } else if (dir === 'W') {
+          doorX = r.x - 1;
+          doorY = r.cy;
+          ax = doorX - 2;
+          ay = doorY - 1;
+          aw = 2;
+          ah = 3;
+          chestX = ax;
+          chestY = doorY;
+        } else {
+          doorX = r.x + r.w;
+          doorY = r.cy;
+          ax = doorX + 1;
+          ay = doorY - 1;
+          aw = 2;
+          ah = 3;
+          chestX = ax + aw - 1;
+          chestY = doorY;
+        }
+
+        // Check bounds with 1-tile outer wall margin
+        if (ax - 1 < 1 || ay - 1 < 1 || ax + aw >= FLOOR_WIDTH - 1 || ay + ah >= FLOOR_HEIGHT - 1) {
+          continue;
+        }
+        // Entrance must currently be a solid wall separating the room floor from void
+        if (tiles[doorY]?.[doorX] !== 'wall') continue;
+
+        let ok = true;
+        for (let y = ay - 1; y <= ay + ah && ok; y++) {
+          for (let x = ax - 1; x <= ax + aw && ok; x++) {
+            // The shared edge touching the host room can already be 'wall'
+            const isSharedEdge =
+              (dir === 'N' && y === doorY) ||
+              (dir === 'S' && y === doorY) ||
+              (dir === 'W' && x === doorX) ||
+              (dir === 'E' && x === doorX);
+            if (isSharedEdge) {
+              if (tiles[y][x] !== 'wall' && tiles[y][x] !== 'void') ok = false;
+            } else if (tiles[y][x] !== 'void') {
+              ok = false;
+            }
+          }
+        }
+        if (!ok) continue;
+
+        // Carve outer walls + hollow interior + entry barrier
+        for (let y = ay - 1; y <= ay + ah; y++) {
+          for (let x = ax - 1; x <= ax + aw; x++) {
+            if (tiles[y][x] === 'void') tiles[y][x] = 'wall';
+          }
+        }
+        for (let y = ay; y < ay + ah; y++) {
+          for (let x = ax; x < ax + aw; x++) {
+            tiles[y][x] = 'floor';
+          }
+        }
+        tiles[doorY][doorX] = entryTile;
+        return { doorX, doorY, chestX, chestY, roomIdx: rIdx };
+      }
+    }
+    return null;
+  };
+
+  const alcoveExcluded = new Set<number>([0]);
+  let crackedHintText = '';
+  let vaultReliefText = '';
+
+  // 1) Hidden Cracked Masonry Alcove (spotted passively by Dwarves / Mountain Miners or [F] Search!)
+  const crackedAlcove = carveHiddenAlcove('wall_cracked', alcoveExcluded);
+  if (crackedAlcove) {
+    alcoveExcluded.add(crackedAlcove.roomIdx);
+    const cacheLoot = createLootItem(rng, depth >= 2 && rng.next() < 0.45 ? 'rare' : 'minor');
+    chests.push({
+      id: makeId('chest'),
+      x: crackedAlcove.chestX,
+      y: crackedAlcove.chestY,
+      gold: depth * 115 + rng.int(70, 145),
+      opened: false,
+      locked: false,
+      bonusItem: rng.next() < 0.5 ? 'oil' : 'torch',
+      lootItem: cacheLoot,
+    });
+    occupied.add(`${crackedAlcove.chestX},${crackedAlcove.chestY}`);
+    crackedHintText = `Hollow mortar echoes behind the ${describeDir(crackedAlcove.doorX, crackedAlcove.doorY)} stonework — a Dwarf, Miner, or careful [F] Search can expose the cracked wall!`;
+  }
+
+  // 2) Multi-Step Clue-Linked Secret Vault (2 Rune Seals in separate chambers unbar a Sealed Reliquary!)
+  if (rooms.length >= 4) {
+    const vaultAlcove = carveHiddenAlcove('gate_closed', alcoveExcluded);
+    if (vaultAlcove) {
+      const sealRoomPool: number[] = [];
+      for (let i = 1; i < rooms.length; i++) {
+        if (i !== vaultAlcove.roomIdx) sealRoomPool.push(i);
+      }
+      if (sealRoomPool.length >= 2) {
+        const sIdx1 = sealRoomPool[0];
+        const sIdx2 = sealRoomPool[sealRoomPool.length - 1];
+        const sPt1 = pickRoomSpot(rooms[sIdx1]);
+        const sPt2 = pickRoomSpot(rooms[sIdx2]);
+        if (sPt1 && sPt2) {
+          const sealGroupId = `vault_seal_${floorSeed}`;
+          const dir1 = describeDir(sPt1.x, sPt1.y);
+          const dir2 = describeDir(sPt2.x, sPt2.y);
+          const vaultDir = describeDir(vaultAlcove.doorX, vaultAlcove.doorY);
+
+          props.push({
+            id: makeId('prop'),
+            x: sPt1.x,
+            y: sPt1.y,
+            kind: 'vault_seal',
+            name: 'Ancient Rune Plinth (Seal I)',
+            leverGroupId: sealGroupId,
+            leverLabel: `First Vault Seal (${dir1})`,
+            targetGate: { x: vaultAlcove.doorX, y: vaultAlcove.doorY },
+            text: `An etched stone plinth glowing faintly — linked to the sealed reliquary in the ${vaultDir} halls.`,
+            used: false,
+          });
+          occupied.add(`${sPt1.x},${sPt1.y}`);
+
+          props.push({
+            id: makeId('prop'),
+            x: sPt2.x,
+            y: sPt2.y,
+            kind: 'vault_seal',
+            name: 'Ancient Rune Plinth (Seal II)',
+            leverGroupId: sealGroupId,
+            leverLabel: `Second Vault Seal (${dir2})`,
+            targetGate: { x: vaultAlcove.doorX, y: vaultAlcove.doorY },
+            text: `A twin runic plinth hums in resonance with the sealed reliquary in the ${vaultDir} halls.`,
+            used: false,
+          });
+          occupied.add(`${sPt2.x},${sPt2.y}`);
+
+          const vaultLoot = createLootItem(rng, depth >= 2 || rng.next() < 0.5 ? 'rare' : 'minor');
+          chests.push({
+            id: makeId('chest'),
+            x: vaultAlcove.chestX,
+            y: vaultAlcove.chestY,
+            gold: depth * 195 + rng.int(110, 210),
+            opened: false,
+            locked: false,
+            bonusItem: 'scroll_mm',
+            lootItem: vaultLoot,
+          });
+          occupied.add(`${vaultAlcove.chestX},${vaultAlcove.chestY}`);
+          vaultReliefText = `Carved Vault Relief: "Two Rune Seals bar the ${vaultDir} reliquary — touch both plinths in the ${dir1} and ${dir2} chambers to unbar its iron gate."`;
+        } else {
+          // Roll back gate to wall if seal rooms were full
+          tiles[vaultAlcove.doorY][vaultAlcove.doorX] = 'wall';
+        }
+      } else {
+        tiles[vaultAlcove.doorY][vaultAlcove.doorX] = 'wall';
+      }
+    }
+  }
+
+  // 3) Unlockable Vertical Shortcut Shaft on Depth 2+ (fast-descent from Floor 1 / Clearing on future delves!)
+  if (depth >= 2 && rooms.length >= 2) {
+    const shaftRoom = rooms[Math.max(1, rooms.length - 2)];
+    const shaftPt = pickRoomSpot(shaftRoom) ?? pickRoomSpot(rooms[rooms.length - 1]);
+    if (shaftPt) {
+      props.push({
+        id: makeId('prop'),
+        x: shaftPt.x,
+        y: shaftPt.y,
+        kind: 'shortcut_shaft',
+        name: `Bolted Rope-Shaft (Shortcut → Fl ${depth})`,
+        shortcutTargetDepth: depth,
+        text: `An iron service grate bolted from below. Unbolt it to lower a permanent rope-ladder shortcut straight from Floor 1 to Floor ${depth}!`,
+        used: false,
+      });
+      occupied.add(`${shaftPt.x},${shaftPt.y}`);
+    }
+  }
+
+  // Seed 1 actionable Clue Note / Carved Relief in or near the entry room!
   const entryNoteSpot = pickRoomSpot(rooms[0]) ?? (rooms[1] ? pickRoomSpot(rooms[1]) : null);
   if (entryNoteSpot) {
     let secretHint = '';
@@ -561,18 +791,19 @@ export function generateDungeonFloor(
         }
       }
     }
+    const clueParts = [vaultReliefText, crackedHintText, shortcutHintText, keyHintText, secretHint].filter(Boolean);
     const noteText =
-      shortcutHintText ||
-      keyHintText ||
-      secretHint ||
-      'Watch the floorboards for hairline cracks & iron grates — lure beasts onto their own traps, and press [L] to Listen at closed doors!';
+      clueParts.length > 0
+        ? clueParts.slice(0, 2).join(' ')
+        : 'Watch the floorboards for hairline cracks & iron grates — lure beasts onto their own traps, and press [L] to Listen at closed doors!';
     props.push({
       id: makeId('prop'),
       x: entryNoteSpot.x,
       y: entryNoteSpot.y,
       kind: 'note',
-      name: 'Delver’s Scrawled Note',
+      name: vaultReliefText ? 'Carved Vault Relief & Delver’s Note' : 'Delver’s Scrawled Note',
       text: noteText,
+      codexCategory: vaultReliefText ? 'vault' : 'note',
       used: false,
     });
     occupied.add(`${entryNoteSpot.x},${entryNoteSpot.y}`);

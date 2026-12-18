@@ -10,6 +10,7 @@ export function isOpaqueTile(tile: TileKind): boolean {
     tile === 'void' ||
     tile === 'wall' ||
     tile === 'rubble_wall' ||
+    tile === 'wall_cracked' ||
     tile === 'door_closed' ||
     tile === 'door_locked' ||
     tile === 'door_false' ||

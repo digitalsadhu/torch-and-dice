@@ -1,4 +1,4 @@
-import { BossDefeatBannerInfo, DiscoveryModalInfo, GameController, LevelUpReport, LockActionMethod, LockInteractionInfo, LootAcquiredInfo, SleepTransitionInfo } from '../engine/gameController';
+import { BossDefeatBannerInfo, DiscoveryModalInfo, GameController, LevelUpReport, LockActionMethod, LockInteractionInfo, LootAcquiredInfo, SleepTransitionInfo, StairRetreatPreview } from '../engine/gameController';
 import {
   abilityMod,
   ARCANE_SPELLS,
@@ -11,6 +11,7 @@ import {
   DIVINE_SPELLS,
   formatMod,
   getClassTitle,
+  getDefaultFactionForKind,
   getDelveMomentum,
   getFactionLabel,
   getItemTraitLabel,
@@ -29,14 +30,15 @@ import {
   getThiefSkills,
   isArcaneCaster,
   MASTERY_RANK_NAMES,
+  MONSTER_TEMPLATES,
   SPELLS,
   WEAPONS,
 } from '../engine/bxRules';
 import { getCurrentDungeon, getCurrentFloor, getCurrentTown } from '../engine/world';
-import { ArtisanId, BuildingId, BuildingState, CartTier, CombatActionMode, InteriorStationId, PartyMember, SpellId } from '../engine/types';
+import { ArtisanId, BuildingId, BuildingState, CartTier, CodexBestiaryEntry, CombatActionMode, InteriorStationId, PartyMember, SpellId } from '../engine/types';
 import { getBuildingInterior } from '../data/buildingInteriors';
 import { NAMED_ITEMS } from '../data/items';
-import { getFloorEnvironment } from '../data/biomes';
+import { BIOMES, getFloorEnvironment } from '../data/biomes';
 import { getCalendarDate, SEASON_META } from '../data/calendar';
 import { WEATHER_META } from '../data/weather';
 import { getCompassBearing, OVERWORLD_TREASURE_MAPS } from '../data/treasureMaps';
@@ -153,6 +155,10 @@ export class HudController {
   private lootEl = document.getElementById('loot-dialog') as HTMLDialogElement;
   private chronicleEl = document.getElementById('chronicle-dialog') as HTMLDialogElement;
   private questsEl = document.getElementById('quests-dialog') as HTMLDialogElement;
+  private codexEl = document.getElementById('codex-dialog') as HTMLDialogElement;
+  private codexTab: 'bestiary' | 'lore' | 'atlas' = 'bestiary';
+  private codexBestiaryFilter: 'all' | 'mastered' | 'undead' | 'boss' = 'all';
+  private codexLoreFilter: 'all' | 'note' | 'vault' | 'library' | 'landmark' | 'monolith' = 'all';
   private questStatusFilter: 'ready' | 'active' | 'leads' | 'done' | null = null;
   private questLocationFilter: string = 'all';
   private questShowLocked = false;
@@ -191,6 +197,7 @@ export class HudController {
     this.controller.onLootAcquired = (info) => this.showLootModal(info);
     this.controller.onDiscoveryModal = (info) => this.showDiscoveryModal(info);
     this.controller.onLockInteraction = (info) => this.openLockActionDialog(info);
+    this.controller.onStairRetreatConfirm = (preview) => this.openStairRetreatConfirmDialog(preview);
     this.controller.onRoomNarration = (narr) => this.showRoomNarration(narr);
     this.controller.onTacticalTip = (tip) => this.showTacticalTipToast(tip);
     this.controller.onOpenCartManifest = () => this.openCartDialog();
@@ -1299,22 +1306,110 @@ export class HudController {
     `;
   }
 
-  private renderPinnedQuestStrip(): string {
-    const q = this.controller.getPinnedQuest();
-    if (!q) return '';
-    const giverLoc = this.controller.getQuestGiverLocation(q.id);
-    const dungeonName = q.dungeonId ? this.controller.state.world.dungeons[q.dungeonId]?.name : null;
-    const isReady = q.status === 'completed';
-    const sub = isReady
-      ? `Return to ${giverLoc?.npcName ?? q.giverName}${giverLoc?.buildingLabel ? ` (${giverLoc.buildingLabel})` : ''} in ${giverLoc?.townName ?? 'Town'}`
-      : `${q.progress}/${q.targetCount}${dungeonName ? ` · ${dungeonName}` : ''}`;
-    return `
-      <div class="quest-pin-strip" style="${isReady ? 'border-inline-start-color:#69e38a;' : ''}">
-        <div style="min-inline-size:0;overflow:hidden;">
-          <div style="font-weight:700;color:${isReady ? '#8cf2a7' : '#ffd859'};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">📌 ${isReady ? '[?] ' : ''}${esc(q.title)}</div>
-          <div style="font-size:10px;color:#a9c2e0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(sub)}</div>
+  private renderPinnedQuestStrip(mode: 'dungeon' | 'overworld' = 'dungeon'): string {
+    const state = this.controller.state;
+    const allQ = Object.values(state.world.quests);
+    const activeOrReady = allQ.filter((q) => q.status === 'active' || q.status === 'completed');
+    const pinned = this.controller.getPinnedQuest();
+
+    if (activeOrReady.length === 0) {
+      return `
+        <div class="quest-pin-strip" style="border-inline-start-color:#465978;margin-bottom:6px;">
+          <div style="min-inline-size:0;overflow:hidden;">
+            <div style="font-weight:700;color:#9db2d1;font-size:11px;">📜 No Active Quests</div>
+            <div style="font-size:10px;color:#788cab;">Check [J] Quest Journal for town leads</div>
+          </div>
+          <button type="button" class="btn btn-sm" data-action="open-quest-journal" title="Open Quest Journal [J]">[J] Quests</button>
         </div>
-        <button type="button" class="btn btn-sm" data-action="open-quest-journal" title="Open Quest Journal [J]">[J]</button>
+      `;
+    }
+
+    const currentDungeon = mode === 'dungeon' ? getCurrentDungeon(state) : null;
+    const ow = mode === 'overworld' ? this.controller.getOverworldState() : null;
+
+    const scoreQuest = (q: (typeof activeOrReady)[number]): number => {
+      let s = 0;
+      if (pinned && q.id === pinned.id) s += 100;
+      if (mode === 'dungeon' && currentDungeon) {
+        if (q.dungeonId === currentDungeon.id && q.status === 'active') s += 80;
+        else if (q.dungeonId === currentDungeon.id && q.status === 'completed') s += 70;
+        else if (q.status === 'completed') s += 40;
+        else s += 20;
+      } else {
+        if (q.status === 'completed') s += 60;
+        else s += 30;
+      }
+      return s;
+    };
+
+    const sorted = [...activeOrReady].sort((a, b) => scoreQuest(b) - scoreQuest(a));
+    const maxInline = mode === 'overworld' ? 4 : 3;
+    const shown = sorted.slice(0, maxInline);
+    const hiddenCount = Math.max(0, sorted.length - shown.length);
+
+    const rowsHtml = shown
+      .map((q) => {
+        const isReady = q.status === 'completed';
+        const isPinned = pinned?.id === q.id;
+        const isHere = Boolean(currentDungeon && q.dungeonId === currentDungeon.id);
+        const giverLoc = this.controller.getQuestGiverLocation(q.id);
+        const dun = q.dungeonId ? state.world.dungeons[q.dungeonId] : null;
+
+        let sub = '';
+        let marchBtn = '';
+        if (isReady) {
+          sub = `✓ Hand in to ${giverLoc?.npcName ?? q.giverName} (${giverLoc?.townName ?? 'Town'})`;
+          if (ow && TOWN_HEXES[q.townId]) {
+            const tPos = TOWN_HEXES[q.townId];
+            const dist = hexDistance(ow.partyHex.q, ow.partyHex.r, tPos.q, tPos.r);
+            marchBtn =
+              dist === 0
+                ? `<button type="button" class="btn btn-sm btn-gold" data-action="ow-enter-town">Enter</button>`
+                : `<button type="button" class="btn btn-sm" data-action="ow-march-to" data-q="${tPos.q}" data-r="${tPos.r}" title="Auto-march ${dist} hexes to ${esc(giverLoc?.townName ?? 'Town')}">${dist}h →</button>`;
+          }
+        } else {
+          sub = `${q.progress}/${q.targetCount}${dun ? ` · ${dun.name}` : ''}`;
+          if (ow) {
+            const dPos = q.dungeonId ? DUNGEON_HEXES[q.dungeonId] : null;
+            const tPos = !dPos ? TOWN_HEXES[q.townId] : null;
+            const targetPos = dPos ?? tPos;
+            if (targetPos) {
+              const dist = hexDistance(ow.partyHex.q, ow.partyHex.r, targetPos.q, targetPos.r);
+              marchBtn =
+                dist === 0
+                  ? `<button type="button" class="btn btn-sm btn-gold" data-action="${dPos ? 'ow-descend' : 'ow-enter-town'}">${dPos ? 'Delve' : 'Enter'}</button>`
+                  : `<button type="button" class="btn btn-sm" data-action="ow-march-to" data-q="${targetPos.q}" data-r="${targetPos.r}" title="Auto-march ${dist} hexes to objective">${dist}h →</button>`;
+            }
+          }
+        }
+
+        const accent = isReady ? '#69e38a' : isHere ? '#ffd859' : '#62e5ff';
+        const prefix = isReady ? '[?] ' : isPinned ? '📌 ' : isHere ? '★ ' : '• ';
+        return `
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:4px 6px;background:rgba(12,18,30,0.85);border-left:2px solid ${accent};">
+            <div style="min-inline-size:0;overflow:hidden;">
+              <div style="font-size:11.5px;font-weight:700;color:${accent};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${esc(q.title)} — ${esc(q.description)}">${prefix}${esc(q.title)}</div>
+              <div style="font-size:10px;color:#b2c7e4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(sub)}</div>
+            </div>
+            ${marchBtn}
+          </div>
+        `;
+      })
+      .join('');
+
+    const readyCount = activeOrReady.filter((q) => q.status === 'completed').length;
+    const headerTitle =
+      mode === 'dungeon' && currentDungeon
+        ? `📜 QUESTS (${activeOrReady.length}${readyCount > 0 ? ` · ${readyCount} Ready` : ''})`
+        : `📜 ACTIVE QUESTS (${activeOrReady.length}${readyCount > 0 ? ` · ${readyCount} Turn-In` : ''})`;
+
+    return `
+      <div style="display:flex;flex-direction:column;gap:4px;padding:6px 7px;background:#121b2c;border:1px solid ${readyCount > 0 ? '#56c271' : '#3a567a'};margin-bottom:6px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+          <span style="font-size:10.5px;font-weight:700;letter-spacing:0.05em;color:${readyCount > 0 ? '#8cf2a7' : '#ffd859'};">${headerTitle}</span>
+          <button type="button" class="btn btn-sm" data-action="open-quest-journal" title="Open Full Expedition Quest Journal [J]">[J] All${hiddenCount > 0 ? ` (+${hiddenCount})` : ''}</button>
+        </div>
+        ${rowsHtml}
       </div>
     `;
   }
@@ -1330,6 +1425,250 @@ export class HudController {
           ? `[J] Quests (${activeCount})`
           : '[J] Quests';
     return `<button type="button" class="btn btn-sm ${readyCount > 0 ? 'btn-gold' : ''}" data-action="open-quest-journal" title="Open Expedition Quest Journal [J] (${readyCount} ready to hand in, ${activeCount} active)">${label}</button>`;
+  }
+
+  private renderTopBarCodexBtn(): string {
+    const codex = this.controller.getCodex();
+    const unread = codex.unreadCount ?? 0;
+    const badge = unread > 0 ? ` (+${unread})` : '';
+    return `<button type="button" class="btn btn-sm ${unread > 0 ? 'btn-gold' : ''}" data-action="open-codex" title="Open Expedition Field Codex &amp; Bestiary [B]">📖 Codex${badge}</button>`;
+  }
+
+  public openFieldCodex(initialTab?: 'bestiary' | 'lore' | 'atlas'): void {
+    if (this.codexEl.open && !initialTab) {
+      this.codexEl.close();
+      return;
+    }
+    if (initialTab) this.codexTab = initialTab;
+    this.controller.markCodexRead();
+    this.renderFieldCodexModal();
+    if (!this.codexEl.open) {
+      this.codexEl.showModal();
+    }
+  }
+
+  private renderFieldCodexModal(): void {
+    const codex = this.controller.getCodex();
+    const atlasSummary = this.controller.getCodexAtlasSummary();
+    const isTown = this.controller.state.world.currentLocation.kind === 'town';
+    const atlas = getSpriteAtlas();
+    this.codexEl.setAttribute('aria-label', 'Expedition Field Codex and Bestiary');
+
+    let tabBody = '';
+
+    if (this.codexTab === 'bestiary') {
+      const allEntries = Object.values(codex.bestiary).filter((e): e is CodexBestiaryEntry => Boolean(e));
+      const filtered = allEntries
+        .filter((e) => {
+          const tpl = MONSTER_TEMPLATES[e.kind];
+          if (!tpl) return false;
+          if (this.codexBestiaryFilter === 'mastered') return e.tier >= 3;
+          if (this.codexBestiaryFilter === 'undead') return Boolean(tpl.undead || tpl.unholy);
+          if (this.codexBestiaryFilter === 'boss') return Boolean(tpl.boss || tpl.hitDice >= 4);
+          return true;
+        })
+        .sort((a, b) => b.tier - a.tier || b.slain - a.slain || a.kind.localeCompare(b.kind));
+
+      const unmasteredCount = allEntries.filter((e) => e.tier < 3).length;
+      const researchCost = this.controller.getEffectivePrice(30);
+      const researchBar = isTown && unmasteredCount > 0
+        ? `<div class="town-row" style="background:rgba(28,22,46,0.75);border-color:#7d5cc6;margin-bottom:6px;">
+            <div class="town-row-info">
+              <span class="town-row-title" style="color:#dcc2ff;">📚 Consult Town Scholars (${unmasteredCount} unmastered creature${unmasteredCount === 1 ? '' : 's'})</span>
+              <span class="town-row-sub">Pay ${researchCost} GP to unlock full Tier 3 tactical weaknesses for up to 2 discovered species.</span>
+            </div>
+            <button type="button" class="btn btn-sm btn-gold" data-action="codex-research-town" ${this.controller.getAvailableTownGp() < researchCost ? 'disabled' : ''}>Research (${researchCost} GP)</button>
+          </div>`
+        : '';
+
+      const filterBtns = `
+        <div style="display:flex;gap:5px;flex-wrap:wrap;margin-bottom:6px;">
+          <button type="button" class="btn btn-sm ${this.codexBestiaryFilter === 'all' ? 'active btn-gold' : ''}" data-action="codex-bestiary-filter" data-filter="all">All (${allEntries.length})</button>
+          <button type="button" class="btn btn-sm ${this.codexBestiaryFilter === 'mastered' ? 'active btn-gold' : ''}" data-action="codex-bestiary-filter" data-filter="mastered">★★★ Mastered (${atlasSummary.bestiaryMastered})</button>
+          <button type="button" class="btn btn-sm ${this.codexBestiaryFilter === 'undead' ? 'active btn-gold' : ''}" data-action="codex-bestiary-filter" data-filter="undead">Undead &amp; Unholy</button>
+          <button type="button" class="btn btn-sm ${this.codexBestiaryFilter === 'boss' ? 'active btn-gold' : ''}" data-action="codex-bestiary-filter" data-filter="boss">Elites &amp; Bosses (4+ HD)</button>
+        </div>
+      `;
+
+      const cardsHtml =
+        filtered.length > 0
+          ? filtered
+              .map((entry) => {
+                const tpl = MONSTER_TEMPLATES[entry.kind];
+                if (!tpl) return '';
+                const spKey = (entry.kind in atlas.canvases ? entry.kind : 'goblin') as keyof typeof atlas.canvases;
+                const imgUrl = atlas.canvases[spKey]?.toDataURL() ?? '';
+                const stars = entry.tier === 3 ? '★★★' : entry.tier === 2 ? '★★☆' : '★☆☆';
+                const starColor = entry.tier === 3 ? '#ffd859' : entry.tier === 2 ? '#62e5ff' : '#8ea3c7';
+                const fac = getFactionLabel(getDefaultFactionForKind(entry.kind));
+
+                const statsLine =
+                  entry.tier >= 2
+                    ? `HD ${tpl.hitDice} (${tpl.hpDiceCount}d${tpl.hpDiceSides}${tpl.hpBonus ? `+${tpl.hpBonus}` : ''}) · AC ${tpl.ac} · ATK +${tpl.attackBonus} (1d${tpl.damageSides}${tpl.range > 1 ? ` · Rng ${tpl.range}` : ''}) · Morale ${tpl.morale} · ${tpl.xpValue} XP`
+                    : `HD ~${tpl.hitDice} · AC ??? · Morale ??? · Slay or parley to study combat stats`;
+
+                const tags: string[] = [];
+                if (tpl.undead) tags.push(`<span class="pill-badge" style="border-color:#7ce2ff;color:#9ef0ff;">✝ Undead (Turnable)</span>`);
+                if (tpl.large) tags.push(`<span class="pill-badge">Large</span>`);
+                if (entry.tier >= 3) {
+                  if (tpl.weakFire) tags.push(`<span class="pill-badge" style="border-color:#ff9447;color:#ffb978;">🔥 2× Fire Weakness</span>`);
+                  if (tpl.fireImmune) tags.push(`<span class="pill-badge" style="border-color:#ff5c5c;color:#ff9e9e;">🔥 Fire Immune</span>`);
+                  if (tpl.bluntVulnerable) tags.push(`<span class="pill-badge" style="border-color:#ffd859;color:#ffe699;">🔨 Use Blunt Weapons</span>`);
+                  if (tpl.resistMundane === 'immune') tags.push(`<span class="pill-badge" style="border-color:#c89bff;color:#e0c2ff;">✨ Silver/Magic Required</span>`);
+                  else if (tpl.resistMundane === 'half') tags.push(`<span class="pill-badge" style="border-color:#c89bff;color:#e0c2ff;">✨ Half Mundane DMG</span>`);
+                  if (tpl.magicImmune) tags.push(`<span class="pill-badge" style="border-color:#ff5c5c;color:#ff9e9e;">🛡 Magic Immune</span>`);
+                  if ((tpl.regenPerRound ?? 0) > 0) tags.push(`<span class="pill-badge" style="border-color:#69e38a;color:#9ef2b4;">♻ Regens ${tpl.regenPerRound}/r (Fire halts)</span>`);
+                  if (tpl.special) tags.push(`<span class="pill-badge" style="border-color:#ff7a7a;color:#ffb4b4;">⚠ ${esc(tpl.special.replaceAll('_', ' '))}</span>`);
+                }
+
+                const tacticHint =
+                  entry.tier >= 3
+                    ? tpl.resistMundane
+                      ? 'Tactic: Equip Silvered or enchanted weapons, Holy Water, or offensive spells.'
+                      : tpl.weakFire || (tpl.regenPerRound ?? 0) > 0
+                        ? 'Tactic: Keep Flasks of Oil or Fireball ready to exploit fire vulnerability / halt regeneration.'
+                        : tpl.bluntVulnerable
+                          ? 'Tactic: Swap to Maces, Hammers, or Clubs — edged blades barely scratch it.'
+                          : tpl.undead
+                            ? 'Tactic: Cleric Turn Undead and Holy Water devastate this foe; immune to Sleep & Morale breaks.'
+                            : tpl.morale <= 7
+                              ? 'Tactic: Low morale — focus down their leader or drop half the pack to break them.'
+                              : 'Tactic: Disciplined fighter — use flanking, Sleep/Hold spells, and doorway chokepoints.'
+                    : `Slay ${Math.max(1, 3 - entry.slain)} more, trigger a weakness in combat, or research an Ancient Library to Master (★★★).`;
+
+                return `
+                  <div class="town-row" style="background:#121926;border-left:3px solid ${starColor};align-items:flex-start;gap:10px;">
+                    <img src="${imgUrl}" alt="${esc(tpl.name)}" width="36" height="36" style="image-rendering:pixelated;background:#0b101b;border:1px solid #354768;padding:2px;flex-shrink:0;" />
+                    <div class="town-row-info" style="flex:1;min-inline-size:0;">
+                      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
+                        <span class="town-row-title" style="color:#f2f6ff;">${esc(tpl.name)} <span style="color:${starColor};font-size:11px;">${stars}</span></span>
+                        <span style="font-size:11px;color:#8ea3c7;">${esc(fac)} · Slain: ${entry.slain}${entry.parleyed > 0 ? ` · Parley: ${entry.parleyed}` : ''}</span>
+                      </div>
+                      <div class="town-row-sub" style="color:#b7d0ee;">${esc(statsLine)}</div>
+                      ${tags.length > 0 ? `<div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:4px;">${tags.join('')}</div>` : ''}
+                      <div class="town-row-sub" style="color:${entry.tier >= 3 ? '#9ef2b4' : '#8c9bb5'};margin-top:3px;">${esc(tacticHint)}</div>
+                      <div class="town-row-sub" style="font-size:10.5px;color:#7386a6;">First sighted Day ${entry.firstSeenDay} · ${esc(entry.firstSeenWhere)}</div>
+                    </div>
+                  </div>
+                `;
+              })
+              .join('')
+          : `<div class="town-row"><div class="town-row-info"><span class="town-row-sub">No creatures recorded in this category yet. Delve into dungeons and observe foes to fill your Bestiary!</span></div></div>`;
+
+      tabBody = `${researchBar}${filterBtns}<div style="display:flex;flex-direction:column;gap:6px;">${cardsHtml}</div>`;
+    } else if (this.codexTab === 'lore') {
+      const catMeta: Record<string, { icon: string; label: string; color: string }> = {
+        note: { icon: '📜', label: 'Clue / Note', color: '#ffd859' },
+        vault: { icon: '🔐', label: 'Vault / Shortcut', color: '#62e5ff' },
+        library: { icon: '📚', label: 'Archive', color: '#c89bff' },
+        landmark: { icon: '🧭', label: 'Landmark', color: '#69e38a' },
+        monolith: { icon: '⛩️', label: 'Shrine', color: '#ffae66' },
+      };
+      const filteredLore = codex.lore.filter(
+        (l) => this.codexLoreFilter === 'all' || l.category === this.codexLoreFilter
+      );
+      const loreFilters = `
+        <div style="display:flex;gap:5px;flex-wrap:wrap;margin-bottom:6px;">
+          <button type="button" class="btn btn-sm ${this.codexLoreFilter === 'all' ? 'active btn-gold' : ''}" data-action="codex-lore-filter" data-filter="all">All (${codex.lore.length})</button>
+          <button type="button" class="btn btn-sm ${this.codexLoreFilter === 'note' ? 'active btn-gold' : ''}" data-action="codex-lore-filter" data-filter="note">📜 Clues</button>
+          <button type="button" class="btn btn-sm ${this.codexLoreFilter === 'vault' ? 'active btn-gold' : ''}" data-action="codex-lore-filter" data-filter="vault">🔐 Vaults &amp; Shafts</button>
+          <button type="button" class="btn btn-sm ${this.codexLoreFilter === 'library' ? 'active btn-gold' : ''}" data-action="codex-lore-filter" data-filter="library">📚 Libraries</button>
+          <button type="button" class="btn btn-sm ${this.codexLoreFilter === 'landmark' ? 'active btn-gold' : ''}" data-action="codex-lore-filter" data-filter="landmark">🧭 Landmarks</button>
+          <button type="button" class="btn btn-sm ${this.codexLoreFilter === 'monolith' ? 'active btn-gold' : ''}" data-action="codex-lore-filter" data-filter="monolith">⛩️ Shrines</button>
+        </div>
+      `;
+      const loreHtml =
+        filteredLore.length > 0
+          ? filteredLore
+              .map((l) => {
+                const m = catMeta[l.category] ?? catMeta.note;
+                return `
+                  <div class="town-row" style="background:#121926;border-left:3px solid ${m.color};">
+                    <div class="town-row-info" style="width:100%;">
+                      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
+                        <span class="town-row-title" style="color:${m.color};">${m.icon} ${esc(l.title)}</span>
+                        <span class="pill-badge">Day ${l.day} · ${esc(l.locationLabel)}</span>
+                      </div>
+                      <span class="town-row-sub" style="color:#dbe6f7;line-height:1.45;margin-top:3px;">${esc(l.body)}</span>
+                    </div>
+                  </div>
+                `;
+              })
+              .join('')
+          : `<div class="town-row"><div class="town-row-info"><span class="town-row-sub">No field notes recorded in this category yet. Read dungeon notes, examine shrines, unlock vaults, and explore landmarks to build your expedition journal!</span></div></div>`;
+      tabBody = `${loreFilters}<div style="display:flex;flex-direction:column;gap:6px;">${loreHtml}</div>`;
+    } else {
+      const s = codex.stats;
+      const biomesHtml =
+        codex.discoveredBiomes.length > 0
+          ? codex.discoveredBiomes
+              .map((bId) => {
+                const b = BIOMES[bId];
+                if (!b) return '';
+                return `
+                  <div class="town-row" style="background:#121926;border-left:3px solid #62e5ff;">
+                    <div class="town-row-info">
+                      <span class="town-row-title" style="color:#9ef0ff;">${esc(b.label)}</span>
+                      <span class="town-row-sub">${esc(b.biomeRuleLabel)}</span>
+                    </div>
+                  </div>
+                `;
+              })
+              .join('')
+          : `<div class="town-row"><div class="town-row-info"><span class="town-row-sub">Enter any dungeon to record its biome hazards &amp; architectural traits.</span></div></div>`;
+
+      tabBody = `
+        <div class="town-row" style="background:#121b2d;border-color:#44628d;">
+          <div class="town-row-info" style="width:100%;">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <span class="town-row-title" style="color:#ffd859;">🗺 Overworld Cartography</span>
+              <span class="pill-badge">${atlasSummary.mappedPct}% Charted (${atlasSummary.revealedHexes}/${atlasSummary.totalHexes} hexes)</span>
+            </div>
+            <div class="build-progress-wrap" style="margin-top:5px;">
+              <div class="build-progress-track"><div class="build-progress-fill" style="width:${atlasSummary.mappedPct}%;background:var(--accent-gold);"></div></div>
+            </div>
+            <div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:6px;font-size:11.5px;color:#b8d4ff;">
+              <span>Dungeons Found: <strong>${atlasSummary.dungeonsDiscovered}/${atlasSummary.totalDungeons}</strong></span>
+              <span>Pacified: <strong>${atlasSummary.dungeonsPacified}</strong></span>
+              <span>Landmarks Visited: <strong>${atlasSummary.poisVisited}/${atlasSummary.totalPois}</strong></span>
+              <span>Bestiary: <strong>${atlasSummary.bestiaryDiscovered}/${atlasSummary.totalMonsters}</strong> (${atlasSummary.bestiaryMastered} Mastered)</span>
+            </div>
+          </div>
+        </div>
+        <div class="section-title">Dungeon Architecture &amp; Fieldcraft Feats</div>
+        <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;">
+          <div class="town-row" style="background:#121926;padding:7px 9px;"><div class="town-row-info"><span class="town-row-title" style="color:#62e5ff;">${s.secretDoorsFound}</span><span class="town-row-sub">Secret Doors Found</span></div></div>
+          <div class="town-row" style="background:#121926;padding:7px 9px;"><div class="town-row-info"><span class="town-row-title" style="color:#ffd859;">${s.crackedWallsBreached}</span><span class="town-row-sub">Cracked Walls Breached</span></div></div>
+          <div class="town-row" style="background:#121926;padding:7px 9px;"><div class="town-row-info"><span class="town-row-title" style="color:#c89bff;">${s.secretVaultsUnlocked}</span><span class="town-row-sub">Sealed Vaults Unbarred</span></div></div>
+          <div class="town-row" style="background:#121926;padding:7px 9px;"><div class="town-row-info"><span class="town-row-title" style="color:#69e38a;">${s.shortcutsOpened}</span><span class="town-row-sub">Rope-Shafts Unlocked</span></div></div>
+          <div class="town-row" style="background:#121926;padding:7px 9px;"><div class="town-row-info"><span class="town-row-title" style="color:#dcc2ff;">${s.librariesStudied}</span><span class="town-row-sub">Libraries Studied</span></div></div>
+          <div class="town-row" style="background:#121926;padding:7px 9px;"><div class="town-row-info"><span class="town-row-title" style="color:#ffae66;">${s.shrinesExamined}</span><span class="town-row-sub">Shrines Examined</span></div></div>
+        </div>
+        <div class="section-title">Discovered Biomes (${codex.discoveredBiomes.length}/${Object.keys(BIOMES).length})</div>
+        <div style="display:flex;flex-direction:column;gap:5px;">${biomesHtml}</div>
+      `;
+    }
+
+    this.codexEl.innerHTML = `
+      <div class="dialog-shell" style="max-inline-size:690px;">
+        <div class="panel-header">
+          <span>📖 EXPEDITION FIELD CODEX &amp; BESTIARY [B]</span>
+          <button type="button" class="btn btn-sm" data-action="close-codex">Close [Esc]</button>
+        </div>
+        <div style="display:flex;gap:6px;padding:8px 12px 0;border-bottom:1px solid #2a3954;">
+          <button type="button" class="btn btn-sm ${this.codexTab === 'bestiary' ? 'active btn-gold' : ''}" data-action="codex-tab" data-tab="bestiary">🐉 Bestiary (${atlasSummary.bestiaryDiscovered}/${atlasSummary.totalMonsters})</button>
+          <button type="button" class="btn btn-sm ${this.codexTab === 'lore' ? 'active btn-gold' : ''}" data-action="codex-tab" data-tab="lore">📜 Field Notes (${codex.lore.length})</button>
+          <button type="button" class="btn btn-sm ${this.codexTab === 'atlas' ? 'active btn-gold' : ''}" data-action="codex-tab" data-tab="atlas">🗺 Atlas (${atlasSummary.mappedPct}%)</button>
+        </div>
+        <div class="dialog-body" style="display:flex;flex-direction:column;gap:6px;max-block-size:70vh;overflow-y:auto;">
+          ${tabBody}
+        </div>
+        <div class="lu-footer" style="justify-content:space-between;align-items:center;">
+          <span style="font-size:11px;color:#8ea3c7;">Knowledge is earned through delving, combat observation, libraries &amp; exploration</span>
+          <button type="button" class="btn btn-gold" data-action="close-codex">Close Codex [B]</button>
+        </div>
+      </div>
+    `;
   }
 
   public openChronicleDialog(): void {
@@ -1604,6 +1943,61 @@ export class HudController {
         <div class="lu-footer" style="justify-content:space-between;">
           <button type="button" class="btn" data-action="loot-close">[Esc] Cancel — Stand &amp; Fight</button>
           <button type="button" class="btn btn-danger" data-action="combat-retreat-confirm">[R / Enter] Yes, Retreat (${ret.chancePct}%)</button>
+        </div>
+      </div>
+    `;
+    if (!this.lootEl.open) {
+      this.lootEl.showModal();
+    }
+  }
+
+  public openStairRetreatConfirmDialog(preview: StairRetreatPreview): void {
+    this.activeLockInfo = null;
+    this.activeLootInfo = null;
+    this.lootEl.dataset.mode = 'stair-retreat-confirm';
+    this.lootEl.setAttribute('aria-label', 'Confirm Fighting Stair Retreat');
+
+    const threatRows = preview.partingThreats
+      .map((t) => {
+        const lowHp = t.targetHp <= Math.max(2, Math.floor(t.targetMaxHp * 0.4));
+        const modStr = t.partingMod === 0 ? '+0 ATK (Overloaded)' : `${t.partingMod} ATK`;
+        return `<li><strong>${esc(t.monsterName)}</strong> strikes <strong>${esc(t.targetName)}</strong> (<span style="color:${lowHp ? '#ff7a7a' : '#dbe6f7'};">${t.targetHp}/${t.targetMaxHp} HP</span> · ${modStr})</li>`;
+      })
+      .join('');
+
+    const partingHtml =
+      preview.partingThreats.length > 0
+        ? `<div style="padding:8px 10px;background:rgba(110,20,24,0.45);border-left:3px solid #ff5c5c;font-size:12px;color:#ffd0d0;line-height:1.45;">
+            <div style="font-weight:700;color:#ff8484;margin-bottom:4px;">⚠ REARGUARD PARTING BLOWS (${preview.partingThreats.length}):</div>
+            <ul style="margin:0;padding-left:18px;display:flex;flex-direction:column;gap:3px;">${threatRows}</ul>
+            <div style="margin-top:5px;font-size:11px;color:#ffb4b4;">Any rearguard ally dropped to 0 HP will be ${this.controller.state.world.forgivingMode ? 'knocked Unconscious [KO]' : 'SLAIN on the stairs'}!</div>
+          </div>`
+        : '';
+
+    const goldHtml =
+      preview.estDropGold > 0
+        ? `<div style="padding:7px 10px;background:rgba(70,36,16,0.45);border-left:3px solid #ff9d5c;font-size:12px;color:#ffd9ba;">
+            <strong>⚠ OVERLOADED:</strong> You will drop <strong>${preview.estDropGold} GP</strong> (20% haul) on the stairwell to escape!
+          </div>`
+        : '';
+
+    this.lootEl.className = 'retro-dialog loot-dialog loot-theme-boss';
+    this.lootEl.innerHTML = `
+      <div class="dialog-shell" style="max-inline-size:520px;">
+        <div class="panel-header loot-header">
+          <span>⚔ FLEE UP STAIRS — ARE YOU SURE?</span>
+          <button type="button" class="btn btn-sm" data-action="loot-close">[Esc]</button>
+        </div>
+        <div class="loot-body" style="display:flex;flex-direction:column;gap:9px;">
+          <div style="font-size:13px;color:#ffe6e6;line-height:1.45;">
+            Bolt out of combat to <strong>${esc(preview.destinationLabel)}</strong> now? Allies still engaged with enemies will take immediate parting blows!
+          </div>
+          ${partingHtml}
+          ${goldHtml}
+        </div>
+        <div class="lu-footer" style="justify-content:space-between;">
+          <button type="button" class="btn" data-action="loot-close">[Esc] Cancel — Hold Ground</button>
+          <button type="button" class="btn btn-danger" data-action="combat-stair-retreat-confirm">[E / Enter] Yes, Bolt Up Stairs</button>
         </div>
       </div>
     `;
@@ -2065,6 +2459,7 @@ export class HudController {
         </div>
         <div class="top-group top-actions">
           ${this.renderTopBarQuestBtn()}
+          ${this.renderTopBarCodexBtn()}
           <button type="button" class="btn btn-sm" data-action="open-sheet">Pack (${state.pack.length})</button>
           <button type="button" class="btn btn-sm ${!music.muted ? 'active' : ''}" data-action="toggle-bgm" title="Fantasy Soundtrack (${music.muted ? 'OFF' : 'ON'} · ${esc(music.getCurrentTrackLabel())})">BGM</button>
           <button type="button" class="btn btn-sm ${!sfx.muted ? 'active' : ''}" data-action="toggle-sfx" title="Sound Effects (${sfx.muted ? 'OFF' : 'ON'})">SFX</button>
@@ -2130,6 +2525,7 @@ export class HudController {
           <button type="button" class="btn btn-sm ${this.townView.kind === 'quests' ? 'active' : ''}" data-action="town-view" data-view="quests" title="${activeQuests} Active / Ready Quests — Open Quest Journal [J]">[J] Q: ${activeQuests}</button>
         </div>
         <div class="top-group top-actions">
+          ${this.renderTopBarCodexBtn()}
           <button type="button" class="btn btn-sm ${this.townView.kind === 'map' ? 'active' : ''}" data-action="town-view" data-view="map">Map</button>
           <button type="button" class="btn btn-sm" data-action="open-sheet">Pack (${state.pack.length})</button>
           <button type="button" class="btn btn-sm ${!music.muted ? 'active' : ''}" data-action="toggle-bgm" title="Fantasy Soundtrack (${music.muted ? 'OFF' : 'ON'} · ${esc(music.getCurrentTrackLabel())})">BGM</button>
@@ -2188,6 +2584,7 @@ export class HudController {
           ${inDark ? `<span class="top-stat" title="Pitch Darkness: -4 Attack & -2 AC! Cast Light or light a torch!"><span class="val-red">DARK (-4 ATK / -2 AC)</span></span>` : ''}
         </div>
         <div class="top-group">
+          ${this.renderTopBarQuestBtn()}
           <span class="top-stat">
             <span class="label">ACTIVE:</span>
             <span class="val-gold">${activeMember ? `${esc(activeMember.name)} (${getRoleShortLabel(activeMember)})` : 'FOES ACTING...'}</span>
@@ -2269,6 +2666,7 @@ export class HudController {
       <div class="top-group top-actions">
         ${cartTopBtn}
         ${this.renderTopBarQuestBtn()}
+        ${this.renderTopBarCodexBtn()}
         <span class="top-stat"><span class="label">HAUL</span> <span class="val-gold">${state.carriedGp} GP</span></span>
         <span class="top-stat" title="${encTip}${state.supplies.floatingDiscActive ? ' · Floating Disc (+500 cn) active!' : ''}"><span class="label">LOAD</span> <span class="${encClass}">${enc.loadCn}/${enc.capacityCn}${encLabel}${state.supplies.floatingDiscActive ? ' [DISC]' : ''}</span></span>
         ${keyCount > 0 ? `<span class="top-stat" title="Carried Dungeon Keys (unlock locked doors silently): ${esc(keyNames)}"><span class="label">KEYS</span> <span class="val-gold">${keyCount}</span></span>` : ''}
@@ -2749,7 +3147,7 @@ export class HudController {
         <span style="font-size:11px;color:var(--text-dim)">${state.combat.active ? 'Click ready hero' : 'Front -> Rear'}</span>
       </div>
       <div class="scroll-region">
-        ${this.renderPinnedQuestStrip()}
+        ${this.renderPinnedQuestStrip('dungeon')}
         ${cards}
       </div>
     `;
@@ -2777,9 +3175,17 @@ export class HudController {
           ? `<button type="button" class="btn btn-gold" data-action="open-cart">🛒 Manage ${esc(CART_TIER_META[cart.tier].shortName)} (${(cart.haulGp + cart.goldGp).toLocaleString()}g)</button>
              ${state.carriedGp > 0 ? `<button type="button" class="btn" data-action="cart-stash-gp">⬇ Stash ${state.carriedGp} GP</button>` : ''}`
           : '';
+        const clearingShortcuts = this.controller
+          .getUnlockedShortcutDepths()
+          .map(
+            (d) =>
+              `<button type="button" class="btn btn-gold" data-action="shortcut-descend" data-depth="${d}" title="Rappel down your unlocked Rope-Shaft Shortcut directly to Floor ${d} (-5T torchlight)!">⛓ Rappel → Fl ${d}</button>`
+          )
+          .join('');
         this.actionBarEl.classList.remove('combat-grid');
         this.actionBarEl.innerHTML = `
           ${primaryClearingBtn}
+          ${clearingShortcuts}
           ${cartBtnHtml}
           <button type="button" class="btn" data-action="clearing-camp" ${canCamp ? '' : 'disabled'} title="Camp at the Staging Clearing campfire (-1 ration/hero, +1 Day, heals 1d4+1 HP [1d6+1 w/ Hearty Rations] & restores spells; rest at a Town Inn for full HP)">🔥 Camp at Clearing</button>
           <button type="button" class="btn" data-action="clearing-leave">← Exit to Overworld</button>
@@ -2857,16 +3263,31 @@ export class HudController {
       const propLabel = nearbyProp
         ? nearbyProp.kind === 'lever'
           ? '[E] Pull Lever'
-          : nearbyProp.kind === 'note'
-            ? '[E] Read Clue'
-            : nearbyProp.kind === 'key_cache'
-              ? '[E] Take Key'
-              : nearbyProp.kind === 'shrine'
-                ? '[E] Use Shrine'
-                : nearbyProp.kind === 'library'
-                  ? '[E] Research Library'
-                  : '[E] Ignite Cask'
+          : nearbyProp.kind === 'vault_seal'
+            ? '[E] Touch Rune Seal'
+            : nearbyProp.kind === 'shortcut_shaft'
+              ? '[E] Unbolt Rope-Shaft'
+              : nearbyProp.kind === 'note'
+                ? '[E] Read Clue'
+                : nearbyProp.kind === 'key_cache'
+                  ? '[E] Take Key'
+                  : nearbyProp.kind === 'shrine'
+                    ? '[E] Use Shrine'
+                    : nearbyProp.kind === 'library'
+                      ? '[E] Research Library'
+                      : '[E] Ignite Cask'
         : '';
+
+      const floor1Shortcuts =
+        floor && floor.depth === 1
+          ? this.controller
+              .getUnlockedShortcutDepths()
+              .map(
+                (d) =>
+                  `<button type="button" class="btn btn-gold" data-action="shortcut-descend" data-depth="${d}" title="Rappel down your unlocked Rope-Shaft Shortcut straight to Floor ${d} (-5T torchlight, bypassing upper rooms)!">⛓ Rappel → Fl ${d}</button>`
+              )
+              .join('')
+          : '';
 
       const canCloseDoor = Boolean(this.controller.getAdjacentCloseableDoor());
       const currentRoomNarr = this.controller.getCurrentRoomNarration();
@@ -2938,6 +3359,7 @@ export class HudController {
                 })()
         }
         ${disarmBtn}
+        ${floor1Shortcuts}
         ${stealthBtn}
         ${pickPocketExploreBtn}
         ${nearbyTruce?.dialogueNpcId ? `<button type="button" class="btn btn-gold" data-action="talk-npc" data-npc-id="${esc(nearbyTruce.dialogueNpcId)}" data-monster-id="${esc(nearbyTruce.id)}">Talk: ${esc(nearbyTruce.name)}</button>` : ''}
@@ -3329,16 +3751,27 @@ export class HudController {
         `
         : '';
 
+    const allOwQuests = Object.values(state.world.quests);
     const townRouteRows = Object.entries(TOWN_HEXES)
       .map(([tid, pos]) => {
         const t = state.world.towns[tid];
         if (!t) return '';
         const dist = hexDistance(q, r, pos.q, pos.r);
         const tier = getSettlementTierInfo(t);
+        const turnInsHere = allOwQuests.filter((qu) => qu.townId === tid && qu.status === 'completed').length;
+        const activeLocalHere = allOwQuests.filter(
+          (qu) => qu.townId === tid && qu.status === 'active' && (!qu.dungeonId || !DUNGEON_HEXES[qu.dungeonId])
+        ).length;
+        const qBadge =
+          turnInsHere > 0
+            ? ` <span class="pill-badge" style="color:#8cf2a7;border-color:#69e38a;">?${turnInsHere} Turn-In</span>`
+            : activeLocalHere > 0
+              ? ` <span class="pill-badge" style="color:#ffd859;border-color:#ffd859;">★${activeLocalHere} Quest</span>`
+              : '';
         return `
           <div class="town-row">
             <div class="town-row-info">
-              <span class="town-row-title">${esc(t.name)}${pos.isPort ? ' ⚓' : ''} <span class="pill-badge">${esc(tier.label.toUpperCase())}</span></span>
+              <span class="town-row-title">${esc(t.name)}${pos.isPort ? ' ⚓' : ''} <span class="pill-badge">${esc(tier.label.toUpperCase())}</span>${qBadge}</span>
               <span class="town-row-sub">${dist === 0 ? 'Current Hex' : `${dist} hexes away`}</span>
             </div>
             <button type="button" class="btn btn-sm ${dist === 0 ? 'btn-gold' : ''}" data-action="${dist === 0 ? 'ow-enter-town' : 'ow-march-to'}" data-q="${pos.q}" data-r="${pos.r}">${dist === 0 ? 'Enter' : 'March'}</button>
@@ -3355,6 +3788,11 @@ export class HudController {
         if (!d || !pos) return '';
         const dist = hexDistance(q, r, pos.q, pos.r);
         const recLv = Math.max(1, d.difficulty);
+        const activeQHere = allOwQuests.filter((qu) => qu.dungeonId === did && qu.status === 'active').length;
+        const questTag =
+          activeQHere > 0
+            ? `<span class="pill-badge" style="color:#ffd859;border-color:#ffd859;">★ ${activeQHere} Quest${activeQHere === 1 ? '' : 's'}</span>`
+            : '';
         const dangerTag = d.bossDefeated
           ? '<span class="pill-badge" style="color:var(--accent-green);">PACIFIED</span>'
           : recLv >= partyLvOw + 2
@@ -3366,9 +3804,9 @@ export class HudController {
           ? `<span class="pill-badge ${(d.threat ?? 0) >= 60 ? 'danger' : ''}">THREAT ${d.threat ?? 0}%</span>`
           : '';
         return `
-          <div class="town-row">
+          <div class="town-row" style="${activeQHere > 0 ? 'border-color:#c9a23f;' : ''}">
             <div class="town-row-info">
-              <span class="town-row-title">${esc(d.name)} ${dangerTag} ${threatTag}</span>
+              <span class="town-row-title">${esc(d.name)} ${questTag} ${dangerTag} ${threatTag}</span>
               <span class="town-row-sub">${dist === 0 ? 'At Entrance' : `${dist} hexes away`}</span>
             </div>
             <button type="button" class="btn btn-sm ${dist === 0 ? 'btn-gold' : ''}" data-action="${dist === 0 ? 'ow-descend' : 'ow-march-to'}" data-q="${pos.q}" data-r="${pos.r}">${dist === 0 ? 'Delve' : 'March'}</button>
@@ -3466,7 +3904,7 @@ export class HudController {
 
     this.sidePanelEl.innerHTML = `
       <div class="scroll-region" style="padding:10px;">
-        ${this.renderPinnedQuestStrip()}
+        ${this.renderPinnedQuestStrip('overworld')}
         <div class="town-row" style="background:#141d2e;border-color:#3a567a;margin-bottom:6px;">
           <div class="town-row-info">
             <span class="town-row-title" style="color:var(--accent-gold);">${esc(terrain.label)} (${q}, ${r})</span>
@@ -7375,6 +7813,46 @@ export class HudController {
         case 'close-quest-journal':
           if (this.questsEl.open) this.questsEl.close();
           break;
+        case 'open-codex':
+          this.openFieldCodex();
+          break;
+        case 'close-codex':
+          if (this.codexEl.open) this.codexEl.close();
+          break;
+        case 'codex-tab': {
+          const t = target.dataset.tab as 'bestiary' | 'lore' | 'atlas' | undefined;
+          if (t) {
+            this.codexTab = t;
+            if (this.codexEl.open) this.renderFieldCodexModal();
+          }
+          break;
+        }
+        case 'codex-bestiary-filter': {
+          const f = target.dataset.filter as 'all' | 'mastered' | 'undead' | 'boss' | undefined;
+          if (f) {
+            this.codexBestiaryFilter = f;
+            if (this.codexEl.open) this.renderFieldCodexModal();
+          }
+          break;
+        }
+        case 'codex-lore-filter': {
+          const f = target.dataset.filter as 'all' | 'note' | 'vault' | 'library' | 'landmark' | 'monolith' | undefined;
+          if (f) {
+            this.codexLoreFilter = f;
+            if (this.codexEl.open) this.renderFieldCodexModal();
+          }
+          break;
+        }
+        case 'codex-research-town':
+          if (this.controller.researchBestiaryInTown() && this.codexEl.open) {
+            this.renderFieldCodexModal();
+          }
+          break;
+        case 'shortcut-descend': {
+          const d = Number(target.dataset.depth ?? 2);
+          if (d >= 2) this.controller.descendViaShortcut(d);
+          break;
+        }
         case 'quest-filter-status': {
           const st = target.dataset.status as 'ready' | 'active' | 'leads' | 'done' | undefined;
           if (st) {
@@ -7529,6 +8007,11 @@ export class HudController {
           delete this.lootEl.dataset.mode;
           if (this.lootEl.open) this.lootEl.close();
           this.controller.attemptRetreat();
+          break;
+        case 'combat-stair-retreat-confirm':
+          delete this.lootEl.dataset.mode;
+          if (this.lootEl.open) this.lootEl.close();
+          this.controller.useStairs(false, true);
           break;
         case 'open-chronicle':
           this.openChronicleDialog();

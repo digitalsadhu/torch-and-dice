@@ -2,12 +2,15 @@ import {
   ActiveDialogueState,
   ActiveWorldEvent,
   ArtisanId,
+  BiomeId,
   BuildingId,
   BuildingState,
   CampaignState,
   CartTier,
   ChestEntity,
   ChronicleEntry,
+  CodexBestiaryEntry,
+  CodexLoreEntry,
   CombatActionMode,
   DialogueChoice,
   DialogueCondition,
@@ -16,6 +19,7 @@ import {
   DungeonNpcEntity,
   DungeonState,
   FacingDir,
+  FieldCodexState,
   FloatingText,
   HeroClass,
   HirelingRole,
@@ -84,7 +88,9 @@ import {
   hexDistance,
   hexKey,
   isHexPassable,
+  OVERWORLD_HEIGHT,
   OVERWORLD_POIS,
+  OVERWORLD_WIDTH,
   rollWildernessEncounter,
   TERRAIN_META,
   TOWN_HEXES,
@@ -159,6 +165,7 @@ import {
   isArcaneCaster,
   isIntelligentFaction,
   makeId,
+  MONSTER_TEMPLATES,
   spawnMonster,
   SPELLS,
   WEAPONS,
@@ -311,6 +318,33 @@ export interface LockInteractionInfo {
   options: LockActionOption[];
 }
 
+export interface CodexAtlasSummary {
+  revealedHexes: number;
+  totalHexes: number;
+  mappedPct: number;
+  dungeonsDiscovered: number;
+  dungeonsPacified: number;
+  totalDungeons: number;
+  poisVisited: number;
+  totalPois: number;
+  bestiaryDiscovered: number;
+  bestiaryMastered: number;
+  totalMonsters: number;
+}
+
+export interface StairRetreatPreview {
+  destinationLabel: string;
+  overloaded: boolean;
+  estDropGold: number;
+  partingThreats: Array<{
+    monsterName: string;
+    targetName: string;
+    targetHp: number;
+    targetMaxHp: number;
+    partingMod: number;
+  }>;
+}
+
 export interface BossDefeatBannerInfo {
   name: string;
   xp: number;
@@ -374,6 +408,7 @@ export class GameController {
   public onLootAcquired?: (info: LootAcquiredInfo) => void;
   public onDiscoveryModal?: (info: DiscoveryModalInfo) => void;
   public onLockInteraction?: (info: LockInteractionInfo) => void;
+  public onStairRetreatConfirm?: (preview: StairRetreatPreview) => void;
   public onRoomNarration?: (narration: RoomNarration) => void;
   public onTacticalTip?: (tip: OnboardingTipDef) => void;
   public onOpenCartManifest?: () => void;
@@ -1026,6 +1061,275 @@ export class GameController {
       };
     });
     this.visibility = computeVisibility(floor, sources);
+
+    // Field Codex passive recording: discovered biome & sighted living monsters in LOS
+    const dungeon = getCurrentDungeon(this.state);
+    if (dungeon) {
+      this.recordCodexBiome(dungeon.theme);
+      const locLabel = `${dungeon.name} (Fl ${floor.depth})`;
+      for (const m of floor.monsters) {
+        if (!m.alive) continue;
+        if (this.visibility.visible.has(`${m.x},${m.y}`)) {
+          this.recordBestiarySighting(m.kind, locLabel);
+        }
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Field Codex, Bestiary & Vertical Shortcut Helpers (EX-4 & EX-5)
+  // ---------------------------------------------------------------------------
+
+  public getCodex(): FieldCodexState {
+    if (!this.state.codex) {
+      this.state.codex = {
+        bestiary: {},
+        lore: [],
+        discoveredBiomes: [],
+        stats: {
+          secretDoorsFound: 0,
+          crackedWallsBreached: 0,
+          secretVaultsUnlocked: 0,
+          shortcutsOpened: 0,
+          librariesStudied: 0,
+          shrinesExamined: 0,
+        },
+        unreadCount: 0,
+      };
+    }
+    return this.state.codex;
+  }
+
+  public markCodexRead(): void {
+    const codex = this.getCodex();
+    if (codex.unreadCount > 0) {
+      codex.unreadCount = 0;
+      this.emit();
+    }
+  }
+
+  private getCurrentCodexLocationLabel(): string {
+    const loc = this.state.world.currentLocation;
+    if (loc.kind === 'dungeon') {
+      const dun = this.state.world.dungeons[loc.dungeonId];
+      return dun ? `${dun.name} (Fl ${loc.depth})` : `Dungeon Fl ${loc.depth}`;
+    }
+    if (loc.kind === 'town') {
+      return this.state.world.towns[loc.townId]?.name ?? 'Settlement';
+    }
+    const ow = this.state.world.overworld;
+    if (ow) {
+      const t = getHexTerrain(ow.partyHex.q, ow.partyHex.r);
+      return `${TERRAIN_META[t].label} (${ow.partyHex.q},${ow.partyHex.r})`;
+    }
+    return 'Frontier';
+  }
+
+  public recordCodexBiome(biome: BiomeId): void {
+    const codex = this.getCodex();
+    if (!codex.discoveredBiomes.includes(biome)) {
+      codex.discoveredBiomes.push(biome);
+      codex.unreadCount += 1;
+    }
+  }
+
+  public recordCodexLore(entry: Omit<CodexLoreEntry, 'day'>): boolean {
+    const codex = this.getCodex();
+    if (codex.lore.some((l) => l.id === entry.id)) return false;
+    codex.lore.unshift({
+      ...entry,
+      day: this.state.world.day,
+    });
+    if (codex.lore.length > 120) {
+      codex.lore.length = 120;
+    }
+    codex.unreadCount += 1;
+    return true;
+  }
+
+  public recordBestiarySighting(kind: MonsterKind, locLabel?: string): void {
+    const tpl = MONSTER_TEMPLATES[kind];
+    if (!tpl) return;
+    const codex = this.getCodex();
+    const existing = codex.bestiary[kind];
+    if (!existing) {
+      codex.bestiary[kind] = {
+        kind,
+        firstSeenDay: this.state.world.day,
+        firstSeenWhere: locLabel ?? this.getCurrentCodexLocationLabel(),
+        seen: 1,
+        slain: 0,
+        parleyed: 0,
+        tier: 1,
+      };
+      codex.unreadCount += 1;
+    } else {
+      existing.seen = Math.max(existing.seen, 1);
+    }
+  }
+
+  public recordBestiaryKill(monster: MonsterEntity): void {
+    const tpl = MONSTER_TEMPLATES[monster.kind];
+    if (!tpl) return;
+    this.recordBestiarySighting(monster.kind);
+    const codex = this.getCodex();
+    const entry = codex.bestiary[monster.kind]!;
+    const prevTier = entry.tier;
+    entry.slain += 1;
+    if (entry.tier < 2) entry.tier = 2;
+    if (entry.slain >= 3 || monster.boss || tpl.hitDice >= 5) {
+      entry.tier = 3;
+      entry.weaknessesKnown = true;
+    }
+    if (entry.tier > prevTier) {
+      codex.unreadCount += 1;
+      if (entry.tier === 3) {
+        this.state.delveMonsterXp += 25;
+        this.addLog(
+          `Field Codex Mastered: ${tpl.name} — full tactical weaknesses & lore recorded in Codex [B] (+25 Delve XP)!`,
+          'magic'
+        );
+      }
+    }
+  }
+
+  public recordBestiaryParley(monster: MonsterEntity): void {
+    const tpl = MONSTER_TEMPLATES[monster.kind];
+    if (!tpl) return;
+    this.recordBestiarySighting(monster.kind);
+    const codex = this.getCodex();
+    const entry = codex.bestiary[monster.kind]!;
+    entry.parleyed += 1;
+    if (entry.tier < 2) {
+      entry.tier = 2;
+      codex.unreadCount += 1;
+    }
+  }
+
+  public recordBestiaryWeaknessObserved(kind: MonsterKind, note: string): void {
+    const tpl = MONSTER_TEMPLATES[kind];
+    if (!tpl) return;
+    this.recordBestiarySighting(kind);
+    const codex = this.getCodex();
+    const entry = codex.bestiary[kind]!;
+    if (entry.tier >= 3 && entry.weaknessesKnown) return;
+    entry.tier = 3;
+    entry.weaknessesKnown = true;
+    codex.unreadCount += 1;
+    this.addLog(`Field Note (${tpl.name}): ${note} — recorded in Field Codex [B]!`, 'magic');
+  }
+
+  public getCodexAtlasSummary(): CodexAtlasSummary {
+    const codex = this.getCodex();
+    const ow = this.state.world.overworld;
+    const totalHexes = OVERWORLD_WIDTH * OVERWORLD_HEIGHT;
+    const revealedHexes = ow ? ow.exploredHexes.length : 0;
+    const mappedPct = Math.min(100, Math.round((revealedHexes / Math.max(1, totalHexes)) * 100));
+    const allDungeons = Object.values(this.state.world.dungeons);
+    const dungeonsDiscovered = allDungeons.filter(
+      (d) => Object.keys(d.floors).length > 0 || (ow?.discoveredDungeons.includes(d.id) ?? false)
+    ).length;
+    const dungeonsPacified = allDungeons.filter((d) => d.bossDefeated).length;
+    const entries = Object.values(codex.bestiary).filter((e): e is CodexBestiaryEntry => Boolean(e));
+    return {
+      revealedHexes,
+      totalHexes,
+      mappedPct,
+      dungeonsDiscovered,
+      dungeonsPacified,
+      totalDungeons: allDungeons.length,
+      poisVisited: ow ? ow.visitedPois.length : 0,
+      totalPois: OVERWORLD_POIS.length,
+      bestiaryDiscovered: entries.length,
+      bestiaryMastered: entries.filter((e) => e.tier >= 3).length,
+      totalMonsters: Object.keys(MONSTER_TEMPLATES).length,
+    };
+  }
+
+  public researchBestiaryInTown(): boolean {
+    if (this.state.world.currentLocation.kind !== 'town') return false;
+    const cost = this.getEffectivePrice(30);
+    const codex = this.getCodex();
+    const candidates = (Object.values(codex.bestiary).filter((e): e is CodexBestiaryEntry => Boolean(e)) ?? [])
+      .filter((e) => e.tier < 3)
+      .slice(0, 2);
+    if (candidates.length === 0) {
+      this.addLog('Every creature currently in your Bestiary is already Mastered (Tier 3)!', 'normal');
+      this.emit();
+      return false;
+    }
+    if (!this.spendTownGold(cost)) {
+      this.addLog(`Need ${cost} GP to consult local scholars & study monster treatises.`, 'warn');
+      this.emit();
+      return false;
+    }
+    const names: string[] = [];
+    for (const c of candidates) {
+      c.tier = 3;
+      c.weaknessesKnown = true;
+      names.push(MONSTER_TEMPLATES[c.kind]?.name ?? c.kind);
+    }
+    sfx.play('quest');
+    this.addLog(
+      `Scholarly Research (${cost} GP): Mastered full Bestiary entries for ${names.join(' & ')} in your Field Codex [B]!`,
+      'magic'
+    );
+    this.emit();
+    return true;
+  }
+
+  public getUnlockedShortcutDepths(): number[] {
+    const dun = getCurrentDungeon(this.state);
+    if (!dun || !dun.unlockedShortcutDepths?.length) return [];
+    return [...dun.unlockedShortcutDepths].filter((d) => d >= 2 && d <= dun.maxDepth).sort((a, b) => a - b);
+  }
+
+  public descendViaShortcut(targetDepth: number): void {
+    if (this.state.combat.active) return;
+    const dungeon = getCurrentDungeon(this.state);
+    const floor = getCurrentFloor(this.state);
+    if (!dungeon || !floor) return;
+    if (floor.depth > 1) {
+      this.addLog('Rope-shaft shortcuts can only be entered from the Staging Clearing or Floor 1!', 'warn');
+      this.emit();
+      return;
+    }
+    if (!dungeon.unlockedShortcutDepths?.includes(targetDepth)) {
+      this.addLog(`No unlocked shortcut shaft leads to Floor ${targetDepth} yet.`, 'warn');
+      this.emit();
+      return;
+    }
+
+    this.state.world.currentLocation = {
+      kind: 'dungeon',
+      dungeonId: dungeon.id,
+      depth: targetDepth,
+    };
+    const destFloor = getOrGenerateFloor(dungeon, targetDepth);
+    if (!this.isFloorSunlit(destFloor)) {
+      if (this.state.supplies.torchTurnsLeft <= 0 && this.state.supplies.torches > 0) {
+        this.state.supplies.torches -= 1;
+        this.state.supplies.torchTurnsLeft = 60;
+      }
+      if (this.state.supplies.torchTurnsLeft > 0) {
+        this.state.supplies.torchTurnsLeft = Math.max(0, this.state.supplies.torchTurnsLeft - 5);
+      }
+    }
+    const shaftProp = (destFloor.props ?? []).find(
+      (p) => p.kind === 'shortcut_shaft' && (p.shortcutTargetDepth ?? targetDepth) === targetDepth
+    );
+    const anchor = shaftProp ? { x: shaftProp.x, y: shaftProp.y } : destFloor.stairsUp;
+    this.deployPartyNear(destFloor, anchor.x, anchor.y);
+    sfx.play('door');
+    this.recomputeVisibility();
+    this.addLog(
+      `⛓ Rappelled down the unlocked Rope-Shaft Shortcut straight to ${dungeon.name} — Floor ${targetDepth} (-5T torchlight, bypassing upper floors)!`,
+      'gold'
+    );
+    const eco = runDungeonEcologyOnEntry(dungeon, destFloor, this.state.world.day);
+    for (const l of eco.logs) this.addLog(l.text, l.tone);
+    this.checkRoomEntryNarration(destFloor);
+    this.emit();
   }
 
   // ---------------------------------------------------------------------------
@@ -4129,6 +4433,13 @@ export class GameController {
     }
 
     ow.visitedPois.push(poi.id);
+    this.recordCodexLore({
+      id: `poi_${poi.id}`,
+      category: 'landmark',
+      title: poi.name,
+      body: poi.description,
+      locationLabel: `${TERRAIN_META[getHexTerrain(poi.q, poi.r)].label} (${poi.q},${poi.r})`,
+    });
     if (poi.kind === 'wayfarer_shrine') {
       const paidOffering = this.spendDungeonGold(10);
       let totalHealed = 0;
@@ -10052,7 +10363,17 @@ export class GameController {
 
     this.townAutoPath = [];
     this.townPendingAction = null;
-    this.state.party = this.state.party.filter((m) => m.alive);
+    // Stabilize any unconscious hero if departing from a Town; never silently delete [KO] heroes!
+    if (this.state.world.currentLocation.kind === 'town') {
+      for (const m of this.state.party) {
+        if (!m.alive && m.unconscious) {
+          m.alive = true;
+          m.unconscious = false;
+          m.hp = 1;
+        }
+      }
+    }
+    this.state.party = this.state.party.filter((m) => m.alive || m.unconscious);
     const dungeon = this.state.world.dungeons[dungeonId];
     if (!dungeon) return;
 
@@ -10122,7 +10443,58 @@ export class GameController {
     this.emit();
   }
 
-  public useStairs(forcePrevFloor = false): void {
+  public getStairRetreatPreview(): StairRetreatPreview | null {
+    const floor = getCurrentFloor(this.state);
+    const dungeon = getCurrentDungeon(this.state);
+    if (!floor || !dungeon) return null;
+
+    const enc = computePartyEncumbrance(this.state);
+    const overloaded = enc.tier === 'overloaded';
+    const estDropGold =
+      overloaded && this.state.carriedGp > 0
+        ? Math.min(this.state.carriedGp, Math.max(10, Math.round(this.state.carriedGp * 0.2)))
+        : 0;
+    const partingMod = overloaded ? 0 : -2;
+    const engaged = this.getEngagedMonsters(floor);
+    const partingThreats: StairRetreatPreview['partingThreats'] = [];
+    for (const m of engaged) {
+      if (!m.alive || m.asleep || (m.heldRounds ?? 0) > 0) continue;
+      const adj = this.getLivingParty().find(
+        (p) => Math.abs(p.x - m.x) + Math.abs(p.y - m.y) === 1
+      );
+      if (!adj) continue;
+      partingThreats.push({
+        monsterName: m.name,
+        targetName: adj.name,
+        targetHp: adj.hp,
+        targetMaxHp: adj.maxHp,
+        partingMod,
+      });
+    }
+
+    const caveExitPortal = (floor.portals ?? []).find(
+      (p) => p.kind === 'cave_mouth' && p.shortLabel === 'TO RAVINE'
+    );
+    const destinationLabel =
+      dungeon.id === '__wilderness__'
+        ? 'the Overworld'
+        : caveExitPortal
+          ? 'the Ravine outside'
+          : floor.depth <= 1
+            ? DUNGEON_HEXES[dungeon.id]
+              ? `${dungeon.name} Staging Clearing`
+              : this.state.world.towns[dungeon.connectedTownId]?.name ?? 'Town'
+            : `${dungeon.name} — Floor ${floor.depth - 1}`;
+
+    return {
+      destinationLabel,
+      overloaded,
+      estDropGold,
+      partingThreats,
+    };
+  }
+
+  public useStairs(forcePrevFloor = false, confirmedCombatEscape = false): void {
     const leader = this.getLeader();
     const floor = getCurrentFloor(this.state);
     const dungeon = getCurrentDungeon(this.state);
@@ -10149,9 +10521,18 @@ export class GameController {
         return;
       }
 
+      if (!confirmedCombatEscape && this.onStairRetreatConfirm) {
+        const preview = this.getStairRetreatPreview();
+        if (preview && (preview.partingThreats.length > 0 || preview.estDropGold > 0)) {
+          this.onStairRetreatConfirm(preview);
+          return;
+        }
+      }
+
       const enc = computePartyEncumbrance(this.state);
       const overloaded = enc.tier === 'overloaded';
       const engaged = this.getEngagedMonsters(floor);
+      const livingBeforeStairs = new Set(this.getLivingParty().map((p) => p.id));
       for (const m of engaged) {
         if (!m.alive || m.asleep || (m.heldRounds ?? 0) > 0) continue;
         const adj = this.getLivingParty().find(
@@ -10178,6 +10559,41 @@ export class GameController {
         return;
       }
 
+      const slainOnStairs = this.state.party.filter(
+        (p) => livingBeforeStairs.has(p.id) && !p.alive && !p.unconscious
+      );
+      const koOnStairs = this.state.party.filter(
+        (p) => livingBeforeStairs.has(p.id) && !p.alive && Boolean(p.unconscious)
+      );
+      const notifyStairCasualties = (wentDirectlyToTown: boolean): void => {
+        if (slainOnStairs.length === 0 && koOnStairs.length === 0) return;
+        const effects: string[] = [];
+        if (slainOnStairs.length > 0) {
+          effects.push(
+            `Slain holding the rear: ${slainOnStairs.map((p) => p.name).join(', ')} (recorded in Hall of the Fallen; recovered gear in Pack)`
+          );
+        }
+        if (koOnStairs.length > 0) {
+          effects.push(
+            wentDirectlyToTown
+              ? `Knocked Unconscious [KO] on the stairs & stabilized at 1 HP in Town: ${koOnStairs.map((p) => p.name).join(', ')}`
+              : `Knocked Unconscious [KO] on the stairs: ${koOnStairs.map((p) => p.name).join(', ')} — return to Town to revive them!`
+          );
+        }
+        this.onDiscoveryModal?.({
+          icon: slainOnStairs.length > 0 ? '☠️' : '⚠️',
+          eyebrow: 'FIGHTING STAIR RETREAT — CASUALTY REPORT',
+          title:
+            slainOnStairs.length > 0
+              ? `${slainOnStairs.map((p) => p.name).join(', ')} Fell Holding the Rear`
+              : `${koOnStairs.map((p) => p.name).join(', ')} Knocked Unconscious`,
+          body:
+            'As your band broke off combat up the stairs, adjacent pursuers landed parting blows on your rearguard.',
+          effects,
+          tone: 'warn',
+        });
+      };
+
       if (overloaded && this.state.carriedGp > 0) {
         const droppedGp = Math.min(this.state.carriedGp, Math.max(10, Math.round(this.state.carriedGp * 0.2)));
         this.state.carriedGp -= droppedGp;
@@ -10189,6 +10605,7 @@ export class GameController {
 
       if (dungeon.id === '__wilderness__') {
         this.returnToOverworldFromSkirmish();
+        notifyStairCasualties(false);
         return;
       }
       if (caveExitPortal && caveExitPortal.destinations[0]) {
@@ -10201,6 +10618,7 @@ export class GameController {
           'Cave Mouth Exit'
         );
         this.addLog('Bolted out the cave mouth back into the Ravine of Chaos!', 'warn');
+        notifyStairCasualties(false);
         this.emit();
         return;
       }
@@ -10208,11 +10626,14 @@ export class GameController {
         floor.blueprintId === 'b6_streets_f2' || floor.blueprintId === 'b6_chambers_f3';
       if (floor.depth === 0) {
         this.exitDungeonToOverworld(dungeon.id);
+        notifyStairCasualties(false);
       } else if (floor.depth === 1 || floor.scriptState?.collapseActive || isB6SurfaceExit) {
         if (DUNGEON_HEXES[dungeon.id]) {
           this.emergeToStagingClearing(dungeon, true);
+          notifyStairCasualties(false);
         } else {
           this.returnToTown();
+          notifyStairCasualties(true);
         }
       } else {
         const prevDepth = floor.depth - 1;
@@ -10226,6 +10647,7 @@ export class GameController {
         this.deployPartyNear(prevFloor, anchor.x, anchor.y);
         this.recomputeVisibility();
         this.addLog(`Fled up the stairs to ${dungeon.name} — Floor ${prevDepth}!`, 'warn');
+        notifyStairCasualties(false);
         this.emit();
       }
       return;
@@ -10771,6 +11193,13 @@ export class GameController {
       living[i].x = spot.x;
       living[i].y = spot.y;
     }
+    // Keep any unconscious [KO] party members synced to the anchor coordinates so they never stay stranded on old tiles
+    for (const m of this.state.party) {
+      if (!m.alive && m.unconscious) {
+        m.x = anchorX;
+        m.y = anchorY;
+      }
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -11026,29 +11455,39 @@ export class GameController {
       return;
     }
 
-    // Bump destructible bricked-up masonry wall (e.g. Area 1-17 Anchorite Cubicles!)
+    // Bump destructible bricked-up / cracked masonry wall!
     if (tile === 'rubble_wall') {
       const hasCrowbar = Boolean(this.state.supplies.hasCrowbar);
-      const bestStr = Math.max(...this.getLivingHeroes().map((h) => abilityMod(h.abilities.str)), 0);
+      const strongest = [...this.getLivingHeroes()].sort((a, b) => b.abilities.str - a.abilities.str)[0];
+      const bestStr = strongest ? abilityMod(strongest.abilities.str) : 0;
       const roll = rollDie(6) + bestStr + (hasCrowbar ? 4 : 0);
       if (hasCrowbar || roll >= 4) {
         floor.tiles[ny][nx] = 'floor';
         sfx.play('door');
-        this.vfx.triggerShake(4, 180);
-        this.spawnFloat(nx, ny, 'SMASHED!', '#ffd859');
+        this.vfx.triggerShake(5, 210);
+        this.spawnFloat(nx, ny, 'BREACHED!', '#ffd859');
+        const codex = this.getCodex();
+        codex.stats.crackedWallsBreached += 1;
+        this.state.delveMonsterXp += 35;
         this.addLog(
           hasCrowbar
-            ? `${leader.name} pries down the crumbling mortared brick wall with the Iron Crowbar!`
-            : `${leader.name} bashes through the mortared brick wall (${roll} vs 4)!`,
+            ? `${strongest?.name ?? leader.name} pries down the crumbling mortared wall with the Iron Crowbar! (+35 Delve XP · radius 5 noise)`
+            : `${strongest?.name ?? leader.name} smashes through the weakened brick wall (${roll} vs 4)! (+35 Delve XP · loud crash alerts nearby rooms!)`,
           'gold'
         );
-        this.emitDungeonNoise(floor, nx, ny, 5, false);
+        this.emitDungeonNoise(floor, nx, ny, hasCrowbar ? 5 : 8, !hasCrowbar);
+        floor.turnClock = (floor.turnClock ?? 0) + (hasCrowbar ? 2 : 4);
         this.advanceExplorationTurn(floor);
         this.recomputeVisibility();
         this.checkForCombatTrigger();
       } else {
         sfx.play('miss');
-        this.addLog(`The mortared brick wall holds firm (${roll} vs 4) — try again or use an Iron Crowbar!`, 'warn');
+        this.emitDungeonNoise(floor, nx, ny, 7, true);
+        floor.turnClock = (floor.turnClock ?? 0) + 3;
+        this.addLog(
+          `THUD! The mortared brick wall holds firm (${roll} vs 4) — the hammering echoes down the hall! Bring an Iron Crowbar or try again.`,
+          'warn'
+        );
         this.advanceExplorationTurn(floor);
       }
       this.emit();
@@ -11112,7 +11551,15 @@ export class GameController {
         this.emit();
         return;
       }
-      if (propAtTarget.kind === 'lever' || propAtTarget.kind === 'shrine' || propAtTarget.kind === 'library' || propAtTarget.kind === 'toan_egg' || propAtTarget.kind === 'obstacle') {
+      if (
+        propAtTarget.kind === 'lever' ||
+        propAtTarget.kind === 'shrine' ||
+        propAtTarget.kind === 'library' ||
+        propAtTarget.kind === 'toan_egg' ||
+        propAtTarget.kind === 'obstacle' ||
+        propAtTarget.kind === 'vault_seal' ||
+        propAtTarget.kind === 'shortcut_shaft'
+      ) {
         this.interactWithAdjacentProp(nx, ny);
         return;
       }
@@ -11188,6 +11635,14 @@ export class GameController {
       }
     }
 
+    // Trap checks across ALL moving party members BEFORE passive senses on the newly stepped tile
+    // (so passive senses warn about nearby traps ahead, rather than retroactively cancelling a trap you just stepped onto!)
+    for (let i = 0; i < living.length; i++) {
+      const m = living[i];
+      if (!m.alive) continue;
+      this.checkAndTriggerPartyTrap(floor, m, i === 0);
+    }
+
     // Passive Elf Secret Door Sense & Dwarf Stonework Trap Sense!
     this.runPassiveClassSenses(floor, nx, ny);
 
@@ -11201,13 +11656,6 @@ export class GameController {
       } else {
         this.tryOpenChest(floor, chestHere);
       }
-    }
-
-    // Trap checks across ALL moving party members (leader gets Thief/Dwarf instinct dodge; trailing allies also trigger undetected traps!)
-    for (let i = 0; i < living.length; i++) {
-      const m = living[i];
-      if (!m.alive) continue;
-      this.checkAndTriggerPartyTrap(floor, m, i === 0);
     }
 
     if (tile === 'stairs_up') {
@@ -11375,35 +11823,39 @@ export class GameController {
   ): void {
     if (!member.alive) return;
     const trap = floor.traps.find(
-      (t) => !t.triggered && !t.disarmed && t.x === member.x && t.y === member.y
+      (t) => !t.disarmed && (t.kind === 'pit' || !t.triggered) && t.x === member.x && t.y === member.y
     );
     if (!trap) return;
 
-    if (trap.detected) {
-      if (allowInstinctDodge) {
-        const hasThief = this.getLivingHeroes().some((m) => m.heroClass === 'thief');
-        this.addLog(
-          hasThief
-            ? 'Carefully skirted past the armed trap — press [R] or click it with your Thief to disarm!'
-            : 'The party carefully skirts past the marked trap.',
-          'good'
-        );
+    // Pit traps remain an open physical hazard until disarmed/bridged — stepping onto one ALWAYS deals fall damage!
+    if (trap.kind !== 'pit') {
+      if (trap.detected) {
+        if (allowInstinctDodge) {
+          const hasThief = this.getLivingHeroes().some((m) => m.heroClass === 'thief');
+          this.addLog(
+            hasThief
+              ? 'Carefully skirted past the armed trap — press [R] or click it with your Thief to disarm!'
+              : 'The party carefully skirts past the marked trap.',
+            'good'
+          );
+        }
+        return;
       }
-      return;
+
+      if (
+        allowInstinctDodge &&
+        !this.isPartyInDarkness() &&
+        (member.heroClass === 'thief' || member.heroClass === 'dwarf') &&
+        Math.random() < 0.55
+      ) {
+        trap.detected = true;
+        this.spawnFloat(trap.x, trap.y, 'TRAP!', '#f5c542');
+        this.addLog(`${member.name}'s instincts spot a hidden trap just in time!`, 'gold');
+        return;
+      }
     }
 
-    if (
-      allowInstinctDodge &&
-      !this.isPartyInDarkness() &&
-      (member.heroClass === 'thief' || member.heroClass === 'dwarf') &&
-      Math.random() < 0.55
-    ) {
-      trap.detected = true;
-      this.spawnFloat(trap.x, trap.y, 'TRAP!', '#f5c542');
-      this.addLog(`${member.name}'s instincts spot a hidden trap just in time!`, 'gold');
-      return;
-    }
-
+    const wasAlreadyOpen = Boolean(trap.triggered);
     trap.detected = true;
     trap.triggered = true;
     sfx.play('trap');
@@ -11470,7 +11922,9 @@ export class GameController {
       this.spawnFloat(tx, ty, `PIT -${dmg}`, '#ff5c5c');
       this.spawnEffect('hit_flash', tx, ty, tx, ty, '#ff5c5c');
       this.addLog(
-        `CLICK! ${member.name} plunges into a concealed pit trap for ${dmg} damage!`,
+        wasAlreadyOpen
+          ? `WHOA! ${member.name} falls into the open pit trap for ${dmg} damage! (Disarm with a Thief to remove it.)`
+          : `CLICK! ${member.name} plunges into a concealed pit trap for ${dmg} damage!`,
         'danger'
       );
       this.damagePartyMember(member, dmg, 'Pit Trap', true);
@@ -11501,9 +11955,16 @@ export class GameController {
           if (floor.tiles[sy]?.[sx] === 'door_secret' || floor.tiles[sy]?.[sx] === 'door_secret_oneway') {
             floor.tiles[sy][sx] = 'door_secret_open';
             floor.explored[sy][sx] = true;
+            this.getCodex().stats.secretDoorsFound += 1;
             this.vfx.spawnArcaneImpact(sx, sy, '98, 229, 255');
             this.spawnFloat(sx, sy, 'REVEALED!', '#62e5ff');
             this.addLog(`The ${relicLabel} illuminates a hidden SECRET DOOR!`, 'magic');
+          } else if (floor.tiles[sy]?.[sx] === 'wall_cracked') {
+            floor.tiles[sy][sx] = 'rubble_wall';
+            floor.explored[sy][sx] = true;
+            this.vfx.spawnArcaneImpact(sx, sy, '255, 216, 89');
+            this.spawnFloat(sx, sy, 'CRACKED WALL!', '#ffd859');
+            this.addLog(`The ${relicLabel} highlights hollow, crumbling masonry — bump to breach it!`, 'magic');
           }
         }
       }
@@ -11548,6 +12009,7 @@ export class GameController {
           if ((floor.tiles[sy]?.[sx] === 'door_secret' || floor.tiles[sy]?.[sx] === 'door_secret_oneway') && Math.random() < secretSpotChance) {
             floor.tiles[sy][sx] = 'door_secret_open';
             floor.explored[sy][sx] = true;
+            this.getCodex().stats.secretDoorsFound += 1;
             this.vfx.spawnArcaneImpact(sx, sy, '98, 229, 255');
             this.spawnFloat(sx, sy, 'SECRET DOOR!', '#62e5ff');
             this.addLog(`${thief.name} spots a hidden SECRET DOOR in the masonry!`, 'gold');
@@ -11565,6 +12027,7 @@ export class GameController {
           if ((floor.tiles[sy]?.[sx] === 'door_secret' || floor.tiles[sy]?.[sx] === 'door_secret_oneway') && Math.random() < 0.5) {
             floor.tiles[sy][sx] = 'door_secret_open';
             floor.explored[sy][sx] = true;
+            this.getCodex().stats.secretDoorsFound += 1;
             this.vfx.spawnArcaneImpact(sx, sy, '98, 229, 255');
             this.spawnFloat(sx, sy, 'SECRET DOOR!', '#62e5ff');
             this.addLog(`${elf.name}'s elven eyes spot a hidden SECRET DOOR in the masonry!`, 'gold');
@@ -11574,6 +12037,11 @@ export class GameController {
     }
 
     const dwarf = this.getLivingHeroes().find((m) => m.heroClass === 'dwarf');
+    const stoneSenseHero =
+      dwarf ??
+      this.getLivingHeroes().find(
+        (m) => m.backstoryId && getBackstoryDef(m.backstoryId)?.perkId === 'stone_sense'
+      );
     if (dwarf) {
       for (const trap of floor.traps) {
         if (trap.detected || trap.triggered || trap.disarmed) continue;
@@ -11581,6 +12049,24 @@ export class GameController {
           trap.detected = true;
           this.spawnFloat(trap.x, trap.y, 'TRAP!', '#ffd859');
           this.addLog(`${dwarf.name} spots telltale dwarven stonework — hidden trap marked!`, 'gold');
+        }
+      }
+    }
+    if (stoneSenseHero) {
+      for (let dy = -3; dy <= 3; dy++) {
+        for (let dx = -3; dx <= 3; dx++) {
+          const sx = x + dx;
+          const sy = y + dy;
+          if (floor.tiles[sy]?.[sx] === 'wall_cracked' && Math.random() < 0.78) {
+            floor.tiles[sy][sx] = 'rubble_wall';
+            floor.explored[sy][sx] = true;
+            this.vfx.spawnArcaneImpact(sx, sy, '255, 216, 89');
+            this.spawnFloat(sx, sy, 'CRACKED WALL!', '#ffd859');
+            this.addLog(
+              `${stoneSenseHero.name}'s stone-sense detects hollow, weakened masonry! Bump to pry with a Crowbar or smash open!`,
+              'gold'
+            );
+          }
         }
       }
     }
@@ -12586,7 +13072,9 @@ export class GameController {
               ? 'Poison Needle'
               : 'Pit Trap';
         this.addLog(
-          `10' POLE TRICK! ${leader.name} prods the ${tLabel} from a safe distance and springs it harmlessly (noisy)!`,
+          adjTrap.kind === 'pit'
+            ? `10' POLE TRICK! ${leader.name} collapses the Pit Trap lid from a safe distance — the pit now gapes open (go around it or Disarm with a Thief to remove it)!`
+            : `10' POLE TRICK! ${leader.name} prods the ${tLabel} from a safe distance and springs it harmlessly (noisy)!`,
           'good'
         );
         this.emitDungeonNoise(floor, adjTrap.x, adjTrap.y, 6, false, false);
@@ -12623,6 +13111,8 @@ export class GameController {
 
     let foundTraps = 0;
     let foundSecrets = 0;
+    let foundCracked = 0;
+    const crackedChance = Math.min(0.98, (hasDwarf ? 0.92 : hasThief ? 0.78 : 0.52) + minerBonus);
 
     for (const trap of floor.traps) {
       if (trap.detected || trap.triggered || trap.disarmed) continue;
@@ -12649,9 +13139,16 @@ export class GameController {
         if ((floor.tiles[sy]?.[sx] === 'door_secret' || floor.tiles[sy]?.[sx] === 'door_secret_oneway') && Math.random() < secretChance) {
           floor.tiles[sy][sx] = 'door_secret_open';
           floor.explored[sy][sx] = true;
+          this.getCodex().stats.secretDoorsFound += 1;
           foundSecrets += 1;
           this.vfx.spawnArcaneImpact(sx, sy, '98, 229, 255');
           this.spawnFloat(sx, sy, 'SECRET DOOR!', '#62e5ff');
+        } else if (floor.tiles[sy]?.[sx] === 'wall_cracked' && Math.random() < crackedChance) {
+          floor.tiles[sy][sx] = 'rubble_wall';
+          floor.explored[sy][sx] = true;
+          foundCracked += 1;
+          this.vfx.spawnArcaneImpact(sx, sy, '255, 216, 89');
+          this.spawnFloat(sx, sy, 'CRACKED WALL!', '#ffd859');
         }
       }
     }
@@ -12659,12 +13156,13 @@ export class GameController {
     this.advanceExplorationTurn(floor);
     this.recomputeVisibility();
 
-    if (foundTraps > 0 || foundSecrets > 0) {
+    if (foundTraps > 0 || foundSecrets > 0 || foundCracked > 0) {
       const parts: string[] = [];
       if (foundTraps > 0) parts.push(`${foundTraps} trap(s)`);
       if (foundSecrets > 0) parts.push(`${foundSecrets} secret door(s)`);
+      if (foundCracked > 0) parts.push(`${foundCracked} weakened masonry wall(s)`);
       this.addLog(
-        `Careful search reveals ${parts.join(' and ')}!${foundTraps > 0 && hasThief ? ' Press [R] or click an adjacent trap to Disarm.' : ''}`,
+        `Careful search reveals ${parts.join(', ')}!${foundTraps > 0 && hasThief ? ' Press [R] or click an adjacent trap to Disarm.' : ''}${foundCracked > 0 ? ' Bump the cracked brickwork to breach it!' : ''}`,
         'gold'
       );
     } else {
@@ -12872,7 +13370,8 @@ export class GameController {
 
     return (
       floor.traps.find((t) => {
-        if (!t.detected || t.triggered || t.disarmed || t.disarmFailed) return false;
+        if (!t.detected || t.disarmed || t.disarmFailed) return false;
+        if (t.triggered && t.kind !== 'pit') return false;
         if (targetX !== undefined && targetY !== undefined && (t.x !== targetX || t.y !== targetY)) {
           return false;
         }
@@ -13146,13 +13645,21 @@ export class GameController {
       sfx.play('quest');
       this.spawnFloat(prop.x, prop.y, 'CLUE!', '#ffd859');
       const noteBody = prop.text ?? 'Watch the stones ahead.';
+      const locLabel = this.getCurrentCodexLocationLabel();
+      this.recordCodexLore({
+        id: `note_${floor.seed}_${prop.x}_${prop.y}`,
+        category: prop.codexCategory ?? 'note',
+        title: prop.name,
+        body: noteBody,
+        locationLabel: locLabel,
+      });
       this.addLog(`${prop.name}: "${noteBody}"`, 'gold');
       this.onDiscoveryModal?.({
         icon: '📜',
         eyebrow: 'INSCRIPTION & CLUE EXAMINED',
         title: prop.name,
         body: `“${noteBody}”`,
-        effects: ['Recorded in your Dungeon Log'],
+        effects: ['Recorded in your Field Codex [B] & Dungeon Log'],
         tone: 'gold',
       });
       this.emit();
@@ -13236,6 +13743,102 @@ export class GameController {
       return;
     }
 
+    if (prop.kind === 'vault_seal') {
+      prop.used = true;
+      sfx.play('magic');
+      this.vfx.spawnArcaneImpact(prop.x, prop.y, '255, 216, 89');
+      const groupSeals = prop.leverGroupId
+        ? (floor.props ?? []).filter((p) => p.kind === 'vault_seal' && p.leverGroupId === prop.leverGroupId)
+        : [prop];
+      const litCount = groupSeals.filter((p) => p.used).length;
+      const remaining = groupSeals.filter((p) => !p.used);
+      if (remaining.length > 0) {
+        const remHint = remaining.map((p) => p.leverLabel ?? p.name).join(' & ');
+        this.spawnFloat(prop.x, prop.y, `SEAL ${litCount}/${groupSeals.length}!`, '#ffd859');
+        this.addLog(
+          `✦ ${prop.leverLabel ?? prop.name} flares with golden light (${litCount}/${groupSeals.length})! Seek ${remHint} to unbar the sealed reliquary!`,
+          'gold'
+        );
+      } else {
+        const openedGates = new Set<string>();
+        for (const s of groupSeals) {
+          if (s.targetGate) {
+            const gk = `${s.targetGate.x},${s.targetGate.y}`;
+            if (!openedGates.has(gk)) {
+              openedGates.add(gk);
+              floor.tiles[s.targetGate.y][s.targetGate.x] = 'gate_open';
+              floor.explored[s.targetGate.y][s.targetGate.x] = true;
+              this.spawnFloat(s.targetGate.x, s.targetGate.y, 'VAULT UNSEALED!', '#62e5ff');
+            }
+          }
+        }
+        sfx.play('levelup');
+        this.vfx.triggerShake(6, 260);
+        this.spawnFloat(prop.x, prop.y, 'VAULT OPEN! +50 XP', '#62e5ff');
+        const codex = this.getCodex();
+        codex.stats.secretVaultsUnlocked += 1;
+        this.state.delveMonsterXp += 50;
+        const locLabel = this.getCurrentCodexLocationLabel();
+        this.recordCodexLore({
+          id: `vault_${floor.seed}_${prop.leverGroupId ?? prop.id}`,
+          category: 'vault',
+          title: 'Sealed Reliquary Unbarred',
+          body: `Triggered all ${groupSeals.length} runic plinths on ${locLabel}, retracting the ancient vault portcullis.`,
+          locationLabel: locLabel,
+        });
+        this.addLog(
+          `✦ HARMONIC CHIME! All ${groupSeals.length} Rune Seals resonate together — the sealed reliquary gate grinds open! (+50 Delve XP · Recorded in Codex [B])`,
+          'gold'
+        );
+      }
+      this.advanceExplorationTurn(floor);
+      this.recomputeVisibility();
+      this.emit();
+      return;
+    }
+
+    if (prop.kind === 'shortcut_shaft') {
+      const dungeon = getCurrentDungeon(this.state);
+      const targetDepth = prop.shortcutTargetDepth ?? floor.depth;
+      prop.used = true;
+      if (dungeon) {
+        if (!dungeon.unlockedShortcutDepths) dungeon.unlockedShortcutDepths = [];
+        if (!dungeon.unlockedShortcutDepths.includes(targetDepth)) {
+          dungeon.unlockedShortcutDepths.push(targetDepth);
+        }
+      }
+      sfx.play('door');
+      this.vfx.triggerShake(5, 220);
+      this.spawnFloat(prop.x, prop.y, 'SHORTCUT OPEN! +35 XP', '#62e5ff');
+      const codex = this.getCodex();
+      codex.stats.shortcutsOpened += 1;
+      this.state.delveMonsterXp += 35;
+      const locLabel = this.getCurrentCodexLocationLabel();
+      this.recordCodexLore({
+        id: `shortcut_${dungeon?.id ?? 'dun'}_${targetDepth}`,
+        category: 'vault',
+        title: `Vertical Rope-Shaft → Floor ${targetDepth}`,
+        body: `Unbolted the iron service grate on ${locLabel}, lowering a permanent rope-ladder shortcut directly from Floor 1 / Clearing to Floor ${targetDepth}.`,
+        locationLabel: locLabel,
+      });
+      this.addLog(
+        `⛓ SHORTCUT UNLOCKED! Unbolted the iron rope-shaft to Floor ${targetDepth} (+35 Delve XP). On future delves, fast-descend straight from Floor 1 or the Staging Clearing!`,
+        'gold'
+      );
+      this.onDiscoveryModal?.({
+        icon: '⛓️',
+        eyebrow: 'VERTICAL SHORTCUT UNLOCKED',
+        title: `Rope-Shaft → Floor ${targetDepth}`,
+        body: `You throw back the rusted iron bolts and lower a knotted rope-ladder shaft. On return delves, your party can rappel straight from the Staging Clearing or Floor 1 down to Floor ${targetDepth} (-5T torchlight).`,
+        effects: ['+35 Delve XP', `Fast-descent to Floor ${targetDepth} permanently unlocked`, 'Recorded in Field Codex [B]'],
+        tone: 'good',
+      });
+      this.advanceExplorationTurn(floor);
+      this.recomputeVisibility();
+      this.emit();
+      return;
+    }
+
     if (prop.kind === 'library') {
       if (this.isPartyInDarkness()) {
         this.addLog('Too dark to read the dusty arcane tomes! Light a torch or cast Light first.', 'warn');
@@ -13243,12 +13846,75 @@ export class GameController {
         return;
       }
       const casters = this.getLivingHeroes().filter((h) => isArcaneCaster(h));
+      const floorKinds = Array.from(new Set(floor.monsters.map((m) => m.kind))).filter(
+        (k) => (this.getCodex().bestiary[k]?.tier ?? 0) < 3
+      );
+      const studyKinds = floorKinds.slice(0, 2);
+      const codex = this.getCodex();
+      const locLabel = this.getCurrentCodexLocationLabel();
+
       if (casters.length === 0) {
-        this.addLog(`${prop.name}: Rows of dense arcane sigils — only a Magic-User or Elf can decipher these grimoires!`, 'normal');
+        prop.used = true;
+        codex.stats.librariesStudied += 1;
+        this.advanceExplorationTurn(floor);
+        this.advanceExplorationTurn(floor);
+        const studiedNames: string[] = [];
+        for (const k of studyKinds) {
+          this.recordBestiarySighting(k, locLabel);
+          const entry = codex.bestiary[k]!;
+          entry.tier = 3;
+          entry.weaknessesKnown = true;
+          studiedNames.push(MONSTER_TEMPLATES[k]?.name ?? k);
+        }
+        this.recordCodexLore({
+          id: `lib_${floor.seed}_${prop.x}_${prop.y}`,
+          category: 'library',
+          title: prop.name,
+          body:
+            studiedNames.length > 0
+              ? `Examined illustrated field treatises on ${studiedNames.join(' & ')} tucked among arcane folios.`
+              : 'Examined weathered historical annals and dungeon blueprints shelved here.',
+          locationLabel: locLabel,
+        });
+        if (studiedNames.length > 0) {
+          sfx.play('quest');
+          this.spawnFloat(prop.x, prop.y, 'BESTIARY +2!', '#62e5ff');
+          this.addLog(
+            `${prop.name} (2T study): Though no arcane caster can copy spells here, your band studies illustrated monster treatises — mastered ${studiedNames.join(' & ')} in Field Codex [B]!`,
+            'magic'
+          );
+        } else {
+          this.addLog(`${prop.name}: Rows of dense arcane sigils — only a Magic-User or Elf can decipher these grimoires!`, 'normal');
+        }
         this.emit();
         return;
       }
       prop.used = true;
+      codex.stats.librariesStudied += 1;
+      const studiedNames: string[] = [];
+      for (const k of studyKinds) {
+        this.recordBestiarySighting(k, locLabel);
+        const entry = codex.bestiary[k]!;
+        entry.tier = 3;
+        entry.weaknessesKnown = true;
+        studiedNames.push(MONSTER_TEMPLATES[k]?.name ?? k);
+      }
+      this.recordCodexLore({
+        id: `lib_${floor.seed}_${prop.x}_${prop.y}`,
+        category: 'library',
+        title: prop.name,
+        body:
+          studiedNames.length > 0
+            ? `Researched arcane shelves and cross-referenced monster lore on ${studiedNames.join(' & ')}.`
+            : 'Researched rare arcane manuscripts and spell formulas in this archive.',
+        locationLabel: locLabel,
+      });
+      if (studiedNames.length > 0) {
+        this.addLog(
+          `Field Codex Research: Margin notes in ${prop.name} also revealed full weaknesses for ${studiedNames.join(' & ')}!`,
+          'magic'
+        );
+      }
       const shelf = prop.librarySpells ?? ['detect-magic', 'knock', 'web'];
       // Pick the first spell on the shelf that at least one party arcane caster doesn't know yet!
       const missingSpell = shelf.find((sp) => casters.some((c) => !c.spellbook.includes(sp)));
@@ -13314,6 +13980,16 @@ export class GameController {
 
     if (prop.kind === 'shrine') {
       prop.used = true;
+      const codex = this.getCodex();
+      codex.stats.shrinesExamined += 1;
+      const locLabel = this.getCurrentCodexLocationLabel();
+      this.recordCodexLore({
+        id: `shrine_${floor.seed}_${prop.x}_${prop.y}`,
+        category: 'monolith',
+        title: prop.name,
+        body: prop.text ?? 'An ancient dungeon shrine pulsing with lingering power.',
+        locationLabel: locLabel,
+      });
       const eff = prop.shrineEffect ?? 'heal';
       if (eff === 'heal') {
         sfx.play('heal');
@@ -15054,6 +15730,7 @@ export class GameController {
         m.alerted = false;
         this.spawnFloat(m.x, m.y, 'TRUCE!', '#62e5ff');
       }
+      this.recordBestiaryParley(leader);
       sfx.play('quest');
       const tip = this.revealSecretOrTrapTip(floor, leader);
       this.addLog(
@@ -15078,6 +15755,7 @@ export class GameController {
         m.alerted = false;
         this.spawnFloat(m.x, m.y, 'FED · TRUCE', '#7dffb2');
       }
+      this.recordBestiaryParley(leader);
       sfx.play('quest');
       this.addLog(
         `Shared ${rationCost} Iron Ration(s) with the hungry ${getFactionLabel(fac)}s — they wolf it down and grant safe passage!`,
@@ -15149,6 +15827,7 @@ export class GameController {
         m.alerted = false;
         this.spawnFloat(m.x, m.y, 'TRUCE!', '#62e5ff');
       }
+      this.recordBestiaryParley(leader);
       sfx.play('quest');
       const tip = this.revealSecretOrTrapTip(floor, leader);
       this.addLog(
@@ -15222,6 +15901,7 @@ export class GameController {
     const wasTruce = target.disposition === 'truce';
     if (target.fleeing) {
       target.fleeing = false;
+      target.turnedRounds = 0;
       this.spawnFloat(target.x, target.y, 'CORNERED!', '#ffae38');
       this.addLog(`${target.name} is cornered and turns to fight!`, 'warn');
     }
@@ -17518,6 +18198,7 @@ export class GameController {
       if (resist === 'immune' && !isSilvered && !isMagicWeapon && !isPitBane) {
         sfx.play('miss');
         this.spawnFloat(target.x, target.y, 'IMMUNE!', '#67dcff');
+        this.recordBestiaryWeaknessObserved(target.kind, 'Immune to mundane steel — requires Silvered/Magic weapons, Holy Water, or Spells.');
         this.addLog(
           `${actor.name}'s mundane weapon passes harmlessly through ${target.name} — needs Silvered/Magic steel, Holy Water, or Spells!`,
           'warn'
@@ -17529,6 +18210,7 @@ export class GameController {
 
       if (resist === 'half' && !isSilvered && !isMagicWeapon && !isPitBane) {
         dmg = Math.max(1, Math.floor(dmg / 2));
+        this.recordBestiaryWeaknessObserved(target.kind, 'Takes HALF damage from mundane weapons — use Silvered or Magic gear.');
         resistNote += ' [HALF DMG — needs Silvered or Magic weapon!]';
       }
       // B7 Water Weird: Sharp weapons inflict only 1 + magic bonus damage; blunt weapons deal full damage!
@@ -17541,6 +18223,7 @@ export class GameController {
         weapon.id.includes('flail');
       if (target.bluntVulnerable && !isBluntWeapon) {
         dmg = Math.min(dmg, 1 + (actor.weaponMagicBonus ?? 0));
+        this.recordBestiaryWeaknessObserved(target.kind, 'Resists edged steel (1 dmg) — vulnerable to Blunt weapons (maces/hammers/clubs).');
         resistNote += ' [WATER WEIRD: Sharp steel deals 1 dmg — use Blunt weapons!]';
       }
       dmg = Math.max(1, dmg);
@@ -18520,7 +19203,8 @@ export class GameController {
       } else {
         turnedCount += 1;
         u.fleeing = true;
-        this.spawnFloat(u.x, u.y, 'TURNED!', '#ffe98a');
+        u.turnedRounds = 6;
+        this.spawnFloat(u.x, u.y, 'TURNED (6r)!', '#ffe98a');
       }
     }
 
@@ -18580,6 +19264,12 @@ export class GameController {
       } else {
         const rawDmg = rollDie(8);
         const dmg = target.weakFire ? rawDmg * 2 : rawDmg;
+        if (target.weakFire || (target.regenPerRound ?? 0) > 0) {
+          this.recordBestiaryWeaknessObserved(
+            target.kind,
+            target.weakFire ? 'Takes DOUBLE damage from Fire!' : 'Fire suppresses regeneration!'
+          );
+        }
         if ((target.regenPerRound ?? 0) > 0) target.fireSuppressedRounds = 2;
         target.asleep = false;
         this.spawnFloat(target.x, target.y, target.weakFire ? `WEAK FIRE -${dmg}!` : `BURN -${dmg}!`, '#ff7b29');
@@ -18874,6 +19564,9 @@ export class GameController {
 
     monster.hp = 0;
     monster.alive = false;
+    if (causedByParty) {
+      this.recordBestiaryKill(monster);
+    }
 
     // Attacking inside the Shrine of Evil Chaos shatters any Chaos Cult Disguise!
     if (causedByParty && this.state.partyDisguise === 'chaos_cult' && floorNow?.blueprintId === 'caves_of_chaos_f4') {
@@ -21384,7 +22077,7 @@ export class GameController {
   private checkMonsterStepTrap(floor: DungeonFloor, monster: MonsterEntity): void {
     if (!monster.alive) return;
     const trap = floor.traps.find(
-      (t) => !t.triggered && !t.disarmed && t.x === monster.x && t.y === monster.y
+      (t) => !t.disarmed && (t.kind === 'pit' || !t.triggered) && t.x === monster.x && t.y === monster.y
     );
     if (!trap) return;
     trap.detected = true;
@@ -21619,8 +22312,26 @@ export class GameController {
       }
     }
 
+    const isTurned = (monster.turnedRounds ?? 0) > 0;
+
     // Cornered with 0 movement steps available!
     if (stepsMoved === 0) {
+      if (isTurned) {
+        monster.turnedRounds = Math.max(0, (monster.turnedRounds ?? 1) - 1);
+        if (monster.turnedRounds > 0) {
+          this.spawnFloat(monster.x, monster.y, `COWER (${monster.turnedRounds}r)`, '#ffe98a');
+          this.addLog(
+            `${monster.name} cowers in the corner, held at bay by holy power (${monster.turnedRounds}r remaining)!`,
+            'gold'
+          );
+        } else {
+          monster.fleeing = false;
+          monster.alerted = true;
+          this.spawnFloat(monster.x, monster.y, 'TURN ENDED!', '#ff9d5c');
+          this.addLog(`The Cleric's turning fades — ${monster.name} shakes off the holy dread!`, 'warn');
+        }
+        return;
+      }
       if (isIntelligentFaction(fac) && !monster.boss) {
         this.makeMonsterSurrender(monster, 'is cornered with nowhere left to run');
       } else {
@@ -21637,9 +22348,21 @@ export class GameController {
       monster.fleeTurnsOutOfSight = (monster.fleeTurnsOutOfSight ?? 0) + 1;
       if (monster.fleeTurnsOutOfSight >= 5) {
         escapeNow(false);
+        return;
       }
     } else {
       monster.fleeTurnsOutOfSight = 0;
+    }
+
+    // Decrement Turn Undead duration after moving (if still alive & visible)
+    if (isTurned && monster.alive) {
+      monster.turnedRounds = Math.max(0, (monster.turnedRounds ?? 1) - 1);
+      if (monster.turnedRounds === 0) {
+        monster.fleeing = false;
+        monster.alerted = true;
+        this.spawnFloat(monster.x, monster.y, 'TURN ENDED!', '#ff9d5c');
+        this.addLog(`The Cleric's turning fades — ${monster.name} shakes off the holy dread!`, 'warn');
+      }
     }
   }
 

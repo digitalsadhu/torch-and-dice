@@ -343,7 +343,8 @@ export type TileKind =
   | 'crystal_floor'
   | 'maze_white'
   | 'maze_black'
-  | 'rubble_wall';
+  | 'rubble_wall'
+  | 'wall_cracked';
 
 export interface TrapEntity {
   id: string;
@@ -463,7 +464,9 @@ export type PropKind =
   | 'key_cache'
   | 'toan_egg'
   | 'obstacle'
-  | 'library';
+  | 'library'
+  | 'vault_seal'
+  | 'shortcut_shaft';
 
 export interface PropEntity {
   id: string;
@@ -484,6 +487,10 @@ export interface PropEntity {
   dialogueNpcId?: string;
   /** Arcane spells shelved in an inspectable Dungeon Library / Arcane Archive prop. */
   librarySpells?: SpellId[];
+  /** For `shortcut_shaft` props: floor depth unlocked for fast-descent from Floor 1 / Clearing. */
+  shortcutTargetDepth?: number;
+  /** Optional Codex Lore category override when examined. */
+  codexCategory?: CodexLoreEntry['category'];
 }
 
 export interface PortalDestination {
@@ -749,6 +756,8 @@ export interface MonsterEntity {
   blindedRounds?: number;
   heldRounds?: number;
   fleeing: boolean;
+  /** Remaining rounds this undead/unholy creature is held at bay by Cleric Turn Undead (cowers when cornered instead of fighting!). */
+  turnedRounds?: number;
   /** Number of turns fleeing while unseen by the party (escapes into depths after 5). */
   fleeTurnsOutOfSight?: number;
   /** True once this foe has already blown a reinforcement horn / sounded alarm. */
@@ -911,6 +920,8 @@ export interface DungeonState {
   floorSpecs: Record<number, FloorSpec>;
   /** Persistent per-playthrough floors — once generated or loaded, always remembered! */
   floors: Record<number, DungeonFloor>;
+  /** Deeper floor depths whose vertical shortcut shafts have been unbolted for fast-descent from Floor 1 / Clearing. */
+  unlockedShortcutDepths?: number[];
 }
 
 export type BuildingId =
@@ -1710,6 +1721,44 @@ export interface ExpeditionCartState {
   lastRaidNotice?: string | null;
 }
 
+export interface CodexBestiaryEntry {
+  kind: MonsterKind;
+  firstSeenDay: number;
+  firstSeenWhere: string;
+  seen: number;
+  slain: number;
+  parleyed: number;
+  /** 1 = Sighted, 2 = Fought/Parleyed (AC/Morale/DMG/XP), 3 = Mastered (Weaknesses, Resistances & Tactical Notes). */
+  tier: 1 | 2 | 3;
+  weaknessesKnown?: boolean;
+}
+
+export interface CodexLoreEntry {
+  id: string;
+  category: 'note' | 'library' | 'vault' | 'landmark' | 'monolith';
+  title: string;
+  body: string;
+  locationLabel: string;
+  day: number;
+}
+
+export interface CodexDiscoveryStats {
+  secretDoorsFound: number;
+  crackedWallsBreached: number;
+  secretVaultsUnlocked: number;
+  shortcutsOpened: number;
+  librariesStudied: number;
+  shrinesExamined: number;
+}
+
+export interface FieldCodexState {
+  bestiary: Partial<Record<MonsterKind, CodexBestiaryEntry>>;
+  lore: CodexLoreEntry[];
+  discoveredBiomes: BiomeId[];
+  stats: CodexDiscoveryStats;
+  unreadCount: number;
+}
+
 export interface CampaignState {
   version: number;
   world: WorldState;
@@ -1737,6 +1786,8 @@ export interface CampaignState {
   /** Current position inside an entered building interior (cleared on exit). */
   townInteriorPos?: { townId: string; buildingId: BuildingId; x: number; y: number };
   fallen: FallenRecord[];
+  /** Expedition Field Codex (Bestiary, Lore Ledger, Biome Atlas & Architecture Feats). */
+  codex?: FieldCodexState;
   combat: CombatState;
   log: LogEntry[];
   nextLogId: number;

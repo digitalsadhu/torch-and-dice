@@ -290,6 +290,15 @@ async function bootstrap(): Promise<void> {
       return;
     }
 
+    const codexDialog = document.getElementById('codex-dialog') as HTMLDialogElement | null;
+    if (codexDialog?.open) {
+      if (e.key === 'Escape' || e.key.toLowerCase() === 'b') {
+        e.preventDefault();
+        codexDialog.close();
+      }
+      return;
+    }
+
     const dialog = document.getElementById('sheet-dialog') as HTMLDialogElement | null;
     if (dialog?.open) return;
 
@@ -308,6 +317,19 @@ async function bootstrap(): Promise<void> {
           delete lootDialog.dataset.mode;
           lootDialog.close();
           controller.attemptRetreat();
+        }
+        return;
+      }
+      if (lootDialog.dataset.mode === 'stair-retreat-confirm') {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          delete lootDialog.dataset.mode;
+          lootDialog.close();
+        } else if (e.key === 'Enter' || e.key.toLowerCase() === 'e') {
+          e.preventDefault();
+          delete lootDialog.dataset.mode;
+          lootDialog.close();
+          controller.useStairs(false, true);
         }
         return;
       }
@@ -365,6 +387,12 @@ async function bootstrap(): Promise<void> {
     if (key === 'j') {
       e.preventDefault();
       hud.openQuestJournal();
+      return;
+    }
+
+    if (key === 'b') {
+      e.preventDefault();
+      hud.openFieldCodex();
       return;
     }
 

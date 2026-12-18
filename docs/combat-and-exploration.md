@@ -80,9 +80,21 @@ Skipped on Floor 0 clearings. Step multiplier `turnStep = enc.torchMult` (`1`, o
 - **Close Door `[O]`**: Shuts adjacent empty open door to block LOS / prep spikes.
 - **Spike Door `[K]`**: Consumes 1 Iron Spike → `door_spiked` (grants **0% ambush risk** for Field Camp within 4 tiles).
 - **10-Foot Pole `[P]`**: If standing adjacent to a detected armed floor trap, safely springs it from 1 tile away (`0` damage, noise radius `6` with patrol mobilization); otherwise probes flagstones ahead to auto-detect floor traps within Manhattan `<= 3` with LOS.
-- **Search `[F]`**: Requires light. Traps radius `4–5` (`96%` Thief on point / `86%` Thief / `78%` Dwarf / `45%` other); Secret doors radius `3` (`90%` Thief on point / `88%` Elf / `76%` Thief / `40%` other).
-- **Passive Senses**: Thieves spot traps/secrets passively (`<= 2` tiles), Elves spot secrets (`50%`), Dwarves spot floor traps (`55%`), and `revealing`/`divination_wand` items auto-expose within `3` tiles.
+- **Search `[F]`**: Requires light. Traps radius `4–5` (`96%` Thief on point / `86%` Thief / `78%` Dwarf / `45%` other); Secret doors radius `3` (`90%` Thief on point / `88%` Elf / `76%` Thief / `40%` other); Weakened Cracked Masonry (`wall_cracked`) radius `3` (`92%` Dwarf / `78%` Thief / `52%` other, plus `+17%` for `Mountain Miner`).
+- **Passive Senses**: Thieves spot traps/secrets passively (`<= 2` tiles), Elves spot secrets (`50%`), Dwarves spot floor traps (`55%`) and **Cracked Masonry (`78%` within 3 tiles, shared by `Mountain Miner` Origin)**, and `revealing`/`divination_wand` items auto-expose traps, secrets, and cracked walls within `3` tiles.
 - **Disarm `[R]` (1 attempt per trap)**: Adjacent living Thief rolls `1d100` vs `findRemoveTrapsPct`: `<= chance` disarms cleanly (`+25–35 XP`, `+15 GP` salvage), `chance < roll <= chance + 15` **jams the trap armed** (`disarmFailed` / `trapDisarmFailed = true` — no retry; use `[P] 10' Pole` on floor traps or brace for detonation on chests), and `> chance + 15` springs the trap immediately.
+
+### Interactive Dungeon Architecture & Multi-Step Secret Vaults
+- **Hidden Cracked Masonry (`wall_cracked` → `rubble_wall` → `floor`)**: Procedural floors carve a hidden `3×2` secret alcove sealed by weakened brickwork. Once spotted (by Dwarf Stonecunning, `Mountain Miner`, Revealing relic, or `[F] Search`), bumping the exposed `rubble_wall` breaches it — **Iron Crowbar** opens cleanly (radius `5` noise, `+2T`), while bare-hands/weapon bashing rolls `1d6 + STR mod >= 4` (radius `8` loud crash mobilizing patrols, `+4T`), awarding **`+35 Delve XP`**.
+- **Clue-Linked Sealed Reliquary Vaults (`vault_seal`)**: Procedural floors with 4+ rooms carve a barred treasure alcove linked to **2 Runic Plinths** in separate rooms plus a **Carved Vault Relief (`note`)** giving compass clues to both seals. Activating both seals opens the vault portcullis with **`+50 Delve XP`** and records the feat in the Field Codex.
+- **Unlockable Vertical Rope-Shafts (`shortcut_shaft`)**: On Depth 2+ floors, unbolting a floor's iron service grate awards **`+35 Delve XP`** and permanently unlocks `dungeon.unlockedShortcutDepths` — adding a **`⛓ Rappel → Fl N`** fast-descent button on Floor 0 (Staging Clearing) and Floor 1 (`-5T` torchlight, bypassing already-cleared upper floors).
+
+### Expedition Field Codex & Bestiary (`[B]`)
+- **Bestiary Progression (`codex.bestiary`)**: Every creature kind progresses organically through 3 tiers:
+  - **Tier 1 (★☆☆ Sighted)**: Recorded automatically on LOS contact (sprite, faction, approximate HD, first-seen day/location).
+  - **Tier 2 (★★☆ Studied)**: Unlocked on first kill or parley (reveals exact HD, AC, Attack/Damage, Morale, and XP).
+  - **Tier 3 (★★★ Mastered)**: Unlocked at 3 kills (or 1 kill for Bosses / 5+ HD foes), upon triggering a resistance/weakness in combat (e.g., `resistMundane`, `bluntVulnerable`, `weakFire`, regeneration), by studying an **Ancient Dungeon Library** (works for non-arcane parties too!), or via **Town Scholar Research (`30 GP`)** inside the Codex. Awards **`+25 Delve XP`** per newly mastered species and displays full tactical tags & advice.
+- **Field Notes & Exploration Atlas**: Automatically archives every read dungeon clue/note, vault relief, library study, shrine, and visited overworld landmark, plus live Overworld Cartography `%`, discovered biomes & rules, and Dungeon Architecture feats.
 
 ### Stealth `[X]`, Pick Pocket `[V]` & 2d6 Reaction Parley
 - **Stealth**: Roll `1d100 <= stealthPct`. Out of combat shrinks enemy aggro to `2` tiles (`3` bosses/undead); in combat (costs action, requires not adjacent to alert foe) sets up Shadow Backstab (`+4 ATK`, `×2`/`×3` dmg).
