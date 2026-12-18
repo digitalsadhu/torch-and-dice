@@ -9,7 +9,6 @@ import {
 import {
   ALL_HERO_CLASSES,
   applyLevelUp,
-  ARCANE_SPELLS,
   createHero,
   createHireling,
   DIVINE_SPELLS,
@@ -518,15 +517,17 @@ export function migrateCampaignState(parsed: CampaignState): CampaignState | nul
       if (typeof m.movesRemaining !== 'number') m.movesRemaining = m.hasMoved ? 0 : maxM;
       if (!Array.isArray(m.spellbook)) {
         if (m.heroClass === 'magic-user' || m.heroClass === 'elf') {
-          m.spellbook = [...ARCANE_SPELLS];
+          const existing = Array.isArray(m.spellsMemorized) ? [...new Set(m.spellsMemorized)] : [];
+          m.spellbook =
+            existing.length > 0
+              ? existing
+              : m.heroClass === 'magic-user'
+                ? ['sleep', 'magic-missile']
+                : ['magic-missile', 'sleep'];
         } else if (m.heroClass === 'cleric') {
           m.spellbook = [...DIVINE_SPELLS];
         } else {
           m.spellbook = [];
-        }
-      } else if (m.heroClass === 'magic-user' || m.heroClass === 'elf') {
-        for (const sp of ARCANE_SPELLS) {
-          if (!m.spellbook.includes(sp)) m.spellbook.push(sp);
         }
       } else if (m.heroClass === 'cleric') {
         for (const sp of DIVINE_SPELLS) {
@@ -565,18 +566,24 @@ export function migrateCampaignState(parsed: CampaignState): CampaignState | nul
           m.ringTrait = undefined;
         }
 
-        // Backfill newly unlocked B/X spell slots for existing saved Lv 3+ casters (e.g. Lv 3 MU -> Lv 2 slot!)
+        // Backfill newly unlocked B/X spell slots strictly from the caster's known spellbook (Spell-Hunter compliant!)
         const slotLevels = getSpellSlotLevels(m);
         if (slotLevels.length > m.spellsMemorized.length) {
           while (m.spellsMemorized.length < slotLevels.length) {
             const slotLv = slotLevels[m.spellsMemorized.length];
-            const nextSp =
-              slotLv >= 2
-                ? m.heroClass === 'cleric'
-                  ? 'bless'
-                  : 'web'
-                : (m.spellbook.find((sp) => SPELLS[sp]?.level === 1) ??
-                    (m.heroClass === 'cleric' ? 'cure-light-wounds' : 'magic-missile'));
+            let nextSp: typeof m.spellsMemorized[number];
+            if (m.heroClass === 'cleric') {
+              nextSp = slotLv >= 3 ? 'striking' : slotLv === 2 ? 'bless' : 'cure-light-wounds';
+            } else {
+              const eligibleKnown = m.spellbook
+                .filter((sp) => (SPELLS[sp]?.level ?? 99) <= slotLv)
+                .sort((a, b) => (SPELLS[b]?.level ?? 1) - (SPELLS[a]?.level ?? 1));
+              nextSp =
+                eligibleKnown.find((sp) => !m.spellsMemorized.includes(sp)) ??
+                eligibleKnown[0] ??
+                m.spellbook[0] ??
+                'magic-missile';
+            }
             m.spellsMemorized.push(nextSp);
             m.spellsRemaining.push(nextSp);
           }

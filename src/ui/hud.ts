@@ -5642,6 +5642,9 @@ export class HudController {
     }
 
     const idCost = this.controller.getIdentifyCost();
+    const availInkGp = isTown
+      ? this.controller.getAvailableTownGp()
+      : state.carriedGp + state.treasuryGp;
     const packHtml =
       state.pack.length > 0
         ? state.pack
@@ -5707,13 +5710,23 @@ export class HudController {
                     if (!spDef) return '';
                     const known = isArcane && member.spellbook.includes(spId);
                     const copyCost = this.controller.getSpellCopyCost(spId);
+                    const canAffordInk = copyCost <= availInkGp;
                     if (!isArcane) {
                       return `<span class="pill-badge magic">${esc(spDef.name)} [L${spDef.level}]</span>`;
                     }
                     if (known) {
                       return `<span class="pill-badge">${esc(spDef.name)} ✓</span>`;
                     }
-                    return `<button type="button" class="btn btn-sm btn-gold" data-action="copy-enemy-book" data-item-id="${item.id}" data-member-id="${member.id}" data-spell-id="${spId}" title="Transcribe ${esc(spDef.name)} into ${esc(member.name)}'s Spellbook (100% success)">Copy ${esc(spDef.name)} [L${spDef.level}]${copyCost > 0 ? ` (${copyCost}g)` : ' (Free)'}</button>`;
+                    const costTag =
+                      copyCost === 0
+                        ? ' (Free)'
+                        : canAffordInk
+                          ? ` (${copyCost}g)`
+                          : ` (Need ${copyCost}g)`;
+                    const copyTip = canAffordInk
+                      ? `Transcribe ${esc(spDef.name)} into ${esc(member.name)}'s Spellbook (100% success)`
+                      : `Need ${copyCost} GP for rare inks (have ${availInkGp} GP) — free at a Town Mage’s Tower!`;
+                    return `<button type="button" class="btn btn-sm ${canAffordInk ? 'btn-gold' : ''}" data-action="copy-enemy-book" data-item-id="${item.id}" data-member-id="${member.id}" data-spell-id="${spId}" title="${copyTip}">Copy ${esc(spDef.name)} [L${spDef.level}]${costTag}</button>`;
                   })
                   .join(' ');
                 return `
@@ -5739,7 +5752,13 @@ export class HudController {
                 !member.spellbook.includes(item.spellId)
                   ? (() => {
                       const copyCost = this.controller.getSpellCopyCost(item.spellId);
-                      return `<button type="button" class="btn btn-sm btn-gold" data-action="copy-pack-scroll" data-item-id="${item.id}" data-member-id="${member.id}" title="Consume scroll to permanently inscribe ${esc(SPELLS[item.spellId].name)} into ${esc(member.name)}'s Spellbook (100% success)">Copy to Book${copyCost > 0 ? ` (${copyCost}g)` : ' (Free)'}</button>`;
+                      const canAffordInk = copyCost <= availInkGp;
+                      const costTag =
+                        copyCost === 0 ? ' (Free)' : canAffordInk ? ` (${copyCost}g)` : ` (Need ${copyCost}g)`;
+                      const copyTip = canAffordInk
+                        ? `Consume scroll to permanently inscribe ${esc(SPELLS[item.spellId].name)} into ${esc(member.name)}'s Spellbook (100% success)`
+                        : `Need ${copyCost} GP for rare inks (have ${availInkGp} GP) — free at a Town Mage’s Tower!`;
+                      return `<button type="button" class="btn btn-sm ${canAffordInk ? 'btn-gold' : ''}" data-action="copy-pack-scroll" data-item-id="${item.id}" data-member-id="${member.id}" title="${copyTip}">Copy to Book${costTag}</button>`;
                     })()
                   : '';
 
