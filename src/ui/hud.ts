@@ -307,6 +307,7 @@ export class HudController {
     }
 
     const forgiving = Boolean(this.controller.state.world.forgivingMode);
+    this.chronicleEl.setAttribute('aria-label', 'Adventurer’s Field Manual');
     this.chronicleEl.innerHTML = `
       <div class="dialog-shell" style="max-inline-size:640px;">
         <div class="panel-header">
@@ -383,6 +384,7 @@ export class HudController {
         </div>`;
     }).join('');
 
+    this.chronicleEl.setAttribute('aria-label', 'Campaign Saves, Backups and Transfer Codes');
     this.chronicleEl.innerHTML = `
       <div class="dialog-shell" style="max-inline-size:660px;">
         <div class="dialog-header">
@@ -539,6 +541,7 @@ export class HudController {
             .join('')
         : '<div style="font-size:11px;color:#8ea2bc;padding:6px;">No items stashed in cart bed.</div>';
 
+    this.chronicleEl.setAttribute('aria-label', `${meta.name} Cargo Manifest`);
     this.chronicleEl.innerHTML = `
       <div class="dialog-shell" style="max-inline-size:690px;">
         <div class="dialog-header">
@@ -1047,6 +1050,7 @@ export class HudController {
       )
       .join('');
 
+    this.chronicleEl.setAttribute('aria-label', 'Wilderness Camp — Cooking and Night Watch');
     this.chronicleEl.innerHTML = `
       <div class="dialog-shell" style="max-inline-size:580px;">
         <div class="panel-header">
@@ -1131,6 +1135,7 @@ export class HudController {
         </div>`;
     }
 
+    this.chronicleEl.setAttribute('aria-label', 'Dragon’s Bones — Tavern Dice Table');
     this.chronicleEl.innerHTML = `
       <div class="dialog-shell" style="max-inline-size:560px;">
         <div class="panel-header">
@@ -1223,6 +1228,7 @@ export class HudController {
         </div>`;
     }
 
+    this.chronicleEl.setAttribute('aria-label', 'Borderland Stronghold and Domain');
     this.chronicleEl.innerHTML = `
       <div class="dialog-shell" style="max-inline-size:620px;">
         <div class="panel-header">
@@ -1288,6 +1294,7 @@ export class HudController {
             .join('')
         : `<div class="town-row-sub" style="padding:4px 2px;">No comrades lost yet — may your torches burn long.</div>`;
 
+    this.chronicleEl.setAttribute('aria-label', 'The Karameikan Herald and Memorial Ledger');
     this.chronicleEl.innerHTML = `
       <div class="dialog-shell" style="max-inline-size:660px;">
         <div class="panel-header">
@@ -1317,6 +1324,7 @@ export class HudController {
 
   public showLootModal(info: LootAcquiredInfo): void {
     this.activeLootInfo = info;
+    this.lootEl.setAttribute('aria-label', info.title || 'Treasure and Spoils Acquired');
     this.renderLootModal();
     if (!this.lootEl.open) {
       this.lootEl.showModal();
@@ -1325,6 +1333,7 @@ export class HudController {
 
   public showDiscoveryModal(info: DiscoveryModalInfo): void {
     this.activeLootInfo = null;
+    this.lootEl.setAttribute('aria-label', info.title || info.eyebrow || 'Discovery');
     const themeClass = info.tone === 'magic' ? 'loot-theme-magic' : 'loot-theme-gold';
     const accentColor =
       info.tone === 'good'
@@ -2676,6 +2685,13 @@ export class HudController {
       ? `<button type="button" class="btn" data-action="close-door" ${acted ? 'disabled' : ''} title="Costs Action: Slam an adjacent empty open doorway shut to cut enemy line of sight!">[O] Close Door</button>`
       : '';
 
+    const healPotions = this.controller.getCombatHealPotions();
+    const lowHp = Boolean(actor && actor.hp / Math.max(1, actor.maxHp) <= 0.45);
+    const combatPotionBtn =
+      healPotions.length > 0
+        ? `<button type="button" class="btn ${lowHp && !acted ? 'btn-gold' : ''}" data-action="combat-drink-potion" ${acted ? 'disabled' : ''} title="Costs Action: Drink ${esc(healPotions[0].name)} from your Expedition Pack (${healPotions.length} available)">🧪 Potion (${healPotions.length})</button>`
+        : '';
+
     this.actionBarEl.innerHTML = `
       <button type="button" class="btn ${mode === 'move_or_attack' || mode === 'attack' ? 'active' : ''}" data-action="combat-mode" data-mode="attack" ${acted ? 'disabled' : ''}>[1] ${subdueOn ? 'Subdue' : 'Attack'}</button>
       ${chargeBtn}
@@ -2684,6 +2700,7 @@ export class HudController {
       ${subdueBtn}
       ${slot2Html}
       ${slot3Html}
+      ${combatPotionBtn}
       <button type="button" class="btn" data-action="combat-guard" ${acted ? 'disabled' : ''}>[4] Guard (+2AC)</button>
       ${combatCloseDoorBtn}
       ${endTurnBtn}
@@ -7095,6 +7112,9 @@ export class HudController {
         }
         case 'combat-guard':
           this.controller.performGuard();
+          break;
+        case 'combat-drink-potion':
+          this.controller.drinkCombatHealPotion();
           break;
         case 'combat-subdue-toggle':
           this.controller.toggleSubdueMode();

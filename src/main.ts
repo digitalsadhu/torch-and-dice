@@ -70,7 +70,7 @@ async function bootstrap(): Promise<void> {
   const activeSlot = saveStore.getActiveSlot();
   const existingSlots = await saveStore.listSlots();
   if (existingSlots[activeSlot]) {
-    await controller.loadFromSlot(activeSlot);
+    await controller.loadFromSlot(activeSlot, { silent: true });
   }
 
   let hudRef: HudController | null = null;

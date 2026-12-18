@@ -26,6 +26,9 @@ export class CanvasRenderer {
   private heatBuffer = new Float32Array(8 * 4);
   private cameraX = 0;
   private cameraY = 0;
+  private wasInCombat = false;
+  private combatCamTargetX = 0;
+  private combatCamTargetY = 0;
   private lastFrameTime = 0;
   private lastSceneKey = '';
   private rafId: number | null = null;
@@ -226,6 +229,7 @@ export class CanvasRenderer {
       this.controller.vfx.resetVisualPositions();
       this.cameraX = 0;
       this.cameraY = 0;
+      this.wasInCombat = false;
     }
 
     const rect = this.canvas.getBoundingClientRect();
@@ -402,13 +406,52 @@ export class CanvasRenderer {
     const cal = getCalendarDate(this.controller.state.world.day);
     const seasonMeta = SEASON_META[cal.season];
 
+    const inCombat = this.controller.state.combat.active;
     const focusMember = this.controller.getActiveCombatMember() ?? this.controller.getLeader();
     const focusVis = focusMember
       ? this.controller.vfx.getVisualTilePos(focusMember.id, focusMember.x, focusMember.y, now)
       : { x: floor.stairsUp.x, y: floor.stairsUp.y, hopPx: 0, moving: false };
 
-    const desiredCamX = focusVis.x * TILE_PX + TILE_PX / 2 - viewW / 2;
-    const desiredCamY = focusVis.y * TILE_PX + TILE_PX / 2 - viewH / 2;
+    let desiredCamX = focusVis.x * TILE_PX + TILE_PX / 2 - viewW / 2;
+    let desiredCamY = focusVis.y * TILE_PX + TILE_PX / 2 - viewH / 2;
+
+    if (inCombat) {
+      const actorWx = focusVis.x * TILE_PX + TILE_PX / 2;
+      const actorWy = focusVis.y * TILE_PX + TILE_PX / 2;
+      if (!this.wasInCombat) {
+        // On combat start, frame the encounter centroid (party + visible hostiles), clamped so active actor stays well in view
+        const pts: Array<{ x: number; y: number }> = [];
+        for (const p of this.controller.getLivingParty()) {
+          pts.push({ x: p.x * TILE_PX + TILE_PX / 2, y: p.y * TILE_PX + TILE_PX / 2 });
+        }
+        for (const mon of floor.monsters) {
+          if (mon.alive && mon.disposition !== 'truce' && mon.disposition !== 'surrendered' && visible.has(`${mon.x},${mon.y}`)) {
+            pts.push({ x: mon.x * TILE_PX + TILE_PX / 2, y: mon.y * TILE_PX + TILE_PX / 2 });
+          }
+        }
+        const avgX = pts.length > 0 ? pts.reduce((s, p) => s + p.x, 0) / pts.length : actorWx;
+        const avgY = pts.length > 0 ? pts.reduce((s, p) => s + p.y, 0) / pts.length : actorWy;
+        const maxShiftX = Math.max(0, viewW * 0.25);
+        const maxShiftY = Math.max(0, viewH * 0.25);
+        const clampedX = Math.max(actorWx - maxShiftX, Math.min(actorWx + maxShiftX, avgX));
+        const clampedY = Math.max(actorWy - maxShiftY, Math.min(actorWy + maxShiftY, avgY));
+        this.combatCamTargetX = clampedX - viewW / 2;
+        this.combatCamTargetY = clampedY - viewH / 2;
+      } else {
+        // Deadzone combat camera: keep targets steady between turns unless the active hero nears viewport edges!
+        const marginX = Math.min(viewW * 0.22, TILE_PX * 3);
+        const marginY = Math.min(viewH * 0.22, TILE_PX * 2.5);
+        const screenX = actorWx - this.combatCamTargetX;
+        const screenY = actorWy - this.combatCamTargetY;
+        if (screenX < marginX) this.combatCamTargetX = actorWx - marginX;
+        else if (screenX > viewW - marginX) this.combatCamTargetX = actorWx - (viewW - marginX);
+        if (screenY < marginY) this.combatCamTargetY = actorWy - marginY;
+        else if (screenY > viewH - marginY) this.combatCamTargetY = actorWy - (viewH - marginY);
+      }
+      desiredCamX = this.combatCamTargetX;
+      desiredCamY = this.combatCamTargetY;
+    }
+    this.wasInCombat = inCombat;
 
     if (this.cameraX === 0 && this.cameraY === 0) {
       this.cameraX = desiredCamX;
@@ -1262,6 +1305,20 @@ export class CanvasRenderer {
 
       if (this.controller.state.combat.active && m.facing) {
         this.drawFacingChevron(ctx, sx, sy, m.facing, 'rgba(130, 224, 255, 0.88)');
+      } else if (!this.controller.state.combat.active && i === 0 && living.length > 1) {
+        // Subtle golden point-leader marker so it's always obvious who is in front after reversing
+        const cx = sx + TILE_PX / 2;
+        const cy = sy + pBob + 3;
+        ctx.fillStyle = '#ffd859';
+        ctx.beginPath();
+        ctx.moveTo(cx, cy - 5);
+        ctx.lineTo(cx + 4, cy + 1);
+        ctx.lineTo(cx - 4, cy + 1);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(12, 18, 28, 0.9)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
       }
 
       if ((m.paralyzedRounds ?? 0) > 0) {

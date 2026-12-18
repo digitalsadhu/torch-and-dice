@@ -295,6 +295,7 @@ export class GameController {
   public overworldAutoPath: Array<{ q: number; r: number }> = [];
   public townPendingAction: TownPanelAction | null = null;
   public activeInteriorStationId: InteriorStationId | null = null;
+  private pendingBarrelConfirmId: string | null = null;
   public onTownPanelAction?: (action: TownPanelAction) => void;
   public onSleepTransition?: (info: SleepTransitionInfo) => void;
   public onBossDefeated?: (info: BossDefeatBannerInfo) => void;
@@ -455,10 +456,14 @@ export class GameController {
     this.emit();
   }
 
-  public async loadFromSlot(slot: SaveSlotId): Promise<boolean> {
+  public async loadFromSlot(slot: SaveSlotId, opts?: { silent?: boolean }): Promise<boolean> {
     const loaded = await saveStore.loadFromSlot(slot);
     if (!loaded) return false;
-    this.applyLoadedCampaign(loaded, slot, `Loaded Campaign Slot ${slot} (Day ${loaded.world.day}).`);
+    this.applyLoadedCampaign(
+      loaded,
+      slot,
+      opts?.silent ? undefined : `Loaded Campaign Slot ${slot} (Day ${loaded.world.day}).`
+    );
     return true;
   }
 
@@ -10452,6 +10457,7 @@ export class GameController {
     }
 
     // Advance party in Marching Order
+    this.pendingBarrelConfirmId = null;
     sfx.play('step');
     const living = this.getLivingParty();
     const prevPositions = living.map((m) => ({ x: m.x, y: m.y }));
@@ -11885,6 +11891,7 @@ export class GameController {
           hasLineOfSight(floor, leader.x, leader.y, p.x, p.y)
       );
       if (remoteBarrel) {
+        if (!this.confirmSafeOilBarrelDetonation(floor, remoteBarrel)) return;
         this.detonateOilBarrel(floor, remoteBarrel, leader.name);
         this.advanceExplorationTurn(floor);
         this.recomputeVisibility();
@@ -12185,12 +12192,38 @@ export class GameController {
     }
 
     if (prop.kind === 'oil_barrel') {
+      if (!this.confirmSafeOilBarrelDetonation(floor, prop)) return;
       this.detonateOilBarrel(floor, prop, leader.name);
       this.advanceExplorationTurn(floor);
       this.recomputeVisibility();
       if (!this.isPartyWiped()) this.checkForCombatTrigger();
       this.emit();
     }
+  }
+
+  private confirmSafeOilBarrelDetonation(floor: DungeonFloor, barrel: PropEntity): boolean {
+    const endangered = this.getLivingParty().filter(
+      (m) => Math.abs(m.x - barrel.x) <= 1 && Math.abs(m.y - barrel.y) <= 1
+    );
+    if (endangered.length === 0) {
+      this.pendingBarrelConfirmId = null;
+      return true;
+    }
+    if (this.pendingBarrelConfirmId === barrel.id) {
+      this.pendingBarrelConfirmId = null;
+      return true;
+    }
+    this.pendingBarrelConfirmId = barrel.id;
+    const names = endangered.map((m) => m.name).join(', ');
+    sfx.play('alarm');
+    this.spawnFloat(barrel.x, barrel.y, '3×3 BLAST!', '#ffae42');
+    this.addLog(
+      `DANGER! ${names} ${endangered.length === 1 ? 'is' : 'are'} inside the Volatile Oil Cask’s 3×3 blast radius! Step 2+ tiles away, or click / press [E] again to ignite anyway.`,
+      'warn'
+    );
+    void floor;
+    this.emit();
+    return false;
   }
 
   private detonateOilBarrel(floor: DungeonFloor, barrel: PropEntity, triggerName?: string): void {
@@ -14757,8 +14790,37 @@ export class GameController {
     actor.hasActed = true;
     this.spawnFloat(actor.x, actor.y, 'GUARD +2 AC', '#7fd4ff');
     this.addLog(`${actor.name} raises guard (+2 AC until next round).`, 'normal');
+    if (actor.hp / Math.max(1, actor.maxHp) <= 0.45 && this.getCombatHealPotions().length > 0) {
+      this.addLog(
+        `Tip: ${actor.name} is wounded (${actor.hp}/${actor.maxHp} HP) and you have Healing Potions — click Potion on the bar (or [I] Pack) to drink!`,
+        'warn'
+      );
+    }
     this.checkCombatEndOrAdvance(false);
     this.emit();
+  }
+
+  public getCombatHealPotions(): InventoryItem[] {
+    return this.state.pack.filter(
+      (i) =>
+        i.category === 'potion' &&
+        i.identified &&
+        (i.potionEffect === 'heal' || i.potionEffect === 'troll_regen')
+    );
+  }
+
+  public drinkCombatHealPotion(): void {
+    if (!this.state.combat.active || this.state.combat.phase !== 'party') return;
+    const actor = this.getActiveCombatMember();
+    if (!actor || actor.hasActed) return;
+    const potions = this.getCombatHealPotions();
+    const picked = potions.find((p) => p.potionEffect === 'heal') ?? potions[0];
+    if (!picked) {
+      this.addLog('No identified Healing Potions in your Expedition Pack!', 'warn');
+      this.emit();
+      return;
+    }
+    this.useOrEquipPackItem(picked.id, actor.id);
   }
 
   public endActiveMemberTurn(): void {
@@ -15292,6 +15354,7 @@ export class GameController {
       (p) => p.kind === 'oil_barrel' && !p.used && p.x === tx && p.y === ty
     );
     if (clickedBarrel && targetables.has(key)) {
+      if (!this.confirmSafeOilBarrelDetonation(floor, clickedBarrel)) return;
       if (mode === 'cast_mm') {
         const src = this.consumeSpellOrScroll(actor, 'magic-missile');
         if (!src) return;
@@ -15360,6 +15423,7 @@ export class GameController {
       const reachable = this.getReachableTilesForActive().tiles;
       const stepCost = reachable.get(key);
       if (stepCost !== undefined) {
+        this.pendingBarrelConfirmId = null;
         actor.facing = this.computeFacing(actor.x, actor.y, tx, ty, actor.facing);
         actor.x = tx;
         actor.y = ty;
@@ -15369,8 +15433,120 @@ export class GameController {
         this.recomputeVisibility();
         this.checkCombatEndOrAdvance();
         this.emit();
+        return;
       }
     }
+
+    // Provide clear feedback instead of a silent no-op when clicking an invalid combat target!
+    const isExplicitActionMode = mode !== 'move_or_attack' && mode !== 'attack';
+    if (clickedMonster || isExplicitActionMode) {
+      this.explainInvalidCombatTarget(floor, actor, mode, tx, ty, clickedMonster);
+    }
+  }
+
+  private explainInvalidCombatTarget(
+    floor: DungeonFloor,
+    actor: PartyMember,
+    mode: CombatActionMode,
+    tx: number,
+    ty: number,
+    clickedMonster?: MonsterEntity
+  ): void {
+    const key = `${tx},${ty}`;
+    const targetLabel = clickedMonster ? clickedMonster.name : 'that tile';
+    if (actor.hasActed) {
+      this.addLog(`${actor.name} has already acted this round.`, 'warn');
+      this.emit();
+      return;
+    }
+    if (
+      mode === 'cast_cure' ||
+      mode === 'cast_prot_evil' ||
+      mode === 'cast_invis' ||
+      mode === 'cast_prot_missiles' ||
+      mode === 'cast_striking' ||
+      mode === 'cast_cure_disease' ||
+      mode === 'cast_remove_curse'
+    ) {
+      this.addLog('Select an adjacent living ally (within 1 tile) for this spell.', 'warn');
+      this.emit();
+      return;
+    }
+    if (mode === 'charge') {
+      this.addLog(
+        `Cannot Charge ${targetLabel} — requires a clear straight line of 2+ tiles to a visible enemy.`,
+        'warn'
+      );
+      this.emit();
+      return;
+    }
+    if (clickedMonster && (clickedMonster.disposition === 'truce' || clickedMonster.disposition === 'surrendered')) {
+      this.addLog(`${clickedMonster.name} is currently non-hostile (${clickedMonster.disposition}).`, 'warn');
+      this.emit();
+      return;
+    }
+    if (mode === 'cast_hold' && clickedMonster?.undead) {
+      this.addLog(`Hold Person only affects living foes — ${clickedMonster.name} is Undead!`, 'warn');
+      this.emit();
+      return;
+    }
+    if (mode === 'cast_charm' && clickedMonster) {
+      const fac = this.getMonsterFaction(clickedMonster);
+      if (
+        clickedMonster.undead ||
+        clickedMonster.boss ||
+        (fac !== 'goblinoid' && fac !== 'giant' && fac !== 'humanoid')
+      ) {
+        this.addLog(`Charm Person only affects non-boss humanoids (${clickedMonster.name} is immune).`, 'warn');
+        this.emit();
+        return;
+      }
+    }
+    if (mode === 'throw_holy_water' && clickedMonster && !clickedMonster.undead && !clickedMonster.unholy) {
+      this.addLog(`Holy Water only harms Undead and Unholy foes (${clickedMonster.name} is unaffected).`, 'warn');
+      this.emit();
+      return;
+    }
+
+    const weapon = getMemberWeapon(actor);
+    const maxRange =
+      mode === 'throw_oil' || mode === 'throw_holy_water'
+        ? 4
+        : mode === 'attack' || mode === 'move_or_attack'
+          ? weapon.range
+          : 6;
+
+    if (maxRange > 1 && this.isPartyInDarkness() && (mode === 'attack' || mode === 'move_or_attack')) {
+      this.addLog('Pitch darkness — cannot fire ranged weapons without light!', 'warn');
+      this.emit();
+      return;
+    }
+
+    if (maxRange === 1 && clickedMonster) {
+      const manhattan = Math.abs(tx - actor.x) + Math.abs(ty - actor.y);
+      if (manhattan > 1) {
+        this.addLog(
+          `${clickedMonster.name} is out of melee reach — step orthogonally adjacent to strike!`,
+          'warn'
+        );
+        this.emit();
+        return;
+      }
+    }
+
+    const dist = Math.hypot(tx - actor.x, ty - actor.y);
+    if (!this.visibility.visible.has(key)) {
+      this.addLog(`Cannot target ${targetLabel} — out of sight!`, 'warn');
+    } else if (!hasLineOfSight(floor, actor.x, actor.y, tx, ty)) {
+      this.addLog(`No line of sight to ${targetLabel}!`, 'warn');
+    } else if (dist > maxRange) {
+      this.addLog(`${targetLabel} is out of range (max ${maxRange} tile${maxRange === 1 ? '' : 's'}).`, 'warn');
+    } else if (!isWalkableTile(floor.tiles[ty]?.[tx] ?? 'wall')) {
+      this.addLog(`Target an open floor tile within ${maxRange} tiles and line of sight.`, 'warn');
+    } else {
+      this.addLog(`Cannot target ${targetLabel} with the selected action.`, 'warn');
+    }
+    this.emit();
   }
 
   private handleCombatDirectionalInput(dx: number, dy: number): void {
@@ -17638,7 +17814,8 @@ export class GameController {
     member: PartyMember,
     dmg: number,
     sourceName: string,
-    canSplinterShield = false
+    canSplinterShield = false,
+    onHitLanded?: (finalDmg: number) => void
   ): boolean {
     // Ring of Fire Resistance (fire_ward) halves fire/oil/flame/lava/breath damage!
     if (
@@ -17689,6 +17866,7 @@ export class GameController {
       return false;
     }
 
+    onHitLanded?.(dmg);
     member.hp -= dmg;
     if (member.hp > 0) {
       // Gritty OSR Battle Scar: surviving a heavy lethal-range blow at 1–2 HP leaves a permanent mark!
@@ -17956,6 +18134,19 @@ export class GameController {
       this.addLog(
         `Survivors recover ${member.name}'s gear into the Expedition Pack: ${recovered.join(', ')}.`,
         'gold'
+      );
+    }
+
+    const encAfter = computePartyEncumbrance(this.state);
+    if (encAfter.tier === 'overloaded') {
+      this.addLog(
+        `OVERLOADED (${encAfter.loadCn}/${encAfter.capacityCn} cn)! Without ${member.name}’s carry strength, the recovered gear puts the party over capacity (-2 MV, -1 AC, -1 Init, 2× torch burn) — drop or stash heavy gear in [I] Pack!`,
+        'warn'
+      );
+    } else if (encAfter.tier === 'heavy') {
+      this.addLog(
+        `HEAVY LOAD (${encAfter.loadCn}/${encAfter.capacityCn} cn) after losing ${member.name}’s carry capacity (-1 MV).`,
+        'warn'
       );
     }
   }
@@ -18787,21 +18978,21 @@ export class GameController {
     }
 
     const dmg = rollDie(m.damageSides);
-    const landed = this.damagePartyMember(target, dmg, m.name, true);
+    const landed = this.damagePartyMember(target, dmg, m.name, true, (finalDmg) => {
+      sfx.play(m.boss ? 'crit' : 'hit');
+      this.vfx.addEntityBump(target.id, m.x, m.y, target.x, target.y, 6);
+      this.vfx.spawnSlash(m.x, m.y, target.x, target.y, Boolean(m.boss), '#ff6e59');
+      this.spawnEffect('hit_flash', target.x, target.y, target.x, target.y, '#ff4d4d', 260);
+      this.spawnFloat(target.x, target.y, `-${finalDmg}`, '#ff5c5c');
+      this.addLog(
+        `${m.name} ${ranged ? 'shoots' : 'strikes'} ${target.name} (${d20}+${atk} vs AC ${targetAc}) for ${finalDmg} dmg!${tactTags.length > 0 ? ` [${tactTags.join(' · ')}]` : ''}`,
+        'danger'
+      );
+    });
     if (!landed) {
       // Shield Splintered / Magic Shield Discharged — blow and on-hit riders completely cancelled!
       return;
     }
-
-    sfx.play(m.boss ? 'crit' : 'hit');
-    this.vfx.addEntityBump(target.id, m.x, m.y, target.x, target.y, 6);
-    this.vfx.spawnSlash(m.x, m.y, target.x, target.y, Boolean(m.boss), '#ff6e59');
-    this.spawnEffect('hit_flash', target.x, target.y, target.x, target.y, '#ff4d4d', 260);
-    this.spawnFloat(target.x, target.y, `-${dmg}`, '#ff5c5c');
-    this.addLog(
-      `${m.name} ${ranged ? 'shoots' : 'strikes'} ${target.name} (${d20}+${atk} vs AC ${targetAc}) for ${dmg} dmg!${tactTags.length > 0 ? ` [${tactTags.join(' · ')}]` : ''}`,
-      'danger'
-    );
 
     if (!target.alive || !m.special) return;
 
