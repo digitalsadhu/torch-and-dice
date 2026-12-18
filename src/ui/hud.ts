@@ -2886,7 +2886,7 @@ export class HudController {
         : enc.tier === 'heavy'
           ? `HEAVY (>70% — ${encBreakdown}): -1 Combat MV. Keep load under 100% to avoid Overload.`
           : `LIGHT LOAD (${encBreakdown}): No penalties (1 GP = 1 cn; banked gold weighs 0 cn).`;
-    const loadStatHtml = `<span class="top-stat" title="${esc(loadTip)}${state.supplies.floatingDiscActive ? ' · Floating Disc (+500 cn) active!' : ''}"><span class="label">LOAD</span> <span class="${encClass}">${enc.loadCn}/${enc.capacityCn}${encLabel}${state.supplies.floatingDiscActive ? ' [DISC]' : ''}</span></span>`;
+    const loadStatHtml = `<span class="top-stat" title="${esc(loadTip)}${state.supplies.floatingDiscActive ? ' · Floating Disc (+2000 cn) active!' : ''}"><span class="label">LOAD</span> <span class="${encClass}">${enc.loadCn}/${enc.capacityCn}${encLabel}${state.supplies.floatingDiscActive ? ' [DISC]' : ''}</span></span>`;
 
     if (isOverworld) {
       const ow = this.controller.getOverworldState();
@@ -3830,7 +3830,7 @@ export class HudController {
         }
         ${
           discCharges > 0 && !state.supplies.floatingDiscActive
-            ? `<button type="button" class="btn" data-action="cast-explore-utility" data-spell="floating-disc" title="Cast Floating Disc: +500 cn carrying capacity for this delve!">Disc +500 (${discCharges})</button>`
+            ? `<button type="button" class="btn" data-action="cast-explore-utility" data-spell="floating-disc" title="Cast Floating Disc: +2000 cn carrying capacity for this delve!">Disc +2000 (${discCharges})</button>`
             : ''
         }
         ${
@@ -7314,7 +7314,7 @@ export class HudController {
           }
           if (!isTown && hasReady('floating-disc') && !state.supplies.floatingDiscActive) {
             utilityCastButtons.push(
-              `<button type="button" class="btn btn-sm btn-gold" data-action="cast-explore-utility" data-spell="floating-disc">Floating Disc (+500 cn)</button>`
+              `<button type="button" class="btn btn-sm btn-gold" data-action="cast-explore-utility" data-spell="floating-disc">Floating Disc (+2000 cn)</button>`
             );
           }
           if (hasReady('detect-magic')) {

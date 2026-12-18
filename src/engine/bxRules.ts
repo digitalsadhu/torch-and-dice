@@ -476,7 +476,7 @@ export const SPELLS: Record<SpellId, SpellDef> = {
     school: 'arcane',
     level: 1,
     range: 0,
-    description: 'Conjures a floating force disc adding +500 cn carrying capacity for this entire delve.',
+    description: 'Conjures a floating force disc adding +2000 cn carrying capacity for this entire delve.',
   },
   'protection-from-evil': {
     id: 'protection-from-evil',
@@ -897,7 +897,7 @@ export function computePartyEncumbrance(state: CampaignState): EncumbranceSummar
     capacityCn += 200;
   }
   if (state.supplies.floatingDiscActive && living.length > 0) {
-    capacityCn += 500;
+    capacityCn += 2000;
   }
   if (state.supplies.hasPackMule && living.length > 0) {
     capacityCn += 350;

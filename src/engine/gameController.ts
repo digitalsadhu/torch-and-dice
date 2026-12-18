@@ -16287,7 +16287,7 @@ export class GameController {
 
     if (spellId === 'floating-disc') {
       if (this.state.supplies.floatingDiscActive) {
-        this.addLog('A Floating Disc is already trailing the party (+500 cn capacity)!', 'normal');
+        this.addLog('A Floating Disc is already trailing the party (+2000 cn capacity)!', 'normal');
         this.emit();
         return;
       }
@@ -16296,9 +16296,9 @@ export class GameController {
       this.state.supplies.floatingDiscActive = true;
       sfx.play('magic');
       this.vfx.spawnArcaneImpact(caster.x, caster.y, '103, 220, 255');
-      this.spawnFloat(caster.x, caster.y, 'DISC +500cn!', '#67dcff');
+      this.spawnFloat(caster.x, caster.y, 'DISC +2000cn!', '#67dcff');
       this.addLog(
-        `${caster.name} conjures a FLOATING DISC${src === 'scroll' ? ' (Scroll)' : ''} — +500 cn carrying capacity for this delve!`,
+        `${caster.name} conjures a FLOATING DISC${src === 'scroll' ? ' (Scroll)' : ''} — +2000 cn carrying capacity for this delve!`,
         'magic'
       );
       this.emit();
@@ -26254,7 +26254,7 @@ export class GameController {
       sfx.play('chest');
       this.spawnFloat(cx, cy, 'OWAH TAGOO SIAM!', '#ffe98a');
       this.addLog(
-        'COFFIN #7 OPENED!! Inside lie a Treasure Map (500 GP behind Room 1’s west secret wall!), a Scroll of Floating Disc (+500 cn carry activated!), and the Escape Riddle Scroll: "To exit from this awful place, the eastern corridor you must pace, and chant the magic words: OWAH TAGOO SIAM!"',
+        'COFFIN #7 OPENED!! Inside lie a Treasure Map (500 GP behind Room 1’s west secret wall!), a Scroll of Floating Disc (+2000 cn carry activated!), and the Escape Riddle Scroll: "To exit from this awful place, the eastern corridor you must pace, and chant the magic words: OWAH TAGOO SIAM!"',
         'gold'
       );
     } else if (coffin === 3) {

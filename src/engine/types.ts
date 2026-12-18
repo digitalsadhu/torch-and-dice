@@ -302,7 +302,7 @@ export interface PartySupplies {
   torchTurnsLeft: number;
   /** Remaining exploration turns of active magical Light spell (prevents pitch darkness!) */
   lightSpellTurns?: number;
-  /** Tenser's / B/X Floating Disc active for this delve (+500 cn carrying capacity!) */
+  /** Tenser's / B/X Floating Disc active for this delve (+2000 cn carrying capacity!) */
   floatingDiscActive?: boolean;
   oilFlasks: number;
   holyWaterVials?: number;

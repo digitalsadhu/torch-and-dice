@@ -150,7 +150,7 @@ PC Origins and Personal Ambitions are **campaign-provided**: the engine defines 
 - **Party Capacity (`computePartyEncumbrance`)**:
   - Per Hero: `420 + max(0, strMod * 60) + (ogre_strength ? 300 : 0)` cn.
   - Per Hireling: Porter `+800`, Torchbearer `+350`, Warhound `+100` cn.
-  - Global Bonuses: Master Outfitter (Lv 3 in any town) `+200 cn`, `Floating Disc` spell `+500 cn`, Stables Pack Mule `+350 cn` (+2 torch cap). Floor `400 cn`.
+  - Global Bonuses: Master Outfitter (Lv 3 in any town) `+200 cn`, `Floating Disc` spell `+2000 cn`, Stables Pack Mule `+350 cn` (+2 torch cap). Floor `400 cn`.
 - **Party Load (`loadCn`)**: Equipped gear + Pack items + Supplies (Torch `30`, Oil `10`, Holy Water `10`, Spike `5`, 10' Pole `40`, Thieves' Tools `10`, Crowbar `20`, Rations `0` on party / `5` in cart) + **Unbanked Gold (`carriedGp + treasuryGp` at `1 cn/GP`)**. Bank Vault gold and House Stash items weigh **`0 cn`**.
 - **Encumbrance Tiers (`loadCn / capacityCn`)**:
 
