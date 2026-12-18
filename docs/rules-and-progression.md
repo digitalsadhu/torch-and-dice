@@ -178,7 +178,13 @@ PC Origins and Personal Ambitions are **campaign-provided**: the engine defines 
   - *Lv 2*: `hold-person`, `bless`, `find-traps`
   - *Lv 3*: `striking`, `cure-disease`, `continual-light`, `remove-curse`
 
-### Scroll Scribing & Transcription
+### Scroll Casting, Scribing & Transcription
+- **Who Can Cast Scrolls (Strict B/X Rules)**:
+  - **Arcane Scrolls** (`school === 'arcane'`): **Magic-Users & Elves only**. Can be tucked into their Scroll Case and cast as one-shot consumables—even if the scroll is a higher spell circle than their current slots.
+  - **Divine Scrolls** (`school === 'divine'`, e.g., `Cure Light Wounds`, `Cure Disease`, `Remove Curse`): **Clerics only** (requires a living Cleric in the party to read).
+  - Fighters, Dwarves, Halflings, Thieves, and Hirelings cannot read arcane or divine scrolls.
+- **Circle-Gated Transcription & Scribing**:
+  - Copying spells into a Spellbook (`copyPackScrollToSpellbook`, `copyCaseScrollToSpellbook`, `copyEnemySpellbookSpell`, `mageTowerLearnSpell`) and scribing new scroll copies (`scribeScroll`) require the caster to have unlocked slots of that spell circle (`Lv 1` for Circle 1, `Lv 3` for Circle 2, `Lv 5` for Circle 3). Higher-circle looted scrolls can still be kept to cast once or saved until reaching the required hero level.
 - **Copy Scroll / Enemy Spellbook (`getSpellCopyCost`)**: `50 * spellLv` GP in rare inks, or **0 GP (Free)** in any town with a built Mage's Tower (Lv 1+). Enemy grimoires (`BOSS_SPELLBOOK_DROPS`, 10 books) are non-consumptive.
 - **Scribe Scroll (`scribeScroll` at Arcane Emporium Lv 1+)**: Base `100 / 75 / 60 GP × spellLv` (Emporium Lv 1/2/3), discounted by Collegium reputation. Magic-Users on overworld night watch can also scribe 1 free Lv 1 scroll.
 - **Mage's Tower Archive (`mageTowerLearnSpell` / `mageTowerBuyScroll`)**: Learn `60 / 150 / 320 GP`; Buy Scroll `35 / 85 / 190 GP` (by spell circle 1/2/3).

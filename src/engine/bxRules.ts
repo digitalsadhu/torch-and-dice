@@ -707,6 +707,37 @@ export function getMaxSpellSlots(member: PartyMember): number {
   return getSpellSlotLevels(member).length;
 }
 
+/** Highest spell circle this hero currently has spell slots to cast (0 if none yet). */
+export function getMaxCastableSpellLevel(member: PartyMember): number {
+  const slots = getSpellSlotLevels(member);
+  return slots.length > 0 ? Math.max(...slots) : 0;
+}
+
+/** Minimum hero level required to unlock spell slots of `spellLevel` for a given class. */
+export function getRequiredHeroLevelForSpell(heroClass: HeroClass | undefined, spellLevel: number): number {
+  if (heroClass === 'cleric') {
+    if (spellLevel <= 1) return 2;
+    if (spellLevel === 2) return 4;
+    return 6;
+  }
+  if (heroClass === 'magic-user' || heroClass === 'elf') {
+    if (spellLevel <= 1) return 1;
+    if (spellLevel === 2) return 3;
+    return 5;
+  }
+  return 99;
+}
+
+/** Authentic B/X scroll permissions: Arcane scrolls -> Magic-User/Elf; Divine scrolls -> Cleric. */
+export function canCastScroll(member: PartyMember, spellId: SpellId): boolean {
+  if (!member.alive || member.kind !== 'hero' || !member.heroClass) return false;
+  const def = SPELLS[spellId];
+  if (!def) return false;
+  if (def.school === 'arcane') return isArcaneCaster(member);
+  if (def.school === 'divine') return member.heroClass === 'cleric';
+  return false;
+}
+
 export function isArcaneCaster(member: PartyMember): boolean {
   return member.kind === 'hero' && (member.heroClass === 'magic-user' || member.heroClass === 'elf');
 }

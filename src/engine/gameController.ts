@@ -171,6 +171,8 @@ import {
   getSpellSlotLevels,
   getThiefSkills,
   getTurnUndeadRequirement,
+  getMaxCastableSpellLevel,
+  getRequiredHeroLevelForSpell,
   isArcaneCaster,
   isIntelligentFaction,
   makeId,
@@ -2735,6 +2737,12 @@ export class GameController {
       if (synth) list.unshift(synth);
     }
     return list;
+  }
+
+  public getBuildingServiceChoices(
+    buildingId: BuildingId
+  ): Array<{ label: string; tag: string; stationId?: InteriorStationId | null }> {
+    return BUILDING_SERVICE_META[buildingId]?.choices ?? [];
   }
 
   public openServiceDialog(
@@ -8825,6 +8833,15 @@ export class GameController {
       this.emit();
       return;
     }
+    if (def.level > getMaxCastableSpellLevel(member)) {
+      const reqLv = getRequiredHeroLevelForSpell(member.heroClass, def.level);
+      this.addLog(
+        `${member.name} must reach Level ${reqLv} (Circle ${def.level} slots) before transcribing ${def.name} into their Spellbook!`,
+        'warn'
+      );
+      this.emit();
+      return;
+    }
     const cost = this.getMageTowerSpellPrice(spellId, 'learn');
     if (!this.spendTownGold(cost)) {
       this.addLog(`Need ${cost} GP to transcribe ${def.name} at the Mage’s Tower.`, 'warn');
@@ -9282,6 +9299,16 @@ export class GameController {
 
     if (!ARCANE_SPELLS.includes(spellId) || !member.spellbook.includes(spellId)) {
       this.addLog(`${member.name} does not know ${SPELLS[spellId]?.name ?? spellId} in their spellbook.`, 'warn');
+      this.emit();
+      return;
+    }
+    const spDef = SPELLS[spellId];
+    if (spDef && spDef.level > getMaxCastableSpellLevel(member)) {
+      const reqLv = getRequiredHeroLevelForSpell(member.heroClass, spDef.level);
+      this.addLog(
+        `${member.name} must reach Level ${reqLv} (Circle ${spDef.level} slots) to scribe copies of ${spDef.name}!`,
+        'warn'
+      );
       this.emit();
       return;
     }
@@ -10223,6 +10250,13 @@ export class GameController {
       this.emit();
       return { ok: false, message: msg, tone: 'warn' };
     }
+    if (def.level > getMaxCastableSpellLevel(member)) {
+      const reqLv = getRequiredHeroLevelForSpell(member.heroClass, def.level);
+      const msg = `${member.name} must reach Level ${reqLv} (Circle ${def.level} slots) to copy ${def.name} into their Spellbook — keep it to read as a one-shot scroll or save it for Lv ${reqLv}!`;
+      this.addLog(msg, 'warn');
+      this.emit();
+      return { ok: false, message: msg, tone: 'warn' };
+    }
     const cost = this.getSpellCopyCost(spId);
     const inTown = this.state.world.currentLocation.kind === 'town';
     if (cost > 0) {
@@ -10256,6 +10290,13 @@ export class GameController {
     if (!spId || !def || def.school !== 'arcane') return { ok: false, message: 'Scroll unavailable.', tone: 'warn' };
     if (member.spellbook.includes(spId)) {
       const msg = `${member.name} already knows ${def.name} in their Spellbook.`;
+      this.addLog(msg, 'warn');
+      this.emit();
+      return { ok: false, message: msg, tone: 'warn' };
+    }
+    if (def.level > getMaxCastableSpellLevel(member)) {
+      const reqLv = getRequiredHeroLevelForSpell(member.heroClass, def.level);
+      const msg = `${member.name} must reach Level ${reqLv} (Circle ${def.level} slots) to copy ${def.name} into their Spellbook — keep it to read as a one-shot scroll or save it for Lv ${reqLv}!`;
       this.addLog(msg, 'warn');
       this.emit();
       return { ok: false, message: msg, tone: 'warn' };
@@ -10301,6 +10342,13 @@ export class GameController {
     }
     if (member.spellbook.includes(spellId)) {
       const msg = `${member.name} already has ${def.name} inscribed.`;
+      this.addLog(msg, 'warn');
+      this.emit();
+      return { ok: false, message: msg, tone: 'warn' };
+    }
+    if (def.level > getMaxCastableSpellLevel(member)) {
+      const reqLv = getRequiredHeroLevelForSpell(member.heroClass, def.level);
+      const msg = `${member.name} must reach Level ${reqLv} (Circle ${def.level} slots) to transcribe ${def.name} from ${book.name}!`;
       this.addLog(msg, 'warn');
       this.emit();
       return { ok: false, message: msg, tone: 'warn' };
@@ -11078,17 +11126,57 @@ export class GameController {
     }
 
     if (item.category === 'scroll' && item.spellId) {
-      if (item.spellId === 'cure-light-wounds') {
+      const spDef = SPELLS[item.spellId];
+      if (spDef?.school === 'divine') {
+        const cleric = this.getLivingHeroes().find((h) => h.heroClass === 'cleric');
+        if (!cleric) {
+          const msg = `Only a living Cleric can read divine scrolls (${spDef.name})!`;
+          this.addLog(msg, 'warn');
+          this.emit();
+          return { ok: false, message: msg, tone: 'warn' };
+        }
         this.state.pack.splice(idx, 1);
-        const celHeal = getCelestialAlignment(this.state.world.day)?.healBonus ?? 0;
-    const heal = rollDie(6) + 1 + celHeal;
-        const before = member.hp;
+        if (item.spellId === 'cure-light-wounds') {
+          const celHeal = getCelestialAlignment(this.state.world.day)?.healBonus ?? 0;
+          const heal = rollDie(6) + 1 + celHeal;
+          const before = member.hp;
+          member.hp = Math.min(member.maxHp, member.hp + heal);
+          member.paralyzedRounds = 0;
+          sfx.play('heal');
+          this.vfx.spawnHealCrosses(member.x, member.y);
+          this.spawnFloat(member.x, member.y, `+${member.hp - before} HP`, '#58c96b');
+          const msg = `${cleric.name} reads Scroll of Cure Light Wounds on ${member.name} (+${member.hp - before} HP)!`;
+          this.addLog(msg, 'magic');
+          this.emit();
+          return { ok: true, message: msg, tone: 'magic' };
+        }
+        if (item.spellId === 'cure-disease') {
+          member.diseased = false;
+          member.poisoned = false;
+          sfx.play('heal');
+          this.vfx.spawnHealCrosses(member.x, member.y);
+          const msg = `${cleric.name} reads Scroll of Cure Disease on ${member.name} — affliction cleansed!`;
+          this.addLog(msg, 'magic');
+          this.emit();
+          return { ok: true, message: msg, tone: 'magic' };
+        }
+        if (item.spellId === 'remove-curse') {
+          member.pitCursed = false;
+          member.weaponCursed = false;
+          member.backupWeaponCursed = false;
+          sfx.play('heal');
+          this.vfx.spawnHealCrosses(member.x, member.y);
+          const msg = `${cleric.name} reads Scroll of Remove Curse on ${member.name} — dark curses broken!`;
+          this.addLog(msg, 'magic');
+          this.emit();
+          return { ok: true, message: msg, tone: 'magic' };
+        }
+        // Other divine utility scrolls grant a holy blessing / heal fallback
+        const heal = rollDie(6) + 1;
         member.hp = Math.min(member.maxHp, member.hp + heal);
-        member.paralyzedRounds = 0;
+        member.blessCombatRounds = Math.max(member.blessCombatRounds ?? 0, 5);
         sfx.play('heal');
-        this.vfx.spawnHealCrosses(member.x, member.y);
-        this.spawnFloat(member.x, member.y, `+${member.hp - before} HP`, '#58c96b');
-        const msg = `Read Scroll of Cure Light Wounds on ${member.name} (+${member.hp - before} HP)!`;
+        const msg = `${cleric.name} invokes ${item.name} upon ${member.name}!`;
         this.addLog(msg, 'magic');
         this.emit();
         return { ok: true, message: msg, tone: 'magic' };
@@ -11108,7 +11196,7 @@ export class GameController {
         }
         this.state.pack.splice(idx, 1);
         member.scrolls.push(item.spellId);
-        const msg = `${member.name} tucks ${item.name} into their Scroll Case (${member.scrolls.length}/${cap}) — ready to cast OR copy into their Spellbook!`;
+        const msg = `${member.name} tucks ${item.name} into their Scroll Case (${member.scrolls.length}/${cap}) — ready to cast!`;
         this.addLog(msg, 'magic');
         this.emit();
         return { ok: true, message: msg, tone: 'magic' };

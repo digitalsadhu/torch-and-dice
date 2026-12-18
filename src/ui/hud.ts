@@ -17,11 +17,13 @@ import {
   getItemTraitLabel,
   getMasteryBonuses,
   getMasteryWeaponKey,
+  getMaxCastableSpellLevel,
   getMaxSpellSlots,
   getMaxTorchCapacity,
   getMemberAc,
   getMemberAttackBonus,
   getMemberWeapon,
+  getRequiredHeroLevelForSpell,
   getRoleLabel,
   getRoleShortLabel,
   getSavingThrows,
@@ -3475,6 +3477,10 @@ export class HudController {
     if ((item.category === 'ring' || item.category === 'trinket') && item.identified && (item.magicBonus ?? 0) > 0) {
       return `+${item.magicBonus} AC`;
     }
+    if (item.category === 'scroll' && item.spellId && SPELLS[item.spellId]) {
+      const sp = SPELLS[item.spellId];
+      return `${sp.school === 'divine' ? 'Divine' : 'Arcane'} L${sp.level}`;
+    }
     return '';
   }
 
@@ -5077,6 +5083,12 @@ export class HudController {
     const layout = getBuildingInterior(buildingId, town.id);
     const placedNpcs = this.controller.getPlacedInteriorNpcs(buildingId);
 
+    const serviceChoices = this.controller.getBuildingServiceChoices(buildingId);
+    const tavernLv = town.buildings.tavern?.level ?? 1;
+    const restFest = getCalendarDate(state.world.day).activeFestival;
+    const rawRestFee = tavernLv >= 2 ? 0 : this.controller.getAvailableTownGp() >= 5 ? 5 : 0;
+    const restFee = restFest?.tavernDiscount ? Math.floor(rawRestFee * restFest.tavernDiscount) : rawRestFee;
+
     const npcRows = placedNpcs
       .map((pn) => {
         const npc = pn.npc;
@@ -5086,13 +5098,37 @@ export class HudController {
         if (ind.hasClaimable) badges.push('<span class="pill-badge quest">? TURN IN</span>');
         if (ind.hasAvailable) badges.push('<span class="pill-badge quest">! QUEST</span>');
         if (isProp) badges.push('<span class="pill-badge">PROPRIETOR</span>');
+
+        const quickBtns: string[] = [];
+        if (isProp) {
+          if (buildingId === 'tavern') {
+            quickBtns.push(
+              `<button type="button" class="btn btn-sm btn-gold" data-action="rest-town" title="Rest overnight at ${esc(bState.name)} — full HP, cure poison &amp; memorize spells">${restFee > 0 ? `Rest (${restFee}g)` : 'Rest (Free)'}</button>`
+            );
+          } else if (buildingId === 'bank' && state.treasuryGp > 0) {
+            quickBtns.push(
+              `<button type="button" class="btn btn-sm btn-gold" data-action="bank-deposit-gp" data-amount="all" title="Deposit all ${state.treasuryGp} GP from your Purse into the weightless Bank Vault">Deposit All (${state.treasuryGp}g)</button>`
+            );
+          }
+          for (const sc of serviceChoices) {
+            quickBtns.push(
+              `<button type="button" class="btn btn-sm ${quickBtns.length === 0 ? 'btn-gold' : ''}" data-action="open-building-service" data-building-id="${buildingId}" data-station-id="${sc.stationId ?? ''}" data-npc-id="${npc.id}" title="${esc(sc.label)}">${esc(sc.tag)}</button>`
+            );
+          }
+        }
+        const talkCls = ind.hasClaimable || ind.hasAvailable ? 'btn-quest' : isProp ? '' : 'btn-gold';
+        const talkLabel = ind.hasClaimable ? 'Turn In' : ind.hasAvailable ? 'Quest' : 'Talk';
+        quickBtns.push(
+          `<button type="button" class="btn btn-sm ${talkCls}" data-action="talk-npc" data-npc-id="${npc.id}">${talkLabel}</button>`
+        );
+
         return `
-          <div class="town-row">
+          <div class="town-row" style="flex-wrap:wrap;gap:6px;">
             <div class="town-row-info">
               <span class="town-row-title">${esc(npc.name)} ${badges.join(' ')}</span>
               <span class="town-row-sub">${esc(npc.title)}</span>
             </div>
-            <button type="button" class="btn btn-sm btn-gold" data-action="talk-npc" data-npc-id="${npc.id}">Talk</button>
+            <div class="order-btns">${quickBtns.join('')}</div>
           </div>
         `;
       })
@@ -6226,19 +6262,22 @@ export class HudController {
             return `<button type="button" class="btn btn-sm ${c.id === activeCaster.id ? 'active' : ''}" data-action="pick-scribe-caster" data-member-id="${c.id}">${esc(c.name)} (${c.scrolls.length}/${cap})</button>`;
           })
           .join('');
+        const maxScribeCircle = getMaxCastableSpellLevel(activeCaster);
         const knownArcane = activeCaster.spellbook.filter((sp) => ARCANE_SPELLS.includes(sp));
         const scribeRows = knownArcane
           .map((spId) => {
             const sp = SPELLS[spId];
             const cost = this.controller.getScrollScribeCost(spId);
             const ownedCount = activeCaster.scrolls.filter((s) => s === spId).length;
+            const circleLocked = sp.level > maxScribeCircle;
+            const reqLv = getRequiredHeroLevelForSpell(activeCaster.heroClass, sp.level);
             return `
               <div class="town-row">
                 <div class="town-row-info">
-                  <span class="town-row-title">Scroll of ${esc(sp.name)} ${ownedCount > 0 ? `<span class="pill-badge magic">×${ownedCount} IN CASE</span>` : ''}</span>
-                  <span class="town-row-sub">${esc(sp.description)} (Includes vellum &amp; arcane inks)</span>
+                  <span class="town-row-title">Scroll of ${esc(sp.name)} <span class="pill-badge magic">L${sp.level}</span> ${ownedCount > 0 ? `<span class="pill-badge magic">×${ownedCount} IN CASE</span>` : ''}</span>
+                  <span class="town-row-sub">${esc(sp.description)} ${circleLocked ? `(Requires Hero Lv ${reqLv} to scribe Circle ${sp.level} copies)` : '(Includes vellum &amp; arcane inks)'}</span>
                 </div>
-                <button type="button" class="btn btn-sm btn-gold" data-action="scribe-scroll" data-member-id="${activeCaster.id}" data-spell="${spId}" ${caseFull || this.controller.getAvailableTownGp() < cost ? 'disabled' : ''}>${caseFull ? 'Case Full' : `Scribe (${cost} GP)`}</button>
+                <button type="button" class="btn btn-sm ${circleLocked ? '' : 'btn-gold'}" data-action="scribe-scroll" data-member-id="${activeCaster.id}" data-spell="${spId}" ${circleLocked || caseFull || this.controller.getAvailableTownGp() < cost ? 'disabled' : ''}>${circleLocked ? `Need Lv ${reqLv}` : caseFull ? 'Case Full' : `Scribe (${cost} GP)`}</button>
               </div>
             `;
           })
@@ -6938,6 +6977,8 @@ export class HudController {
         .map((sid) => {
           const def = SPELLS[sid];
           const known = targetCaster.spellbook.includes(sid);
+          const circleLocked = def.level > getMaxCastableSpellLevel(targetCaster);
+          const reqLv = getRequiredHeroLevelForSpell(targetCaster.heroClass, def.level);
           const learnCost = this.controller.getMageTowerSpellPrice(sid, 'learn');
           const scrollCost = this.controller.getMageTowerSpellPrice(sid, 'scroll');
           return `
@@ -6947,7 +6988,7 @@ export class HudController {
                 <span class="town-row-sub">${esc(def.description)}</span>
               </div>
               <div style="display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end;">
-                <button type="button" class="btn btn-sm btn-gold" data-action="mage-learn-spell" data-member-id="${targetCaster.id}" data-spell-id="${sid}" ${known || availGp < learnCost ? 'disabled' : ''}>${known ? 'Known' : `Transcribe ${learnCost}g`}</button>
+                <button type="button" class="btn btn-sm ${known || circleLocked ? '' : 'btn-gold'}" data-action="mage-learn-spell" data-member-id="${targetCaster.id}" data-spell-id="${sid}" ${known || circleLocked || availGp < learnCost ? 'disabled' : ''}>${known ? 'Known' : circleLocked ? `Need Lv ${reqLv}` : `Transcribe ${learnCost}g`}</button>
                 <button type="button" class="btn btn-sm" data-action="mage-buy-scroll" data-member-id="${targetCaster.id}" data-spell-id="${sid}" ${scrollFull || availGp < scrollCost ? 'disabled' : ''}>${scrollFull ? 'Full' : `Scroll ${scrollCost}g`}</button>
               </div>
             </div>
@@ -7402,8 +7443,12 @@ export class HudController {
                   const spDef = SPELLS[spId];
                   const known = member.spellbook.includes(spId);
                   const copyCost = this.controller.getSpellCopyCost(spId);
+                  const circleLocked = Boolean(spDef && spDef.level > getMaxCastableSpellLevel(member));
+                  const reqLv = spDef ? getRequiredHeroLevelForSpell(member.heroClass, spDef.level) : 1;
                   const copyBtn = !known && spDef?.school === 'arcane'
-                    ? `<button type="button" class="btn btn-sm btn-gold" data-action="copy-case-scroll" data-member-id="${member.id}" data-scroll-idx="${sIdx}" title="Consume scroll to permanently inscribe ${esc(spDef.name)} into ${esc(member.name)}'s Spellbook (100% success)">Copy to Book${copyCost > 0 ? ` (${copyCost}g)` : ' (Free)'}</button>`
+                    ? circleLocked
+                      ? `<button type="button" class="btn btn-sm" disabled title="Requires Hero Lv ${reqLv} (Circle ${spDef.level} slots) to copy into Spellbook — you may still read this scroll as a one-shot!">Book Lv ${reqLv}+</button>`
+                      : `<button type="button" class="btn btn-sm btn-gold" data-action="copy-case-scroll" data-member-id="${member.id}" data-scroll-idx="${sIdx}" title="Consume scroll to permanently inscribe ${esc(spDef.name)} into ${esc(member.name)}'s Spellbook (100% success)">Copy to Book${copyCost > 0 ? ` (${copyCost}g)` : ' (Free)'}</button>`
                     : '';
                   return `<span style="display:inline-flex;align-items:center;gap:4px;"><span class="pill-badge magic">${esc(spDef?.name ?? spId)}${spDef && spDef.level >= 2 ? ` [L${spDef.level}]` : ''}</span>${copyBtn}</span>`;
                 })
@@ -7480,9 +7525,16 @@ export class HudController {
         allowedHint = ' · Shield users';
       } else if (item.category === 'ring' || item.category === 'trinket') {
         canSelectedUse = member.kind === 'hero';
-      } else if (item.category === 'scroll' && item.spellId && item.spellId !== 'cure-light-wounds') {
-        canSelectedUse = isArcaneCaster(member);
-        allowedHint = ' · MU/Elf';
+      } else if (item.category === 'scroll' && item.spellId) {
+        const spDef = SPELLS[item.spellId];
+        if (spDef?.school === 'divine') {
+          const hasCleric = this.controller.getLivingHeroes().some((h) => h.heroClass === 'cleric');
+          canSelectedUse = hasCleric;
+          allowedHint = ' · Cleric Only';
+        } else {
+          canSelectedUse = isArcaneCaster(member);
+          allowedHint = ' · MU/Elf Only';
+        }
       }
       const isHealPotion =
         item.category === 'potion' &&
@@ -7506,13 +7558,21 @@ export class HudController {
       packEntries.length > 0
         ? packEntries
             .map(({ item, displayName, allowedHint, canSelectedUse, isHealPotion, isCapturedBook }) => {
+              const scrollDef = item.category === 'scroll' && item.spellId ? SPELLS[item.spellId] : undefined;
+              const partyCleric = this.controller.getLivingHeroes().find((h) => h.heroClass === 'cleric');
               const actionLabel =
                 item.category === 'potion'
                   ? 'Drink'
                   : item.category === 'scroll'
-                    ? item.spellId === 'cure-light-wounds'
-                      ? 'Read'
-                      : 'To Case'
+                    ? scrollDef?.school === 'divine'
+                      ? partyCleric
+                        ? item.spellId === 'cure-light-wounds'
+                          ? `Cleric Heal → ${member.name}`
+                          : 'Cleric Cast'
+                        : 'Cleric Only'
+                      : canSelectedUse
+                        ? 'To Case'
+                        : 'MU/Elf Only'
                     : item.category === 'relic'
                       ? item.trait === 'heavy_idol'
                         ? 'Heavy Relic'
@@ -7540,6 +7600,11 @@ export class HudController {
                     }
                     if (known) {
                       return `<span class="pill-badge">${esc(spDef.name)} ✓</span>`;
+                    }
+                    const circleLocked = spDef.level > getMaxCastableSpellLevel(member);
+                    const reqLv = getRequiredHeroLevelForSpell(member.heroClass, spDef.level);
+                    if (circleLocked) {
+                      return `<button type="button" class="btn btn-sm" disabled title="${esc(member.name)} must reach Hero Lv ${reqLv} (Circle ${spDef.level} slots) to transcribe ${esc(spDef.name)}">${esc(spDef.name)} [L${spDef.level} · Lv ${reqLv}+]</button>`;
                     }
                     const costTag =
                       copyCost === 0
@@ -7574,12 +7639,18 @@ export class HudController {
                 isArcaneCaster(member) &&
                 !member.spellbook.includes(item.spellId)
                   ? (() => {
+                      const spDef = SPELLS[item.spellId];
+                      const circleLocked = spDef.level > getMaxCastableSpellLevel(member);
+                      const reqLv = getRequiredHeroLevelForSpell(member.heroClass, spDef.level);
+                      if (circleLocked) {
+                        return `<button type="button" class="btn btn-sm" disabled title="${esc(member.name)} must reach Hero Lv ${reqLv} (Circle ${spDef.level} slots) to copy ${esc(spDef.name)} into their Spellbook — you can still tuck it To Case as a one-shot scroll!">Book Lv ${reqLv}+</button>`;
+                      }
                       const copyCost = this.controller.getSpellCopyCost(item.spellId);
                       const canAffordInk = copyCost <= availInkGp;
                       const costTag =
                         copyCost === 0 ? ' (Free)' : canAffordInk ? ` (${copyCost}g)` : ` (Need ${copyCost}g)`;
                       const copyTip = canAffordInk
-                        ? `Consume scroll to permanently inscribe ${esc(SPELLS[item.spellId].name)} into ${esc(member.name)}'s Spellbook (100% success)`
+                        ? `Consume scroll to permanently inscribe ${esc(spDef.name)} into ${esc(member.name)}'s Spellbook (100% success)`
                         : `Need ${copyCost} GP for rare inks (have ${availInkGp} GP) — free at a Town Mage’s Tower!`;
                       return `<button type="button" class="btn btn-sm ${canAffordInk ? 'btn-gold' : ''}" data-action="copy-pack-scroll" data-item-id="${item.id}" data-member-id="${member.id}" title="${copyTip}">Copy to Book${costTag}</button>`;
                     })()
@@ -7606,7 +7677,7 @@ export class HudController {
                   </div>
                   <div class="order-btns">
                     ${packScrollCopyBtn}
-                    ${item.category !== 'relic' ? `<button type="button" class="btn btn-sm ${canSelectedUse && !packScrollCopyBtn ? 'btn-gold' : ''}" data-action="use-pack-item" data-item-id="${item.id}" data-member-id="${member.id}">${actionLabel}</button>` : ''}
+                    ${item.category !== 'relic' ? `<button type="button" class="btn btn-sm ${canSelectedUse && !packScrollCopyBtn ? 'btn-gold' : ''}" data-action="use-pack-item" data-item-id="${item.id}" data-member-id="${member.id}" ${!canSelectedUse ? 'disabled' : ''}>${actionLabel}</button>` : ''}
                     ${isTown && !item.identified ? `<button type="button" class="btn btn-sm" data-action="identify-item" data-item-id="${item.id}" ${this.controller.getAvailableTownGp() < idCost ? 'disabled' : ''}>ID ${idCost}g</button>` : ''}
                     ${canSell ? `<button type="button" class="btn btn-sm ${item.trait === 'heavy_idol' ? 'btn-gold' : ''}" data-action="sell-pack-item" data-item-id="${item.id}">${sellLabel}</button>` : ''}
                   </div>
@@ -8422,6 +8493,15 @@ export class HudController {
           this.editingBioMemberId = null;
           this.dialogEl.close();
           break;
+        case 'open-building-service': {
+          const bid = target.dataset.buildingId as BuildingId | undefined;
+          const sid = (target.dataset.stationId || null) as InteriorStationId | null;
+          const npcId = target.dataset.npcId || null;
+          if (bid) {
+            this.controller.openServiceDialog(bid, sid, npcId);
+          }
+          break;
+        }
         case 'talk-npc':
           if (target.dataset.npcId) {
             this.controller.startNpcDialogue(target.dataset.npcId, {
