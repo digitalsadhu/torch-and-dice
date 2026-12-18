@@ -239,6 +239,29 @@ export interface OverworldRationStatus {
   level: 'ok' | 'low' | 'empty' | 'starving';
 }
 
+export interface RetreatPreviewInfo {
+  chancePct: number;
+  basePct: number;
+  encTier: 'light' | 'heavy' | 'overloaded';
+  allIncapacitated: boolean;
+  adjacentFoes: number;
+  adjacentFoeNames: string[];
+  hasBossPursuer: boolean;
+  outnumbered: boolean;
+  scoutBonus: boolean;
+  scoutReason: string | null;
+  dropKind: 'gold' | 'rations' | 'none';
+  estDropGold: number;
+  dropRationsMin: number;
+  dropRationsMax: number;
+  torchBurn: number;
+  streakLost: number;
+  streakLabel: string | null;
+  hirelingMoraleHit: boolean;
+  isWilderness: boolean;
+  onStairsUp: boolean;
+}
+
 export interface BossDefeatBannerInfo {
   name: string;
   xp: number;
@@ -14447,33 +14470,286 @@ export class GameController {
     }
   }
 
+  public getRetreatPreview(): RetreatPreviewInfo {
+    const enc = computePartyEncumbrance(this.state);
+    const living = this.getLivingParty();
+    const leader = this.getLeader();
+    const floor = getCurrentFloor(this.state);
+    const isWilderness =
+      this.state.world.currentLocation.kind === 'dungeon' &&
+      this.state.world.currentLocation.dungeonId === '__wilderness__';
+    const onStairsUp = Boolean(
+      !isWilderness &&
+        floor &&
+        leader &&
+        leader.x === floor.stairsUp.x &&
+        leader.y === floor.stairsUp.y
+    );
+
+    const engaged = floor ? this.getEngagedMonsters(floor) : [];
+    const consciousHostiles = engaged.filter(
+      (m) => m.alive && !m.asleep && !m.fleeing && (m.heldRounds ?? 0) <= 0
+    );
+    const allIncapacitated = consciousHostiles.length === 0;
+
+    const adjacentList = consciousHostiles.filter((m) =>
+      living.some((p) => Math.abs(p.x - m.x) + Math.abs(p.y - m.y) === 1)
+    );
+    const adjacentFoes = adjacentList.length;
+    const adjacentFoeNames = adjacentList.map((m) => m.name);
+
+    const basePct = enc.tier === 'light' ? 75 : enc.tier === 'heavy' ? 55 : 35;
+    const hasBossPursuer = consciousHostiles.some((m) => Boolean(m.boss || m.bossId));
+    const outnumbered = consciousHostiles.length >= living.length + 2;
+
+    const stealthedHero = this.getLivingHeroes().find((h) => h.stealthed);
+    const leaderScout = Boolean(
+      leader?.heroClass === 'thief' || leader?.heroClass === 'halfling'
+    );
+    const scoutBonus = leaderScout || Boolean(stealthedHero);
+    const scoutReason = leaderScout
+      ? `${leader!.name} on point`
+      : stealthedHero
+        ? `${stealthedHero.name} stealthed`
+        : null;
+
+    let chancePct = 100;
+    if (!allIncapacitated) {
+      const raw =
+        basePct -
+        Math.min(40, adjacentFoes * 10) -
+        (hasBossPursuer ? 15 : 0) -
+        (outnumbered ? 10 : 0) +
+        (scoutBonus ? 15 : 0);
+      chancePct = Math.max(15, Math.min(90, raw));
+    }
+
+    const overloaded = enc.tier === 'overloaded';
+    const totalRations =
+      this.state.supplies.rations + (this.state.supplies.heartyRations ?? 0);
+    const hasIntelligentPursuer = consciousHostiles.some((m) =>
+      isIntelligentFaction(this.getMonsterFaction(m))
+    );
+
+    let dropKind: 'gold' | 'rations' | 'none' = 'none';
+    let estDropGold = 0;
+    let dropRationsMin = 0;
+    let dropRationsMax = 0;
+    if (!allIncapacitated) {
+      if (hasIntelligentPursuer && this.state.carriedGp > 0) {
+        dropKind = 'gold';
+        estDropGold = Math.min(
+          this.state.carriedGp,
+          Math.max(15, Math.round(this.state.carriedGp * (overloaded ? 0.3 : 0.2)))
+        );
+      } else if (totalRations > 0) {
+        dropKind = 'rations';
+        dropRationsMin = 1;
+        dropRationsMax = Math.min(totalRations, overloaded ? 4 : 3);
+      } else if (this.state.carriedGp > 0) {
+        dropKind = 'gold';
+        estDropGold = Math.min(
+          this.state.carriedGp,
+          Math.max(10, Math.round(this.state.carriedGp * (overloaded ? 0.25 : 0.15)))
+        );
+      }
+    }
+
+    const torchBurn = !floor || isWilderness || this.isFloorSunlit(floor) ? 0 : 10;
+    const curStreak = this.state.delveStreak ?? 0;
+    const streakLost = curStreak > 0 ? curStreak : 0;
+    const streakLabel = streakLost > 0 ? getDelveMomentum(streakLost).label : null;
+    const hirelingMoraleHit = this.getLivingHirelings().some(
+      (h) => h.hirelingRole !== 'warhound' && h.morale > 5
+    );
+
+    return {
+      chancePct,
+      basePct,
+      encTier: enc.tier,
+      allIncapacitated,
+      adjacentFoes,
+      adjacentFoeNames,
+      hasBossPursuer,
+      outnumbered,
+      scoutBonus,
+      scoutReason,
+      dropKind,
+      estDropGold,
+      dropRationsMin,
+      dropRationsMax,
+      torchBurn,
+      streakLost,
+      streakLabel,
+      hirelingMoraleHit,
+      isWilderness,
+      onStairsUp,
+    };
+  }
+
+  private findRetreatFallbackTile(
+    floor: DungeonFloor,
+    leader: PartyMember,
+    consciousHostiles: MonsterEntity[]
+  ): { x: number; y: number; steps: number; reachedStairs: boolean } {
+    const startX = leader.x;
+    const startY = leader.y;
+    const goalX = floor.stairsUp.x;
+    const goalY = floor.stairsUp.y;
+    if (startX === goalX && startY === goalY) {
+      return { x: goalX, y: goalY, steps: 0, reachedStairs: true };
+    }
+
+    const hostileTiles = new Set(
+      floor.monsters
+        .filter((m) => m.alive && m.disposition !== 'truce' && m.disposition !== 'surrendered')
+        .map((m) => `${m.x},${m.y}`)
+    );
+
+    const runBfs = (avoidMonsters: boolean): Array<{ x: number; y: number }> => {
+      const startKey = `${startX},${startY}`;
+      const goalKey = `${goalX},${goalY}`;
+      const parent = new Map<string, string | null>([[startKey, null]]);
+      const queue: Array<{ x: number; y: number }> = [{ x: startX, y: startY }];
+      let found = false;
+
+      while (queue.length > 0) {
+        const curr = queue.shift()!;
+        if (curr.x === goalX && curr.y === goalY) {
+          found = true;
+          break;
+        }
+        for (const [dx, dy] of [
+          [1, 0],
+          [-1, 0],
+          [0, 1],
+          [0, -1],
+        ]) {
+          const nx = curr.x + dx;
+          const ny = curr.y + dy;
+          const key = `${nx},${ny}`;
+          if (parent.has(key)) continue;
+          if (!floor.explored[ny]?.[nx] && key !== goalKey) continue;
+          const tile = floor.tiles[ny]?.[nx];
+          if (!tile) continue;
+          if (!isWalkableTile(tile) && tile !== 'door_closed') continue;
+          if (avoidMonsters && hostileTiles.has(key) && key !== goalKey) continue;
+          parent.set(key, `${curr.x},${curr.y}`);
+          queue.push({ x: nx, y: ny });
+        }
+      }
+
+      if (!found) return [];
+      const path: Array<{ x: number; y: number }> = [];
+      let curKey: string | null = goalKey;
+      while (curKey && curKey !== startKey) {
+        const [px, py] = curKey.split(',').map(Number);
+        path.push({ x: px, y: py });
+        curKey = parent.get(curKey) ?? null;
+      }
+      path.reverse();
+      return path;
+    };
+
+    let path = runBfs(true);
+    if (path.length === 0) {
+      path = runBfs(false);
+    }
+    if (path.length === 0) {
+      return { x: goalX, y: goalY, steps: 0, reachedStairs: true };
+    }
+
+    const breakDist = Math.max(6.5, this.getTorchLightRadius() + 1.2);
+    const isValidLanding = (pt: { x: number; y: number }): boolean => {
+      const tile = floor.tiles[pt.y]?.[pt.x];
+      if (!tile || !isWalkableTile(tile)) return false;
+      return !hostileTiles.has(`${pt.x},${pt.y}`);
+    };
+    const breaksContact = (pt: { x: number; y: number }): boolean =>
+      consciousHostiles.every(
+        (m) =>
+          !hasLineOfSight(floor, pt.x, pt.y, m.x, m.y) ||
+          Math.hypot(pt.x - m.x, pt.y - m.y) > breakDist
+      );
+
+    // Prefer falling back 6-8 tiles along the explored route toward stairsUp,
+    // picking the earliest tile at >= 6 steps that breaks sight/contact with pursuers.
+    const minIdx = Math.min(5, path.length - 1);
+    for (let i = minIdx; i < path.length; i++) {
+      const pt = path[i];
+      if (isValidLanding(pt) && breaksContact(pt)) {
+        return {
+          x: pt.x,
+          y: pt.y,
+          steps: i + 1,
+          reachedStairs: pt.x === goalX && pt.y === goalY,
+        };
+      }
+    }
+
+    // If the route stays open/in-sight, fall back ~8 tiles (or to stairsUp if closer)
+    const fallbackIdx = Math.min(7, path.length - 1);
+    for (let i = fallbackIdx; i < path.length; i++) {
+      const pt = path[i];
+      if (isValidLanding(pt)) {
+        return {
+          x: pt.x,
+          y: pt.y,
+          steps: i + 1,
+          reachedStairs: pt.x === goalX && pt.y === goalY,
+        };
+      }
+    }
+
+    const last = path[path.length - 1];
+    return {
+      x: last.x,
+      y: last.y,
+      steps: path.length,
+      reachedStairs: last.x === goalX && last.y === goalY,
+    };
+  }
+
   public attemptRetreat(): void {
     if (!this.state.combat.active || this.state.combat.phase !== 'party') return;
     const floor = getCurrentFloor(this.state);
     if (!floor) return;
 
+    const preview = this.getRetreatPreview();
     const enc = computePartyEncumbrance(this.state);
-    const overloaded = enc.tier === 'overloaded';
-
-    // Adjacent conscious foes get 1 parting swing (-2 penalty normally, FULL attack bonus if Overloaded!)
     const engaged = this.getEngagedMonsters(floor);
-    for (const m of engaged) {
-      if (!m.alive || m.asleep || (m.heldRounds ?? 0) > 0) continue;
+    const consciousHostiles = engaged.filter(
+      (m) => m.alive && !m.asleep && !m.fleeing && (m.heldRounds ?? 0) <= 0
+    );
+
+    // 1981 B/X Fleeing Rule: turning your back grants adjacent conscious foes a +2 ATK parting blow
+    // that ignores Shield AC and cannot trigger Shield Splintering!
+    for (const m of consciousHostiles) {
       const adj = this.getLivingParty().find(
         (p) => Math.abs(p.x - m.x) + Math.abs(p.y - m.y) === 1
       );
       if (!adj) continue;
       const d20 = rollDie(20);
-      const ac = getMemberAc(adj, m.large, enc.acPenalty);
-      const partingMod = overloaded ? 0 : -2;
-      if (d20 === 20 || (d20 !== 1 && d20 + m.attackBonus + partingMod >= ac)) {
+      const acNoShield = getMemberAc(adj, m.large, enc.acPenalty, true);
+      const hadRaisedShield =
+        adj.hasShield &&
+        !WEAPONS[adj.weaponId]?.twoHanded &&
+        !this.isMemberHoldingOffhandTorch(adj);
+      if (d20 === 20 || (d20 !== 1 && d20 + m.attackBonus + 2 >= acNoShield)) {
         const dmg = rollDie(m.damageSides);
-        this.spawnFloat(adj.x, adj.y, `PARTING -${dmg}`, '#ff5c5c');
+        this.damagePartyMember(adj, dmg, m.name, false, (finalDmg) => {
+          this.spawnFloat(adj.x, adj.y, `PARTING -${finalDmg}`, '#ff5c5c');
+          this.addLog(
+            `${m.name} strikes fleeing ${adj.name} in the back (${d20}+${m.attackBonus}+2 vs AC ${acNoShield}${hadRaisedShield ? ', shield bypassed' : ''}) for ${finalDmg} dmg!`,
+            'danger'
+          );
+        });
+      } else {
+        this.spawnFloat(adj.x, adj.y, 'EVADED', '#8fb8ff');
         this.addLog(
-          `${m.name} lands a parting blow on ${adj.name} as you retreat${overloaded ? ' (slowed by Overload!)' : ''} (${dmg} dmg)!`,
-          'danger'
+          `${m.name} slashes at fleeing ${adj.name} (${d20}+${m.attackBonus}+2 vs AC ${acNoShield}) — misses!`,
+          'normal'
         );
-        this.damagePartyMember(adj, dmg, m.name);
       }
     }
 
@@ -14483,36 +14759,163 @@ export class GameController {
       return;
     }
 
-    // Classic B/X: fleeing while Overloaded forces dropping 20% of carried gold to distract pursuers!
-    let droppedGp = 0;
-    if (overloaded && this.state.carriedGp > 0) {
-      droppedGp = Math.max(10, Math.round(this.state.carriedGp * 0.2));
-      droppedGp = Math.min(this.state.carriedGp, droppedGp);
-      this.state.carriedGp -= droppedGp;
+    // Contested 1981 B/X Evasion Roll (1d100 <= chancePct)
+    const roll = preview.allIncapacitated ? 1 : rollDie(100);
+    const succeeded = preview.allIncapacitated || roll <= preview.chancePct;
+
+    if (!succeeded) {
+      sfx.play('alarm');
+      this.vfx.triggerShake(6, 220);
+      const leader = this.getLeader();
+      if (leader) {
+        this.spawnFloat(leader.x, leader.y, 'ESCAPE BLOCKED!', '#ff5c5c');
+      }
+      this.addLog(
+        `RETREAT FAILED! (Rolled ${roll} vs ${preview.chancePct}% escape chance) — pursuers cut off your exit! The party forfeits the rest of the round.`,
+        'danger'
+      );
+      for (const member of this.getLivingParty()) {
+        member.movesRemaining = 0;
+        member.hasActed = true;
+      }
+      this.endedTurnUndoStack = [];
+      this.awaitingRoundEndConfirm = false;
+      this.state.combat.phase = 'monsters';
+      this.state.combat.activeMemberId = null;
+      this.scheduleMonsterPhase(false);
+      this.emit();
+      return;
     }
 
-    if (
-      this.state.world.currentLocation.kind === 'dungeon' &&
-      this.state.world.currentLocation.dungeonId === '__wilderness__'
-    ) {
+    // Escape Succeeded — apply B/X pursuit costs & build itemized consequence summary!
+    const consequences: string[] = [];
+
+    // 1. Pursuit distraction drop (Gold vs intelligent foes, Rations vs beasts/others)
+    if (preview.dropKind === 'gold' && preview.estDropGold > 0) {
+      const droppedGp = Math.min(this.state.carriedGp, preview.estDropGold);
+      this.state.carriedGp -= droppedGp;
       if (droppedGp > 0) {
-        this.addLog(`Overloaded retreat! Scattered ${droppedGp} GP to distract pursuers and broke free back to the trail!`, 'warn');
+        consequences.push(`Dropped ${droppedGp} GP to distract pursuers`);
       }
+    } else if (preview.dropKind === 'rations' && preview.dropRationsMax > 0) {
+      const want = Math.min(
+        preview.dropRationsMax,
+        rollDie(enc.tier === 'overloaded' ? 4 : 3)
+      );
+      const stdTake = Math.min(this.state.supplies.rations, want);
+      this.state.supplies.rations -= stdTake;
+      const rem = want - stdTake;
+      const heartyAvail = this.state.supplies.heartyRations ?? 0;
+      const heartyTake = Math.min(heartyAvail, rem);
+      if (heartyTake > 0) {
+        this.state.supplies.heartyRations = heartyAvail - heartyTake;
+      }
+      const totalDropped = stdTake + heartyTake;
+      if (totalDropped > 0) {
+        consequences.push(
+          `Dropped ${totalDropped} Ration${totalDropped === 1 ? '' : 's'} to distract pursuers`
+        );
+      }
+    }
+
+    // 2. Burn 1 full turn (10T) of underground torchlight / magical Light
+    if (preview.torchBurn > 0) {
+      if ((this.state.supplies.lightSpellTurns ?? 0) > 0) {
+        this.state.supplies.lightSpellTurns = Math.max(
+          0,
+          (this.state.supplies.lightSpellTurns ?? 0) - preview.torchBurn
+        );
+      }
+      if (this.state.supplies.torchTurnsLeft > 0) {
+        this.state.supplies.torchTurnsLeft = Math.max(
+          0,
+          this.state.supplies.torchTurnsLeft - preview.torchBurn
+        );
+        if (this.state.supplies.torchTurnsLeft === 0) {
+          if (this.state.supplies.torches > 0) {
+            this.state.supplies.torches -= 1;
+            this.state.supplies.torchTurnsLeft = 60;
+            consequences.push(
+              `-${preview.torchBurn}T light (torch spent, lit spare — ${this.state.supplies.torches} left)`
+            );
+          } else {
+            consequences.push(`-${preview.torchBurn}T light (LAST TORCH SNUFFED OUT!)`);
+          }
+        } else {
+          consequences.push(
+            `-${preview.torchBurn}T torchlight (${this.state.supplies.torchTurnsLeft}T left)`
+          );
+        }
+      } else {
+        consequences.push('Fled through darkness');
+      }
+    }
+
+    // 3. Reset Delve Streak
+    const prevStreak = this.state.delveStreak ?? 0;
+    if (prevStreak > 0) {
+      const oldLabel = getDelveMomentum(prevStreak).label;
+      this.state.delveStreak = 0;
+      consequences.push(`Delve Streak broken (${oldLabel} → 0)`);
+    }
+
+    // 4. Hireling morale shake (-1, floor 5, excluding loyal Warhounds)
+    const shakenNames: string[] = [];
+    for (const h of this.getLivingHirelings()) {
+      if (h.hirelingRole === 'warhound') continue;
+      if (h.morale > 5) {
+        h.morale = Math.max(5, h.morale - 1);
+        shakenNames.push(h.name);
+      }
+    }
+    if (shakenNames.length > 0) {
+      consequences.push(`Hireling morale -1 (${shakenNames.join(', ')})`);
+    }
+
+    // 5. Advance dungeon wandering clock slightly
+    floor.turnClock = (floor.turnClock ?? 0) + 5;
+
+    const rollText = preview.allIncapacitated
+      ? 'all foes incapacitated'
+      : `rolled ${roll} ≤ ${preview.chancePct}%`;
+    const costText =
+      consequences.length > 0 ? ` Lost: ${consequences.join(' · ')}.` : '';
+
+    if (preview.isWilderness) {
+      this.addLog(
+        `RETREAT SUCCEEDED (${rollText}) — broke free back to the trail!${costText}`,
+        'warn'
+      );
       this.returnToOverworldFromSkirmish();
       return;
     }
 
-    // Disengage cleanly back toward stairsUp
-    this.deployPartyNear(floor, floor.stairsUp.x, floor.stairsUp.y);
-    for (const m of floor.monsters) {
-      m.alerted = false;
-    }
+    // Fall back ~6-8 tiles along explored route toward stairsUp (NO full-floor teleport, NO monster amnesia!)
+    const leader = this.getLeader();
+    const fallback = leader
+      ? this.findRetreatFallbackTile(floor, leader, consciousHostiles)
+      : { x: floor.stairsUp.x, y: floor.stairsUp.y, steps: 0, reachedStairs: true };
+
+    this.deployPartyNear(floor, fallback.x, fallback.y);
+    // Surviving engaged monsters remain alerted!
     this.resetCombatState();
     this.recomputeVisibility();
+
+    const postLeader = this.getLeader();
+    if (postLeader) {
+      this.spawnFloat(postLeader.x, postLeader.y, 'RETREATED!', '#ffae42');
+    }
+
+    const moveText = fallback.reachedStairs
+      ? fallback.steps > 0
+        ? `fell back ${fallback.steps} tile${fallback.steps === 1 ? '' : 's'} to the entry stairs`
+        : 'held at the entry stairs (press [E] to ascend!)'
+      : `fell back ${fallback.steps} tile${fallback.steps === 1 ? '' : 's'} toward the exit`;
+    const alertNote =
+      consciousHostiles.length > 0 ? ' Surviving foes remain on high alert!' : '';
+
     this.addLog(
-      droppedGp > 0
-        ? `Overloaded retreat! Scattered ${droppedGp} GP to slow pursuers and fell back to the entry stairs.`
-        : 'The party breaks contact and falls back to the entry stairs!',
+      `RETREAT SUCCEEDED (${rollText}) — ${moveText}!${costText}${alertNote}`,
       'warn'
     );
     this.emit();

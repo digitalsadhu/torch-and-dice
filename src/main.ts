@@ -250,6 +250,19 @@ async function bootstrap(): Promise<void> {
 
     const lootDialog = document.getElementById('loot-dialog') as HTMLDialogElement | null;
     if (lootDialog?.open) {
+      if (lootDialog.dataset.mode === 'retreat-confirm') {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          delete lootDialog.dataset.mode;
+          lootDialog.close();
+        } else if (e.key === 'Enter' || e.key.toLowerCase() === 'r') {
+          e.preventDefault();
+          delete lootDialog.dataset.mode;
+          lootDialog.close();
+          controller.attemptRetreat();
+        }
+        return;
+      }
       if (e.key === ' ' || e.key === 'Enter' || e.key === 'Escape') {
         e.preventDefault();
         lootDialog.close();
@@ -401,7 +414,7 @@ async function bootstrap(): Promise<void> {
       return;
     }
     if (key === 'r') {
-      controller.attemptRetreat();
+      hud.openRetreatConfirmDialog();
       return;
     }
     if (key === 'e') {

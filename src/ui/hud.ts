@@ -1324,6 +1324,7 @@ export class HudController {
 
   public showLootModal(info: LootAcquiredInfo): void {
     this.activeLootInfo = info;
+    delete this.lootEl.dataset.mode;
     this.lootEl.setAttribute('aria-label', info.title || 'Treasure and Spoils Acquired');
     this.renderLootModal();
     if (!this.lootEl.open) {
@@ -1333,6 +1334,7 @@ export class HudController {
 
   public showDiscoveryModal(info: DiscoveryModalInfo): void {
     this.activeLootInfo = null;
+    delete this.lootEl.dataset.mode;
     this.lootEl.setAttribute('aria-label', info.title || info.eyebrow || 'Discovery');
     const themeClass = info.tone === 'magic' ? 'loot-theme-magic' : 'loot-theme-gold';
     const accentColor =
@@ -1376,6 +1378,127 @@ export class HudController {
         </div>
         <div class="lu-footer" style="justify-content:flex-end;">
           <button type="button" class="btn btn-gold" data-action="loot-close">Continue [Space]</button>
+        </div>
+      </div>
+    `;
+    if (!this.lootEl.open) {
+      this.lootEl.showModal();
+    }
+  }
+
+  public openRetreatConfirmDialog(): void {
+    const state = this.controller.state;
+    if (!state.combat.active || state.combat.phase !== 'party') return;
+
+    const ret = this.controller.getRetreatPreview();
+    this.activeLootInfo = null;
+    this.lootEl.dataset.mode = 'retreat-confirm';
+    this.lootEl.setAttribute('aria-label', 'Confirm Combat Retreat');
+
+    const chanceColor =
+      ret.chancePct >= 70 ? '#69e38a' : ret.chancePct >= 45 ? '#ffd859' : '#ff6b6b';
+    const encLabel =
+      ret.encTier === 'light'
+        ? 'Light Load'
+        : ret.encTier === 'heavy'
+          ? 'Heavy Load'
+          : 'Overloaded';
+
+    const factorPills: string[] = [];
+    if (ret.allIncapacitated) {
+      factorPills.push(`<span style="padding:2px 7px;background:rgba(105,227,138,0.14);border:1px solid #69e38a;color:#9ef2b4;font-size:11px;">100% — All Foes Incapacitated</span>`);
+    } else {
+      factorPills.push(`<span style="padding:2px 7px;background:rgba(255,255,255,0.06);border:1px solid #41557a;color:#dbe6f7;font-size:11px;">Base ${ret.basePct}% (${encLabel})</span>`);
+      if (ret.adjacentFoes > 0) {
+        factorPills.push(`<span style="padding:2px 7px;background:rgba(255,92,92,0.14);border:1px solid #d9534f;color:#ff9e9e;font-size:11px;">-${Math.min(40, ret.adjacentFoes * 10)}% (${ret.adjacentFoes} Adjacent)</span>`);
+      }
+      if (ret.hasBossPursuer) {
+        factorPills.push(`<span style="padding:2px 7px;background:rgba(255,92,92,0.14);border:1px solid #d9534f;color:#ff9e9e;font-size:11px;">-15% Boss/Elite</span>`);
+      }
+      if (ret.outnumbered) {
+        factorPills.push(`<span style="padding:2px 7px;background:rgba(255,92,92,0.14);border:1px solid #d9534f;color:#ff9e9e;font-size:11px;">-10% Outnumbered</span>`);
+      }
+      if (ret.scoutBonus) {
+        factorPills.push(`<span style="padding:2px 7px;background:rgba(105,227,138,0.14);border:1px solid #56c271;color:#9ef2b4;font-size:11px;">+15% Scout (${esc(ret.scoutReason ?? 'Point')})</span>`);
+      }
+    }
+
+    const partingHtml =
+      ret.adjacentFoes > 0
+        ? `<div style="padding:7px 10px;background:rgba(110,20,24,0.45);border-left:3px solid #ff5c5c;font-size:12px;color:#ffd0d0;line-height:1.45;">
+            <strong style="color:#ff8484;">⚠ IMMEDIATE PARTING BLOWS (${ret.adjacentFoes}):</strong>
+            ${esc(ret.adjacentFoeNames.join(', '))} will strike at <strong>+2 ATK</strong> as you turn your back — <strong>Shield AC &amp; Shield Splintering disabled</strong>!
+          </div>`
+        : `<div style="padding:6px 10px;background:rgba(24,52,38,0.4);border-left:3px solid #69e38a;font-size:12px;color:#b8f0c8;">
+            ✓ No adjacent melee foes — <strong>0 parting blows</strong>.
+          </div>`;
+
+    const failHtml = !ret.allIncapacitated
+      ? `<div style="padding:6px 10px;background:rgba(70,36,16,0.45);border-left:3px solid #ff9d5c;font-size:12px;color:#ffd9ba;line-height:1.4;">
+          <strong>If Escape Fails (&gt; ${ret.chancePct}%):</strong> Pursuers cut off your exit! Party forfeits the rest of the round and enemies act immediately.
+        </div>`
+      : '';
+
+    const successItems: string[] = [];
+    if (ret.isWilderness) {
+      successItems.push('Break free back to the overworld trail.');
+    } else {
+      successItems.push('Fall back <strong>~6–8 tiles</strong> along your explored path toward the entry stairs (surviving foes remain <strong>alert</strong>).');
+    }
+    if (ret.dropKind === 'gold' && ret.estDropGold > 0) {
+      successItems.push(`Drop <strong>${ret.estDropGold} GP</strong> to distract intelligent pursuers.`);
+    } else if (ret.dropKind === 'rations' && ret.dropRationsMax > 0) {
+      const rSpan =
+        ret.dropRationsMin === ret.dropRationsMax
+          ? `${ret.dropRationsMax}`
+          : `${ret.dropRationsMin}–${ret.dropRationsMax}`;
+      successItems.push(`Drop <strong>${rSpan} Ration${ret.dropRationsMax === 1 ? '' : 's'}</strong> to distract pursuers.`);
+    }
+    if (ret.torchBurn > 0) {
+      successItems.push(`Burn <strong>-${ret.torchBurn}T torchlight</strong> during the panicked flight.`);
+    }
+    if (ret.streakLost > 0) {
+      successItems.push(`Break your Delve Streak (<strong>${esc(ret.streakLabel ?? `${ret.streakLost}`)} → 0</strong>).`);
+    }
+    if (ret.hirelingMoraleHit) {
+      successItems.push('Shaken retreat: non-hound Hireling morale <strong>-1</strong>.');
+    }
+
+    const stairsTipHtml = ret.onStairsUp
+      ? `<div style="padding:6px 10px;background:rgba(66,52,16,0.5);border-left:3px solid #ffd859;font-size:11.5px;color:#ffe9a3;">
+          ★ Tip: You are standing on the entry stairs — press <strong>[E]</strong> for a direct Fighting Stair Retreat instead!
+        </div>`
+      : '';
+
+    this.lootEl.className = 'retro-dialog loot-dialog loot-theme-boss';
+    this.lootEl.innerHTML = `
+      <div class="dialog-shell" style="max-inline-size:520px;">
+        <div class="panel-header loot-header">
+          <span>⚔ RETREAT — ARE YOU SURE?</span>
+          <button type="button" class="btn btn-sm" data-action="loot-close">[Esc]</button>
+        </div>
+        <div class="loot-body" style="display:flex;flex-direction:column;gap:9px;">
+          <div style="font-size:13.5px;font-weight:700;color:#ffe6e6;">Are you sure you want to retreat from combat?</div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 10px;background:rgba(14,21,34,0.92);border:1px solid #354768;">
+            <div>
+              <div style="font-size:11px;letter-spacing:0.08em;color:#93a8cc;text-transform:uppercase;">Contested B/X Escape Odds</div>
+              <div style="display:flex;flex-wrap:wrap;gap:5px;margin-top:5px;">${factorPills.join('')}</div>
+            </div>
+            <div style="font-size:28px;font-weight:700;color:${chanceColor};flex-shrink:0;padding-left:6px;">${ret.chancePct}%</div>
+          </div>
+          ${partingHtml}
+          ${failHtml}
+          <div style="padding:7px 10px;background:rgba(16,25,40,0.92);border-left:3px solid #7aa7e8;font-size:12px;color:#dbe6f7;line-height:1.45;">
+            <div style="font-weight:700;color:#9cc2ff;margin-bottom:4px;">On Successful Escape (≤ ${ret.chancePct}%):</div>
+            <ul style="margin:0;padding-left:18px;display:flex;flex-direction:column;gap:3px;">
+              ${successItems.map((s) => `<li>${s}</li>`).join('')}
+            </ul>
+          </div>
+          ${stairsTipHtml}
+        </div>
+        <div class="lu-footer" style="justify-content:space-between;">
+          <button type="button" class="btn" data-action="loot-close">[Esc] Cancel — Stand &amp; Fight</button>
+          <button type="button" class="btn btn-danger" data-action="combat-retreat-confirm">[R / Enter] Yes, Retreat (${ret.chancePct}%)</button>
         </div>
       </div>
     `;
@@ -1513,6 +1636,8 @@ export class HudController {
         .some((h) => h.spellsRemaining.includes('detect-magic') || h.scrolls.includes('detect-magic'));
 
     this.lootEl.className = `retro-dialog loot-dialog ${themeClass}`;
+    delete this.lootEl.dataset.mode;
+    this.lootEl.setAttribute('aria-label', info.title || 'Treasure and Spoils Acquired');
     this.lootEl.innerHTML = `
       <div class="dialog-shell">
         <div class="panel-header loot-header">
@@ -2426,6 +2551,7 @@ export class HudController {
           ? `<button type="button" class="btn btn-gold" data-action="open-cart">🛒 Manage ${esc(CART_TIER_META[cart.tier].shortName)} (${(cart.haulGp + cart.goldGp).toLocaleString()}g)</button>
              ${state.carriedGp > 0 ? `<button type="button" class="btn" data-action="cart-stash-gp">⬇ Stash ${state.carriedGp} GP</button>` : ''}`
           : '';
+        this.actionBarEl.classList.remove('combat-grid');
         this.actionBarEl.innerHTML = `
           ${primaryClearingBtn}
           ${cartBtnHtml}
@@ -2519,6 +2645,7 @@ export class HudController {
       const canCloseDoor = Boolean(this.controller.getAdjacentCloseableDoor());
       const currentRoomNarr = this.controller.getCurrentRoomNarration();
 
+      this.actionBarEl.classList.remove('combat-grid');
       this.actionBarEl.innerHTML = `
         <button type="button" class="btn" data-action="probe-pole" ${!state.supplies.hasTenFootPole ? 'disabled' : ''}>[P] 10' Pole</button>
         <button type="button" class="btn" data-action="search-traps">[F] Search</button>
@@ -2611,103 +2738,168 @@ export class HudController {
 
     const primarySpell = castableSpells[0];
     const secondarySpell = castableSpells[1];
+    const usedSpells = new Set<SpellId>();
     const canOil = !acted && state.supplies.oilFlasks > 0;
 
-    let slot2Html = `<button type="button" class="btn" disabled>[2] Class Skill</button>`;
+    // Row 1, Col 2: Primary Class Skill / Spell 1 ([2])
+    let slot2Html = `<button type="button" class="btn btn-slot-empty" disabled title="No class skill or combat spell ready">[2] Class Skill</button>`;
     if (primarySpell) {
       const spMode = spellToCombatMode(primarySpell)!;
-      slot2Html = `<button type="button" class="btn ${mode === spMode ? 'active' : ''}" data-action="combat-mode" data-mode="${spMode}" ${acted ? 'disabled' : ''}>[2] ${SPELLS[primarySpell].name}</button>`;
+      const scrollOnly = !actor?.spellsRemaining.includes(primarySpell);
+      usedSpells.add(primarySpell);
+      slot2Html = `<button type="button" class="btn ${mode === spMode ? 'active' : ''}" data-action="combat-mode" data-mode="${spMode}" ${acted ? 'disabled' : ''} title="${esc(SPELLS[primarySpell].description)}">[2] ${scrollOnly ? '📜 ' : ''}${SPELLS[primarySpell].name}</button>`;
     } else if (actor?.heroClass === 'cleric') {
-      slot2Html = `<button type="button" class="btn" data-action="combat-mode" data-mode="turn_undead" ${acted ? 'disabled' : ''}>[2] Turn Undead</button>`;
+      slot2Html = `<button type="button" class="btn ${mode === 'turn_undead' ? 'active' : ''}" data-action="combat-mode" data-mode="turn_undead" ${acted ? 'disabled' : ''} title="Turn or destroy visible Undead with holy power">[2] Turn Undead</button>`;
     } else if (actor?.heroClass === 'fighter' || actor?.heroClass === 'dwarf') {
-      slot2Html = `<button type="button" class="btn" data-action="spike-door" ${acted || state.supplies.ironSpikes <= 0 ? 'disabled' : ''}>[2] Spike Door</button>`;
+      slot2Html = `<button type="button" class="btn" data-action="spike-door" ${acted || state.supplies.ironSpikes <= 0 ? 'disabled' : ''} title="Wedge an adjacent closed door shut with an Iron Spike (${state.supplies.ironSpikes} left)">[2] Spike Door</button>`;
     } else if (actor?.heroClass === 'thief') {
-      slot2Html = `<button type="button" class="btn" data-action="swap-active-weapon" ${!actor.backupWeaponId ? 'disabled' : ''}>[Q] Swap Blade</button>`;
+      slot2Html = `<button type="button" class="btn" data-action="swap-active-weapon" ${!actor.backupWeaponId ? 'disabled' : ''} title="Free action: swap between primary and backup weapon">[Q] Swap Blade</button>`;
     }
 
-    let slot3Html = `<button type="button" class="btn ${mode === 'throw_oil' ? 'active' : ''}" data-action="combat-mode" data-mode="throw_oil" ${!canOil ? 'disabled' : ''}>[3] Oil (${state.supplies.oilFlasks})</button>`;
+    // Row 2, Col 2: Secondary Class Skill / Spell 2 / Oil ([3])
+    let slot3IsOil = false;
+    let slot3Html: string;
     if (actor?.heroClass === 'cleric' && primarySpell) {
-      slot3Html = `<button type="button" class="btn" data-action="combat-mode" data-mode="turn_undead" ${acted ? 'disabled' : ''}>[3] Turn Undead</button>`;
+      slot3Html = `<button type="button" class="btn ${mode === 'turn_undead' ? 'active' : ''}" data-action="combat-mode" data-mode="turn_undead" ${acted ? 'disabled' : ''} title="Turn or destroy visible Undead with holy power">[3] Turn Undead</button>`;
     } else if (secondarySpell) {
       const spMode = spellToCombatMode(secondarySpell)!;
-      slot3Html = `<button type="button" class="btn ${mode === spMode ? 'active' : ''}" data-action="combat-mode" data-mode="${spMode}" ${acted ? 'disabled' : ''}>[3] ${SPELLS[secondarySpell].name}</button>`;
+      const scrollOnly = !actor?.spellsRemaining.includes(secondarySpell);
+      usedSpells.add(secondarySpell);
+      slot3Html = `<button type="button" class="btn ${mode === spMode ? 'active' : ''}" data-action="combat-mode" data-mode="${spMode}" ${acted ? 'disabled' : ''} title="${esc(SPELLS[secondarySpell].description)}">[3] ${scrollOnly ? '📜 ' : ''}${SPELLS[secondarySpell].name}</button>`;
+    } else {
+      slot3IsOil = true;
+      slot3Html = `<button type="button" class="btn ${mode === 'throw_oil' ? 'active' : ''}" data-action="combat-mode" data-mode="throw_oil" ${!canOil ? 'disabled' : ''} title="Throw a Flask of Oil (1d8 fire + 1d4 splash, ignites oil casks &amp; halts regeneration)">[3] Oil (${state.supplies.oilFlasks})</button>`;
     }
 
-    const extraSpellButtons = castableSpells
-      .slice(2)
-      .map((sp) => {
-        const spMode = spellToCombatMode(sp)!;
-        const scrollOnly = !actor?.spellsRemaining.includes(sp);
-        return `<button type="button" class="btn ${mode === spMode ? 'active' : ''}" data-action="combat-mode" data-mode="${spMode}" ${acted ? 'disabled' : ''}>${scrollOnly ? '📜 ' : ''}${SPELLS[sp].name}</button>`;
-      })
-      .join('');
+    const remainingSpells = castableSpells.filter((sp) => !usedSpells.has(sp));
 
-    const holyVials = state.supplies.holyWaterVials ?? 0;
-    const holyBtn =
-      holyVials > 0
-        ? `<button type="button" class="btn ${mode === 'throw_holy_water' ? 'active' : 'btn-gold'}" data-action="combat-mode" data-mode="throw_holy_water" ${acted ? 'disabled' : ''} title="Throw a Vial of Holy Water at visible Undead (Range 4: 1d8 radiant dmg + 1d4 splash, full dmg vs Wights!)">Holy Water (${holyVials})</button>`
-        : '';
-
+    // Row 1, Col 3: End Turn / Finish Round ([5])
     const undoSnap = this.controller.getLastUndoableEndedTurn();
     const awaitingConfirm = this.controller.awaitingRoundEndConfirm;
     const endTurnBtn = awaitingConfirm
-      ? `<button type="button" class="btn btn-gold" data-action="combat-end-turn">[5] Finish Round</button>`
-      : `<button type="button" class="btn" data-action="combat-end-turn" ${disabled ? 'disabled' : ''}>[5] End Turn</button>`;
+      ? `<button type="button" class="btn btn-gold" data-action="combat-end-turn" title="Finish the party phase and pass the round to enemies">[5] Finish Round</button>`
+      : `<button type="button" class="btn" data-action="combat-end-turn" ${disabled ? 'disabled' : ''} title="End the active character's turn">[5] End Turn</button>`;
+
+    // Row 2, Col 3: Undo Ended Turn ([Z]) — fixed slot so buttons never jump!
     const undoBtn = undoSnap
       ? `<button type="button" class="btn ${awaitingConfirm ? 'btn-gold' : ''}" data-action="combat-undo-turn" title="Restore ${esc(undoSnap.memberName)}'s ended turn">[Z] Undo (${esc(undoSnap.memberName)})</button>`
-      : '';
+      : `<button type="button" class="btn btn-slot-empty" disabled title="No ended hero turn to undo this round">[Z] Undo</button>`;
 
+    // Row 4, Col 1: Non-Lethal Subdue Toggle ([U])
     const curFloor = getCurrentFloor(state);
     const subdueOn = Boolean(state.combat.subdueMode);
     const hasCharmedFoe = Boolean(curFloor?.monsters.some((m) => m.alive && m.charmedInnocent));
-    const subdueBtn = `<button type="button" class="btn ${subdueOn ? 'active btn-gold' : hasCharmedFoe ? 'btn-gold' : ''}" data-action="combat-subdue-toggle" title="Toggle Non-Lethal Subdue Mode: melee strikes knock living foes unconscious & capture them alive (essential for B7 charmed Siswa & possessed maidens!)">[U] Subdue: ${subdueOn ? 'ON' : 'OFF'}</button>`;
+    const subdueBtn = `<button type="button" class="btn ${subdueOn ? 'active btn-gold' : hasCharmedFoe ? 'btn-gold' : ''}" data-action="combat-subdue-toggle" title="Toggle Non-Lethal Subdue Mode: melee strikes knock living foes unconscious &amp; capture them alive">[U] Subdue: ${subdueOn ? 'ON' : 'OFF'}</button>`;
 
-    const canCharge = !acted && this.controller.canActorCharge(actor);
-    const chargeBtn =
-      actor && getMemberWeapon(actor).range <= 1
-        ? `<button type="button" class="btn ${mode === 'charge' ? 'active btn-gold' : ''}" data-action="combat-mode" data-mode="${mode === 'charge' ? 'move_or_attack' : 'charge'}" ${!canCharge ? 'disabled' : ''} title="Straight-line Charge (target 2+ squares away): rush in for +2 ATK, +2 DMG, and -2 AC until next round">[H] Charge</button>`
-        : '';
+    // Row 3, Col 1: Charge ([H]) — fixed slot (disabled with clear reason for ranged / blocked lane)
+    const isMeleeEquipped = Boolean(actor && getMemberWeapon(actor).range <= 1);
+    const canCharge = isMeleeEquipped && !acted && this.controller.canActorCharge(actor);
+    const chargeTitle = !isMeleeEquipped
+      ? 'Charge requires a melee weapon'
+      : 'Straight-line Charge (target 2+ squares away): rush in for +2 ATK, +2 DMG, and -2 AC until next round';
+    const chargeBtn = `<button type="button" class="btn ${mode === 'charge' ? 'active btn-gold' : !isMeleeEquipped ? 'btn-slot-empty' : ''}" data-action="combat-mode" data-mode="${mode === 'charge' ? 'move_or_attack' : 'charge'}" ${!canCharge ? 'disabled' : ''} title="${esc(chargeTitle)}">[H] Charge</button>`;
 
+    // Row 3, Col 2: Class Stance / Stealth / 3rd Spell — fixed slot!
     const isTauntClass =
       actor?.heroClass === 'fighter' || actor?.heroClass === 'elf' || actor?.heroClass === 'dwarf';
-    const tauntBtn = isTauntClass
-      ? `<button type="button" class="btn" data-action="combat-mode" data-mode="taunt" ${acted ? 'disabled' : ''} title="Challenge all visible foes within 4 tiles for 2 rounds & raise Guard (+2 AC). Bosses & Undead roll Save vs. Spells.">[T] Taunt</button>`
-      : '';
-    const combatStealthBtn =
-      actor?.heroClass === 'thief'
-        ? (() => {
-            const sk = getThiefSkills(actor, Boolean(state.supplies.hasThievesTools), false);
-            return `<button type="button" class="btn ${actor.stealthed ? 'active btn-gold' : ''}" data-action="toggle-stealth" ${acted ? 'disabled' : ''} title="Hide in Shadows (${sk.stealthPct}%): disappear from enemy sight & empower your next melee strike with +4 ATK & Backstab ×${sk.backstabMult}!">[X] ${actor.stealthed ? 'Hidden ✓' : `Hide (${sk.stealthPct}%)`}</button>`;
-          })()
-        : '';
+    let classStanceBtn: string;
+    if (isTauntClass) {
+      classStanceBtn = `<button type="button" class="btn ${mode === 'taunt' ? 'active' : ''}" data-action="combat-mode" data-mode="taunt" ${acted ? 'disabled' : ''} title="Challenge all visible foes within 4 tiles for 2 rounds &amp; raise Guard (+2 AC). Bosses &amp; Undead roll Save vs. Spells.">[T] Taunt</button>`;
+    } else if (actor?.heroClass === 'thief') {
+      const sk = getThiefSkills(actor, Boolean(state.supplies.hasThievesTools), false);
+      classStanceBtn = `<button type="button" class="btn ${actor.stealthed ? 'active btn-gold' : ''}" data-action="toggle-stealth" ${acted ? 'disabled' : ''} title="Hide in Shadows (${sk.stealthPct}%): disappear from enemy sight &amp; empower your next melee strike with +4 ATK &amp; Backstab ×${sk.backstabMult}!">[X] ${actor.stealthed ? 'Hidden ✓' : `Hide (${sk.stealthPct}%)`}</button>`;
+    } else if (remainingSpells.length > 0) {
+      const thirdSpell = remainingSpells.shift()!;
+      const spMode = spellToCombatMode(thirdSpell)!;
+      const scrollOnly = !actor?.spellsRemaining.includes(thirdSpell);
+      classStanceBtn = `<button type="button" class="btn ${mode === spMode ? 'active' : ''}" data-action="combat-mode" data-mode="${spMode}" ${acted ? 'disabled' : ''} title="${esc(SPELLS[thirdSpell].description)}">${scrollOnly ? '📜 ' : ''}${SPELLS[thirdSpell].name}</button>`;
+    } else {
+      classStanceBtn = `<button type="button" class="btn btn-slot-empty" disabled title="No class stance or extra spell for this character">— Stance</button>`;
+    }
 
-    const combatCloseDoorBtn = this.controller.getAdjacentCloseableDoor()
-      ? `<button type="button" class="btn" data-action="close-door" ${acted ? 'disabled' : ''} title="Costs Action: Slam an adjacent empty open doorway shut to cut enemy line of sight!">[O] Close Door</button>`
-      : '';
+    // Row 4, Col 2: Close Door ([O]) — fixed slot so stepping next to a door never shifts buttons!
+    const canCloseDoor = Boolean(this.controller.getAdjacentCloseableDoor());
+    const combatCloseDoorBtn = `<button type="button" class="btn ${canCloseDoor && !acted ? 'btn-gold' : !canCloseDoor ? 'btn-slot-empty' : ''}" data-action="close-door" ${acted || !canCloseDoor ? 'disabled' : ''} title="${canCloseDoor ? 'Costs Action: Slam an adjacent empty open doorway shut to cut enemy line of sight!' : 'Stand adjacent to an empty open doorway to slam it shut'}">[O] Close Door</button>`;
 
+    // Row 3, Col 3: Healing Potion — fixed slot!
     const healPotions = this.controller.getCombatHealPotions();
     const lowHp = Boolean(actor && actor.hp / Math.max(1, actor.maxHp) <= 0.45);
     const combatPotionBtn =
       healPotions.length > 0
         ? `<button type="button" class="btn ${lowHp && !acted ? 'btn-gold' : ''}" data-action="combat-drink-potion" ${acted ? 'disabled' : ''} title="Costs Action: Drink ${esc(healPotions[0].name)} from your Expedition Pack (${healPotions.length} available)">🧪 Potion (${healPotions.length})</button>`
-        : '';
+        : `<button type="button" class="btn btn-slot-empty" disabled title="No healing potions in your Expedition Pack">🧪 Potion (0)</button>`;
 
+    // Row 5+ Overflow (strictly below the 12 fixed core buttons so nothing above ever shifts!)
+    const overflowButtons: string[] = [];
+    const holyVials = state.supplies.holyWaterVials ?? 0;
+    if (holyVials > 0) {
+      overflowButtons.push(
+        `<button type="button" class="btn ${mode === 'throw_holy_water' ? 'active' : 'btn-gold'}" data-action="combat-mode" data-mode="throw_holy_water" ${acted ? 'disabled' : ''} title="Throw a Vial of Holy Water at visible Undead (Range 4: 1d8 radiant dmg + 1d4 splash, full dmg vs Wights!)">Holy Water (${holyVials})</button>`
+      );
+    }
+    if (!slot3IsOil && state.supplies.oilFlasks > 0) {
+      overflowButtons.push(
+        `<button type="button" class="btn ${mode === 'throw_oil' ? 'active' : ''}" data-action="combat-mode" data-mode="throw_oil" ${!canOil ? 'disabled' : ''} title="Throw a Flask of Oil (1d8 fire + 1d4 splash, ignites oil casks &amp; halts regeneration)">Oil (${state.supplies.oilFlasks})</button>`
+      );
+    }
+    for (const sp of remainingSpells) {
+      const spMode = spellToCombatMode(sp)!;
+      const scrollOnly = !actor?.spellsRemaining.includes(sp);
+      overflowButtons.push(
+        `<button type="button" class="btn ${mode === spMode ? 'active' : ''}" data-action="combat-mode" data-mode="${spMode}" ${acted ? 'disabled' : ''} title="${esc(SPELLS[sp].description)}">${scrollOnly ? '📜 ' : ''}${SPELLS[sp].name}</button>`
+      );
+    }
+
+    const ret = this.controller.getRetreatPreview();
+    const retFactors: string[] = ret.allIncapacitated
+      ? ['100% (all foes incapacitated)']
+      : [
+          `Base ${ret.basePct}% (${ret.encTier})`,
+          ...(ret.adjacentFoes > 0 ? [`-${Math.min(40, ret.adjacentFoes * 10)}% (${ret.adjacentFoes} adjacent)`] : []),
+          ...(ret.hasBossPursuer ? ['-15% Boss/Elite'] : []),
+          ...(ret.outnumbered ? ['-10% Outnumbered'] : []),
+          ...(ret.scoutBonus ? [`+15% Scout (${ret.scoutReason ?? 'point'})`] : []),
+        ];
+    const retCostParts: string[] = [];
+    if (ret.adjacentFoes > 0) {
+      retCostParts.push(`${ret.adjacentFoes} parting blow(s) at +2 ATK ignoring shields`);
+    }
+    if (ret.dropKind === 'gold' && ret.estDropGold > 0) {
+      retCostParts.push(`drop ${ret.estDropGold} GP`);
+    } else if (ret.dropKind === 'rations' && ret.dropRationsMax > 0) {
+      const rSpan =
+        ret.dropRationsMin === ret.dropRationsMax
+          ? `${ret.dropRationsMax}`
+          : `${ret.dropRationsMin}-${ret.dropRationsMax}`;
+      retCostParts.push(`drop ${rSpan} ration(s)`);
+    }
+    if (ret.torchBurn > 0) retCostParts.push(`-${ret.torchBurn}T torch`);
+    if (ret.streakLost > 0) retCostParts.push(`reset Delve Streak`);
+    if (ret.hirelingMoraleHit) retCostParts.push(`hireling morale -1`);
+    const retreatTooltip = [
+      `Contested B/X Retreat: ${ret.chancePct}% escape chance [${retFactors.join(', ')}].`,
+      retCostParts.length > 0 ? `Risks & Costs: ${retCostParts.join('; ')}.` : '',
+      !ret.allIncapacitated ? `Failure forfeits the rest of the round to enemies.` : '',
+      `Click or press [R] to open the Retreat confirmation dialog.`,
+    ]
+      .filter(Boolean)
+      .join(' ');
+
+    this.actionBarEl.classList.add('combat-grid');
     this.actionBarEl.innerHTML = `
-      <button type="button" class="btn ${mode === 'move_or_attack' || mode === 'attack' ? 'active' : ''}" data-action="combat-mode" data-mode="attack" ${acted ? 'disabled' : ''}>[1] ${subdueOn ? 'Subdue' : 'Attack'}</button>
-      ${chargeBtn}
-      ${tauntBtn}
-      ${combatStealthBtn}
-      ${subdueBtn}
+      <button type="button" class="btn ${mode === 'move_or_attack' || mode === 'attack' ? 'active' : ''}" data-action="combat-mode" data-mode="attack" ${acted ? 'disabled' : ''} title="Melee or ranged attack against a target">[1] ${subdueOn ? 'Subdue' : 'Attack'}</button>
       ${slot2Html}
-      ${slot3Html}
-      ${combatPotionBtn}
-      <button type="button" class="btn" data-action="combat-guard" ${acted ? 'disabled' : ''}>[4] Guard (+2AC)</button>
-      ${combatCloseDoorBtn}
       ${endTurnBtn}
-      <button type="button" class="btn btn-danger" data-action="combat-retreat" ${state.combat.phase !== 'party' ? 'disabled' : ''}>[R] Retreat</button>
-      ${holyBtn}
+      <button type="button" class="btn" data-action="combat-guard" ${acted ? 'disabled' : ''} title="Take a defensive stance (+2 AC until next round)">[4] Guard (+2AC)</button>
+      ${slot3Html}
       ${undoBtn}
-      ${extraSpellButtons}
+      ${chargeBtn}
+      ${classStanceBtn}
+      ${combatPotionBtn}
+      ${subdueBtn}
+      ${combatCloseDoorBtn}
+      <button type="button" class="btn btn-danger" data-action="combat-retreat" ${state.combat.phase !== 'party' ? 'disabled' : ''} title="${esc(retreatTooltip)}">[R] Retreat (${ret.chancePct}%${ret.adjacentFoes > 0 ? ' ⚠' : ''})</button>
+      ${overflowButtons.join('')}
     `;
   }
 
@@ -2752,6 +2944,7 @@ export class HudController {
       ? `Hunt & gather rations in this hex (0.5 day; Elf/Halfling bonus! Currently ${rs.total} rations, ~${rs.daysLeft.toFixed(1)}d left)`
       : 'Cannot forage on barren Desert or Deep Sea — march to green land or a Town!';
 
+    this.actionBarEl.classList.remove('combat-grid');
     this.actionBarEl.innerHTML = `
       ${primaryBtn}
       <button type="button" class="btn" data-action="ow-camp" title="Camp in the wilds (-1 ration/hero, +1 day, heals 1d4 HP or 1d6+1 with Hearty Rations & restores spells!)">[C] Wilderness Camp</button>
@@ -5466,6 +5659,7 @@ export class HudController {
     const exitBtn = insideBid
       ? `<button type="button" class="btn" data-action="exit-building">&larr; Exit Building [Esc]</button>`
       : '';
+    this.actionBarEl.classList.remove('combat-grid');
     this.actionBarEl.innerHTML = `
       ${interactBtn}
       ${exitBtn}
@@ -6749,8 +6943,14 @@ export class HudController {
           this.finalizeLevelUpDialog(target.dataset.nextId);
           break;
         case 'loot-close':
+          delete this.lootEl.dataset.mode;
           if (this.lootEl.open) this.lootEl.close();
           this.activeLootInfo = null;
+          break;
+        case 'combat-retreat-confirm':
+          delete this.lootEl.dataset.mode;
+          if (this.lootEl.open) this.lootEl.close();
+          this.controller.attemptRetreat();
           break;
         case 'open-chronicle':
           this.openChronicleDialog();
@@ -7159,7 +7359,7 @@ export class HudController {
           this.controller.undoEndedTurn();
           break;
         case 'combat-retreat':
-          this.controller.attemptRetreat();
+          this.openRetreatConfirmDialog();
           break;
       }
     });
