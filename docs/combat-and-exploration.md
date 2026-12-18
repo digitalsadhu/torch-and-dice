@@ -1,0 +1,154 @@
+# Dungeon Exploration, Tactical Combat & Ecology
+
+> Back to **[Systems Hub](README.md)** · **[Project README](../README.md)**
+
+## Source of Truth
+
+| Subsystem | Files | Key Symbols |
+|---|---|---|
+| Floor Generation | `src/engine/dungeonGen.ts`, `src/data/blueprints.ts` | `generateDungeonFloor`, `generateExteriorClearingFloor`, `compileBlueprintFloor` |
+| Visibility & Biomes | `src/engine/fov.ts`, `src/data/biomes.ts` | `computeVisibility`, `hasLineOfSight`, `isOpaqueTile`, `isWalkableTile`, `BIOMES`, `getFloorEnvironment` |
+| Exploration & Combat | `src/engine/gameController.ts` | `moveInput`, `advanceExplorationTurn`, `searchArea`, `disarmAdjacentTrap`, `toggleThiefStealth`, `makeFieldCamp`, `campAtStagingClearing`, `startCombatRound`, `performWeaponAttack`, `damageMonster`, `damagePartyMember`, `checkMonsterMorale` |
+| Bosses, Ecology & Lore | `src/data/bosses.ts`, `src/data/modules/classicBosses.ts`, `src/data/dungeonEcology.ts`, `src/data/wanderingTables.ts`, `src/data/roomNarrations.ts` | `NAMED_BOSSES`, `spawnNamedBoss`, `runDungeonEcologyOnEntry`, `rollInitialWanderingPool`, `getRoomNarration` |
+
+---
+
+## Floor Generation & Staging Clearings
+
+### Procedural Dungeon Floors (`generateDungeonFloor`)
+- **Layout**: `34×24` seeded grid (`hashSeed(dungeonSeed, "floor:${depth}")`) targeting `7` rooms (D1) or `8` rooms (D2+) joined by L-corridors plus 1–2 loops for Jaquaysed navigation.
+- **Guaranteed Structure**:
+  - Chokepoint doorways (`72%` `door_closed`), 1 upgraded to `door_secret`, 1 to `door_locked` with a BFS-verified reachable `key_cache`, and 1 verified redundant loop door converted to `gate_closed` (iron portcullis) linked to a `lever`.
+  - `stairsUp` in Room 0, `stairsDown` in the last (Vault/Boss) room if `depth < maxDepth`, braziers, `2–3` corridor traps (`pit`, `gas_vent`, `poison_needle`), `1–2` volatile `oil_barrel`s, 1 `shrine`, 1 `note` with directional clue, and locked/trapped chests.
+
+### Floor 0 Exterior Staging Clearings (`generateExteriorClearingFloor`)
+- Overland dungeons (`DUNGEON_HEXES[dungeonId]`) open onto a handcrafted `15×11` sunlit Floor 0 clearing (`depth: 0`, `isExteriorClearing: true`, `openSky: true`, `explored: true`, zero monsters/traps/torch burn).
+- Features north dungeon entrance (`stairsDown` at `7,1`), south overworld exit (`stairsUp` at `7,9`), and an eastern hitching post (`cartPad` at `10,5`) for managing attached Expedition Carts.
+- Climbing Floor 1 stairs up in an overland dungeon exits to Floor 0 (`emergeToStagingClearing`) rather than teleporting to Town.
+- Supports `campAtStagingClearing()` (`1d4+1` HP or `1d6+1` with Hearty Rations, `+1` with Wagon shelter, restores memorized spells, +1 Day, 0% ambush).
+
+---
+
+## FOV, Dynamic Light & Infravision
+
+- **Line of Sight (`src/engine/fov.ts`)**: Bresenham raycast blocked by `isOpaqueTile` (`void`, `wall`, `rubble_wall`, closed/locked/false/secret/spiked doors). Iron portcullises (`gate_closed`) are **transparent**.
+- **Sunlit Floors (`isFloorSunlit`)**: Wilderness skirmishes and `openSky` floors during Dawn/Day/Dusk burn **0 torch turns** (sight radius `8.2` Dawn/Day, `7.0` Dusk).
+- **Underground Torchlight**:
+  - Lit radius: `6.2` with a Torchbearer hireling, `4.8` without (`+ env.lightRadiusMod`, floored at `3.2`). Braziers add local `3.6`-tile glow.
+  - Fuel: `60` turns/torch; `Light` spell grants `60` turns; `Continual Light` grants `999` turns. Shallow water has a `1-in-5` douse chance; Pit Traps have a `1-in-3` douse chance (prevented by Bakery Waterproof Pitch).
+- **Off-Hand Torch Invariant**: Without a Torchbearer, active `Light` spell, or `glowing_light`/`revealing` item, one living hero holds the torch—**disabling their shield** (0 shield AC, no splintering) and imposing **`-2 ATK`** on 2H weapons.
+- **Pitch Darkness (`torchTurnsLeft <= 0 && lightSpellTurns <= 0`)**:
+  - Sight shrinks to `2.2` tiles for Dwarves/Elves (**1981 B/X Thermal Infravision** renders warm living creatures in crimson/amber against cold blue stone) and `1.15` for others.
+  - Penalties: **`-4 ATK`, `-2 AC`, `-2 Initiative`**, ranged attacks & `[F]` Search disabled.
+
+---
+
+## Biomes & Per-Floor Environments
+
+14 biome themes in `src/data/biomes.ts` + 42 blueprint-specific overrides (`BLUEPRINT_ENVIRONMENT`), resolved via `getFloorEnvironment(floor, dungeonTheme)`:
+- **`defaultOpenSky`**: Sunlit outdoors/courtyards (0 torch burn during daytime).
+- **`lightRadiusMod: -1`**: Abyssal/eldritch sanctums (`pit` and deep boss vaults).
+- **`echoNoise: true`**: Cavern acoustics (`cavern`, `quasqueton`, `caves_of_chaos`, `horror_hill`).
+- **`harshSun: true`**: `lost_city` and B8 Barrens — costs **`+1` extra water ration** on Field Camp in Summer.
+
+---
+
+## Exploration Loop, Doors, Traps, Stealth & Parley
+
+### Exploration Turn Sequence (`advanceExplorationTurn`)
+Skipped on Floor 0 clearings. Step multiplier `turnStep = enc.torchMult` (`1`, or **`2` when Overloaded**):
+1. `tickParkedCartWatch(floor)` — checks unattended overland cart raid risk every 20 turns.
+2. Burns `turnStep` off `lightSpellTurns` / `torchTurnsLeft`.
+3. Increments `floor.turnClock += turnStep`; ticks Poison (`1 dmg` / 6 ticks) & Disease (`1 dmg` / 14 ticks).
+4. **Wandering Check**: Every `turnClock >= 15`, rolls `1d6` — spawns patrol on **`1`** (or **`1–2`** when Overloaded).
+5. Plate Armor clank (`1-in-12` → noise radius `5` unless `silent_step`).
+6. `tickDungeonEcology(floor)`.
+
+### Doors, Locks & Fieldcraft
+- **Unlocking (`attemptUnlockDoor`)**: Living Thief picks silently (`openLocksPct`, `+15 XP`) → else matching Dungeon Key → else loud STR force (`1d20 + strMod + (crowbar ? 4 : 0) >= 13`, `+4 turnClock`, noise radius `5–8`).
+- **Listen `[L]`**: Scans monsters `<= 6.5` tiles beyond door (`6-in-6` at portcullis; Thief `hearNoiseIn6`; Elf/Dwarf/Halfling `3-in-6`; others `2-in-6`).
+- **Close Door `[O]`**: Shuts adjacent empty open door to block LOS / prep spikes.
+- **Spike Door `[K]`**: Consumes 1 Iron Spike → `door_spiked` (grants **0% ambush risk** for Field Camp within 4 tiles).
+- **10-Foot Pole `[P]`**: Auto-detects floor traps within Manhattan `<= 3` with LOS.
+- **Search `[F]`**: Requires light. Traps radius `4–5` (`96%` Thief on point / `86%` Thief / `78%` Dwarf / `45%` other); Secret doors radius `3` (`90%` Thief on point / `88%` Elf / `76%` Thief / `40%` other).
+- **Passive Senses**: Thieves spot traps/secrets passively (`<= 2` tiles), Elves spot secrets (`50%`), Dwarves spot floor traps (`55%`), and `revealing`/`divination_wand` items auto-expose within `3` tiles.
+- **Disarm `[R]`**: Adjacent living Thief rolls `1d100` vs `findRemoveTrapsPct`: `<= chance` disarms (`+25–35 XP`, `+15 GP` salvage), within `+20` jams harmlessly, `> chance + 20` springs trap.
+
+### Stealth `[X]`, Pick Pocket `[V]` & 2d6 Reaction Parley
+- **Stealth**: Roll `1d100 <= stealthPct`. Out of combat shrinks enemy aggro to `2` tiles (`3` bosses/undead); in combat (costs action, requires not adjacent to alert foe) sets up Shadow Backstab (`+4 ATK`, `×2`/`×3` dmg).
+- **Pick Pocket**: While Stealthed or near Truce/Surrendered living humanoids (`<= 2` tiles), roll `pickPocketsPct` for `15–85 GP`, `+25 XP`, and a chance at a Heal Potion or Oil Flask; failure alerts nearby same-faction foes.
+- **2d6 Parley**: First contact with intelligent non-boss factions rolls `2d6 + leader CHA mod`: `<= 5` Hostile, `6–8` Wary, `9+` Friendly (`-50%` bribe, `+2` negotiate). Options: Bribe, Offer Rations, Negotiate (`8+` Truce + floor hint), Incite vs rival faction (`20 GP`), Pick Pocket, or Attack. Disguises & `animal_control` rings auto-set Truce.
+
+### In-Dungeon Field Camp `[C]` (`makeFieldCamp`)
+- Costs `1` Ration (or Hearty Ration) per living hero + `10` torch turns (`0` if sunlit).
+- **Ambush**: `0%` if a nearby door is spiked (or floor is 100% cleared); otherwise `1-in-6` with Warhound or `2-in-6` without (ambush bandages `+1 HP` before combat).
+- **Healing**: **`1d3` HP** each (standard) or **`1d6 + 1` HP** each (Hearty Rations). Preserves `delveStreak` (does not restore memorized spells).
+
+---
+
+## Tactical Grid Combat
+
+### Initiative & Turn Flow (`startCombatRound`)
+- Underground rounds burn `1` turn of torchlight.
+- **Side Initiative**: Party `clamp(1..6, 1d6 + thiefOnPointR1 + silentStepR1 - enc.initPenalty - darkPenalty(2))` vs Monsters `1d6`. Ties go to **Party**.
+- **Act-and-Move**: Acting ends movement for all classes **except Thieves** (who may strike and reposition with leftover MV).
+- **Outnumbered**: If `engaged >= livingParty + 2`, enemies gain **`+1 ATK` & `+2 Morale`**.
+- **Undo `[Z]`**: `endedTurnUndoStack` undoes prematurely ended/guarded turns during the current party phase; ending the final hero's turn with unused actions asks for confirmation.
+
+### Attack, AC, Damage & Tactical Maneuvers
+- **Hit Check**: `d20 + bonus >= target.ac` (Nat `1` misses; Nat `20`, Mastery Rank 2+ `19–20`, Asleep, or Held auto-hit).
+- **Key Tactical Modifiers**:
+  - **Rear Attack**: `+2 ATK` · **Flanking**: `+1 ATK` per extra adjacent living ally
+  - **Charge `[H]`**: Straight line `>= 2` tiles → `+2 ATK`, `+2 DMG`, `-2 AC` until next round
+  - **Backstab (Thief)**: Adjacent melee while Stealthed/Invisible/Rear/Flanking → `+4 ATK` (stealthed) or `+2 ATK`, **`×2` (Lv 1–4) / `×3` (Lv 5+)** damage
+  - **Cleave**: Sharp melee kills (`range <= 2`) carry overflow damage (`dmg - targetHpBefore`) into adjacent foes beaten by the same attack roll, chaining until depleted
+  - **Guard `[4]`**: `+2 AC` until next round
+  - **Taunt `[T]`** (Fighter/Elf/Dwarf): `+2 AC` and forces enemies within `4.5` tiles + LOS to target the hero for 2 rounds (Bosses/Undead save)
+  - **Subdue Mode `[U]`**: Non-lethal melee toggle (`range <= 1`) that captures living foes alive (`captured = true`) — required for `charmedInnocent` NPCs (B7/B9) to avoid XP penalties
+  - **Retreat `[R]` / Fighting Stair Retreat `[E]`**: Adjacent conscious foes take parting blows (`-2 ATK`, or `0` if Overloaded); Overloaded retreats drop `20%` of `carriedGp`
+- **Throw Oil / Holy Water**: `d20 + dexMod >= 10` → `1d8` primary + `1d4` orthogonal splash. Oil doubles vs `weakFire`, halts regeneration for 2r, leaves a 3-round fire tile, and chain-detonates Oil Casks & Webs.
+
+---
+
+## Monster AI, Morale & Bosses
+
+- **AI Archetypes**: `mindless` (nearest target), `skirmisher` (`range >= 3`, kites away when adjacent and targets casters/wounded), `tactician` (bosses/humanoids/goblinoids — evaluates flanks & rear tiles).
+- **Morale Checks (`2d6 > effectiveMorale`, skipped for undead/asleep/`morale >= 12`)**: Triggered on (1) first monster slain, (2) half remaining, (3) `<= 25%` HP, (4) leader/boss death within `8.5` tiles (`-2` penalty), and (5) surrounded by `>= 2` heroes (intelligent non-bosses auto-surrender at `<= 35%` HP). Hirelings check morale when a hero falls.
+- **127 Named Bosses (`src/data/bosses.ts`, `src/data/modules/classicBosses.ts`)**:
+  - **20 Dungeon Lords** (`boss: true`): Pacify the dungeon (`bossDefeated = true`), grant `+2 delveStreak`, slash regional Threat, and trigger a 5-day `-15%` local Town Festival.
+  - **Special Boss Traits**: `resistMundane` (`half` / `immune`, bypassed by Silvered/Magic/`Striking`/`pit_bane`), `bluntVulnerable`, `magicImmune`, `fireImmune`, `crownKnockout` (B8), `charmedInnocent`, `spawnOnDeath`, regeneration (`fireSuppressedRounds`), breath weapons, gazes, wails, and curses.
+
+---
+
+## Death's Door vs. B/X Permadeath
+
+Toggled via `state.world.forgivingMode`:
+- **Classic 1981 B/X (OFF)**: `0 HP` is permanent death (after checking Shield Splintering). Fallen heroes enter `state.fallen` and their gear is recovered into `state.pack`.
+- **Learning Mode / Death's Door (ON)**: Downed heroes fall `unconscious` (`alive = false, unconscious = true`) if at least one hero still stands, reviving at `1 HP` upon returning to Town (or full HP on Inn/Home rest). A full party wipe converts unconscious heroes to permanent deaths.
+
+---
+
+## Delve Streak Momentum
+
+Push-your-luck multiplier (`getDelveMomentum`) accumulated during a delve and paid out on returning to Town:
+
+| Streak | Tier | XP & Gold Mult | Bonus Chest Item Chance |
+|---|---|---|---|
+| 0–1 | 1 | `1.00×` | +0% |
+| 2–3 | 2 | `1.15×` | +12% |
+| 4–5 | 3 | `1.30×` | +25% |
+| 6+ | 4 | `1.50×` | +40% (25% rare) |
+
+Gained via: Combat win (`+1`), Chest (`+1`), Portal (`+1`), Deeper floor descent (`+2`), Dungeon Lord kill (`+2`). Preserved by Field Camp; reset on Town return.
+
+---
+
+## Living Ecology, Wandering Reserves & Room Narrations
+
+- **On Floor Entry (`runDungeonEcologyOnEntry`)**:
+  1. Seeds 1 environmental chalk/delver note hinting at actual floor secrets/traps/boss/factions.
+  2. **Gygaxian Restocking**: Returning after `>= 7` days to an un-pacified floor with surviving intelligent defenders re-locks up to 2 doors and sets 1 fresh `poison_needle` snare.
+  3. **Rival Faction Skirmishes**: `30%` chance to start live fights between rival factions (`areFactionsRival`), wounding participants to `65%` HP.
+- **Noise Propagation (`emitDungeonNoise`)**: Loud forcing, rubble smashing, Plate clanks, and Shriekers pull nearby conscious hostiles closer.
+- **Finite Wandering Reserves (`src/data/wanderingTables.ts`, `classicWandering.ts`)**: 64 blueprint-specific tables + 14 biome fallbacks. Pool size is finite by floor area (`<900`: 3 groups, `900–1499`: 4, `>=1500`: 5). Once depleted, patrols mobilize unalerted room guards until the floor is truly empty. Clearing 100% of a floor drops dungeon Threat by `-5%`.
+- **DM Room Narrator (`src/data/roomNarrations.ts`)**: Boxed-text descriptions fire once per visited room (when lit), prioritized: Boss Sanctum (Gold-Box modal) → Entry → Curated Module Chambers → Feature Detection (library/shrine/NPC/stairs/vault) → Biome Fallback.

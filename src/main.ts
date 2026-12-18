@@ -347,7 +347,7 @@ async function bootstrap(): Promise<void> {
     }
     if (loc.kind === 'overworld') {
       if (key === 'c') {
-        controller.overworldCamp();
+        hud.openCampDialog();
       } else if (key === 'f') {
         controller.overworldForage();
       } else if (key === 'escape') {

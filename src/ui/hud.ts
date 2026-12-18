@@ -623,7 +623,7 @@ export class HudController {
         <div class="sleep-horizon"></div>
       </div>
       <div class="sleep-card">
-        <div class="sleep-kicker">☾ RESTING AT ${esc(info.locationName.toUpperCase())}…</div>
+        <div class="sleep-kicker">${esc(info.kicker ?? `☾ RESTING AT ${info.locationName.toUpperCase()}…`)}</div>
         <div class="sleep-dawn-title">☀ DAWN OF ${esc(info.dateLabel.toUpperCase())}</div>
         <div class="sleep-season">${info.seasonIcon} ${esc(info.seasonLabel)}</div>
         ${festHtml}
@@ -1027,9 +1027,9 @@ export class HudController {
     const rat = state.supplies.rations;
     const hearty = state.supplies.heartyRations ?? 0;
     const ale = state.supplies.campfireAleCharges ?? 0;
-    const canStandard = hearty >= need || rat >= need;
+    const canStandard = rat + hearty >= need;
     const canStew = hearty >= need || rat >= need * 2;
-    const canAle = ale >= 1 && (hearty >= need || rat >= need);
+    const canAle = ale >= 1 && rat + hearty >= need;
 
     const watchPerkLabel = (cls?: string): string => {
       if (cls === 'thief' || cls === 'elf' || cls === 'halfling') return 'Keen Scout (-60% ambush risk)';
@@ -1054,7 +1054,7 @@ export class HudController {
           <button type="button" class="btn btn-sm" data-action="close-chronicle">Cancel [Esc]</button>
         </div>
         <div class="dialog-body" style="display:flex;flex-direction:column;gap:8px;">
-          <div class="town-row-sub" style="color:#a9c5e0;">Supplies: <strong>${rat} Rations</strong> · <strong>${hearty} Hearty Rations</strong> · <strong>${ale} Campfire Ale</strong> (${need} living heroes)</div>
+          <div class="town-row-sub" style="color:#a9c5e0;">Supplies: <strong>${rat} Rations</strong> · <strong>${hearty} Hearty Rations</strong> · <strong>${ale} Campfire Ale</strong> (${need} living heroes · partial campfire healing; rest at a Town Inn for full HP)</div>
           <div class="section-title">1. Choose Campfire Meal</div>
           <div style="display:flex;flex-direction:column;gap:5px;">
             <button type="button" class="btn btn-sm ${this.selectedCampMeal === 'standard' ? 'btn-gold active' : ''}" data-action="camp-pick-meal" data-meal="standard" ${canStandard ? '' : 'disabled'} style="text-align:left;">
@@ -1417,7 +1417,7 @@ export class HudController {
     const readyHeroes = state.party.filter((m) => canLevelUp(m));
     const levelReadyHtml =
       info.kind === 'boss' && readyHeroes.length > 0
-        ? `<div class="loot-level-banner">★ LEVEL UP READY: ${readyHeroes.map((h) => `<strong>${esc(h.name)}</strong>`).join(', ')} — Return to Town or open [I] Sheet to advance!</div>`
+        ? `<div class="loot-level-banner">★ LEVEL UP READY: ${readyHeroes.map((h) => `<strong>${esc(h.name)}</strong>`).join(', ')} — Return to Town to advance!</div>`
         : '';
 
     const goldAndSupplies: string[] = [];
@@ -1663,20 +1663,38 @@ export class HudController {
       const carBadge = ow.activeCaravan
         ? `<span class="top-stat" style="border-color:#7dffb2;"><span style="color:#7dffb2;font-weight:bold;">CARAVAN &rarr; ${esc(state.world.towns[ow.activeCaravan.toTownId]?.name ?? '')}</span></span>`
         : '';
-      const starveDays = ow.starvationDays ?? 0;
+      const rs = this.controller.getOverworldRationStatus();
+      const starveDays = rs.starvationDays;
       const starveBadge =
         starveDays >= 2
-          ? `<span class="top-stat" style="border-color:var(--accent-red);background:rgba(255,91,91,0.18);" title="STARVING (Day ${starveDays} without food): 1d4–1d6 daily HP loss, 45% slower travel, hireling desertion risk &amp; -2 ATK! Press [F] Forage or reach a Town!"><span class="val-red">☠ STARVING (D${starveDays})</span></span>`
+          ? `<span class="top-stat ration-crit" title="STARVING (Day ${starveDays} without food): 1d4–1d6 daily HP loss, 45% slower travel, hireling desertion risk &amp; -2 ATK! Press [F] Forage or reach a Town!"><span class="val-red">☠ STARVING (D${starveDays})</span></span>`
           : starveDays === 1
-            ? `<span class="top-stat" style="border-color:var(--accent-orange);background:rgba(255,142,60,0.15);" title="FAMISHED (Day 1 without food): 1d3 daily HP loss, 45% slower travel &amp; -1 ATK! Press [F] Forage or reach a Town!"><span class="val-orange">⚠ FAMISHED</span></span>`
+            ? `<span class="top-stat ration-crit" title="FAMISHED (Day 1 without food): 1d3 daily HP loss, 45% slower travel &amp; -1 ATK! Press [F] Forage or reach a Town!"><span class="val-orange">⚠ FAMISHED</span></span>`
             : '';
+      const rationStatClass =
+        rs.level === 'starving' || rs.level === 'empty'
+          ? 'top-stat ration-crit'
+          : rs.level === 'low'
+            ? 'top-stat ration-low'
+            : 'top-stat';
+      const rationValClass =
+        rs.level === 'starving' || rs.level === 'empty'
+          ? 'val-red'
+          : rs.level === 'low'
+            ? 'val-orange'
+            : 'val-gold';
+      const rationDaysStr =
+        rs.total === 0
+          ? '0 · OUT!'
+          : `${rs.standard}${rs.hearty > 0 ? `+${rs.hearty}★` : ''}${rs.cartRations > 0 ? `+${rs.cartRations}🛒` : ''} (~${rs.daysLeft.toFixed(1)}d)`;
+      const rationTip = `Road Food: ${rs.standard} Iron · ${rs.hearty} Hearty${rs.cartRations > 0 ? ` · ${rs.cartRations} in Cart` : ''} = ${rs.total} total (${rs.dailyBurn}/day${rs.extraWeatherRation > 0 ? ' incl. +1 harsh weather' : ''} → ~${rs.daysLeft.toFixed(1)}d left).`;
       this.topBarEl.innerHTML = `
         <div class="top-group">
           <span class="top-stat"><span class="val-gold">HEXCRAWL ATLAS</span> <span class="label" style="margin-left:4px;color:var(--accent-cyan);">· ${esc(terrain.label.toUpperCase())}</span></span>
           <span class="top-stat"><span class="val-cyan">${cal.seasonIcon} ${esc(cal.formattedDate)}</span></span>
           <span class="top-stat" title="${esc(wm.label)}: ${esc(wm.flavor)}"><span class="tod-pill" style="color:${wm.color};border-color:${wm.color};">${wm.icon} ${wm.shortLabel}</span></span>
           ${celPill}
-          <span class="top-stat"><span class="label">RATIONS</span> <span class="${state.supplies.rations < 4 ? 'val-red' : 'val-gold'}">${state.supplies.rations}${(state.supplies.heartyRations ?? 0) > 0 ? `+${state.supplies.heartyRations}★` : ''}</span></span>
+          <span class="${rationStatClass}" title="${esc(rationTip)}"><span class="label">RATIONS</span> <span class="${rationValClass}">${rationDaysStr}</span></span>
           ${starveBadge}
           <span class="top-stat"><span class="label">PURSE</span> <span class="val-gold">${state.treasuryGp} GP</span></span>
           ${
@@ -1973,6 +1991,31 @@ export class HudController {
             <div style="display:flex;flex-wrap:wrap;gap:6px;justify-content:center;margin-top:10px;">
               ${buttons}
             </div>
+          </div>
+        `;
+        return;
+      }
+      const rs = this.controller.getOverworldRationStatus();
+      if (!rs.onTownHex && rs.level !== 'ok') {
+        this.overlayEl.className = 'viewport-overlay top-banner';
+        const isDanger = rs.level === 'starving' || rs.level === 'empty';
+        const headline =
+          rs.level === 'starving'
+            ? rs.starvationDays >= 3
+              ? `☠ CRITICAL STARVATION (Day ${rs.starvationDays}): -1d6 LETHAL HP/day · 45% Slower · -2 ATK!`
+              : rs.starvationDays === 2
+                ? `☠ STARVING (Day 2): -1d4 HP/day · Hirelings may desert! · 45% Slower · -2 ATK`
+                : `⚠ OUT OF RATIONS — FAMISHED (Day 1): -1d3 HP/day · 45% Slower · -1 ATK`
+            : rs.level === 'empty'
+              ? `⚠ OUT OF RATIONS (${rs.total}/${rs.dailyBurn} needed for tomorrow) — Starvation begins next day!`
+              : `⚠ RATIONS RUNNING LOW — ${rs.total} left (~${rs.daysLeft.toFixed(1)}d at ${rs.dailyBurn}/day)`;
+        const actionHtml = rs.canForageHere
+          ? `<button type="button" class="btn btn-sm ${isDanger ? 'btn-danger ration-pulse-btn' : 'btn-gold'}" data-action="ow-forage">[F] Forage Here (0.5d)</button>`
+          : `<span class="alert-barren">Barren hex — march to Plains, Forest, or Town!</span>`;
+        this.overlayEl.innerHTML = `
+          <div class="overworld-alert-banner ${isDanger ? 'alert-danger' : 'alert-warn'}">
+            <span>${esc(headline)}</span>
+            ${actionHtml}
           </div>
         `;
         return;
@@ -2295,9 +2338,14 @@ export class HudController {
           ? `<button type="button" class="btn btn-sm" data-action="open-sheet" data-member-id="${m.id}">Sheet</button>`
           : '';
 
-    const levelBadge = canLevelUp(m)
-      ? `<button type="button" class="btn btn-gold btn-sm" data-action="level-up" data-member-id="${m.id}">LVL UP!</button>`
-      : '';
+    const levelBadge =
+      inTown && canLevelUp(m)
+        ? `<button type="button" class="btn btn-gold btn-sm" data-action="level-up" data-member-id="${m.id}">LVL UP!</button>`
+        : '';
+    const levelReadyPill =
+      !inTown && canLevelUp(m)
+        ? ' <span class="pill-badge" title="Return to a Town to level up!">LVL READY</span>'
+        : '';
 
     const pointBadge =
       idx === 0 && m.alive
@@ -2311,7 +2359,7 @@ export class HudController {
         <img class="portrait" src="${this.portraitFor(m)}" alt="${esc(m.name)}" />
         <div class="member-info">
           <div class="member-top">
-            <span class="member-name">${esc(m.name)}${m.epithet ? ` <span style="color:#ffd859;font-size:10px;font-weight:600;">${esc(m.epithet)}</span>` : ''}${!m.alive ? (m.unconscious ? ' [KO]' : ' [DEAD]') : ''}${pointBadge}</span>
+            <span class="member-name">${esc(m.name)}${m.epithet ? ` <span style="color:#ffd859;font-size:10px;font-weight:600;">${esc(m.epithet)}</span>` : ''}${!m.alive ? (m.unconscious ? ' [KO]' : ' [DEAD]') : ''}${pointBadge}${levelReadyPill}</span>
             <span class="member-class">${getRoleShortLabel(m)} ${m.kind === 'hero' ? `Lv${m.level}` : ''}</span>
           </div>
           <div class="hp-bar"><div class="hp-fill ${hpClass}" style="inline-size:${hpPct}%"></div></div>
@@ -2372,7 +2420,7 @@ export class HudController {
         this.actionBarEl.innerHTML = `
           ${primaryClearingBtn}
           ${cartBtnHtml}
-          <button type="button" class="btn" data-action="clearing-camp" ${canCamp ? '' : 'disabled'} title="Rest at the Staging Clearing campfire (-1 ration/hero, +1 Day, restores HP & spells)">🔥 Camp at Clearing</button>
+          <button type="button" class="btn" data-action="clearing-camp" ${canCamp ? '' : 'disabled'} title="Camp at the Staging Clearing campfire (-1 ration/hero, +1 Day, heals 1d4+1 HP [1d6+1 w/ Hearty Rations] & restores spells; rest at a Town Inn for full HP)">🔥 Camp at Clearing</button>
           <button type="button" class="btn" data-action="clearing-leave">← Exit to Overworld</button>
           <button type="button" class="btn" data-action="open-sheet">[I] Pack (${state.pack.length})</button>
         `;
@@ -2384,7 +2432,7 @@ export class HudController {
             floor.tiles[leader.y][leader.x] === 'stairs_down'
           : false;
       const heroCount = this.controller.getLivingHeroes().length;
-      const canCamp = state.supplies.rations >= heroCount && heroCount > 0;
+      const canCamp = state.supplies.rations + (state.supplies.heartyRations ?? 0) >= heroCount && heroCount > 0;
       const countExploreCharges = (spId: SpellId): number =>
         this.controller
           .getLivingHeroes()
@@ -2468,7 +2516,7 @@ export class HudController {
         <button type="button" class="btn ${nearDoor ? 'btn-gold' : ''}" data-action="listen-door" ${!nearDoor ? 'disabled' : ''} title="Listen at an adjacent closed door or portcullis before opening it (Thief on Point = 4-in-6)!">[L] Listen</button>
         <button type="button" class="btn ${canCloseDoor ? 'btn-gold' : ''}" data-action="close-door" ${!canCloseDoor ? 'disabled' : ''} title="Shut an adjacent empty open doorway to block line of sight or prepare to spike it!">[O] Close Door</button>
         <button type="button" class="btn" data-action="spike-door" ${state.supplies.ironSpikes <= 0 ? 'disabled' : ''}>[K] Spike Door</button>
-        <button type="button" class="btn" data-action="field-camp" ${!canCamp ? 'disabled' : ''} title="Heal 1d3 HP each without losing Delve Streak! Costs ${heroCount} Rations + 10T Light. Spike a door first for 0% ambush risk!">[C] Camp (${state.supplies.rations}r)</button>
+        <button type="button" class="btn" data-action="field-camp" ${!canCamp ? 'disabled' : ''} title="Heal 1d3 HP each (or 1d6+1 w/ Hearty Rations) without losing Delve Streak! Costs ${heroCount} Rations + 10T Light. Spike a door first for 0% ambush risk!">[C] Camp (${state.supplies.rations + (state.supplies.heartyRations ?? 0)}r)</button>
         <button type="button" class="btn" data-action="open-sheet">[I] Pack (${state.pack.length})</button>
         ${currentRoomNarr ? `<button type="button" class="btn" data-action="reopen-room-narration" title="Re-read the DM’s boxed-text description for ${esc(currentRoomNarr.title)}">📖 Room</button>` : ''}
         ${
@@ -2671,10 +2719,26 @@ export class HudController {
             ? `<button type="button" class="btn btn-gold btn-primary-span" data-action="ow-poi">[E] Investigate ${esc(poi.name)}</button>`
             : `<button type="button" class="btn btn-primary-span" disabled>[E] March with WASD or Click Any Hex</button>`;
 
+    const rs = this.controller.getOverworldRationStatus();
+    const forageBtnClass = !rs.canForageHere
+      ? 'btn'
+      : rs.level === 'starving' || rs.level === 'empty'
+        ? 'btn btn-danger ration-pulse-btn'
+        : rs.level === 'low'
+          ? 'btn btn-gold'
+          : 'btn';
+    const forageLabel =
+      rs.canForageHere && (rs.level === 'starving' || rs.level === 'empty')
+        ? '[F] Forage NOW! (+Rations)'
+        : '[F] Forage (+Rations)';
+    const forageTitle = rs.canForageHere
+      ? `Hunt & gather rations in this hex (0.5 day; Elf/Halfling bonus! Currently ${rs.total} rations, ~${rs.daysLeft.toFixed(1)}d left)`
+      : 'Cannot forage on barren Desert or Deep Sea — march to green land or a Town!';
+
     this.actionBarEl.innerHTML = `
       ${primaryBtn}
       <button type="button" class="btn" data-action="ow-camp" title="Camp in the wilds (-1 ration/hero, +1 day, heals 1d4 HP or 1d6+1 with Hearty Rations & restores spells!)">[C] Wilderness Camp</button>
-      <button type="button" class="btn" data-action="ow-forage" title="Hunt & gather rations in this hex (0.5 day; Elf/Halfling bonus!)">[F] Forage (+Rations)</button>
+      <button type="button" class="${forageBtnClass}" data-action="ow-forage" ${rs.canForageHere ? '' : 'disabled'} title="${esc(forageTitle)}">${forageLabel}</button>
       ${autoPath.length > 0 ? `<button type="button" class="btn btn-danger" data-action="ow-stop-march">Stop March (${autoPath.length} hexes)</button>` : ''}
       <button type="button" class="btn" data-action="open-sheet">[I] Pack (${state.pack.length})</button>
     `;
@@ -3818,7 +3882,7 @@ export class HudController {
       <div class="town-row">
         <div class="town-row-info">
           <span class="town-row-title">Rest Overnight &amp; Memorize Spells (1d)</span>
-          <span class="town-row-sub">Heals HP, cures poison, restores spell slots &amp; brings fresh travelers to the bar.${tav.level >= 2 ? ' (Free lodging at Lv 2+!)' : ''}</span>
+          <span class="town-row-sub">Restores FULL HP, cures poison &amp; disease, refreshes spell slots &amp; brings fresh travelers to the bar.${tav.level >= 2 ? ' (Free lodging at Lv 2+!)' : ''}</span>
         </div>
         <button type="button" class="btn btn-gold btn-sm" data-action="rest-town">${restFee > 0 ? `Rest (${restFee} GP)` : 'Rest (Free)'}</button>
       </div>
@@ -4682,7 +4746,7 @@ export class HudController {
       <div class="town-row">
         <div class="town-row-info">
           <span class="town-row-title">Rest Overnight at Home (Free · 1d)</span>
-          <span class="town-row-sub">${lv >= 3 ? 'Heals party & reserve heroes, restores spells, and Steward’s Pantry adds +2 Torches & +2 Rations!' : 'Heals active & reserve heroes, cures poison, restores spell slots & refreshes recruits.'}</span>
+          <span class="town-row-sub">${lv >= 3 ? 'Restores FULL HP for party & reserve heroes, refreshes spells, and Steward’s Pantry adds +2 Torches & +2 Rations!' : 'Restores FULL HP for active & reserve heroes, cures poison & disease, restores spell slots & refreshes recruits.'}</span>
         </div>
         <button type="button" class="btn btn-sm btn-gold" data-action="rest-home">Rest Free</button>
       </div>
@@ -5831,7 +5895,7 @@ export class HudController {
         <div class="panel-header">
           <span>CHARACTER SHEET &amp; EXPEDITION PACK</span>
           <div style="display:flex;gap:6px;align-items:center;">
-            ${canLevelUp(member) ? `<button type="button" class="btn btn-sm btn-gold" data-action="level-up" data-member-id="${member.id}">★ LEVEL UP READY!</button>` : ''}
+            ${canLevelUp(member) ? (isTown ? `<button type="button" class="btn btn-sm btn-gold" data-action="level-up" data-member-id="${member.id}">★ LEVEL UP READY!</button>` : `<span class="pill-badge" title="Return to a Town to train and level up">★ LVL READY (Town Only)</span>`) : ''}
             <button type="button" class="btn btn-sm" data-action="close-sheet">Close [Esc]</button>
           </div>
         </div>

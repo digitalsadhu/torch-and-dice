@@ -1,0 +1,187 @@
+# 1981 B/X Rules, Classes, Magic & Progression
+
+> Back to **[Systems Hub](README.md)** · **[Project README](../README.md)**
+
+## Source of Truth
+
+| Subsystem | Files | Key Symbols |
+|---|---|---|
+| Core B/X Rules | `src/engine/bxRules.ts`, `src/engine/types.ts` | `CLASS_META`, `WEAPONS`, `ARMORS`, `SPELLS`, `abilityMod`, `getClassAttackBonus`, `getSavingThrows`, `getThiefSkills`, `getTurnUndeadRequirement`, `canLevelUp`, `applyLevelUp`, `computePartyEncumbrance`, `getMasteryBonuses` |
+| Progression & Gear Actions | `src/engine/gameController.ts` | `levelUpHero`, `applyLevelUpChoices`, `trainWeaponMastery`, `promoteHirelingToHero`, `scribeScroll`, `copyPackScrollToSpellbook`, `identifyPackItem`, `removeCurseInTown`, `damagePartyMember` |
+| Items, Magic & Flavor | `src/data/items.ts`, `src/data/modules/classicItems.ts`, `src/data/trophyCrafting.ts`, `src/data/livingMagic.ts`, `src/data/personality.ts`, `src/data/namedAdventurers.ts` | `NAMED_ITEMS`, `BOSS_SPELLBOOK_DROPS`, `EMPORIUM_TIER_POOLS`, `TROPHY_DROP_RULES`, `TROPHY_RECIPES`, `SENTIENT_BLADES`, `NAMED_BORDERLAND_ADVENTURERS`, `rollBattleScar`, `pickBossEpithet` |
+
+---
+
+## The 7 B/X Hero Classes
+
+- **Max Level**: **6** (`canLevelUp` enforces `member.level < 6`). Active party cap is **4 heroes** (+ up to 2 hirelings).
+- **Generation (`createHero`)**: Abilities rolled `4d6DropLowest()`. Prime Requisite floored at `14` (`starterBoost=true`) or `11` (`starterBoost=false`). Racial floors: Dwarf `CON >= 9`, Elf `INT >= 9`, Halfling `DEX >= 9`. Starting HP: `max(2, rolledHp + conMod)`. Starting Weapon Mastery Points: `1`.
+
+### Class Matrix (`CLASS_META`)
+
+| Class | Short | HD | Prime | XP Table (Lv 2→6) | Titles (Lv 1→6) | Shield | Infravision | Magic | Base MV |
+|---|---|---|---|---|---|---|---|---|---|
+| `fighter` | `FTR` | d8 | `str` | 2k / 4k / 8k / 16k / 32k | Veteran → Warrior → Swordmaster → Hero → Swashbuckler → Myrmidon | Yes | No | None | 4 (3 Plate) |
+| `cleric` | `CLR` | d6 | `wis` | 1.5k / 3k / 6k / 12k / 25k | Acolyte → Adept → Priest → Vicar → Curate → Elder | Yes | No | Divine | 4 (3 Plate) |
+| `thief` | `THF` | d4 | `dex` | 1.2k / 2.4k / 4.8k / 9.6k / 20k | Apprentice → Footpad → Robber → Burglar → Cutpurse → Sharper | No | No | None | 5 |
+| `magic-user` | `M-U` | d4 | `int` | 2.5k / 5k / 10k / 20k / 40k | Medium → Seer → Conjurer → Magician → Enchanter → Warlock | No | No | Arcane | 4 |
+| `dwarf` | `DWF` | d8 | `str` | 2.2k / 4.4k / 8.8k / 17k / 35k | Dwarf Veteran → Warrior → Swordmaster → Hero → Kinsman → Lord | Yes | Yes | None | 4 (3 Plate) |
+| `elf` | `ELF` | d6 | `int` | 4k / 8k / 16k / 32k / 64k | Medium/Veteran → Seer/Warrior → Conjurer/Master → Elf Hero → Enchanter → Lord | Yes | Yes | Arcane | 4 (3 Plate) |
+| `halfling` | `HLF` | d6 | `dex` | 2k / 4k / 8k / 16k / 32k | Halfling Veteran → Warrior → Shirriff → Hero → Thain → Elder | Yes | No | None | 5 |
+
+### Base Attack Bonus (`getClassAttackBonus`)
+- **Fighter / Dwarf / Elf**: `level` (`+1` at Lv 1 → `+6` at Lv 6)
+- **Cleric / Thief / Halfling**: `max(0, level - 1)` (`+0` at Lv 1 → `+5` at Lv 6)
+- **Magic-User**: `floor((level - 1) / 2)` (`+0` Lv 1–2, `+1` Lv 3–4, `+2` Lv 5–6)
+
+### Saving Throws (`getSavingThrows` — roll `d20 >= target`)
+
+| Class / Kind | Lv 1–3 (D/P · Wands · Para/Stone · Breath · Spells) | Lv 4–6 (D/P · Wands · Para/Stone · Breath · Spells) |
+|---|---|---|
+| **Dwarf / Halfling** | 8 / 9 / 10 / 13 / 12 | 6 / 7 / 8 / 10 / 10 |
+| **Elf** | 12 / 13 / 13 / 15 / 15 | 10 / 11 / 11 / 13 / 12 |
+| **Cleric** | 11 / 12 / 14 / 16 / 15 | 9 / 10 / 12 / 14 / 12 |
+| **Magic-User** | 13 / 14 / 13 / 16 / 15 | 11 / 12 / 11 / 14 / 12 |
+| **Thief** | 13 / 14 / 13 / 16 / 15 | 12 / 13 / 11 / 14 / 13 |
+| **Fighter** | 12 / 13 / 14 / 15 / 16 | 10 / 11 / 12 / 13 / 14 |
+| **Hireling** | 14 / 15 / 16 / 17 / 18 | 14 / 15 / 16 / 17 / 18 |
+
+### Armor & Weapon Restrictions
+- **Armor (Ascending Base AC)**: `unarmored` (AC 10, 0 cn, all), `leather` (AC 12, 150 cn, all except MU), `chain` (AC 14, 300 cn, FTR/CLR/DWF/ELF), `plate` (AC 16, 450 cn, 3 MV, FTR/CLR/DWF/ELF).
+- **Weapons** (`range === 1` uses STR mod; `range > 1` uses DEX mod):
+  - **Fighter**: All 19 weapons · **Elf**: All except `warhammer` · **Dwarf**: All except `staff`, `polearm`, `two_handed_sword`, `longbow`
+  - **Cleric**: Blunt only (`club`, `staff`, `mace`, `silver_mace`, `warhammer`, `sling`)
+  - **Magic-User**: `dagger`, `silver_dagger`, `staff`
+  - **Thief**: Light/medium blades & bows (`dagger`, `club`, `hand_axe`, `spear`, `shortsword`, `longsword`, `sling`, `javelin`, `shortbow`, `light_crossbow`)
+  - **Halfling**: Small/medium only (no `longsword`, `battleaxe`, `polearm`, `two_handed_sword`, `longbow`, `mace`, `warhammer`)
+
+### Class Signatures, Thief Skills & Turn Undead
+- **Halfling**: `+1` missile ATK, `+2 AC` vs `large` monsters, 5 MV, Dwarf-tier saves.
+- **Elf**: Fighter/Mage hybrid, Infravision, passive secret door detection, immune to Ghoul paralysis.
+- **Dwarf**: Infravision, passive stonework trap detection, best saves.
+- **Thief (`getThiefSkills`)**: With `dexBonus = max(0, dexMod) * 5`, `toolsBonus = +15%` (Thieves' Tools), `pointBonus = +10%` (leading party):
+  - `openLocksPct`: `min(95, 50 + (lv-1)*9 + dexBonus + toolsBonus)`
+  - `findRemoveTrapsPct`: `min(95, 50 + (lv-1)*9 + dexBonus + toolsBonus + pointBonus)`
+  - `stealthPct`: `min(95, 48 + (lv-1)*9 + dexBonus + (onPoint ? 5 : 0))`
+  - `pickPocketsPct`: `min(95, 42 + (lv-1)*9 + dexBonus)`
+  - `hearNoiseIn6`: `min(5, (lv>=5 ? 5 : lv>=2 ? 4 : 3) + (onPoint ? 1 : 0))`
+  - `backstabMult`: **`×2`** (Lv 1–4) / **`×3`** (Lv 5+)
+- **Cleric Turn Undead (`getTurnUndeadRequirement`)**: Targets `undead` and `unholy` creatures (Tiers 1–5 by type/HD). Tier 1 Skeletons: `7+` at Lv 1, `T` (auto-turn) at Lv 2–3, `D` (auto-destroy) at Lv 4+. Tiers 2–5 by `delta = clericLv - tier`: `<= -2` Immune, `-1` → `11+`, `0` → `9+`, `+1` → `7+`, `+2` → `T`, `>= +3` → `D` (bosses cap at `T`).
+
+---
+
+## Ability Modifiers & Prime Requisite XP
+
+- **`abilityMod(score)`**: `<=3: -3` · `4–5: -2` · `6–8: -1` · `9–12: 0` · `13–15: +1` · `16–17: +2` · `18+: +3`.
+- **`getEffectiveStr(member)`**: Floors STR at `18` (`+3`) when equipping a trinket with `ogre_strength`.
+- **`getPrimeReqXpMultiplier(member)`**: Prime Requisite `>= 16` → **`1.10×`** (+10% XP); `13–15` → **`1.05×`** (+5% XP); else `1.00×`.
+
+---
+
+## Level-Up Ceremony & Spell-Hunter Rules
+
+> **Invariant**: Leveling up is strictly **Town-only**. `GameController.levelUpHero()` rejects calls outside `currentLocation.kind === 'town'`.
+
+- **Immediate Lock-In (`applyLevelUp`)**: Runs as soon as the ceremony opens so HP rolls cannot be save-scummed:
+  - `level += 1`, rolls `hpGained = max(1, rollDie(hitDie) + conMod)`, adds to `maxHp` and heals `hp = maxHp`.
+  - Updates `baseAttackBonus`, `nextLevelXp`, and awards **`+1` Weapon Mastery Point**.
+- **Spell Slot Progression (`getSpellSlotLevels`)**:
+  - **Magic-User / Elf**: Lv1 `[1]` · Lv2 `[1,1]` · Lv3 `[1,1,2]` · Lv4 `[1,1,2,2]` · Lv5 `[1,1,2,2,3]` · Lv6 `[1,1,2,2,3,3]`
+  - **Cleric**: Lv1 `[]` · Lv2 `[1]` · Lv3 `[1,1]` · Lv4 `[1,1,2]` · Lv5 `[1,1,2,2]` · Lv6 `[1,1,2,2,3]`
+- **Strict B/X Spell-Hunter Rule**:
+  - Arcane casters (`magic-user`, `elf`) begin with 2 Level 1 spells and **never** auto-learn higher-circle spells on level-up. New slots fill only from spells already in `member.spellbook`.
+  - New arcane spells must be acquired by copying scrolls, studying captured enemy spellbooks (`BOSS_SPELLBOOK_DROPS`), researching Ancient Dungeon Libraries, transcribing at a Mage's Tower, or learning from NPCs.
+  - Clerics have all `DIVINE_SPELLS` available automatically. Memorized spells can only be swapped in Town (`setMemorizedSpell`).
+- **Scroll Case Capacity (`getScrollCaseCapacity`)**: Arcane casters hold **3** (Lv 1–2), **4** (Lv 3–4), or **5** (Lv 5+) scrolls.
+
+---
+
+## BECMI Weapon Mastery
+
+Heroes start with `1` Mastery Point and earn `+1` per level (`trainWeaponMastery`). Weapon keys unify silver variants (`silver_dagger → dagger`, `silver_mace → mace`).
+
+| Rank | Title | ATK Bonus | DMG Bonus | Crit Range | AC Parry |
+|---|---|---|---|---|---|
+| 0 | Basic | +0 | +0 | 20 | +0 |
+| 1 | Skilled | +1 | +1 | 20 | +0 |
+| 2 | Expert | +2 | +2 | **19–20** | +0 |
+| 3 | Master | +3 | +3 | **19–20** | **+1 AC** |
+
+---
+
+## Hirelings & Veteran Promotion
+
+Up to **2** living hirelings may accompany the party (hired at Tavern; `-20%` wages at Tavern Lv 2+).
+
+| Role | HP | BAB | Weapon / Armor | Carry Cap | Torch Cap | Morale | Base Wage |
+|---|---|---|---|---|---|---|---|
+| `torchbearer` | 3 | +0 | Club / Unarmored | +350 cn | +4 | 7 | 10 GP |
+| `porter` | 4 | +0 | Club / Unarmored | +800 cn | +4 | 7 | 15 GP |
+| `warhound` | 9 | +1 | Bite (1d6) / Leather | +100 cn | +4 | 10 | 35 GP |
+
+- **Veteran Promotion (`promoteHirelingToHero`)**: Humanoid hirelings (`torchbearer` / `porter`) surviving **`delvesSurvived >= 3`** can be promoted in Town into a Level 1 Hero of any class (`starterBoost=true`), keeping their name, scars, and epithet (`the Steadfast`).
+
+---
+
+## Encumbrance & Cart Capacities
+
+- **Party Capacity (`computePartyEncumbrance`)**:
+  - Per Hero: `420 + max(0, strMod * 60) + (ogre_strength ? 300 : 0)` cn.
+  - Per Hireling: Porter `+800`, Torchbearer `+350`, Warhound `+100` cn.
+  - Global Bonuses: Master Outfitter (Lv 3 in any town) `+200 cn`, `Floating Disc` spell `+500 cn`, Stables Pack Mule `+350 cn` (+2 torch cap). Floor `400 cn`.
+- **Party Load (`loadCn`)**: Equipped gear + Pack items + Supplies (Torch `30`, Oil `10`, Holy Water `10`, Spike `5`, 10' Pole `40`, Thieves' Tools `10`, Crowbar `20`, Rations `0` on party / `5` in cart) + **Unbanked Gold (`carriedGp + treasuryGp` at `1 cn/GP`)**. Bank Vault gold and House Stash items weigh **`0 cn`**.
+- **Encumbrance Tiers (`loadCn / capacityCn`)**:
+
+| Tier | Load Ratio | Move Pen. | AC Pen. | Init Pen. | Torch & Clock |
+|---|---|---|---|---|---|
+| `light` | `<= 70%` | 0 | 0 | 0 | 1× |
+| `heavy` | `70%–100%` | -1 MV | 0 | 0 | 1× |
+| `overloaded` | `> 100%` | -2 MV | -1 AC | -1 Init | **2×** (+ 2-in-6 wandering) |
+
+- **Expedition Carts (`CART_TIER_META`)**:
+  - **Mule Cart** (`150 GP`, Stables Lv 1): `2,500 cn` cargo, `16` supply units.
+  - **Ironbound Wagon** (`600 GP`, Stables Lv 2): `6,000 cn` cargo, `32` supply units, storm/camp shelter (`+1` camp HP, `-50%` night ambush), ironbound lockbox (resists raids).
+
+---
+
+## Magic, Scrolls & Sentient Blades
+
+### Spell Catalog (`SPELLS` in `src/engine/bxRules.ts`)
+- **Arcane (17)**:
+  - *Lv 1*: `sleep`, `magic-missile`, `shield`, `light`, `charm-person`, `floating-disc`, `protection-from-evil`, `detect-magic`
+  - *Lv 2*: `web`, `knock`, `mirror-image`, `invisibility`
+  - *Lv 3*: `fireball`, `lightning-bolt`, `haste`, `prot-normal-missiles`, `dispel-magic`
+- **Divine (12)**:
+  - *Lv 1*: `cure-light-wounds`, `light`, `protection-from-evil`, `detect-magic`, `remove-fear`
+  - *Lv 2*: `hold-person`, `bless`, `find-traps`
+  - *Lv 3*: `striking`, `cure-disease`, `continual-light`, `remove-curse`
+
+### Scroll Scribing & Transcription
+- **Copy Scroll / Enemy Spellbook (`getSpellCopyCost`)**: `50 * spellLv` GP in rare inks, or **0 GP (Free)** in any town with a built Mage's Tower (Lv 1+). Enemy grimoires (`BOSS_SPELLBOOK_DROPS`, 10 books) are non-consumptive.
+- **Scribe Scroll (`scribeScroll` at Arcane Emporium Lv 1+)**: Base `100 / 75 / 60 GP × spellLv` (Emporium Lv 1/2/3), discounted by Collegium reputation. Magic-Users on overworld night watch can also scribe 1 free Lv 1 scroll.
+- **Mage's Tower Archive (`mageTowerLearnSpell` / `mageTowerBuyScroll`)**: Learn `60 / 150 / 320 GP`; Buy Scroll `35 / 85 / 190 GP` (by spell circle 1/2/3).
+
+### Sentient / Intelligent Swords (`src/data/livingMagic.ts`)
+Three Ego blades stocked in Tier 3 Arcane Emporiums that whisper on crits and secret door detections:
+1. **`Dawnkeeper +2`** (Longsword, `silvered`, Ego 9 · Lawful, 5,200 GP)
+2. **`Whisperfang +2`** (Shortsword, `silent_step`, Ego 8 · Neutral, 4,800 GP)
+3. **`Wyrmsong +2`** (Longsword, `dragon_bane`, Ego 10 · Chaotic, 5,800 GP)
+
+---
+
+## Equipment, Traits, Curses & Shield Splintering
+
+- **6 Equipment Slots**: `weapon`, `backup` (swappable via `[Q]`), `armor`, `shield`, `ring`, `trinket` (Boots/Lantern/Wand/Cloak — separate from Ring). Hirelings cannot equip magic items.
+- **26 Item Traits (`ItemTrait`)**: Includes weapon banes (`silvered`, `pit_bane`, `dragon_bane`, `undead_bane`, `life_drain`, `snake_coil`, `rock_sword`), defensive/utility traits (`venomward`, `silent_step`, `revealing`, `divination_wand`, `prot_good`, `silver_honor`, `fire_ward`, `ogre_strength`, `glowing_light`, `animal_control`, `spell_storing`), charged relics (`paralyze_wand`, `healing_staff`, `enemy_detect`, `fire_gland`, `rahasia_ward`), and treasure/cursed traits (`heavy_idol` sells 100% GP + 1:1 Treasure XP; `fake_magic`; `devouring`).
+- **Unidentified & Cursed Gear**:
+  - Unidentified relics sell capped at `min(50, floor(valueGp * 0.5))`. Identify via Chapel Sage (`25/15/10 GP` by Temple Lv, halved at Mage Tower Lv 2+), `Detect Magic`, or risky equipping.
+  - Cursed weapons lock in hand (`weaponCursed`) and backfire `-2 HP` on a natural `1`. Cleared via `Remove Curse` spell or Chapel service (`150 GP` Lv 1 / `100 GP` Lv 2+).
+- **Shields Shall Be Splintered (`damagePartyMember`)**: When a lethal blow (`hp - dmg <= 0`) hits a hero with a raised shield (no 2H weapon, no off-hand torch), the blow is **completely canceled**: mundane shields shatter (`hasShield = false`); magic shields discharge `-1` bonus (re-temperable at Blacksmith Lv 2+).
+
+---
+
+## Trophy Crafting, Scars & Named Adventurers
+
+- **Monster Trophy Crafting (`src/data/trophyCrafting.ts`)**: 6 harvestable monster trophies (`trophy_venom_gland`, `trophy_troll_blood`, `trophy_basilisk_eye`, `trophy_dragon_scale`, `trophy_gargoyle_horn`, `trophy_wight_essence`) dropped on non-subdue kills (35%–100%) fuel **4 Apothecary elixirs** (40–70 GP) and **5 Blacksmith weapons/armor** (95–380 GP, up to `+2` Wyrmscale Plate/Shield).
+- **Battle Scars & Boss Epithets (`src/data/personality.ts`)**: Surviving a `>= 4` dmg blow at `1–2 HP` gives a `45%` chance for a themed permanent scar (max 3). Boss kills award vanguard heroes epithets (e.g., `the Dragonslayer`, `Bane of Zargon`, `Barrow-Breaker`).
+- **Named Borderland Adventurers (`src/data/namedAdventurers.ts`)**: 8 hand-crafted tavern recruits with custom bios/scars (Torin Ironbeard, Vespera Vance, Brother Corvus, Sylvaria Windbow, Mordecai Ash, Bramwell Oakfoot, Ser Helena Thorne, Rurik Wolfhelm) appear in town taverns (1 slot at Lv 1, 2 at Lv 2+).

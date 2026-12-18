@@ -216,12 +216,27 @@ export interface EndedTurnSnapshot {
 
 export interface SleepTransitionInfo {
   locationName: string;
+  kicker?: string;
   dateLabel: string;
   seasonLabel: string;
   seasonIcon: string;
   festivalName?: string;
   festivalIcon?: string;
   summary: string;
+}
+
+export interface OverworldRationStatus {
+  standard: number;
+  hearty: number;
+  cartRations: number;
+  total: number;
+  dailyBurn: number;
+  extraWeatherRation: number;
+  daysLeft: number;
+  starvationDays: number;
+  canForageHere: boolean;
+  onTownHex: boolean;
+  level: 'ok' | 'low' | 'empty' | 'starving';
 }
 
 export interface BossDefeatBannerInfo {
@@ -2275,10 +2290,11 @@ export class GameController {
     }
   }
 
-  private triggerSleepTransition(locationName: string, summary: string): void {
+  private triggerSleepTransition(locationName: string, summary: string, kicker?: string): void {
     const cal = getCalendarDate(this.state.world.day);
     this.onSleepTransition?.({
       locationName,
+      kicker,
       dateLabel: cal.formattedDate,
       seasonLabel: cal.seasonLabel,
       seasonIcon: cal.seasonIcon,
@@ -2317,7 +2333,8 @@ export class GameController {
       const town = getCurrentTown(this.state);
       this.triggerSleepTransition(
         town?.name ?? 'The Borderlands',
-        'Night passes quietly into a crisp borderland dawn.'
+        'Night passes quietly into dawn (rest at the Inn or Home to restore HP & spells).',
+        `☾ PASSING THE NIGHT IN ${(town?.name ?? 'The Borderlands').toUpperCase()}…`
       );
       this.addLog(`Night passes into a crisp borderland dawn (Day ${this.state.world.day} · Dawn).`, 'gold');
     } else if (next === 'day') {
@@ -2415,6 +2432,56 @@ export class GameController {
       tickOverworldRoamers(this.state.world, this.state.world.overworld);
     }
     return this.state.world.overworld;
+  }
+
+  public getOverworldRationStatus(): OverworldRationStatus {
+    const ow = this.getOverworldState();
+    const terrain = getHexTerrain(ow.partyHex.q, ow.partyHex.r);
+    const calNow = getCalendarDate(this.state.world.day);
+    const curWeatherMeta = WEATHER_META[this.getWeather()];
+    const warmUntil = Number(this.getWorldFlag('camp_warm_until_day') ?? 0);
+    const extraWeatherRation =
+      this.state.world.day <= warmUntil
+        ? 0
+        : curWeatherMeta.extraRationMode === 'all' ||
+            (curWeatherMeta.extraRationMode === 'desert' && terrain === 'desert') ||
+            (terrain === 'desert' && calNow.season === 'summer')
+          ? 1
+          : 0;
+    const livingCount = Math.max(1, this.getLivingHeroes().length);
+    const dailyBurn = livingCount + extraWeatherRation;
+    const standard = Math.max(0, this.state.supplies.rations);
+    const hearty = Math.max(0, this.state.supplies.heartyRations ?? 0);
+    const cartRations =
+      this.state.cart?.attached ? Math.max(0, this.state.cart.supplies.rations) : 0;
+    const total = standard + hearty + cartRations;
+    const daysLeft = dailyBurn > 0 ? total / dailyBurn : 0;
+    const starvationDays = ow.starvationDays ?? 0;
+    const canForageHere = terrain !== 'desert' && terrain !== 'deep_sea';
+    const onTownHex = Boolean(findTownAtHex(ow.partyHex.q, ow.partyHex.r));
+
+    const level: OverworldRationStatus['level'] =
+      starvationDays >= 1
+        ? 'starving'
+        : total < dailyBurn
+          ? 'empty'
+          : total < dailyBurn * 2
+            ? 'low'
+            : 'ok';
+
+    return {
+      standard,
+      hearty,
+      cartRations,
+      total,
+      dailyBurn,
+      extraWeatherRation,
+      daysLeft,
+      starvationDays,
+      canForageHere,
+      onTownHex,
+      level,
+    };
   }
 
   public getOverworldAutoPath(): Array<{ q: number; r: number }> {
@@ -2915,6 +2982,7 @@ export class GameController {
       dayCost *= 1.45; // Famished exhaustion slows overland marching by 45%!
     }
     ow.dayProgress = (ow.dayProgress ?? 0) + dayCost;
+    const prevRationLevel = this.getOverworldRationStatus().level;
     let starved = false;
     while (ow.dayProgress >= 1.0) {
       ow.dayProgress -= 1.0;
@@ -2937,18 +3005,26 @@ export class GameController {
         this.state.supplies.rations += pull;
         this.addLog(`Drew ${pull} reserve Ration(s) from your ${CART_TIER_META[cart.tier].shortName}.`, 'normal');
       }
+      const heartyHave = this.state.supplies.heartyRations ?? 0;
       if (this.state.supplies.rations >= rationNeed) {
         this.state.supplies.rations -= rationNeed;
         ow.starvationDays = 0;
-      } else if ((this.state.supplies.heartyRations ?? 0) >= rationNeed) {
-        this.state.supplies.heartyRations = (this.state.supplies.heartyRations ?? 0) - rationNeed;
+      } else if (heartyHave >= rationNeed) {
+        this.state.supplies.heartyRations = heartyHave - rationNeed;
+        ow.starvationDays = 0;
+      } else if (this.state.supplies.rations + heartyHave >= rationNeed) {
+        const fromStd = this.state.supplies.rations;
+        this.state.supplies.rations = 0;
+        this.state.supplies.heartyRations = heartyHave - (rationNeed - fromStd);
         ow.starvationDays = 0;
       } else {
         this.state.supplies.rations = 0;
         starved = true;
         const sDays = (ow.starvationDays ?? 0) + 1;
         ow.starvationDays = sDays;
-        sfx.play('trap');
+        sfx.play('alarm');
+        this.vfx.triggerShake(sDays >= 2 ? 7 : 5, 240);
+        this.vfx.addScreenFlash('255, 58, 58', sDays >= 2 ? 0.3 : 0.22, 360);
 
         if (sDays === 1) {
           for (const m of this.getLivingParty()) {
@@ -3024,6 +3100,27 @@ export class GameController {
     if (starved) {
       this.emit();
       return false;
+    }
+
+    const afterRations = this.getOverworldRationStatus();
+    if (!afterRations.onTownHex) {
+      if (afterRations.level === 'empty' && prevRationLevel !== 'empty' && prevRationLevel !== 'starving') {
+        sfx.play('alarm');
+        this.vfx.addScreenFlash('255, 132, 48', 0.16, 260);
+        this.addLog(
+          `OUT OF RATIONS (${afterRations.total}/${afterRations.dailyBurn} needed for tomorrow)! Starvation starts next day — press [F] to Forage or head for Town!`,
+          'danger'
+        );
+        if (fromAutoPath) {
+          this.emit();
+          return false;
+        }
+      } else if (afterRations.level === 'low' && prevRationLevel === 'ok') {
+        this.addLog(
+          `RATIONS RUNNING LOW! Only ${afterRations.total} ration(s) (~${afterRations.daysLeft.toFixed(1)}d at ${afterRations.dailyBurn}/day) left — press [F] to Forage or resupply in Town!`,
+          'warn'
+        );
+      }
     }
 
     const townHere = findTownAtHex(destQ, destR);
@@ -3725,16 +3822,22 @@ export class GameController {
 
     const heartyHave = this.state.supplies.heartyRations ?? 0;
     const aleHave = this.state.supplies.campfireAleCharges ?? 0;
+    let standardUsedHearty = false;
 
     if (meal === 'ale_feast') {
-      if (aleHave < 1 || (heartyHave < need && this.state.supplies.rations < need)) {
+      if (aleHave < 1 || heartyHave + this.state.supplies.rations < need) {
         this.addLog(`Need 1 Campfire Ale & ${need} Rations for a Spiced Ale Feast!`, 'warn');
         this.emit();
         return;
       }
       this.state.supplies.campfireAleCharges = aleHave - 1;
-      if (heartyHave >= need) this.state.supplies.heartyRations = heartyHave - need;
-      else this.state.supplies.rations -= need;
+      if (this.state.supplies.rations >= need) {
+        this.state.supplies.rations -= need;
+      } else {
+        const fromStd = this.state.supplies.rations;
+        this.state.supplies.rations = 0;
+        this.state.supplies.heartyRations = heartyHave - (need - fromStd);
+      }
     } else if (meal === 'stew') {
       if (heartyHave >= need) {
         this.state.supplies.heartyRations = heartyHave - need;
@@ -3746,14 +3849,21 @@ export class GameController {
         return;
       }
     } else {
-      const usingHearty = heartyHave >= need;
-      if (!usingHearty && this.state.supplies.rations < need) {
+      if (this.state.supplies.rations + heartyHave < need) {
         this.addLog(`Need ${need} Rations to camp in the wilds — Forage first!`, 'warn');
         this.emit();
         return;
       }
-      if (usingHearty) this.state.supplies.heartyRations = heartyHave - need;
-      else this.state.supplies.rations -= need;
+      if (this.state.supplies.rations >= need) {
+        this.state.supplies.rations -= need;
+      } else if (heartyHave >= need) {
+        this.state.supplies.heartyRations = heartyHave - need;
+        standardUsedHearty = true;
+      } else {
+        const fromStd = this.state.supplies.rations;
+        this.state.supplies.rations = 0;
+        this.state.supplies.heartyRations = heartyHave - (need - fromStd);
+      }
     }
 
     this.advanceWorldDay();
@@ -3764,8 +3874,14 @@ export class GameController {
     const hasWagonShelter = Boolean(
       this.state.cart?.attached && CART_TIER_META[this.state.cart.tier].shelterBonus
     );
+    let totalHealed = 0;
     for (const m of this.getLivingParty()) {
-      let heal = meal === 'stew' ? rollDie(6) + 2 : meal === 'ale_feast' ? rollDie(6) + 1 : rollDie(4);
+      let heal =
+        meal === 'stew'
+          ? rollDie(6) + 2
+          : meal === 'ale_feast' || standardUsedHearty
+            ? rollDie(6) + 1
+            : rollDie(4);
       if (hasWagonShelter) heal += 1;
       if (watchCls === 'cleric') {
         heal += 2;
@@ -3774,12 +3890,14 @@ export class GameController {
       } else if (watchCls === 'fighter' || watchCls === 'dwarf') {
         heal += 1;
       }
-      if (meal === 'stew') m.poisoned = false;
+      if (meal === 'stew' || standardUsedHearty) m.poisoned = false;
       if (meal === 'ale_feast') {
         if (m.kind === 'hireling') m.morale = Math.min(12, m.morale + 2);
         if (m.kind === 'hero') m.blessedDelve = true;
       }
+      const before = m.hp;
       m.hp = Math.min(m.maxHp, m.hp + heal);
+      totalHealed += Math.max(0, m.hp - before);
       m.spellsRemaining = [...m.spellsMemorized];
     }
 
@@ -3809,13 +3927,22 @@ export class GameController {
     }
 
     sfx.play('heal');
+    const stillWounded = this.getLivingParty().some((m) => m.hp < m.maxHp);
     const mealDesc =
       meal === 'stew'
         ? 'Hearty Camp Stew (1d6+2 HP, Poison cured & 2-day Weather Protection!)'
         : meal === 'ale_feast'
           ? 'Spiced Campfire Ale Feast (1d6+1 HP, +2 Morale & +1 ATK/Saves for next battle!)'
-          : 'Standard Trail Rations (1d4 HP & spells restored)';
-    this.addLog(`WILDERNESS CAMP (+1 Day) — ${mealDesc}.${watchNote}`, meal === 'standard' ? 'good' : 'gold');
+          : standardUsedHearty
+            ? 'Hearty Trail Rations (1d6+1 HP, Poison cured & spells restored)'
+            : 'Standard Trail Rations (1d4 HP & spells restored)';
+    const hpNote =
+      totalHealed > 0
+        ? ` [+${totalHealed} total HP${stillWounded ? ' — rest at a Town Inn for full HP' : ' · Full HP'}]`
+        : stillWounded
+          ? ' [Rest at a Town Inn for full HP]'
+          : '';
+    this.addLog(`WILDERNESS CAMP (+1 Day) — ${mealDesc}.${watchNote}${hpNote}`, meal === 'standard' && !standardUsedHearty ? 'good' : 'gold');
 
     const banter = generateCampfireBanter(this.state.party, {
       weather: this.getWeather(),
@@ -6103,30 +6230,54 @@ export class GameController {
     if (need === 0) return;
 
     const heartyHave = this.state.supplies.heartyRations ?? 0;
-    const usingHearty = heartyHave >= need;
-    if (!usingHearty && this.state.supplies.rations < need) {
+    const totalRations = this.state.supplies.rations + heartyHave;
+    if (totalRations < need) {
       this.addLog(`Need ${need} Iron Rations to camp at the Clearing (check your Cart reserves or Town!).`, 'warn');
       this.emit();
       return;
     }
-    if (usingHearty) this.state.supplies.heartyRations = heartyHave - need;
-    else this.state.supplies.rations -= need;
+    const usingHearty = heartyHave >= need;
+    if (usingHearty) {
+      this.state.supplies.heartyRations = heartyHave - need;
+    } else if (this.state.supplies.rations >= need) {
+      this.state.supplies.rations -= need;
+    } else {
+      const fromStd = this.state.supplies.rations;
+      this.state.supplies.rations = 0;
+      this.state.supplies.heartyRations = heartyHave - (need - fromStd);
+    }
 
     this.advanceWorldDay();
     const hasWagonShelter = Boolean(
       this.state.cart?.attached && CART_TIER_META[this.state.cart.tier].shelterBonus
     );
+    let totalHealed = 0;
     for (const m of this.state.party) {
       if (!m.alive) continue;
       const heal = (usingHearty ? rollDie(6) + 1 : rollDie(4) + 1) + (hasWagonShelter ? 1 : 0);
+      const before = m.hp;
       m.hp = Math.min(m.maxHp, m.hp + heal);
+      const gained = Math.max(0, m.hp - before);
+      totalHealed += gained;
+      if (gained > 0) {
+        this.vfx.spawnHealCrosses(m.x, m.y);
+        this.spawnFloat(m.x, m.y, `+${gained} HP`, usingHearty ? '#f0c451' : '#58c96b');
+      }
       m.spellsRemaining = [...m.spellsMemorized];
       if (usingHearty) m.poisoned = false;
     }
     sfx.play('heal');
+    const stillWounded = this.state.party.some((m) => m.alive && m.hp < m.maxHp);
+    const healFormula = usingHearty
+      ? hasWagonShelter
+        ? '1d6+2 HP each (Hearty Rations + Wagon)'
+        : '1d6+1 HP each (Hearty Rations)'
+      : hasWagonShelter
+        ? '1d4+2 HP each (Wagon Shelter)'
+        : '1d4+1 HP each';
     this.addLog(
-      `STAGING CLEARING CAMP (+1 Day): Rested by the trailhead fire${hasWagonShelter ? ' under Ironbound Wagon shelter' : ''} — HP & memorized spells restored!`,
-      'good'
+      `STAGING CLEARING CAMP (+1 Day): Rested by the trailhead fire${hasWagonShelter ? ' under Ironbound Wagon shelter' : ''} — healed ${healFormula} (+${totalHealed} total HP) & restored spells${stillWounded ? ' (rest at a Town Inn for full HP)' : ' (Full HP)'}!`,
+      usingHearty ? 'gold' : 'good'
     );
     const banter = generateCampfireBanter(this.state.party, {
       weather: this.getWeather(),
@@ -6549,6 +6700,10 @@ export class GameController {
 
     const healAll = (list: PartyMember[]) => {
       for (const m of list) {
+        if (!m.alive && m.unconscious) {
+          m.alive = true;
+          m.unconscious = false;
+        }
         if (!m.alive) continue;
         m.hp = m.maxHp;
         m.spellsRemaining = [...m.spellsMemorized];
@@ -6561,11 +6716,13 @@ export class GameController {
         m.silencedRounds = 0;
         m.stenchedRounds = 0;
         m.laughingRounds = 0;
+        m.snaredRounds = 0;
+        m.diminishedRounds = 0;
         m.shieldBuffRounds = 0;
         m.protEvilRounds = 0;
         m.mirrorImages = 0;
         m.invisible = false;
-      m.stealthed = false;
+        m.stealthed = false;
         m.blessCombatRounds = 0;
         m.fearWardRounds = 0;
       }
@@ -6947,28 +7104,37 @@ export class GameController {
       festPerks.push('+1 Hearty Ration (Granary)');
     }
 
-    for (const m of this.getLivingParty()) {
-      m.hp = m.maxHp;
-      m.spellsRemaining = [...m.spellsMemorized];
-      m.fleeing = false;
-      m.guarding = false;
-      m.poisoned = false;
-      m.diseased = false;
-      m.paralyzedRounds = 0;
-      m.blindedRounds = 0;
-      m.silencedRounds = 0;
-      m.stenchedRounds = 0;
-      m.laughingRounds = 0;
-      m.snaredRounds = 0;
-      m.diminishedRounds = 0;
-      m.shieldBuffRounds = 0;
-      m.protEvilRounds = 0;
-      m.mirrorImages = 0;
-      m.invisible = false;
-      m.stealthed = false;
-      m.blessCombatRounds = 0;
-      m.fearWardRounds = 0;
-    }
+    const healAllTown = (list: PartyMember[]) => {
+      for (const m of list) {
+        if (!m.alive && m.unconscious) {
+          m.alive = true;
+          m.unconscious = false;
+        }
+        if (!m.alive) continue;
+        m.hp = m.maxHp;
+        m.spellsRemaining = [...m.spellsMemorized];
+        m.fleeing = false;
+        m.guarding = false;
+        m.poisoned = false;
+        m.diseased = false;
+        m.paralyzedRounds = 0;
+        m.blindedRounds = 0;
+        m.silencedRounds = 0;
+        m.stenchedRounds = 0;
+        m.laughingRounds = 0;
+        m.snaredRounds = 0;
+        m.diminishedRounds = 0;
+        m.shieldBuffRounds = 0;
+        m.protEvilRounds = 0;
+        m.mirrorImages = 0;
+        m.invisible = false;
+        m.stealthed = false;
+        m.blessCombatRounds = 0;
+        m.fearWardRounds = 0;
+      }
+    };
+    healAllTown(this.state.party);
+    if (town.houseRoster) healAllTown(town.houseRoster);
 
     town.tavernRecruits = rollTavernRecruits(
       hashSeed(this.state.world.seed, `tavern:${town.id}:day${this.state.world.day}`),
@@ -7432,6 +7598,11 @@ export class GameController {
   }
 
   public levelUpHero(memberId: string): LevelUpReport | null {
+    if (this.state.world.currentLocation.kind !== 'town') {
+      this.addLog('Return to a Town to train and level up!', 'warn');
+      this.emit();
+      return null;
+    }
     const member = this.state.party.find((m) => m.id === memberId);
     if (!member || !canLevelUp(member) || !member.heroClass) return null;
 
@@ -12733,7 +12904,7 @@ export class GameController {
     const rationCost = livingHeroes.length;
     const heartyAvail = this.state.supplies.heartyRations ?? 0;
     const usingHearty = heartyAvail >= rationCost;
-    if (!usingHearty && this.state.supplies.rations < rationCost) {
+    if (this.state.supplies.rations + heartyAvail < rationCost) {
       this.addLog(
         `Need ${rationCost} Rations (or Hearty Rations) to make Field Camp (have ${this.state.supplies.rations} regular, ${heartyAvail} hearty).`,
         'warn'
@@ -12753,9 +12924,13 @@ export class GameController {
         desertExtra = 1;
         this.state.supplies.rations -= 1;
       }
-    } else {
+    } else if (this.state.supplies.rations >= rationCost) {
       desertExtra = campEnv.harshSun && campCal.season === 'summer' && this.state.supplies.rations > rationCost ? 1 : 0;
       this.state.supplies.rations -= rationCost + desertExtra;
+    } else {
+      const fromStd = this.state.supplies.rations;
+      this.state.supplies.rations = 0;
+      this.state.supplies.heartyRations = heartyAvail - (rationCost - fromStd);
     }
     if (desertExtra > 0) {
       this.addLog('HARSH SUMMER DESERT SUN: Parched heat consumes +1 extra water ration while making camp!', 'warn');

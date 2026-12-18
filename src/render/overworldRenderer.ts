@@ -286,6 +286,8 @@ export class OverworldRenderer {
       }
     }
 
+    const rationStatus = controller.getOverworldRationStatus();
+
     // 2. Preview / Active Auto-March Path
     const activePath = controller.getOverworldAutoPath();
     let previewPath: Array<{ q: number; r: number }> = activePath;
@@ -293,7 +295,7 @@ export class OverworldRenderer {
       previewPath.length === 0 &&
       hoverHex &&
       (hoverHex.q !== ow.partyHex.q || hoverHex.r !== ow.partyHex.r) &&
-      isHexPassable(hoverHex.q, hoverHex.r, Boolean(ow.hasBoat))
+      isHexPassable(hoverHex.q, hoverHex.r, Boolean(ow.hasBoat), Boolean(ow.hasSloop))
     ) {
       previewPath =
         findOverworldPath(
@@ -301,23 +303,49 @@ export class OverworldRenderer {
           ow.partyHex.r,
           hoverHex.q,
           hoverHex.r,
-          Boolean(ow.hasBoat)
+          Boolean(ow.hasBoat),
+          Boolean(ow.hasSloop)
         ) ?? [];
     }
 
     if (previewPath.length > 0) {
+      let estDays = 0;
+      for (const step of previewPath) {
+        estDays += TERRAIN_META[getHexTerrain(step.q, step.r)].baseDays;
+      }
+      const routeOutOfFood =
+        rationStatus.level === 'starving' ||
+        rationStatus.level === 'empty' ||
+        estDays > rationStatus.daysLeft + 0.5;
+      const routeLowFood = !routeOutOfFood && estDays > rationStatus.daysLeft;
+      const pathStroke = routeOutOfFood
+        ? activePath.length > 0
+          ? '#ff5b5b'
+          : 'rgba(255, 96, 96, 0.88)'
+        : routeLowFood
+          ? activePath.length > 0
+            ? '#ffae42'
+            : 'rgba(255, 174, 66, 0.85)'
+          : activePath.length > 0
+            ? '#ffd859'
+            : 'rgba(255, 224, 118, 0.78)';
+      const pillColor = routeOutOfFood ? '#ff6464' : routeLowFood ? '#ffae42' : '#ffd859';
+      const pillText = routeOutOfFood
+        ? `${estDays.toFixed(1)}d · ⚠ NO FOOD!`
+        : routeLowFood
+          ? `${estDays.toFixed(1)}d · ⚠ LOW FOOD`
+          : `${estDays.toFixed(1)}d`;
+
       ctx.save();
-      ctx.strokeStyle = activePath.length > 0 ? '#ffd859' : 'rgba(255, 224, 118, 0.78)';
+      ctx.strokeStyle = pathStroke;
       ctx.lineWidth = 3;
       ctx.setLineDash([6, 5]);
       ctx.beginPath();
       const startP = this.hexToPixel(ow.partyHex.q, ow.partyHex.r, r, ox, oy);
       ctx.moveTo(startP.x, startP.y);
-      let estDays = 0;
       for (const step of previewPath) {
         const sp = this.hexToPixel(step.q, step.r, r, ox, oy);
         ctx.lineTo(sp.x, sp.y);
-        estDays += TERRAIN_META[getHexTerrain(step.q, step.r)].baseDays;
       }
       ctx.stroke();
       ctx.setLineDash([]);
@@ -328,15 +356,18 @@ export class OverworldRenderer {
         ox,
         oy
       );
-      ctx.fillStyle = 'rgba(12, 17, 26, 0.88)';
-      ctx.fillRect(endP.x - 20, endP.y - r - 14, 40, 15);
-      ctx.strokeStyle = '#ffd859';
-      ctx.lineWidth = 1;
-      ctx.strokeRect(endP.x - 20, endP.y - r - 14, 40, 15);
-      ctx.fillStyle = '#ffd859';
       ctx.font = 'bold 10px monospace';
+      const pillW = Math.max(40, ctx.measureText(pillText).width + 12);
+      const pillX = Math.max(4, Math.min(viewW - pillW - 4, endP.x - pillW / 2));
+      const pillY = Math.max(4, endP.y - r - 14);
+      ctx.fillStyle = 'rgba(12, 17, 26, 0.92)';
+      ctx.fillRect(pillX, pillY, pillW, 15);
+      ctx.strokeStyle = pillColor;
+      ctx.lineWidth = 1.2;
+      ctx.strokeRect(pillX, pillY, pillW, 15);
+      ctx.fillStyle = pillColor;
       ctx.textAlign = 'center';
-      ctx.fillText(`${estDays.toFixed(1)}d`, endP.x, endP.y - r - 3);
+      ctx.fillText(pillText, pillX + pillW / 2, pillY + 11);
       ctx.restore();
     }
 
@@ -594,13 +625,25 @@ export class OverworldRenderer {
       ctx.ellipse(px, py + 7, r * (0.45 + wakePhase * 0.45), r * (0.2 + wakePhase * 0.2), 0, 0, Math.PI * 2);
       ctx.stroke();
     }
-    // Pulsing golden medallion
+    // Pulsing medallion (shifts to pulsing amber/red when rations are low or out!)
+    const showFoodAlert = !rationStatus.onTownHex && rationStatus.level !== 'ok';
+    const isFoodCrit = rationStatus.level === 'starving' || rationStatus.level === 'empty';
+    if (showFoodAlert) {
+      const warnPulse = 0.4 + 0.5 * Math.abs(Math.sin(now * (isFoodCrit ? 0.009 : 0.005)));
+      ctx.strokeStyle = isFoodCrit
+        ? `rgba(255, 76, 76, ${warnPulse.toFixed(2)})`
+        : `rgba(255, 174, 66, ${warnPulse.toFixed(2)})`;
+      ctx.lineWidth = isFoodCrit ? 3 : 2.2;
+      ctx.beginPath();
+      ctx.arc(px, py - 2, r * 0.72, 0, Math.PI * 2);
+      ctx.stroke();
+    }
     ctx.fillStyle = 'rgba(12, 18, 30, 0.88)';
     ctx.beginPath();
     ctx.arc(px, py - 2, r * 0.56, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = '#ffd859';
-    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = showFoodAlert ? (isFoodCrit ? '#ff5555' : '#ffae42') : '#ffd859';
+    ctx.lineWidth = showFoodAlert ? 2.8 : 2.5;
     ctx.stroke();
 
     if (onWater) {
@@ -661,6 +704,16 @@ export class OverworldRenderer {
 
     if (ow.activeCaravan) {
       this.drawPill(ctx, px, py - r * 0.82, 'CARAVAN ESCORT', '#7dffb2');
+    }
+    if (showFoodAlert) {
+      const foodPillY = ow.activeCaravan ? py - r * 0.82 - 15 : py - r * 0.82;
+      const foodPillText =
+        rationStatus.level === 'starving'
+          ? `☠ STARVING D${rationStatus.starvationDays}`
+          : rationStatus.level === 'empty'
+            ? '⚠ NO RATIONS!'
+            : `⚠ LOW FOOD (${rationStatus.daysLeft.toFixed(1)}d)`;
+      this.drawPill(ctx, px, foodPillY, foodPillText, isFoodCrit ? '#ff6464' : '#ffae42');
     }
     ctx.restore();
 

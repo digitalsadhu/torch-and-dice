@@ -236,8 +236,17 @@ export class CanvasRenderer {
     this.ctx.fillRect(0, 0, viewW, viewH);
 
     if (loc.kind === 'overworld') {
+      const shake = this.controller.vfx.getShakeOffset(now);
+      this.ctx.save();
+      this.ctx.translate(shake.x, shake.y);
       this.overworldRenderer.render(this.ctx, viewW, viewH, this.controller, this.mousePos);
       drawWeatherOverlay(this.ctx, viewW, viewH, this.controller.getWeather(), now);
+      this.ctx.restore();
+      const flash = this.controller.vfx.getScreenFlash(now);
+      if (flash) {
+        this.ctx.fillStyle = `rgba(${flash.color}, ${flash.alpha.toFixed(3)})`;
+        this.ctx.fillRect(0, 0, viewW, viewH);
+      }
       if (this.glPost) {
         this.glPost.present(this.sceneCanvas, {
           timeSec: now * 0.001,
