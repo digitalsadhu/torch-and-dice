@@ -25,6 +25,15 @@ import { rollInitialWanderingPool } from '../data/wanderingTables';
 import { buildBorderlandsWorld } from '../data/worldPack';
 import { buildInitialOverworldState, DUNGEON_HEXES, hexKey, STARTER_REVEALED_DUNGEONS } from '../data/overworldMap';
 import { NAMED_BORDERLAND_ADVENTURERS } from '../data/namedAdventurers';
+import {
+  BackstoryRegistry,
+  getBackstoryDef,
+  getDelveBondDef,
+  pickDefaultBackstoryForClass,
+  pickDefaultBondForClass,
+  rollBioForBackstory,
+  setCampaignBackstoryRegistry,
+} from './backstoryRegistry';
 import { hashSeed, SeededRng } from './rng';
 
 const STORAGE_KEY = 'torch_and_dice_bx_campaign_v1';
@@ -44,12 +53,22 @@ export function rollTavernRecruits(
   // Include 1–2 hand-crafted Named Borderland Adventurers with distinct bios & epithets!
   const namedPool = [...NAMED_BORDERLAND_ADVENTURERS];
   const namedSlots = Math.min(tavernLevel >= 2 ? 2 : 1, namedPool.length);
+  const usedRecOrigins: string[] = [];
+  const usedRecBonds: string[] = [];
   for (let n = 0; n < namedSlots; n++) {
     const pickIdx = rng.int(0, namedPool.length - 1);
     const nd = namedPool.splice(pickIdx, 1)[0];
     const hero = createHero(nd.heroClass, rng, nd.name, true);
     hero.epithet = nd.epithet;
     hero.bio = nd.bio;
+    const orig = pickDefaultBackstoryForClass(nd.heroClass, rng.int(0, 9999), usedRecOrigins);
+    const bond = pickDefaultBondForClass(nd.heroClass, rng.int(0, 9999), usedRecBonds);
+    usedRecOrigins.push(orig.id);
+    usedRecBonds.push(bond.id);
+    hero.backstoryId = orig.id;
+    hero.bondId = bond.id;
+    hero.bondProgress = 0;
+    hero.bondFulfilled = false;
     if (nd.startingScar) hero.scars = [nd.startingScar];
     if (tavernLevel >= 2) {
       hero.xp = hero.nextLevelXp;
@@ -60,6 +79,15 @@ export function rollTavernRecruits(
   const total = Math.min(tavernLevel >= 3 ? 7 : count, pool.length);
   for (let i = namedSlots; i < total; i++) {
     const hero = createHero(pool[i], rng);
+    const orig = pickDefaultBackstoryForClass(pool[i], rng.int(0, 9999), usedRecOrigins);
+    const bond = pickDefaultBondForClass(pool[i], rng.int(0, 9999), usedRecBonds);
+    usedRecOrigins.push(orig.id);
+    usedRecBonds.push(bond.id);
+    hero.backstoryId = orig.id;
+    hero.bio = rollBioForBackstory(orig.id, rng.int(0, 9999));
+    hero.bondId = bond.id;
+    hero.bondProgress = 0;
+    hero.bondFulfilled = false;
     // Upgraded Taverns attract seasoned Lv 2 veterans!
     if (tavernLevel >= 2 && i < (tavernLevel >= 3 ? 3 : 2)) {
       hero.xp = hero.nextLevelXp;
@@ -75,10 +103,21 @@ export function rollTavernRecruits(
 
 export interface NewCampaignOptions {
   forgivingMode?: boolean;
-  partySpecs?: Array<{ heroClass: HeroClass; name?: string }>;
+  /** Optional campaign-specific PC Origin & Ambition registry override. */
+  backstoryRegistry?: BackstoryRegistry;
+  partySpecs?: Array<{
+    heroClass: HeroClass;
+    name?: string;
+    backstoryId?: string;
+    bio?: string;
+    bondId?: string;
+  }>;
 }
 
 export function createNewCampaign(customSeed?: number, options?: NewCampaignOptions): CampaignState {
+  if (options?.backstoryRegistry) {
+    setCampaignBackstoryRegistry(options.backstoryRegistry);
+  }
   const seed = customSeed ?? ((Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) >>> 0);
   const rng = new SeededRng(hashSeed(seed, 'starter_party'));
   const world = buildBorderlandsWorld(seed);
@@ -87,7 +126,13 @@ export function createNewCampaign(customSeed?: number, options?: NewCampaignOpti
     world.forgivingMode = true;
   }
 
-  const specs =
+  const specs: Array<{
+    heroClass: HeroClass;
+    name?: string;
+    backstoryId?: string;
+    bio?: string;
+    bondId?: string;
+  }> =
     options?.partySpecs && options.partySpecs.length > 0
       ? options.partySpecs.slice(0, 4)
       : [
@@ -97,53 +142,109 @@ export function createNewCampaign(customSeed?: number, options?: NewCampaignOpti
           { heroClass: 'magic-user' as HeroClass, name: 'Aldric' },
         ];
 
-  const party = [
-    ...specs.map((s) => createHero(s.heroClass, rng, s.name?.trim() || undefined, true)),
-    createHireling('torchbearer', rng, 'Tom'),
+  let bonusGold = 0;
+  let bonusTorches = 0;
+  let bonusRations = 0;
+  let bonusOil = 0;
+  let bonusSpikes = 0;
+  let bonusHolyWater = 0;
+  let bonusHealPotions = 0;
+  const usedOrigins: string[] = [];
+  const usedBonds: string[] = [];
+
+  const heroes = specs.map((s) => {
+    const hero = createHero(s.heroClass, rng, s.name?.trim() || undefined, true);
+    const chosenOrig =
+      getBackstoryDef(s.backstoryId) ??
+      pickDefaultBackstoryForClass(s.heroClass, rng.int(0, 9999), usedOrigins);
+    const chosenBond =
+      getDelveBondDef(s.bondId) ??
+      pickDefaultBondForClass(s.heroClass, rng.int(0, 9999), usedBonds);
+    usedOrigins.push(chosenOrig.id);
+    usedBonds.push(chosenBond.id);
+
+    hero.backstoryId = chosenOrig.id;
+    hero.bio = s.bio?.trim() || rollBioForBackstory(chosenOrig.id, rng.int(0, 9999));
+    hero.bondId = chosenBond.id;
+    hero.bondProgress = 0;
+    hero.bondFulfilled = false;
+    hero.chronicle = [
+      {
+        day: 1,
+        text: `Set out as a ${chosenOrig.title} — sworn to ${chosenBond.title}.`,
+      },
+    ];
+
+    const ks = chosenOrig.keepsake;
+    if (ks.goldGp) bonusGold += ks.goldGp;
+    if (ks.torches) bonusTorches += ks.torches;
+    if (ks.rations) bonusRations += ks.rations;
+    if (ks.oilFlasks) bonusOil += ks.oilFlasks;
+    if (ks.ironSpikes) bonusSpikes += ks.ironSpikes;
+    if (ks.holyWaterVials) bonusHolyWater += ks.holyWaterVials;
+    if (ks.healPotions) bonusHealPotions += ks.healPotions;
+    return hero;
+  });
+
+  const party = [...heroes, createHireling('torchbearer', rng, 'Tom')];
+
+  const starterPack: CampaignState['pack'] = [
+    {
+      id: makeId('item'),
+      category: 'potion',
+      templateId: 'potion_heal',
+      name: 'Potion of Healing',
+      identified: true,
+      weightCn: 10,
+      valueGp: 50,
+      potionEffect: 'heal',
+    },
+    {
+      id: makeId('item'),
+      category: 'potion',
+      templateId: 'potion_heal',
+      name: 'Potion of Healing',
+      identified: true,
+      weightCn: 10,
+      valueGp: 50,
+      potionEffect: 'heal',
+    },
   ];
+  for (let p = 0; p < bonusHealPotions; p++) {
+    starterPack.push({
+      id: makeId('item'),
+      category: 'potion',
+      templateId: 'potion_heal',
+      name: 'Potion of Healing',
+      identified: true,
+      weightCn: 10,
+      valueGp: 50,
+      potionEffect: 'heal',
+    });
+  }
 
   return {
     version: 2,
     world,
     party,
-    pack: [
-      {
-        id: makeId('item'),
-        category: 'potion',
-        templateId: 'potion_heal',
-        name: 'Potion of Healing',
-        identified: true,
-        weightCn: 10,
-        valueGp: 50,
-        potionEffect: 'heal',
-      },
-      {
-        id: makeId('item'),
-        category: 'potion',
-        templateId: 'potion_heal',
-        name: 'Potion of Healing',
-        identified: true,
-        weightCn: 10,
-        valueGp: 50,
-        potionEffect: 'heal',
-      },
-    ],
+    pack: starterPack,
     vaultItems: [],
-    treasuryGp: 45,
+    treasuryGp: 45 + bonusGold,
     bankedGp: 0,
     lastBankInterestDay: 1,
     carriedGp: 0,
     delveMonsterXp: 0,
     delveStreak: 0,
     supplies: {
-      torches: 6,
+      torches: 6 + bonusTorches,
       torchTurnsLeft: 60,
       lightSpellTurns: 0,
-      oilFlasks: 2,
-      ironSpikes: 4,
+      oilFlasks: 2 + bonusOil,
+      holyWaterVials: bonusHolyWater,
+      ironSpikes: 4 + bonusSpikes,
       hasTenFootPole: true,
       hasThievesTools: true,
-      rations: 6,
+      rations: 6 + bonusRations,
       heartyRations: 0,
       waterproofPitchCharges: 0,
       campfireAleCharges: 0,
@@ -548,6 +649,34 @@ export function migrateCampaignState(parsed: CampaignState): CampaignState | nul
           }
         }
         if (typeof m.masteryPoints !== 'number') m.masteryPoints = Math.max(1, m.level);
+
+        // Backfill OSR Origin, Backstory Bio, Personal Ambition, and Living Chronicle for pre-backstory saves
+        if (m.heroClass) {
+          const heroSeed = hashSeed(parsed.world.seed ?? 1, m.id || m.name);
+          if (!m.backstoryId) {
+            const orig = pickDefaultBackstoryForClass(m.heroClass, heroSeed);
+            m.backstoryId = orig.id;
+          }
+          if (!m.bio) {
+            m.bio = rollBioForBackstory(m.backstoryId, heroSeed >>> 1);
+          }
+          if (!m.bondId) {
+            const bond = pickDefaultBondForClass(m.heroClass, heroSeed >>> 2);
+            m.bondId = bond.id;
+            m.bondProgress = 0;
+            m.bondFulfilled = false;
+          }
+          if (!Array.isArray(m.chronicle)) {
+            const origDef = getBackstoryDef(m.backstoryId);
+            const bondDef = getDelveBondDef(m.bondId);
+            m.chronicle = [
+              {
+                day: 1,
+                text: `Set out as a ${origDef?.title ?? 'Frontier Adventurer'}${bondDef ? ` — sworn to ${bondDef.title}` : ''}.`,
+              },
+            ];
+          }
+        }
 
         // Migrate any Boots of Elvenkind / Lantern of Revealing previously equipped in Ring slot -> Gear/Trinket slot!
         if (

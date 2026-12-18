@@ -156,17 +156,37 @@ async function bootstrap(): Promise<void> {
   await titleScreen.show('main');
 
   // Smooth held-key directional walk loop (eliminates OS key-repeat stall while keeping 1-tile-per-press precision!)
-  const dirKeys: Record<string, [number, number]> = {
-    arrowup: [0, -1],
-    w: [0, -1],
-    arrowdown: [0, 1],
-    s: [0, 1],
-    arrowleft: [-1, 0],
-    a: [-1, 0],
-    arrowright: [1, 0],
-    d: [1, 0],
+  type DirId = 'up' | 'down' | 'left' | 'right';
+  const dirVectors: Record<DirId, [number, number]> = {
+    up: [0, -1],
+    down: [0, 1],
+    left: [-1, 0],
+    right: [1, 0],
   };
-  const heldDirStack: string[] = [];
+  const keyToDir: Record<string, DirId> = {
+    arrowup: 'up',
+    w: 'up',
+    arrowdown: 'down',
+    s: 'down',
+    arrowleft: 'left',
+    a: 'left',
+    arrowright: 'right',
+    d: 'right',
+  };
+  const codeToDir: Record<string, DirId> = {
+    ArrowUp: 'up',
+    KeyW: 'up',
+    ArrowDown: 'down',
+    KeyS: 'down',
+    ArrowLeft: 'left',
+    KeyA: 'left',
+    ArrowRight: 'right',
+    KeyD: 'right',
+  };
+  const resolveDirId = (e: KeyboardEvent): DirId | null =>
+    keyToDir[e.key.toLowerCase()] ?? codeToDir[e.code] ?? null;
+
+  const heldDirStack: DirId[] = [];
   let lastHoldStepAt = 0;
   let holdInitialDelayPending = false;
   let lastHoldSceneKey = '';
@@ -175,9 +195,17 @@ async function bootstrap(): Promise<void> {
     holdInitialDelayPending = false;
   };
   window.addEventListener('blur', clearHeldDirs);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) clearHeldDirs();
+  });
   window.addEventListener('keyup', (e) => {
-    const k = e.key.toLowerCase();
-    const idx = heldDirStack.indexOf(k);
+    if (e.key === 'Meta' || e.key === 'Control' || e.key === 'Alt') {
+      clearHeldDirs();
+      return;
+    }
+    const dir = resolveDirId(e);
+    if (!dir) return;
+    const idx = heldDirStack.indexOf(dir);
     if (idx !== -1) heldDirStack.splice(idx, 1);
   });
 
@@ -196,17 +224,21 @@ async function bootstrap(): Promise<void> {
 
     const dialog = document.getElementById('sheet-dialog') as HTMLDialogElement | null;
     const chronicleDialog = document.getElementById('chronicle-dialog') as HTMLDialogElement | null;
+    const levelUpDialog = document.getElementById('levelup-dialog') as HTMLDialogElement | null;
+    const lootDialog = document.getElementById('loot-dialog') as HTMLDialogElement | null;
     if (
       heldDirStack.length > 0 &&
       !titleScreen.isOpen() &&
       !dialog?.open &&
       !chronicleDialog?.open &&
+      !levelUpDialog?.open &&
+      !lootDialog?.open &&
       !controller.activeDialogue &&
       !controller.state.combat.active &&
       !(loc.kind === 'town' && hud.getTownView().kind === 'map')
     ) {
-      const topKey = heldDirStack[heldDirStack.length - 1];
-      const vec = dirKeys[topKey];
+      const topDir = heldDirStack[heldDirStack.length - 1];
+      const vec = dirVectors[topDir];
       // Tactile initial hold delay (285ms) prevents accidental 2-tile double-moves on single taps!
       const repeatIntervalMs = loc.kind === 'town' ? 125 : loc.kind === 'overworld' ? 230 : 140;
       const requiredWaitMs = holdInitialDelayPending
@@ -234,6 +266,11 @@ async function bootstrap(): Promise<void> {
       e.target instanceof HTMLTextAreaElement ||
       e.target instanceof HTMLSelectElement
     ) {
+      return;
+    }
+
+    if (e.metaKey || e.ctrlKey || e.altKey) {
+      clearHeldDirs();
       return;
     }
 
@@ -307,16 +344,17 @@ async function bootstrap(): Promise<void> {
     }
 
     const loc = controller.state.world.currentLocation;
-    const dirVec = dirKeys[key];
-    if (dirVec) {
+    const dirId = resolveDirId(e);
+    if (dirId) {
       if (loc.kind === 'town' && hud.getTownView().kind === 'map') return;
       e.preventDefault();
       // Ignore OS key-repeat so our smooth RAF loop handles held movement without jitter (and combat stays 1-tile-per-press!)
       if (e.repeat) return;
+      const dirVec = dirVectors[dirId];
       if (!controller.state.combat.active) {
-        const existingIdx = heldDirStack.indexOf(key);
+        const existingIdx = heldDirStack.indexOf(dirId);
         if (existingIdx !== -1) heldDirStack.splice(existingIdx, 1);
-        heldDirStack.push(key);
+        heldDirStack.push(dirId);
         lastHoldStepAt = performance.now();
         holdInitialDelayPending = true;
       }
@@ -472,7 +510,7 @@ async function bootstrap(): Promise<void> {
     } else if (key === 'q') {
       controller.swapMemberWeapon(actor.id);
     }
-  });
+  }, { capture: true });
 }
 
 void bootstrap();

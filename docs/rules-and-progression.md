@@ -119,7 +119,29 @@ Up to **2** living hirelings may accompany the party (hired at Tavern; `-20%` wa
 | `porter` | 4 | +0 | Club / Unarmored | +800 cn | +4 | 7 | 15 GP |
 | `warhound` | 9 | +1 | Bite (1d6) / Leather | +100 cn | +4 | 10 | 35 GP |
 
-- **Veteran Promotion (`promoteHirelingToHero`)**: Humanoid hirelings (`torchbearer` / `porter`) surviving **`delvesSurvived >= 3`** can be promoted in Town into a Level 1 Hero of any class (`starterBoost=true`), keeping their name, scars, and epithet (`the Steadfast`).
+- **Veteran Promotion (`promoteHirelingToHero`)**: Humanoid hirelings (`torchbearer` / `porter`) surviving **`delvesSurvived >= 3`** can be promoted in Town into a Level 1 Hero of any class (`starterBoost=true`), keeping their name, scars, and epithet (`the Steadfast`), and earning the **`Promoted Retainer`** Origin (`+1` Save vs. Death & Paralysis).
+
+---
+
+## PC Origins, Backstories, Personal Ambitions & Living Chronicle (`src/engine/backstoryRegistry.ts`, `src/data/backstories.ts`)
+
+PC Origins and Personal Ambitions are **campaign-provided**: the engine defines the generic `BackstoryRegistry` contract (`src/engine/backstoryRegistry.ts`), and each campaign world pack supplies its own world-specific origins, keepsakes, ambitions, starter presets, and banter via `setCampaignBackstoryRegistry()` (or `NewCampaignOptions.backstoryRegistry`). Every hero carries an **OSR Origin**, an editable **Backstory Bio**, a **"Why They Delve" Personal Ambition**, and an auto-recorded **Personal Chronicle** (preserved in the **Fallen Memorial Ledger** if they perish).
+
+- **12 OSR Origins** (11 selectable during New Campaign setup + `Promoted Retainer` earned on hireling promotion; Tavern recruits also roll Origins & Ambitions):
+  - **Grave-Digger** (`+1` Save vs. Death & Paralysis · Keepsake: `+1` Holy Water)
+  - **Disgraced Militia** (`+1` Hireling Morale aura · Keepsake: `+2` Iron Spikes)
+  - **Abbey Scribe** (`-25%` Spell Transcription ink & Mage's Tower learn cost · Keepsake: `+15 GP`)
+  - **Rat-Catcher** (`+1` Save vs. Poison & Disease · Keepsake: `+1` Oil Flask)
+  - **Frontier Poacher** (`+1` Ration on Overworld Forage · Keepsake: `+2` Iron Rations)
+  - **Caravan Guard** (`-10%` camp & wilderness ambush chance · Keepsake: `+2` Torches)
+  - **Dockside Smuggler** (`+10%` loot sell value · Keepsake: `+15 GP`)
+  - **Debt-Ridden Noble** (`+1` Monster Reaction & Parley rolls · Keepsake: `+20 GP`)
+  - **Mountain Miner** (`+1`-in-6 Search for secret doors & traps · Keepsake: `+2` Iron Spikes)
+  - **Runaway Apprentice** (`+5%` XP earned from delves, idols & ambitions · Keepsake: `+1` Torch & `+10 GP`)
+  - **Herb-Gatherer** (`+1 HP` healed per hero when Camping · Keepsake: `+1` Potion of Healing)
+  - **Promoted Retainer** *(earned)* (`+1` Save vs. Death & Paralysis)
+- **8 Personal Ambitions (`DELVE_BONDS`)**: Each hero chooses or rolls a goal (*Pay the Family Debt* 500 GP, *Fell a Dungeon Lord*, *Prove Your Mettle* 5 delves, *Lay the Restless to Peace* 6 undead, *Recover Lost Lore* 2 spells/Lv 3, *Earn a Hero's Name* Lv 3, *Pacify a Monster Lair* clear a floor, *Claim a Legend's Haul* 1,000 GP). Fulfilling an ambition awards a **one-time `+250`–`+400` XP milestone**, logs a chronicle entry, and unlocks completed Campfire/Tavern banter.
+- **Editable Bio & Living Chronicle**: Players can customize or reroll any hero's backstory during **New Campaign** setup or anytime on the **Character Sheet (`[I]`)**. Key life events (origin, recruitment/promotion, battle scars, boss kills/epithets, spell transcriptions, level-ups, and fulfilled ambitions) are automatically recorded into each hero's Personal Chronicle and carried into `state.fallen` upon permanent death.
 
 ---
 

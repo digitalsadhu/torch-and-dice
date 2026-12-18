@@ -11,7 +11,13 @@ import {
 } from '../engine/types';
 import { hashSeed, SeededRng } from '../engine/rng';
 import { rollTavernRecruits } from '../engine/world';
+import { setCampaignBackstoryRegistry } from '../engine/backstoryRegistry';
+import { BORDERLANDS_BACKSTORY_REGISTRY } from './backstories';
 import { EMPORIUM_TIER_POOLS } from './items';
+
+// Register the Borderlands campaign's world-specific PC Origins & Ambitions with the engine.
+// Any other campaign pack can call `setCampaignBackstoryRegistry(customRegistry)` at boot.
+setCampaignBackstoryRegistry(BORDERLANDS_BACKSTORY_REGISTRY);
 
 function rollTownEmporiumStock(worldSeed: number, townId: string): EmporiumCurioSlot[] {
   const tiers: Array<1 | 2 | 3> = [1, 2, 3];

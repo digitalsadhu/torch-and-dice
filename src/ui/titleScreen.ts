@@ -7,6 +7,16 @@ import {
   saveStore,
 } from '../engine/saveStore';
 import { ALL_HERO_CLASSES, CLASS_META } from '../engine/bxRules';
+import {
+  getActiveBackstoryRegistry,
+  getAllDelveBonds,
+  getBackstoryDef,
+  getDelveBondDef,
+  getSelectableBackstories,
+  pickDefaultBackstoryForClass,
+  pickDefaultBondForClass,
+  rollBioForBackstory,
+} from '../engine/backstoryRegistry';
 import { HeroClass } from '../engine/types';
 import { getSpriteAtlas } from '../render/sprites';
 import { music } from '../audio/music';
@@ -38,12 +48,51 @@ export class TitleScreenController {
   private setupSlot: SaveSlotId = 1;
   private setupForgiving = false;
   private setupSeedText = '';
-  private setupParty: Array<{ heroClass: HeroClass; name: string }> = [
-    { heroClass: 'fighter', name: 'Garen' },
-    { heroClass: 'cleric', name: 'Elara' },
-    { heroClass: 'thief', name: 'Fen' },
-    { heroClass: 'magic-user', name: 'Aldric' },
-  ];
+  private setupParty: Array<{
+    heroClass: HeroClass;
+    name: string;
+    backstoryId: string;
+    bondId: string;
+    bio: string;
+  }> = [];
+
+  private buildInitialSetupParty(): Array<{
+    heroClass: HeroClass;
+    name: string;
+    backstoryId: string;
+    bondId: string;
+    bio: string;
+  }> {
+    const reg = getActiveBackstoryRegistry();
+    const baseRoster: Array<{ heroClass: HeroClass; name: string; backstoryId?: string; bondId?: string }> =
+      reg.starterPresets && reg.starterPresets.length > 0
+        ? reg.starterPresets
+        : [
+            { heroClass: 'fighter', name: 'Garen' },
+            { heroClass: 'cleric', name: 'Elara' },
+            { heroClass: 'thief', name: 'Fen' },
+            { heroClass: 'magic-user', name: 'Aldric' },
+          ];
+    const usedOrigins: string[] = [];
+    const usedBonds: string[] = [];
+    return baseRoster.slice(0, 4).map((p, idx) => {
+      const orig =
+        getBackstoryDef(p.backstoryId, reg) ??
+        pickDefaultBackstoryForClass(p.heroClass, idx + 1, usedOrigins, reg);
+      const bond =
+        getDelveBondDef(p.bondId, reg) ??
+        pickDefaultBondForClass(p.heroClass, idx + 1, usedBonds, reg);
+      usedOrigins.push(orig.id);
+      usedBonds.push(bond.id);
+      return {
+        heroClass: p.heroClass,
+        name: p.name,
+        backstoryId: orig.id,
+        bondId: bond.id,
+        bio: rollBioForBackstory(orig.id, 0, reg),
+      };
+    });
+  }
   private noticeText = '';
 
   constructor(
@@ -52,6 +101,7 @@ export class TitleScreenController {
     private onEnterGame: () => void
   ) {
     this.el = document.getElementById('title-screen')!;
+    this.setupParty = this.buildInitialSetupParty();
     this.bindEvents();
   }
 
@@ -130,16 +180,38 @@ export class TitleScreenController {
         return `<button type="button" class="btn btn-sm ${this.setupSlot === s ? 'btn-gold active' : ''}" data-ts-action="pick-setup-slot" data-slot="${s}">Slot ${s}${occ ? ' (Overwrite)' : ' (Empty)'}</button>`;
       }).join('');
 
+      const selectableOrigins = getSelectableBackstories();
+      const allBonds = getAllDelveBonds();
       const partyRows = this.setupParty
         .map((p, idx) => {
           const opts = ALL_HERO_CLASSES.map(
             (cls) => `<option value="${cls}" ${p.heroClass === cls ? 'selected' : ''}>${esc(CLASS_META[cls].label)}</option>`
           ).join('');
+          const originOpts = selectableOrigins.map(
+            (b) => `<option value="${b.id}" ${p.backstoryId === b.id ? 'selected' : ''}>${b.icon} ${esc(b.title)}</option>`
+          ).join('');
+          const bondOpts = allBonds.map(
+            (bd) => `<option value="${bd.id}" ${p.bondId === bd.id ? 'selected' : ''}>${bd.icon} ${esc(bd.title)}</option>`
+          ).join('');
+          const origDef = getBackstoryDef(p.backstoryId);
+          const bondDef = getDelveBondDef(p.bondId);
           return `
             <div class="title-hero-row">
-              <img class="portrait" style="inline-size:32px;block-size:32px;" src="${atlas.portraitUrls[p.heroClass] ?? atlas.portraitUrls.fighter}" alt="${p.heroClass}" />
-              <input type="text" class="title-input" data-hero-name-idx="${idx}" value="${esc(p.name)}" maxlength="18" placeholder="Hero Name" />
-              <select class="title-select" data-hero-class-idx="${idx}">${opts}</select>
+              <div class="title-hero-top">
+                <img class="portrait" style="inline-size:30px;block-size:30px;flex-shrink:0;" src="${atlas.portraitUrls[p.heroClass] ?? atlas.portraitUrls.fighter}" alt="${p.heroClass}" />
+                <input type="text" class="title-input" data-hero-name-idx="${idx}" value="${esc(p.name)}" maxlength="18" placeholder="Hero Name" />
+                <select class="title-select" data-hero-class-idx="${idx}">${opts}</select>
+                <button type="button" class="btn btn-sm" data-ts-action="reroll-hero-origin" data-hero-idx="${idx}" title="Reroll Origin, Ambition &amp; Backstory">🎲</button>
+              </div>
+              <div class="title-hero-meta">
+                <select class="title-select" data-hero-origin-idx="${idx}" title="Past Trade / Origin">${originOpts}</select>
+                <select class="title-select" data-hero-bond-idx="${idx}" title="${esc(bondDef?.description ?? 'Personal Ambition')}">${bondOpts}</select>
+              </div>
+              <div class="title-hero-perk">
+                ${origDef ? `<strong>${esc(origDef.perkSummary)}</strong> · Keepsake: ${esc(origDef.keepsakeSummary)}` : ''}
+                ${bondDef ? `<br/><span style="color:#ffd859;">Goal:</span> ${esc(bondDef.description)}` : ''}
+              </div>
+              <input type="text" class="title-input title-bio-input" data-hero-bio-idx="${idx}" value="${esc(p.bio)}" maxlength="240" placeholder="Custom backstory bio..." />
             </div>`;
         })
         .join('');
@@ -161,7 +233,10 @@ export class TitleScreenController {
             </button>
           </div>
 
-          <div class="section-title">2. Starting 4-Hero Band (+ Tom the Torchbearer)</div>
+          <div class="section-title" style="display:flex;align-items:center;justify-content:space-between;">
+            <span>2. Starting 4-Hero Band, Origins &amp; Ambitions (+ Tom)</span>
+            <button type="button" class="btn btn-sm" data-ts-action="reroll-all-origins" title="Randomize Origins, Ambitions &amp; Bios for all 4 heroes">🎲 Reroll All Origins</button>
+          </div>
           <div class="title-party-editor">${partyRows}</div>
 
           <div class="section-title">3. Save Slot &amp; Optional Seed</div>
@@ -265,6 +340,9 @@ export class TitleScreenController {
       if (target instanceof HTMLInputElement && target.dataset.heroNameIdx !== undefined) {
         const idx = Number(target.dataset.heroNameIdx);
         if (this.setupParty[idx]) this.setupParty[idx].name = target.value;
+      } else if (target instanceof HTMLInputElement && target.dataset.heroBioIdx !== undefined) {
+        const idx = Number(target.dataset.heroBioIdx);
+        if (this.setupParty[idx]) this.setupParty[idx].bio = target.value;
       } else if (target instanceof HTMLInputElement && target.dataset.seedInput) {
         this.setupSeedText = target.value;
       }
@@ -276,6 +354,19 @@ export class TitleScreenController {
         const idx = Number(target.dataset.heroClassIdx);
         if (this.setupParty[idx]) {
           this.setupParty[idx].heroClass = target.value as HeroClass;
+          this.render();
+        }
+      } else if (target instanceof HTMLSelectElement && target.dataset.heroOriginIdx !== undefined) {
+        const idx = Number(target.dataset.heroOriginIdx);
+        if (this.setupParty[idx]) {
+          this.setupParty[idx].backstoryId = target.value;
+          this.setupParty[idx].bio = rollBioForBackstory(target.value, Math.floor(Math.random() * 9999));
+          this.render();
+        }
+      } else if (target instanceof HTMLSelectElement && target.dataset.heroBondIdx !== undefined) {
+        const idx = Number(target.dataset.heroBondIdx);
+        if (this.setupParty[idx]) {
+          this.setupParty[idx].bondId = target.value;
           this.render();
         }
       }
@@ -324,6 +415,40 @@ export class TitleScreenController {
       } else if (act === 'set-mode') {
         this.setupForgiving = target.dataset.forgiving === '1';
         this.render();
+      } else if (act === 'reroll-hero-origin') {
+        const idx = Number(target.dataset.heroIdx);
+        const h = this.setupParty[idx];
+        if (h) {
+          const otherOrigins = this.setupParty.filter((_, i) => i !== idx).map((x) => x.backstoryId);
+          const otherBonds = this.setupParty.filter((_, i) => i !== idx).map((x) => x.bondId);
+          const nextOrig = pickDefaultBackstoryForClass(
+            h.heroClass,
+            Math.floor(Math.random() * 9999),
+            [...otherOrigins, h.backstoryId]
+          );
+          const nextBond = pickDefaultBondForClass(
+            h.heroClass,
+            Math.floor(Math.random() * 9999),
+            [...otherBonds, h.bondId]
+          );
+          h.backstoryId = nextOrig.id;
+          h.bondId = nextBond.id;
+          h.bio = rollBioForBackstory(nextOrig.id, Math.floor(Math.random() * 9999));
+          this.render();
+        }
+      } else if (act === 'reroll-all-origins') {
+        const usedOrigins: string[] = [];
+        const usedBonds: string[] = [];
+        for (const h of this.setupParty) {
+          const orig = pickDefaultBackstoryForClass(h.heroClass, Math.floor(Math.random() * 9999), usedOrigins);
+          const bond = pickDefaultBondForClass(h.heroClass, Math.floor(Math.random() * 9999), usedBonds);
+          usedOrigins.push(orig.id);
+          usedBonds.push(bond.id);
+          h.backstoryId = orig.id;
+          h.bondId = bond.id;
+          h.bio = rollBioForBackstory(orig.id, Math.floor(Math.random() * 9999));
+        }
+        this.render();
       } else if (act === 'launch-new') {
         if (this.slots[this.setupSlot]) {
           if (!window.confirm(`Overwrite existing campaign in Save Slot ${this.setupSlot}?`)) return;
@@ -345,7 +470,13 @@ export class TitleScreenController {
         }
         this.controller.startNewCampaign(this.setupSlot, numericSeed, {
           forgivingMode: this.setupForgiving,
-          partySpecs: this.setupParty.map((p) => ({ heroClass: p.heroClass, name: p.name })),
+          partySpecs: this.setupParty.map((p) => ({
+            heroClass: p.heroClass,
+            name: p.name,
+            backstoryId: p.backstoryId,
+            bio: p.bio,
+            bondId: p.bondId,
+          })),
         });
         this.hide();
       } else if (act === 'restore-backup') {

@@ -1,4 +1,5 @@
 import type { MonsterKind, PartyMember, WeatherId } from '../engine/types';
+import { getBackstoryDef, getDelveBondDef } from '../engine/backstoryRegistry';
 
 export function pickBossEpithet(monsterName: string, monsterKind: MonsterKind, dungeonId?: string): string {
   const low = monsterName.toLowerCase();
@@ -117,6 +118,18 @@ export function generateCampfireBanter(
         `${prefix} — ${fullName} warms their palms by the tavern hearth: "Thick mist out on the roads — drink up before we march back into it at dawn."`
       );
     }
+  }
+
+  const origDef = getBackstoryDef(speaker.backstoryId);
+  if (origDef && origDef.banterLines.length > 0 && Math.random() < 0.55) {
+    const line = origDef.banterLines[Math.floor(Math.random() * origDef.banterLines.length)];
+    lines.push(`${prefix} — ${fullName} (${origDef.title}): "${line}"`);
+  }
+  const bondDef = getDelveBondDef(speaker.bondId);
+  if (bondDef && Math.random() < 0.35) {
+    lines.push(
+      `${prefix} — ${fullName} murmurs: "${speaker.bondFulfilled ? bondDef.banterDone : bondDef.banterPending}"`
+    );
   }
 
   if (speaker.heroClass === 'dwarf') {

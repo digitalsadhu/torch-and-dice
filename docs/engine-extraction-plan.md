@@ -28,7 +28,7 @@ This roadmap tracks our 3-stage plan to decouple the **Torch & Dice** B/X RPG en
 ### Key Deliverables
 1. **`src/engine/campaignPack.ts` (`CampaignPack` + `CampaignHooks`)**:
    - `meta`: `id`, `title`, `subtitle`, `saveDbPrefix`, `startingTownId`, `chronicleTitle`, `strongholdDefaultName`, `strongholdDiscountDungeonId?`, `starterPartySpecs`
-   - World data registries: `overworld`, `towns`, `townMaps`, `dungeons`, `blueprints`, `npcs`, `bosses`, `items`, `quests`, `factions`, `calendar`, `wanderingTables`, `roomNarrations`, `treasureMaps`, `roamers`, `namedAdventurers`
+   - World data registries: `overworld`, `towns`, `townMaps`, `dungeons`, `blueprints`, `npcs`, `bosses`, `items`, `quests`, `factions`, `calendar`, `wanderingTables`, `roomNarrations`, `treasureMaps`, `roamers`, `namedAdventurers`, `backstories` (`BackstoryRegistry` — already decoupled in [`src/engine/backstoryRegistry.ts`](../src/engine/backstoryRegistry.ts)!)
    - `hooks`: `onCustomDialogueEffect(ctx, id, params)`, `resolveMusicTrack(state)`, `onBossDefeated(ctx, boss, dungeon)`, `onDungeonTurn(ctx, floor)`
 2. **Decouple Core Modules**:
    - Move ~208 TSR module setpiece handlers out of `src/engine/gameController.ts` into `src/campaigns/borderlands/hooks.ts` behind `{ type: 'custom', id, params }`.

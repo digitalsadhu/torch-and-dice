@@ -54,6 +54,15 @@ import {
 } from '../data/factions';
 import { TROPHY_DROP_RULES, TROPHY_RECIPES } from '../data/trophyCrafting';
 import { generateCampfireBanter, pickBossEpithet, rollBattleScar } from '../data/personality';
+import {
+  BackstoryPerkId,
+  DelveBondDef,
+  getBackstoryDef,
+  getDelveBondDef,
+  getPromotedRetainerBackstory,
+  pickDefaultBondForClass,
+  rollBioForBackstory,
+} from './backstoryRegistry';
 import { runDungeonEcologyOnEntry } from '../data/dungeonEcology';
 import { OVERWORLD_TREASURE_MAPS } from '../data/treasureMaps';
 import { getCelestialAlignment, getSentientBladeWhisper } from '../data/livingMagic';
@@ -643,10 +652,152 @@ export class GameController {
     this.onTownPanelAction?.({ kind: 'overview' });
   }
 
+  public hasHeroBackstoryPerk(member: PartyMember, perk: BackstoryPerkId): boolean {
+    return getBackstoryDef(member.backstoryId)?.perkId === perk;
+  }
+
+  public hasPartyBackstoryPerk(perk: BackstoryPerkId): boolean {
+    return this.getLivingHeroes().some((h) => this.hasHeroBackstoryPerk(h, perk));
+  }
+
+  public recordHeroChronicle(member: PartyMember, text: string): void {
+    if (member.kind !== 'hero') return;
+    if (!Array.isArray(member.chronicle)) member.chronicle = [];
+    const entry = { day: this.state.world.day, text };
+    // Avoid back-to-back duplicate lines on the same day
+    const last = member.chronicle[member.chronicle.length - 1];
+    if (last && last.day === entry.day && last.text === entry.text) return;
+    member.chronicle.push(entry);
+    // Keep Day 1 origin entry + most recent 11 milestones (12 total max)
+    if (member.chronicle.length > 12) {
+      member.chronicle = [member.chronicle[0], ...member.chronicle.slice(-11)];
+    }
+  }
+
+  public updateHeroBio(memberId: string, newBio: string): void {
+    const member = this.state.party.find((m) => m.id === memberId && m.kind === 'hero');
+    if (!member) return;
+    const cleaned = newBio.replace(/\s+/g, ' ').trim().slice(0, 240);
+    member.bio = cleaned || rollBioForBackstory(member.backstoryId ?? '', Date.now());
+    this.emit();
+  }
+
+  public rerollHeroBio(memberId: string): void {
+    const member = this.state.party.find((m) => m.id === memberId && m.kind === 'hero');
+    if (!member) return;
+    const def = getBackstoryDef(member.backstoryId);
+    if (!def || def.bioTemplates.length === 0) return;
+    const candidates = def.bioTemplates.filter((b) => b !== member.bio);
+    const pool = candidates.length > 0 ? candidates : def.bioTemplates;
+    member.bio = pool[Math.floor(Math.random() * pool.length)];
+    this.emit();
+  }
+
+  public getHeroBondStatus(
+    member: PartyMember
+  ): { def: DelveBondDef; current: number; target: number; fulfilled: boolean } | null {
+    if (member.kind !== 'hero') return null;
+    const def = getDelveBondDef(member.bondId);
+    if (!def) return null;
+    const fulfilled = Boolean(member.bondFulfilled);
+    let current = member.bondProgress ?? 0;
+    switch (def.kind) {
+      case 'banked_gp':
+        current = this.state.treasuryGp + (this.state.bankedGp ?? 0);
+        break;
+      case 'gold_hauled':
+        current =
+          this.state.treasuryGp +
+          (this.state.bankedGp ?? 0) +
+          this.state.carriedGp +
+          (this.state.cart?.haulGp ?? 0) +
+          (this.state.cart?.goldGp ?? 0);
+        break;
+      case 'delves_survived':
+        current = member.delvesSurvived ?? 0;
+        break;
+      case 'level_reached':
+        current = member.level;
+        break;
+      case 'spells_or_level':
+        current = member.level >= 3 ? def.target : member.bondProgress ?? 0;
+        break;
+      case 'boss_slain':
+      case 'undead_slain':
+      case 'floor_cleared':
+        current = member.bondProgress ?? 0;
+        break;
+    }
+    return {
+      def,
+      current: fulfilled ? def.target : Math.min(def.target, current),
+      target: def.target,
+      fulfilled,
+    };
+  }
+
+  public checkPartyBonds(event?: {
+    undeadSlain?: boolean;
+    bossSlain?: boolean;
+    floorCleared?: boolean;
+    spellLearnedMemberId?: string;
+  }): void {
+    const living = this.getLivingHeroes();
+    for (const hero of living) {
+      if (hero.bondFulfilled) continue;
+      const def = getDelveBondDef(hero.bondId);
+      if (!def) continue;
+      if (event?.undeadSlain && def.kind === 'undead_slain') {
+        hero.bondProgress = (hero.bondProgress ?? 0) + 1;
+      }
+      if (event?.bossSlain && def.kind === 'boss_slain') {
+        hero.bondProgress = (hero.bondProgress ?? 0) + 1;
+      }
+      if (event?.floorCleared && def.kind === 'floor_cleared') {
+        hero.bondProgress = (hero.bondProgress ?? 0) + 1;
+      }
+      if (
+        event?.spellLearnedMemberId &&
+        def.kind === 'spells_or_level' &&
+        (event.spellLearnedMemberId === hero.id || isArcaneCaster(hero))
+      ) {
+        hero.bondProgress = (hero.bondProgress ?? 0) + 1;
+      }
+
+      const status = this.getHeroBondStatus(hero);
+      if (status && status.current >= status.target) {
+        hero.bondFulfilled = true;
+        const fastMult = this.hasHeroBackstoryPerk(hero, 'fast_learner') ? 1.05 : 1;
+        const xpGain = Math.max(
+          1,
+          Math.round(def.xpReward * getPrimeReqXpMultiplier(hero) * fastMult)
+        );
+        hero.xp += xpGain;
+        this.recordHeroChronicle(hero, `Fulfilled ambition "${def.title}" (+${xpGain} XP)!`);
+        sfx.play('levelup');
+        if (this.state.world.currentLocation.kind === 'dungeon') {
+          this.spawnFloat(hero.x, hero.y, 'AMBITION FULFILLED!', '#ffd859');
+        }
+        this.addLog(
+          `★ AMBITION FULFILLED!! ${hero.name} completes "${def.title}" — +${xpGain} XP!`,
+          'gold'
+        );
+      }
+    }
+  }
+
   private rollSavingThrow(member: PartyMember, category: SaveCategory): { passed: boolean; roll: number; target: number } {
     const saves = getSavingThrows(member);
     const target = saves[category];
+    const originSaveBonus =
+      ((category === 'deathPoison' || category === 'paralysisStone') &&
+        (this.hasHeroBackstoryPerk(member, 'undead_ward') ||
+          this.hasHeroBackstoryPerk(member, 'veteran_grit'))
+        ? 1
+        : 0) +
+      (category === 'deathPoison' && this.hasHeroBackstoryPerk(member, 'poison_ward') ? 1 : 0);
     const buffBonus =
+      originSaveBonus +
       (member.blessedDelve ? 1 : 0) +
       ((member.protEvilRounds ?? 0) > 0 ? 1 : 0) +
       ((member.blessCombatRounds ?? 0) > 0 ? 1 : 0) +
@@ -886,10 +1037,18 @@ export class GameController {
     } else {
       this.state.party.splice(firstHirelingIdx, 0, candidate.member);
     }
+    const origDef = getBackstoryDef(candidate.member.backstoryId);
+    const bondDef = getDelveBondDef(candidate.member.bondId);
+    candidate.member.chronicle = [
+      {
+        day: this.state.world.day,
+        text: `Recruited at ${town.name} as a ${origDef?.title ?? 'Frontier Adventurer'}${bondDef ? ` — sworn to ${bondDef.title}` : ''}.`,
+      },
+    ];
     this.ensureTownPartyPositions(false);
 
     this.addLog(
-      `${candidate.member.name} (${getRoleLabel(candidate.member)} Lv1) joins the expedition!`,
+      `${candidate.member.name} (${getRoleLabel(candidate.member)} Lv${candidate.member.level}${origDef ? ` · ${origDef.title}` : ''}) joins the expedition!`,
       'good'
     );
     this.emit();
@@ -2699,7 +2858,8 @@ export class GameController {
       if (livingHeroes.length > 0 && totalXpPool > 0) {
         baseXpEach = Math.max(1, Math.floor(totalXpPool / livingHeroes.length));
         for (const h of livingHeroes) {
-          h.xp += Math.max(1, Math.round(baseXpEach * getPrimeReqXpMultiplier(h)));
+          const fastMult = this.hasHeroBackstoryPerk(h, 'fast_learner') ? 1.05 : 1;
+          h.xp += Math.max(1, Math.round(baseXpEach * getPrimeReqXpMultiplier(h) * fastMult));
         }
       }
       this.state.lastReturnSummary =
@@ -2723,6 +2883,7 @@ export class GameController {
       this.state.carriedGp = 0;
       this.state.delveMonsterXp = 0;
       this.state.delveStreak = 0;
+      this.checkPartyBonds();
       if (this.getLivingHeroes().some((h) => canLevelUp(h))) {
         this.triggerOnboardingTip('first_level_ready');
       }
@@ -3108,9 +3269,10 @@ export class GameController {
           }
           // Starving hirelings roll Morale or desert the expedition!
           const deserters: string[] = [];
+          const rallyBonus = this.hasPartyBackstoryPerk('hireling_rally') ? 1 : 0;
           for (const h of this.getLivingHirelings()) {
             if (h.hirelingRole === 'warhound') continue;
-            if (rollDice(2, 6) > (h.morale ?? 8)) {
+            if (rollDice(2, 6) > (h.morale ?? 8) + rallyBonus) {
               h.alive = false;
               deserters.push(h.name);
             }
@@ -3863,6 +4025,21 @@ export class GameController {
     promoted.scars = retainer.scars ? [...retainer.scars] : [];
     promoted.delvesSurvived = retainer.delvesSurvived;
     promoted.morale = Math.min(12, Math.max(10, retainer.morale + 1));
+    const promotedOrig = getPromotedRetainerBackstory();
+    if (promotedOrig) {
+      promoted.backstoryId = promotedOrig.id;
+    }
+    promoted.bio = `Rose from faithful retainer to Level 1 ${CLASS_META[heroClass].label} after surviving ${retainer.delvesSurvived ?? 3} deadly delves beside the band.`;
+    const promotedBond = pickDefaultBondForClass(heroClass, rng.int(0, 9999));
+    promoted.bondId = promotedBond.id;
+    promoted.bondProgress = 0;
+    promoted.bondFulfilled = false;
+    promoted.chronicle = [
+      {
+        day: this.state.world.day,
+        text: `Promoted from Retainer to Level 1 ${CLASS_META[heroClass].label} after ${retainer.delvesSurvived ?? 3} delves — sworn to ${promotedBond.title}.`,
+      },
+    ];
     this.state.party[idx] = promoted;
     sfx.play('levelup');
     this.addLog(
@@ -3940,6 +4117,7 @@ export class GameController {
     const hasWagonShelter = Boolean(
       this.state.cart?.attached && CART_TIER_META[this.state.cart.tier].shelterBonus
     );
+    const hasHerbalist = this.hasPartyBackstoryPerk('camp_herbalist');
     let totalHealed = 0;
     for (const m of this.getLivingParty()) {
       let heal =
@@ -3949,6 +4127,7 @@ export class GameController {
             ? rollDie(6) + 1
             : rollDie(4);
       if (hasWagonShelter) heal += 1;
+      if (hasHerbalist) heal += 1;
       if (watchCls === 'cleric') {
         heal += 2;
         m.poisoned = false;
@@ -4019,8 +4198,10 @@ export class GameController {
 
     const scoutOnWatch = watchCls === 'thief' || watchCls === 'elf' || watchCls === 'halfling';
     const hasHound = this.getLivingHirelings().some((h) => h.hirelingRole === 'warhound');
+    const hasCaravanGuard = this.hasPartyBackstoryPerk('watch_vigilance');
     const t = getHexTerrain(ow.partyHex.q, ow.partyHex.r);
     let campAmbushChance = scoutOnWatch ? 0.06 : 0.16;
+    if (hasCaravanGuard) campAmbushChance = Math.max(0.02, campAmbushChance - 0.1);
     if (hasHound) campAmbushChance *= 0.5;
     if (hasWagonShelter) {
       campAmbushChance *= 0.5;
@@ -4061,14 +4242,15 @@ export class GameController {
     }
     const bonus = this.getLivingHeroes().some((h) => h.heroClass === 'elf' || h.heroClass === 'halfling') ? 2 : 0;
     const rangerBonus = getRangerForageBonus(this.getReputation('rangers'));
-    const found = rollDie(4) + 1 + bonus + rangerBonus;
+    const poacherBonus = this.hasPartyBackstoryPerk('forage_bonus') ? 1 : 0;
+    const found = rollDie(4) + 1 + bonus + rangerBonus + poacherBonus;
     this.state.supplies.rations += found;
     if ((ow.starvationDays ?? 0) > 0 && found > 0) {
       ow.starvationDays = 0;
     }
     sfx.play('quest');
     this.addLog(
-      `Foraged & hunted in the ${TERRAIN_META[t].label} (0.5d): gathered +${found} Rations${bonus > 0 ? ' (Elf/Halfling woodcraft!)' : ''}${rangerBonus > 0 ? ` (+${rangerBonus} Rangers’ Lodge)` : ''}!`,
+      `Foraged & hunted in the ${TERRAIN_META[t].label} (0.5d): gathered +${found} Rations${bonus > 0 ? ' (Elf/Halfling woodcraft!)' : ''}${poacherBonus > 0 ? ' (+1 Poacher)' : ''}${rangerBonus > 0 ? ` (+${rangerBonus} Rangers’ Lodge)` : ''}!`,
       'good'
     );
     this.emit();
@@ -6317,10 +6499,14 @@ export class GameController {
     const hasWagonShelter = Boolean(
       this.state.cart?.attached && CART_TIER_META[this.state.cart.tier].shelterBonus
     );
+    const hasHerbalist = this.hasPartyBackstoryPerk('camp_herbalist');
     let totalHealed = 0;
     for (const m of this.state.party) {
       if (!m.alive) continue;
-      const heal = (usingHearty ? rollDie(6) + 1 : rollDie(4) + 1) + (hasWagonShelter ? 1 : 0);
+      const heal =
+        (usingHearty ? rollDie(6) + 1 : rollDie(4) + 1) +
+        (hasWagonShelter ? 1 : 0) +
+        (hasHerbalist ? 1 : 0);
       const before = m.hp;
       m.hp = Math.min(m.maxHp, m.hp + heal);
       const gained = Math.max(0, m.hp - before);
@@ -6441,7 +6627,8 @@ export class GameController {
     const arcaneMult = getArcaneDiscountMultiplier(this.getReputation('arcane_collegium'));
     const town = getCurrentTown(this.state);
     const ecoMult = town ? getTownEconomy(town.id).arcaneMult ?? 1.0 : 1.0;
-    return Math.max(15, Math.round(this.getEffectivePrice(base) * arcaneMult * ecoMult));
+    const scribeMult = kind === 'learn' && this.hasPartyBackstoryPerk('scribe_ink') ? 0.75 : 1.0;
+    return Math.max(15, Math.round(this.getEffectivePrice(base) * arcaneMult * ecoMult * scribeMult));
   }
 
   public mageTowerLearnSpell(memberId: string, spellId: SpellId): void {
@@ -6484,6 +6671,8 @@ export class GameController {
       'magic'
     );
     this.adjustReputation('arcane_collegium', 5);
+    this.recordHeroChronicle(member, `Transcribed ${def.name} (Lv ${def.level}) into spellbook.`);
+    this.checkPartyBonds({ spellLearnedMemberId: member.id });
     this.emit();
   }
 
@@ -7716,6 +7905,8 @@ export class GameController {
       `${member.name} reaches Level ${res.newLevel} (${res.newTitle})! Rolled 1d${res.hitDie} (${res.hpRoll})${res.conMod >= 0 ? `+${res.conMod}` : res.conMod} CON → +${res.hpGained} Max HP (now ${member.maxHp}).`,
       'gold'
     );
+    this.recordHeroChronicle(member, `Reached Level ${res.newLevel} (${res.newTitle}).`);
+    this.checkPartyBonds();
     const newlyUnlocked = Object.values(this.state.world.quests).filter(
       (q) => q.status === 'available' && getQuestRecommendedLevel(q) === res.newLevel
     );
@@ -7805,7 +7996,8 @@ export class GameController {
     if (town && (town.buildings.mage_tower?.level ?? 0) >= 1) {
       return 0; // Free rare inks at any built Mage's Tower!
     }
-    return 50 * def.level;
+    const base = 50 * def.level;
+    return this.hasPartyBackstoryPerk('scribe_ink') ? Math.max(10, Math.round(base * 0.75)) : base;
   }
 
   public copyPackScrollToSpellbook(
@@ -7852,6 +8044,8 @@ export class GameController {
     sfx.play('levelup');
     const msg = `${member.name} copied ${def.name} (Lv ${def.level}) from the scroll into their Spellbook${cost > 0 ? ` (${cost} GP inks)` : ' (Free at Mage’s Tower)'}!`;
     this.addLog(msg, 'magic');
+    this.recordHeroChronicle(member, `Copied ${def.name} (Lv ${def.level}) from a scroll.`);
+    this.checkPartyBonds({ spellLearnedMemberId: member.id });
     this.emit();
     return { ok: true, message: msg, tone: 'magic' };
   }
@@ -7887,6 +8081,8 @@ export class GameController {
     sfx.play('levelup');
     const msg = `${member.name} consumed their ${def.name} scroll to permanently inscribe it into their Spellbook${cost > 0 ? ` (${cost} GP inks)` : ' (Free at Mage’s Tower)'}!`;
     this.addLog(msg, 'magic');
+    this.recordHeroChronicle(member, `Inscribed ${def.name} (Lv ${def.level}) from scroll case.`);
+    this.checkPartyBonds({ spellLearnedMemberId: member.id });
     this.emit();
     return { ok: true, message: msg, tone: 'magic' };
   }
@@ -7929,6 +8125,8 @@ export class GameController {
     sfx.play('levelup');
     const msg = `${member.name} studied ${book.name} and transcribed ${def.name} (Lv ${def.level})${cost > 0 ? ` (${cost} GP inks)` : ' (Free at Mage’s Tower)'}!`;
     this.addLog(msg, 'magic');
+    this.recordHeroChronicle(member, `Transcribed ${def.name} (Lv ${def.level}) from ${book.name}.`);
+    this.checkPartyBonds({ spellLearnedMemberId: member.id });
     this.emit();
     return { ok: true, message: msg, tone: 'magic' };
   }
@@ -8339,30 +8537,35 @@ export class GameController {
       const heroes = this.getLivingHeroes();
       const xpEach = heroes.length > 0 ? Math.max(1, Math.floor(payout / heroes.length)) : 0;
       for (const h of heroes) {
-        h.xp += Math.max(1, Math.round(xpEach * getPrimeReqXpMultiplier(h)));
+        const fastMult = this.hasHeroBackstoryPerk(h, 'fast_learner') ? 1.05 : 1;
+        h.xp += Math.max(1, Math.round(xpEach * getPrimeReqXpMultiplier(h) * fastMult));
       }
       sfx.play('quest');
       this.addLog(
         `Appraised & sold ${item.name} for ${payout} GP — +${xpEach} Treasure XP per hero!`,
         'gold'
       );
+      this.checkPartyBonds();
       this.emit();
       return;
     }
 
     // Merchants won't pay thousands for an unappraised mystery relic — identify at the Chapel Sage first!
     const marketMult = this.getMarketSellBonusMult();
+    const smugglerMult = this.hasPartyBackstoryPerk('merchant_eye') ? 1.1 : 1.0;
     const basePayout = !item.identified
       ? Math.min(50, Math.max(5, Math.floor(item.valueGp * 0.5)))
       : Math.max(5, Math.floor(item.valueGp * 0.5));
-    const payout = Math.max(5, Math.round(basePayout * marketMult));
+    const payout = Math.max(5, Math.round(basePayout * marketMult * smugglerMult));
     this.state.treasuryGp += payout;
     const bonusNote =
-      marketMult > 1 ? ` (+${Math.round((marketMult - 1) * 100)}% Market Hall)` : '';
+      (marketMult > 1 ? ` (+${Math.round((marketMult - 1) * 100)}% Market Hall)` : '') +
+      (smugglerMult > 1 ? ' (+10% Smuggler)' : '');
     this.addLog(
       `Sold ${item.identified ? item.name : (item.unidentifiedName ?? item.name)} for ${payout} GP${!item.identified ? ' (unidentified appraisal)' : ''}${bonusNote}.`,
       'gold'
     );
+    this.checkPartyBonds();
     this.emit();
   }
 
@@ -11452,9 +11655,10 @@ export class GameController {
     const hasElf = this.getLivingHeroes().some((m) => m.heroClass === 'elf');
 
     // A living Thief excels at active searching from ANY slot (and peaks when leading on Point!)
-    const trapChance = thiefOnPoint ? 0.96 : hasThief ? 0.86 : hasDwarf ? 0.78 : 0.45;
+    const minerBonus = this.hasPartyBackstoryPerk('stone_sense') ? 0.17 : 0;
+    const trapChance = Math.min(0.98, (thiefOnPoint ? 0.96 : hasThief ? 0.86 : hasDwarf ? 0.78 : 0.45) + minerBonus);
     const trapRadius = hasThief ? 5 : 4;
-    const secretChance = thiefOnPoint ? 0.9 : hasElf ? 0.88 : hasThief ? 0.76 : 0.4;
+    const secretChance = Math.min(0.98, (thiefOnPoint ? 0.9 : hasElf ? 0.88 : hasThief ? 0.76 : 0.4) + minerBonus);
 
     let foundTraps = 0;
     let foundSecrets = 0;
@@ -13062,7 +13266,9 @@ export class GameController {
     }
 
     const hasHound = this.getLivingHirelings().some((h) => h.hirelingRole === 'warhound');
-    const ambushed = !hasSpikedProtection && rollDie(6) <= (hasHound ? 1 : 2);
+    const hasCaravanGuard = this.hasPartyBackstoryPerk('watch_vigilance');
+    const fieldAmbushOdds = hasHound && hasCaravanGuard ? 0.08 : hasHound || hasCaravanGuard ? 1 / 6 : 2 / 6;
+    const ambushed = !hasSpikedProtection && Math.random() < fieldAmbushOdds;
 
     if (ambushed) {
       const dungeon = getCurrentDungeon(this.state);
@@ -13135,8 +13341,9 @@ export class GameController {
     }
 
     // Safe camp! Heal 1d3 HP (or 1d6+1 HP with Bakery Hearty Trail Rations!) without losing Delve Momentum!
+    const hasHerbalist = this.hasPartyBackstoryPerk('camp_herbalist');
     for (const m of this.getLivingParty()) {
-      const heal = usingHearty ? rollDie(6) + 1 : rollDie(3);
+      const heal = (usingHearty ? rollDie(6) + 1 : rollDie(3)) + (hasHerbalist ? 1 : 0);
       const before = m.hp;
       m.hp = Math.min(m.maxHp, m.hp + heal);
       if (m.hp > before) {
@@ -14198,8 +14405,10 @@ export class GameController {
         isIntelligentFaction(fac)
       ) {
         const chaMod = partyLeader ? abilityMod(partyLeader.abilities.cha) : 0;
+        const nobleBonus = this.hasPartyBackstoryPerk('parley_charm') ? 1 : 0;
         const raw = rollDice(2, 6);
-        const total = raw + chaMod;
+        const total = raw + chaMod + nobleBonus;
+        const modStr = `${chaMod >= 0 ? `+${chaMod}` : chaMod} CHA${nobleBonus > 0 ? '+1 Noble' : ''}`;
         if (total <= 5) {
           for (const g of group) {
             if (g.disposition === 'truce' || g.disposition === 'surrendered') continue;
@@ -14208,7 +14417,7 @@ export class GameController {
             g.alerted = true;
           }
           this.addLog(
-            `Reaction (2d6=${raw}${chaMod >= 0 ? `+${chaMod}` : chaMod} CHA): ${m.name}'s ${getFactionLabel(fac)} band snarls and attacks!`,
+            `Reaction (2d6=${raw}${modStr}): ${m.name}'s ${getFactionLabel(fac)} band snarls and attacks!`,
             'danger'
           );
         } else if (total <= 8) {
@@ -14220,7 +14429,7 @@ export class GameController {
             this.spawnFloat(g.x, g.y, 'WARY?', '#ffd859');
           }
           this.addLog(
-            `Reaction (2d6=${raw}${chaMod >= 0 ? `+${chaMod}` : chaMod} CHA): ${m.name}'s band eyes you warily — Parley, Bribe, offer Rations, or Attack!`,
+            `Reaction (2d6=${raw}${modStr}): ${m.name}'s band eyes you warily — Parley, Bribe, offer Rations, or Attack!`,
             'gold'
           );
         } else {
@@ -14233,7 +14442,7 @@ export class GameController {
             this.spawnFloat(g.x, g.y, 'PARLEY!', '#62e5ff');
           }
           this.addLog(
-            `Reaction (2d6=${raw}${chaMod >= 0 ? `+${chaMod}` : chaMod} CHA): ${m.name}'s band lowers weapons and hails you — open to Parley (50% bribe discount)!`,
+            `Reaction (2d6=${raw}${modStr}): ${m.name}'s band lowers weapons and hails you — open to Parley (50% bribe discount)!`,
             'gold'
           );
         }
@@ -18018,12 +18227,27 @@ export class GameController {
           Boolean(monster.boss);
         if (shouldUpgrade && champ.epithet !== newTitle) {
           champ.epithet = newTitle;
+          this.recordHeroChronicle(champ, `Felled ${monster.name} and earned the title "${newTitle}".`);
           this.addLog(
             `EPITHET EARNED!! For felling ${monster.name}, ${champ.name} is henceforth hailed across the Borderlands as "${champ.name} ${newTitle}"!`,
             'gold'
           );
+        } else {
+          this.recordHeroChronicle(champ, `Felled ${monster.name}.`);
         }
       }
+    }
+    if (causedByParty) {
+      const floorJustCleared = Boolean(
+        currFloor &&
+          currFloor.monsters.length > 0 &&
+          currFloor.monsters.every((m) => !m.alive)
+      );
+      this.checkPartyBonds({
+        bossSlain: Boolean(monster.boss || monster.bossId),
+        undeadSlain: Boolean(monster.undead),
+        floorCleared: floorJustCleared,
+      });
     }
     let bossBannerSubtitle: string | undefined;
     if (monster.boss && currDungeon && !currDungeon.bossDefeated) {
@@ -18322,6 +18546,7 @@ export class GameController {
         if (scar) {
           if (!member.scars) member.scars = [];
           member.scars.push(scar);
+          this.recordHeroChronicle(member, `Barely survived ${sourceName} — scarred (${scar}).`);
           this.spawnFloat(member.x, member.y, 'SCARRED!', '#ffb366');
           this.addLog(
             `BATTLE SCAR! ${member.name} barely survives ${sourceName}’s crushing blow (${member.hp} HP left) — forever bearing a ${scar}!`,
@@ -18365,6 +18590,8 @@ export class GameController {
       'danger'
     );
 
+    const fallenOrig = getBackstoryDef(member.backstoryId);
+    const fallenBond = getDelveBondDef(member.bondId);
     this.state.fallen.unshift({
       id: member.id,
       name: member.name,
@@ -18375,6 +18602,12 @@ export class GameController {
       floorDepth: floor?.depth ?? 1,
       causeOfDeath: sourceName,
       day: this.state.world.day,
+      epithet: member.epithet,
+      backstoryTitle: fallenOrig?.title,
+      bio: member.bio,
+      bondTitle: fallenBond?.title,
+      bondFulfilled: member.bondFulfilled,
+      chronicle: member.chronicle ? [...member.chronicle] : undefined,
     });
     this.recordChronicle(
       'fallen',
@@ -18388,13 +18621,14 @@ export class GameController {
     }
 
     if (member.kind === 'hero') {
+      const rallyBonus = this.hasPartyBackstoryPerk('hireling_rally') ? 1 : 0;
       for (const h of this.getLivingHirelings()) {
         if (h.fleeing) continue;
         const mRoll = rollDice(2, 6);
-        if (mRoll > h.morale) {
+        if (mRoll > h.morale + rallyBonus) {
           h.fleeing = true;
           this.spawnFloat(h.x, h.y, 'PANICS!', '#ffae38');
-          this.addLog(`${h.name} (Hireling) panics at the death (Morale ${mRoll} > ${h.morale})!`, 'warn');
+          this.addLog(`${h.name} (Hireling) panics at the death (Morale ${mRoll} > ${h.morale + rallyBonus})!`, 'warn');
         }
       }
     }

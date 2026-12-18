@@ -161,6 +161,11 @@ export interface InventoryItem {
 
 export type FacingDir = 'N' | 'S' | 'E' | 'W';
 
+export interface HeroChronicleEntry {
+  day: number;
+  text: string;
+}
+
 export interface PartyMember {
   id: string;
   name: string;
@@ -255,8 +260,18 @@ export interface PartyMember {
   delvesSurvived?: number;
   /** Number of bosses / Dungeon Lords felled while in the vanguard. */
   bossKills?: number;
-  /** Optional short backstory bio for named Borderland Tavern Adventurers. */
+  /** Optional short backstory bio (starting origin, custom player bio, or Named Adventurer bio). */
   bio?: string;
+  /** Data-driven OSR Origin / Background ID (see src/data/backstories.ts). */
+  backstoryId?: string;
+  /** Personal "Why They Delve" Ambition ID (grants a one-time XP milestone when fulfilled). */
+  bondId?: string;
+  /** Progress counter for cumulative Personal Ambitions (e.g. undead slain, spells transcribed). */
+  bondProgress?: number;
+  /** True once this hero's Personal Ambition has been fulfilled. */
+  bondFulfilled?: boolean;
+  /** Auto-recorded personal career chronicle (origin, scars, bosses, level-ups, fulfilled ambition). */
+  chronicle?: HeroChronicleEntry[];
   /** Forgiving Learning Mode: collapsed at 0 HP (Death's Door) — survives if party returns to Town alive! */
   unconscious?: boolean;
 }
@@ -271,6 +286,12 @@ export interface FallenRecord {
   floorDepth: number;
   causeOfDeath: string;
   day: number;
+  epithet?: string;
+  backstoryTitle?: string;
+  bio?: string;
+  bondTitle?: string;
+  bondFulfilled?: boolean;
+  chronicle?: HeroChronicleEntry[];
 }
 
 export interface PartySupplies {

@@ -43,6 +43,7 @@ import { getCompassBearing, OVERWORLD_TREASURE_MAPS } from '../data/treasureMaps
 import { getCelestialAlignment } from '../data/livingMagic';
 import { OnboardingTipDef } from '../data/onboardingTips';
 import { RoomNarration } from '../data/roomNarrations';
+import { getBackstoryDef, getDelveBondDef } from '../engine/backstoryRegistry';
 import {
   getActiveFactionPerkText,
   getFactionStanding,
@@ -156,6 +157,7 @@ export class HudController {
   private selectedOutfitterHeroId: string | null = null;
   private selectedScribeCasterId: string | null = null;
   private sheetHeroId: string | null = null;
+  private editingBioMemberId: string | null = null;
   private sheetNotice: { text: string; tone: 'good' | 'warn' | 'magic' } | null = null;
   private activeLootInfo: LootAcquiredInfo | null = null;
   private pendingLevelUp: {
@@ -1282,15 +1284,31 @@ export class HudController {
     const fallenHtml =
       fallen.length > 0
         ? fallen
-            .map(
-              (f) => `
+            .map((f) => {
+              const chronHtml =
+                f.chronicle && f.chronicle.length > 0
+                  ? `<div style="margin-top:4px;padding-left:8px;border-left:2px solid #5a2f36;font-size:10.5px;color:#c7a6ab;display:flex;flex-direction:column;gap:2px;">
+                      ${f.chronicle
+                        .slice(-4)
+                        .map((c) => `<span>Day ${c.day}: ${esc(c.text)}</span>`)
+                        .join('')}
+                    </div>`
+                  : '';
+              return `
                 <div class="town-row" style="background:#1a1317;border-color:#5a2f36;">
                   <div class="town-row-info">
-                    <span class="town-row-title" style="color:#ff9e9e;">🕯️ ${esc(f.name)} — ${esc(f.roleLabel)} Lv ${f.level}</span>
+                    <span class="town-row-title" style="color:#ff9e9e;">🕯️ ${esc(f.name)}${f.epithet ? ` <span style="color:#ffd859;">${esc(f.epithet)}</span>` : ''} — ${esc(f.roleLabel)} Lv ${f.level}${f.backstoryTitle ? ` <span class="pill-badge">${esc(f.backstoryTitle)}</span>` : ''}</span>
                     <span class="town-row-sub">Slain by ${esc(f.causeOfDeath)} · ${esc(f.dungeonName)} (Floor ${f.floorDepth}) · Day ${f.day}</span>
+                    ${f.bio ? `<span class="town-row-sub" style="color:#e6d7b0;font-style:italic;">“${esc(f.bio)}”</span>` : ''}
+                    ${
+                      f.bondTitle
+                        ? `<span class="town-row-sub" style="color:${f.bondFulfilled ? '#8cf2a7' : '#d2a6a6'};">${f.bondFulfilled ? `★ Fulfilled Ambition: ${esc(f.bondTitle)}` : `Unfulfilled Ambition: ${esc(f.bondTitle)}`}</span>`
+                        : ''
+                    }
+                    ${chronHtml}
                   </div>
-                </div>`
-            )
+                </div>`;
+            })
             .join('')
         : `<div class="town-row-sub" style="padding:4px 2px;">No comrades lost yet — may your torches burn long.</div>`;
 
@@ -4069,11 +4087,18 @@ export class HudController {
       .map((rec) => {
         const m = rec.member;
         const a = m.abilities;
-        const isNamed = Boolean(m.bio);
+        const isNamed = Boolean(m.epithet);
+        const orig = getBackstoryDef(m.backstoryId);
+        const bond = getDelveBondDef(m.bondId);
         return `
           <div class="town-row" style="${isNamed ? 'border-color:#d4b362;background:#1c1912;' : ''}">
             <div class="town-row-info">
               <span class="town-row-title">${isNamed ? '★ ' : ''}${esc(m.name)}${m.epithet ? ` <span style="color:#ffd859;">${esc(m.epithet)}</span>` : ''} — Lv${m.level} ${getRoleLabel(m)} (HP ${m.maxHp}, AC ${getMemberAc(m)})</span>
+              ${
+                orig
+                  ? `<span class="town-row-sub" style="color:#9ec8f5;">${orig.icon} <strong>${esc(orig.title)}</strong> (${esc(orig.perkSummary)})${bond ? ` · ${bond.icon} Goal: ${esc(bond.title)}` : ''}</span>`
+                  : ''
+              }
               ${m.bio ? `<span class="town-row-sub" style="color:#e6d7b0;font-style:italic;">${esc(m.bio)}</span>` : ''}
               <span class="town-row-sub">STR ${a.str} INT ${a.int} WIS ${a.wis} CON ${a.con} DEX ${a.dex} CHA ${a.cha}</span>
             </div>
@@ -6160,6 +6185,76 @@ export class HudController {
               </div>
             </div>
 
+            ${
+              member.kind === 'hero'
+                ? (() => {
+                    const origDef = getBackstoryDef(member.backstoryId);
+                    const bondStatus = this.controller.getHeroBondStatus(member);
+                    const isEditingBio = this.editingBioMemberId === member.id;
+                    const bioSection = isEditingBio
+                      ? `
+                        <textarea id="hero-bio-editor" class="title-textarea" rows="2" maxlength="240" placeholder="Write this hero's backstory...">${esc(member.bio ?? '')}</textarea>
+                        <div style="display:flex;gap:5px;justify-content:flex-end;">
+                          <button type="button" class="btn btn-sm" data-action="sheet-reroll-bio" data-member-id="${member.id}" title="Roll a fresh OSR backstory for this origin">🎲 Reroll</button>
+                          <button type="button" class="btn btn-sm" data-action="sheet-cancel-bio">Cancel</button>
+                          <button type="button" class="btn btn-sm btn-gold" data-action="sheet-save-bio" data-member-id="${member.id}">Save Bio</button>
+                        </div>`
+                      : `<div style="font-size:11.5px;color:#e6d7b0;font-style:italic;line-height:1.4;">“${esc(member.bio ?? 'A frontier adventurer testing their luck against the dark.')}”</div>`;
+
+                    const bondHtml = bondStatus
+                      ? (() => {
+                          const pct = Math.min(100, Math.round((bondStatus.current / Math.max(1, bondStatus.target)) * 100));
+                          return `
+                            <div class="sheet-bond-box">
+                              <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:11px;">
+                                <span style="font-weight:700;color:${bondStatus.fulfilled ? '#69e38a' : '#ffd859'};">${bondStatus.def.icon} Ambition: ${esc(bondStatus.def.title)}</span>
+                                <span class="pill-badge" style="${bondStatus.fulfilled ? 'border-color:#69e38a;color:#9ef2b4;' : ''}">${bondStatus.fulfilled ? '★ FULFILLED' : `${bondStatus.current} / ${bondStatus.target}`}</span>
+                              </div>
+                              <div class="sheet-bond-bar"><div class="sheet-bond-fill ${bondStatus.fulfilled ? 'done' : ''}" style="inline-size:${pct}%;"></div></div>
+                              <div style="font-size:10.5px;color:#9fb6d4;">${esc(bondStatus.def.description)}</div>
+                            </div>`;
+                        })()
+                      : '';
+
+                    const chronEntries = member.chronicle ?? [];
+                    const chronHtml =
+                      chronEntries.length > 0
+                        ? `
+                          <div style="margin-top:2px;">
+                            <div style="font-size:10px;letter-spacing:0.08em;color:#8fa6c9;text-transform:uppercase;margin-bottom:3px;">Personal Chronicle (${chronEntries.length})</div>
+                            <div class="sheet-chronicle-list">
+                              ${[...chronEntries]
+                                .reverse()
+                                .map((c) => `<div><span style="color:#ffd859;">Day ${c.day}:</span> ${esc(c.text)}</div>`)
+                                .join('')}
+                            </div>
+                          </div>`
+                        : '';
+
+                    return `
+                      <div class="sheet-origin-card">
+                        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;">
+                          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                            <span style="font-weight:700;font-size:12px;color:#ffd859;">${origDef ? `${origDef.icon} ${esc(origDef.title)}` : '📜 Frontier Origin'}</span>
+                            ${origDef ? `<span class="pill-badge" title="Active Origin Perk">${esc(origDef.perkSummary)}</span>` : ''}
+                          </div>
+                          ${
+                            !isEditingBio
+                              ? `<div style="display:flex;gap:4px;">
+                                  <button type="button" class="btn btn-sm" data-action="sheet-reroll-bio" data-member-id="${member.id}" title="Roll another backstory for this origin">🎲</button>
+                                  <button type="button" class="btn btn-sm" data-action="sheet-edit-bio" data-member-id="${member.id}">Edit Bio</button>
+                                </div>`
+                              : ''
+                          }
+                        </div>
+                        ${bioSection}
+                        ${bondHtml}
+                        ${chronHtml}
+                      </div>`;
+                  })()
+                : ''
+            }
+
             <div class="section-title">1981 B/X Ability Scores</div>
             <div class="stat-grid">
               <div class="stat-box"><div class="k">STR</div><div class="v">${member.abilities.str} (${formatMod(abilityMod(member.abilities.str))})</div></div>
@@ -6526,6 +6621,7 @@ export class HudController {
           this.openCharacterSheet(target.dataset.memberId);
           break;
         case 'close-sheet':
+          this.editingBioMemberId = null;
           this.dialogEl.close();
           break;
         case 'talk-npc':
@@ -6549,10 +6645,39 @@ export class HudController {
         case 'sheet-pick':
           if (target.dataset.memberId) {
             this.sheetHeroId = target.dataset.memberId;
+            this.editingBioMemberId = null;
             this.sheetNotice = null;
             this.renderSheetDialog();
           }
           break;
+        case 'sheet-edit-bio':
+          if (target.dataset.memberId) {
+            this.editingBioMemberId = target.dataset.memberId;
+            this.renderSheetDialog();
+          }
+          break;
+        case 'sheet-cancel-bio':
+          this.editingBioMemberId = null;
+          this.renderSheetDialog();
+          break;
+        case 'sheet-save-bio': {
+          const mid = target.dataset.memberId;
+          const ta = document.getElementById('hero-bio-editor') as HTMLTextAreaElement | null;
+          if (mid && ta) {
+            this.controller.updateHeroBio(mid, ta.value);
+          }
+          this.editingBioMemberId = null;
+          this.renderSheetDialog();
+          break;
+        }
+        case 'sheet-reroll-bio': {
+          const mid = target.dataset.memberId;
+          if (mid) {
+            this.controller.rerollHeroBio(mid);
+            this.renderSheetDialog();
+          }
+          break;
+        }
         case 'memorize-spell': {
           const memberId = target.dataset.memberId;
           const slot = Number(target.dataset.slot);
