@@ -1,4 +1,4 @@
-import { GameController } from '../engine/gameController';
+import { GameController, NpcQuestIndicator } from '../engine/gameController';
 import { getTownStreetBarks } from '../data/townLife';
 import { getCurrentTown } from '../engine/world';
 import {
@@ -40,6 +40,56 @@ export type TownHotspotKind =
   | { kind: 'dungeon'; dungeonId: string };
 
 const TILE_PX = 48;
+
+export function drawQuestIndicatorBadges(
+  ctx: CanvasRenderingContext2D,
+  centerX: number,
+  topY: number,
+  indicator: NpcQuestIndicator,
+  now: number
+): void {
+  const badges: Array<'claim' | 'available'> = [];
+  if (indicator.hasClaimable) badges.push('claim');
+  if (indicator.hasAvailable) badges.push('available');
+  if (badges.length === 0) return;
+
+  const bounce = Math.round(Math.sin(now * 0.007) * 2.5);
+  const w = 16;
+  const h = 15;
+  const gap = 3;
+  const totalW = badges.length * w + (badges.length - 1) * gap;
+  let bx = Math.round(centerX - totalW / 2);
+  const by = Math.round(topY + bounce);
+
+  ctx.save();
+  ctx.font = 'bold 12px monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  for (const kind of badges) {
+    if (kind === 'claim') {
+      // Turn-in ready (?): glowing emerald-dark plaque + bright emerald border + gold-white '?'
+      ctx.fillStyle = '#0d261c';
+      ctx.fillRect(bx, by, w, h);
+      ctx.strokeStyle = '#69e38a';
+      ctx.lineWidth = 1.75;
+      ctx.strokeRect(bx, by, w, h);
+      ctx.fillStyle = '#fff099';
+      ctx.fillText('?', bx + w / 2, by + h / 2 + 0.5);
+    } else {
+      // New quest available (!): dark charcoal plaque + bright gold border + bold gold '!'
+      ctx.fillStyle = '#151923';
+      ctx.fillRect(bx, by, w, h);
+      ctx.strokeStyle = '#ffd859';
+      ctx.lineWidth = 1.75;
+      ctx.strokeRect(bx, by, w, h);
+      ctx.fillStyle = '#ffd859';
+      ctx.fillText('!', bx + w / 2, by + h / 2 + 0.5);
+    }
+    bx += w + gap;
+  }
+  ctx.restore();
+}
 
 export class TownRenderer {
   private lightCanvas: HTMLCanvasElement;
@@ -379,6 +429,14 @@ export class TownRenderer {
         flicker,
         cal.season === 'winter'
       );
+      if (bState.level > 0) {
+        const bQuest = controller.getBuildingQuestIndicator(town.id, plot.buildingId);
+        if (bQuest.hasAvailable || bQuest.hasClaimable) {
+          const bCx = Math.round((plot.x + plot.w / 2) * TILE_PX - camX);
+          const bTopY = Math.round(plot.y * TILE_PX - camY - 12);
+          drawQuestIndicatorBadges(ctx, bCx, bTopY, bQuest, now);
+        }
+      }
     }
 
     const hoveredScenic = hoverTile
@@ -500,19 +558,11 @@ export class TownRenderer {
 
       ctx.drawImage(atlas.canvases[spKey], 0, 0, 16, 16, sx + 4, sy + 2 + bobOffset, TILE_PX - 8, TILE_PX - 8);
 
-      // Quest / Story [!] Pip
-      const hasQuestPip = controller.getNpcQuestBadge(def) !== null;
+      // Quest Giver Overhead [?] (Turn-in) & [!] (Available) Badges
+      const questInd = controller.getNpcQuestIndicator(def);
+      const hasQuestPip = questInd.hasAvailable || questInd.hasClaimable;
       if (hasQuestPip) {
-        const bounce = Math.round(Math.sin(now * 0.007) * 2.5);
-        ctx.fillStyle = '#151923';
-        ctx.fillRect(sx + TILE_PX / 2 - 8, sy - 14 + bounce, 16, 14);
-        ctx.strokeStyle = '#ffd859';
-        ctx.lineWidth = 1.5;
-        ctx.strokeRect(sx + TILE_PX / 2 - 8, sy - 14 + bounce, 16, 14);
-        ctx.fillStyle = '#ffd859';
-        ctx.font = 'bold 11px monospace';
-        ctx.textAlign = 'center';
-        ctx.fillText('!', sx + TILE_PX / 2, sy - 3 + bounce);
+        drawQuestIndicatorBadges(ctx, sx + TILE_PX / 2, sy - 15, questInd, now);
       }
 
       if (hovered || hasQuestPip) {
@@ -1856,18 +1906,9 @@ export class TownRenderer {
         TILE_PX - 8
       );
 
-      const hasQuestPip = controller.getNpcQuestBadge(def) !== null;
-      if (hasQuestPip) {
-        const bounce = Math.round(Math.sin(now * 0.007) * 2.5);
-        ctx.fillStyle = '#151923';
-        ctx.fillRect(sx + TILE_PX / 2 - 8, sy - 14 + bounce, 16, 14);
-        ctx.strokeStyle = '#ffd859';
-        ctx.lineWidth = 1.5;
-        ctx.strokeRect(sx + TILE_PX / 2 - 8, sy - 14 + bounce, 16, 14);
-        ctx.fillStyle = '#ffd859';
-        ctx.font = 'bold 11px monospace';
-        ctx.textAlign = 'center';
-        ctx.fillText('!', sx + TILE_PX / 2, sy - 3 + bounce);
+      const questInd = controller.getNpcQuestIndicator(def);
+      if (questInd.hasAvailable || questInd.hasClaimable) {
+        drawQuestIndicatorBadges(ctx, sx + TILE_PX / 2, sy - 15, questInd, now);
       }
 
       this.drawLabelPill(ctx, sx + TILE_PX / 2, sy + TILE_PX + 7, def.name, hovered, '#8ee8ff');

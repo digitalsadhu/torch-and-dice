@@ -122,6 +122,11 @@ export function createNewCampaign(customSeed?: number, options?: NewCampaignOpti
   const rng = new SeededRng(hashSeed(seed, 'starter_party'));
   const world = buildBorderlandsWorld(seed);
   world.overworld = buildInitialOverworldState(world);
+  if (world.currentLocation.kind === 'town') {
+    world.visitedTownIds = [world.currentLocation.townId];
+  } else {
+    world.visitedTownIds = [];
+  }
   if (options?.forgivingMode) {
     world.forgivingMode = true;
   }
@@ -266,7 +271,7 @@ export function createNewCampaign(customSeed?: number, options?: NewCampaignOpti
     log: [
       {
         id: 1,
-        text: 'Welcome to Oakhaven! Accept "Rats in the Rusty Torch Cellar" on the Quest Board, then drop through the Tavern Cellar Trapdoor right beside The Rusty Torch for your Level 1 starter crawl!',
+        text: 'Welcome to Oakhaven! Speak with Bramwell [!] inside The Rusty Torch, then drop through the Wine Cellar Trapdoor in the taproom floor for your Level 1 starter crawl!',
         tone: 'gold',
       },
       {
@@ -762,6 +767,22 @@ export function migrateCampaignState(parsed: CampaignState): CampaignState | nul
     };
 
     if (!parsed.world.flags) parsed.world.flags = {};
+    // Backfill visitedTownIds for existing saves (current town + towns with active/claimed quests or visited overworld hexes)
+    const visitedSet = new Set<string>(parsed.world.visitedTownIds ?? []);
+    if (parsed.world.currentLocation.kind === 'town') {
+      visitedSet.add(parsed.world.currentLocation.townId);
+    }
+    for (const q of Object.values(parsed.world.quests ?? {})) {
+      if (q.status !== 'available' && q.townId) visitedSet.add(q.townId);
+    }
+    const firstTownId = Object.keys(parsed.world.towns ?? {})[0];
+    if (firstTownId) visitedSet.add(firstTownId);
+    for (const tid of Object.keys(parsed.world.towns ?? {})) {
+      if ((parsed.world.towns[tid]?.rumorsHeard?.length ?? 0) > 0) {
+        visitedSet.add(tid);
+      }
+    }
+    parsed.world.visitedTownIds = [...visitedSet];
     for (const dungeon of Object.values(parsed.world.dungeons)) {
       if (typeof dungeon.threat !== 'number') dungeon.threat = 0;
       if (typeof dungeon.lastReinforcedDay !== 'number') dungeon.lastReinforcedDay = parsed.world.day ?? 1;

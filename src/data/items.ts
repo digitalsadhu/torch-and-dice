@@ -17,6 +17,7 @@ export interface NamedItemTemplate {
   potionEffect?: InventoryItem['potionEffect'];
   charges?: number;
   questId?: string;
+  spellId?: SpellId;
   spellbookSpells?: SpellId[];
 }
 
@@ -116,6 +117,57 @@ export const NAMED_ITEMS: Record<string, NamedItemTemplate> = {
     weightCn: 5,
     valueGp: 3000,
     questId: 'quest_amulet_of_dawn',
+  },
+  // Oakhaven Starter Intro Relics & Rewards
+  ironhand_silver_tongs: {
+    templateId: 'ironhand_silver_tongs',
+    category: 'relic',
+    baseTemplateId: 'ironhand_silver_tongs',
+    name: 'Dorna’s Silver-Inlaid Tongs',
+    identifiedByDefault: true,
+    weightCn: 15,
+    valueGp: 120,
+    questId: 'quest_ironhand_tongs',
+  },
+  toll_road_strongbox: {
+    templateId: 'toll_road_strongbox',
+    category: 'relic',
+    baseTemplateId: 'toll_road_strongbox',
+    name: 'Wax-Sealed Merchant Strongbox',
+    identifiedByDefault: true,
+    weightCn: 25,
+    valueGp: 150,
+    questId: 'quest_toll_strongbox',
+  },
+  wild_moonleaf: {
+    templateId: 'wild_moonleaf',
+    category: 'relic',
+    baseTemplateId: 'wild_moonleaf',
+    name: 'Fresh Wild Moonleaf Bundle',
+    identifiedByDefault: true,
+    weightCn: 5,
+    valueGp: 40,
+    questId: 'quest_moonleaf_creek',
+  },
+  ironhand_silver_dagger: {
+    templateId: 'ironhand_silver_dagger',
+    category: 'weapon',
+    baseTemplateId: 'dagger',
+    name: 'Ironhand’s Silvered Dagger',
+    identifiedByDefault: true,
+    trait: 'silvered',
+    weightCn: 10,
+    valueGp: 140,
+  },
+  tamsin_sleep_scroll: {
+    templateId: 'tamsin_sleep_scroll',
+    category: 'scroll',
+    baseTemplateId: 'scroll_sleep',
+    spellId: 'sleep',
+    name: 'Scroll of Sleep',
+    identifiedByDefault: true,
+    weightCn: 2,
+    valueGp: 100,
   },
   // Tier 2 Emporium / Deep Vault Magic Items
   frostbrand_2: {
@@ -1922,6 +1974,7 @@ export function instantiateNamedItem(id: string): InventoryItem | undefined {
     potionEffect: tpl.potionEffect,
     charges: tpl.charges,
     questId: tpl.questId,
+    spellId: tpl.spellId,
     spellbookSpells: tpl.spellbookSpells ? [...tpl.spellbookSpells] : undefined,
   };
 }

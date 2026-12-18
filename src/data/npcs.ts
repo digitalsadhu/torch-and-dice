@@ -19,11 +19,95 @@ export const NPCS: Record<string, NpcDefinition> = {
     attitude: 'Friendly',
     townId: 'oakhaven',
     buildingId: 'tavern',
+    questIds: ['quest_oakhaven_cellar', 'quest_moonleaf_creek'],
     entryRules: [
+      { condition: { questStatus: { questId: 'quest_oakhaven_cellar', status: 'completed' } }, nodeId: 'cellar_turnin' },
+      { condition: { questStatus: { questId: 'quest_moonleaf_creek', status: 'completed' } }, nodeId: 'moonleaf_turnin' },
+      { condition: { questStatus: { questId: 'quest_oakhaven_cellar', status: 'available' } }, nodeId: 'cellar_offer' },
+      { condition: { questStatus: { questId: 'quest_moonleaf_creek', status: 'available' } }, nodeId: 'moonleaf_offer' },
       { condition: { bossDefeated: 'forgotten_underkeep' }, nodeId: 'underkeep_hero' },
       { condition: { timeOfDay: ['night', 'dusk'] }, nodeId: 'night_root' },
     ],
     nodes: {
+      moonleaf_offer: {
+        id: 'moonleaf_offer',
+        text: '“Thanks again for saving my wine casks! One more quiet favor before you march deep into the Borderlands: spring fever’s hitting the cottages. Step 1 hex northwest on the Overworld map to **Moonleaf Creek Glade** and bring back a bundle of Wild Moonleaf—I’ll pay 75 GP and two Potions of Healing!”',
+        choices: [
+          {
+            label: 'We’ll gather the Wild Moonleaf from the creek glade.',
+            tag: 'Accept Quest',
+            tone: 'gold',
+            effects: [{ type: 'accept_quest', questId: 'quest_moonleaf_creek' }],
+            nextNodeId: 'moonleaf_accepted',
+          },
+          {
+            label: 'What else is happening around Oakhaven?',
+            nextNodeId: 'root',
+          },
+          {
+            label: 'Maybe later, Bramwell.',
+          },
+        ],
+      },
+      moonleaf_accepted: {
+        id: 'moonleaf_accepted',
+        text: '“Head out the town gate onto the Overworld Atlas and march just one hex northwest to Moonleaf Creek Glade. Good practice for managing trail rations and daylight!”',
+        choices: [{ label: 'We’ll be back before sundown.' }],
+      },
+      moonleaf_turnin: {
+        id: 'moonleaf_turnin',
+        text: 'Bramwell inhales the cool silver scent of the leaves and beams. “Fresh Moonleaf—this’ll steep enough fever-tea for every cottage on the lane! Take these 75 GP and two Potions of Healing for the road ahead.”',
+        choices: [
+          {
+            label: 'Hand over the Wild Moonleaf (75 GP + 2 Potions of Healing)',
+            tag: 'Turn In',
+            tone: 'gold',
+            effects: [{ type: 'claim_quest', questId: 'quest_moonleaf_creek' }],
+            nextNodeId: 'root',
+          },
+        ],
+      },
+      cellar_offer: {
+        id: 'cellar_offer',
+        text: '“Ale’s thin, hearth’s hot, and I’ve got a furry nightmare gnawing through my wine casks! Giant rats—and a crowned brute called Griswold the Rat-King—have overrun the cellar right under The Rusty Torch. Clear ’em out and I’ll pay 120 GP out of the taproom strongbox!”',
+        choices: [
+          {
+            label: 'We’ll clear out your cellar and slay the Rat-King!',
+            tag: 'Accept Quest',
+            tone: 'gold',
+            effects: [{ type: 'accept_quest', questId: 'quest_oakhaven_cellar' }],
+            nextNodeId: 'cellar_accepted',
+          },
+          {
+            label: 'Tell me the news around Oakhaven first.',
+            nextNodeId: 'root',
+          },
+          {
+            label: 'Maybe later, Bramwell.',
+          },
+        ],
+      },
+      cellar_accepted: {
+        id: 'cellar_accepted',
+        text: '“Bless your steel! The wine cellar trapdoor sits right over there in the taproom floor beside the bar—drop straight down, watch the oil casks, and bring me Griswold’s tail!”',
+        choices: [
+          { label: 'Any other rumors in town?', nextNodeId: 'local_news' },
+          { label: 'We’re on it.' },
+        ],
+      },
+      cellar_turnin: {
+        id: 'cellar_turnin',
+        text: 'Bramwell slaps the oak bar and lets out a booming laugh. “Griswold the Rat-King is done for! My vintage casks are saved! Here’s your 120 GP—and you’ll always have a warm fire at The Rusty Torch!”',
+        choices: [
+          {
+            label: 'Collect the 120 GP cellar bounty.',
+            tag: 'Turn In',
+            tone: 'gold',
+            effects: [{ type: 'claim_quest', questId: 'quest_oakhaven_cellar' }],
+            nextNodeId: 'root',
+          },
+        ],
+      },
       root: {
         id: 'root',
         text: '“Ale’s thin, hearth’s hot, and the crypt stairs haven’t swallowed anyone since Tuesday. Need a bunk, fresh blades, or word from the Borderlands?”',
@@ -330,8 +414,51 @@ export const NPCS: Record<string, NpcDefinition> = {
     attitude: 'Wary',
     townId: 'oakhaven',
     buildingId: 'tavern',
-    entryRules: [{ condition: { flag: 'tamsin_secrets_bought' }, nodeId: 'after_deal' }],
+    questIds: ['quest_toll_strongbox'],
+    entryRules: [
+      { condition: { questStatus: { questId: 'quest_toll_strongbox', status: 'completed' } }, nodeId: 'strongbox_turnin' },
+      { condition: { questStatus: { questId: 'quest_toll_strongbox', status: 'available' } }, nodeId: 'strongbox_offer' },
+      { condition: { flag: 'tamsin_secrets_bought' }, nodeId: 'after_deal' },
+    ],
     nodes: {
+      strongbox_offer: {
+        id: 'strongbox_offer',
+        text: 'Sly Tamsin leans forward, flicking a tarnished key. “Easy coin if you’ve got quick feet: Red-Cap Merek’s jumpy highwaymen hid a **Wax-Sealed Strongbox** inside **Hollow Oak Hideout**, just 1 hex east along the road. Talk ’em down or crack their skulls and bring me that box—110 GP and a **Scroll of Sleep** are yours.”',
+        choices: [
+          {
+            label: 'Mark Hollow Oak Hideout on our map—we’ll get the strongbox.',
+            tag: 'Accept Quest',
+            tone: 'gold',
+            effects: [{ type: 'accept_quest', questId: 'quest_toll_strongbox' }],
+            nextNodeId: 'strongbox_accepted',
+          },
+          {
+            label: 'Got any dungeon tips instead?',
+            nextNodeId: 'root',
+          },
+          {
+            label: 'Not interested right now.',
+          },
+        ],
+      },
+      strongbox_accepted: {
+        id: 'strongbox_accepted',
+        text: '“Marked it on your atlas—one hex east of Oakhaven. Remember: bandits are greedy and hungry, not suicidal. If they turn wary, you can parley or bribe before drawing steel!”',
+        choices: [{ label: 'Good to know.' }],
+      },
+      strongbox_turnin: {
+        id: 'strongbox_turnin',
+        text: 'Tamsin weighs the wax-sealed box and flashes a rare grin. “Not a scratch on the seal! Here’s your 110 GP—and a **Scroll of Sleep** I lifted off a drunken hedge-wizard. Guard it well.”',
+        choices: [
+          {
+            label: 'Hand over the Strongbox (110 GP + Scroll of Sleep)',
+            tag: 'Turn In',
+            tone: 'gold',
+            effects: [{ type: 'claim_quest', questId: 'quest_toll_strongbox' }],
+            nextNodeId: 'root',
+          },
+        ],
+      },
       root: {
         id: 'root',
         text: 'A hooded woman flips a copper coin across her knuckles. “You look like folks who open doors without listening first. Want to buy a map-scratch of the Underkeep’s hidden walls?”',
@@ -518,8 +645,51 @@ export const NPCS: Record<string, NpcDefinition> = {
     attitude: 'Neutral',
     townId: 'oakhaven',
     buildingId: 'outfitter',
-    entryRules: [{ condition: { flag: 'oakhaven_smith_haggle' }, nodeId: 'friend' }],
+    questIds: ['quest_ironhand_tongs'],
+    entryRules: [
+      { condition: { questStatus: { questId: 'quest_ironhand_tongs', status: 'completed' } }, nodeId: 'tongs_turnin' },
+      { condition: { questStatus: { questId: 'quest_ironhand_tongs', status: 'available' } }, nodeId: 'tongs_offer' },
+      { condition: { flag: 'oakhaven_smith_haggle' }, nodeId: 'friend' },
+    ],
     nodes: {
+      tongs_offer: {
+        id: 'tongs_offer',
+        text: 'Dorna scowls at an empty rack beside the anvil. “Curse those cowardly kobolds! A pack of ’em burrowed into the **Old Quarry Cellar** just 1 hex north of town and ran off with my **Silver-Inlaid Tongs**. Fetch ’em back and I’ll pay 90 GP and forge you a **Silvered Dagger**—you’ll want silver before braving the Crypt!”',
+        choices: [
+          {
+            label: 'We’ll clear the Old Quarry Cellar and recover your tongs!',
+            tag: 'Accept Quest',
+            tone: 'gold',
+            effects: [{ type: 'accept_quest', questId: 'quest_ironhand_tongs' }],
+            nextNodeId: 'tongs_accepted',
+          },
+          {
+            label: 'Let’s talk shop first.',
+            nextNodeId: 'root',
+          },
+          {
+            label: 'We’ll check back later, Dorna.',
+          },
+        ],
+      },
+      tongs_accepted: {
+        id: 'tongs_accepted',
+        text: '“Marked the Old Quarry Cellar one hex north on your Overworld Atlas. Watch the north masonry inside—the old quarrymen hid a coin niche behind a secret stone door!”',
+        choices: [{ label: 'We’ll keep our eyes open.' }],
+      },
+      tongs_turnin: {
+        id: 'tongs_turnin',
+        text: 'Dorna hefts her silver-inlaid tongs with a booming chuckle. “Not even bent! True work, delvers. Take 90 GP and **Ironhand’s Silvered Dagger**—bites clean through barrow wights and cursed dead!”',
+        choices: [
+          {
+            label: 'Return Dorna’s Tongs (90 GP + Ironhand’s Silvered Dagger)',
+            tag: 'Turn In',
+            tone: 'gold',
+            effects: [{ type: 'claim_quest', questId: 'quest_ironhand_tongs' }],
+            nextNodeId: 'root',
+          },
+        ],
+      },
       root: {
         id: 'root',
         text: 'Dorna sets down a red-hot hammer. “Good steel costs coin, and cheap steel costs your head. Looking for silvered blades, crossbows, or a stout polearm?”',
@@ -587,13 +757,69 @@ export const NPCS: Record<string, NpcDefinition> = {
     attitude: 'Friendly',
     townId: 'oakhaven',
     buildingId: 'temple',
-    questIds: ['quest_slay_gruk'],
+    questIds: ['quest_outer_crypt', 'quest_slay_gruk'],
     entryRules: [
+      { condition: { questStatus: { questId: 'quest_outer_crypt', status: 'completed' } }, nodeId: 'outer_turnin' },
       { condition: { questStatus: { questId: 'quest_slay_gruk', status: 'completed' } }, nodeId: 'turnin' },
+      { condition: { questStatus: { questId: 'quest_outer_crypt', status: 'available' } }, nodeId: 'outer_offer' },
+      { condition: { questStatus: { questId: 'quest_outer_crypt', status: 'active' } }, nodeId: 'outer_active' },
       { condition: { questStatus: { questId: 'quest_slay_gruk', status: 'claimed' } }, nodeId: 'done' },
       { condition: { questStatus: { questId: 'quest_slay_gruk', status: 'active' } }, nodeId: 'active' },
     ],
     nodes: {
+      outer_offer: {
+        id: 'outer_offer',
+        text: '“Peace of the Dawn upon you, young delvers. Something deeper stirs in our Crypt, but let us test your mettle gently first: descend to **Floor 1 of the Crypt of Oakhaven** (just south of town) and put **4 restless Skeletons** to peace. I’ll reward you with 100 GP and **2 Vials of Holy Water**.”',
+        choices: [
+          {
+            label: 'We’ll lay 4 Skeletons to rest on Floor 1 of the Crypt.',
+            tag: 'Accept Quest',
+            tone: 'gold',
+            effects: [{ type: 'accept_quest', questId: 'quest_outer_crypt' }],
+            nextNodeId: 'outer_active',
+          },
+          {
+            label: '“Sister, grant a fellow servant of Law your blessing.”',
+            tag: 'Cleric',
+            tone: 'magic',
+            condition: { hasClass: 'cleric', notFlag: 'maren_cleric_heal' },
+            effects: [
+              { type: 'set_flag', key: 'maren_cleric_heal', value: true },
+              { type: 'heal_party', amount: 4 },
+              { type: 'log', text: 'Sister Maren murmurs a quiet prayer — your party recovers +4 HP!', tone: 'good' },
+            ],
+            nextNodeId: 'cleric_blessing',
+          },
+          {
+            label: 'Tell us about cursed relics and undead.',
+            nextNodeId: 'lore',
+          },
+          {
+            label: 'Walk in the Light, Sister.',
+          },
+        ],
+      },
+      outer_active: {
+        id: 'outer_active',
+        text: '“Put 4 Skeletons to rest on Floor 1 of the Crypt of Oakhaven and come straight back—no need to descend to Floor 2 yet! Use Turn Undead and blunt weapons if you have them.”',
+        choices: [
+          { label: 'Tell us about curses and relics.', nextNodeId: 'lore' },
+          { label: 'We’ll return soon.' },
+        ],
+      },
+      outer_turnin: {
+        id: 'outer_turnin',
+        text: 'Sister Maren bows her head in gratitude. “Well done! The upper crypt breathes easier—take these 100 GP and **2 Vials of Holy Water**. Now that you’ve proven yourselves, speak with me again when you’re ready to face the brute lurking on Floor 2.”',
+        choices: [
+          {
+            label: 'Claim Reward (100 GP + 2 Vials of Holy Water)',
+            tag: 'Turn In',
+            tone: 'gold',
+            effects: [{ type: 'claim_quest', questId: 'quest_outer_crypt' }],
+            nextNodeId: 'root',
+          },
+        ],
+      },
       root: {
         id: 'root',
         text: '“Peace of the Dawn upon you. A monstrous Ogre named Gruk has nested in Floor 2 of the Crypt right beneath Oakhaven. Drive him out and the Chapel will reward you with 250 GP and our Oakhaven Shield +1.”',

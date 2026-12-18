@@ -171,6 +171,8 @@ export const TOWN_HEXES: Record<string, { q: number; r: number; isPort?: boolean
 };
 
 export const DUNGEON_HEXES: Record<string, { q: number; r: number }> = {
+  oakhaven_quarry_cellar: { q: 5, r: 7 },
+  hollow_oak_hideout: { q: 6, r: 8 },
   crypt_of_oakhaven: { q: 5, r: 9 },
   caverns_of_quasqueton: { q: 3, r: 7 },
   ravine_of_chaos: { q: 9, r: 6 },
@@ -205,6 +207,15 @@ export const STARTER_REVEALED_DUNGEONS: string[] = [
 ];
 
 export const OVERWORLD_POIS: OverworldPoiDef[] = [
+  {
+    id: 'poi_moonleaf_glade',
+    q: 4,
+    r: 7,
+    kind: 'elven_glade',
+    name: 'Moonleaf Creek Glade',
+    description: 'A quiet creekside hollow just northwest of Oakhaven where pale silver Moonleaf grows wild beside mossy stones.',
+    questRelicItemId: 'wild_moonleaf',
+  },
   {
     id: 'poi_wayfarer_shrine',
     q: 7,

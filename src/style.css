@@ -2059,6 +2059,87 @@ body {
   color: #c2d4ea;
 }
 
+/* Overhauled Quest Journal & Overhead Symbol Badges */
+.quest-status-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  margin-block-end: 6px;
+}
+
+.quest-loc-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-block-end: 8px;
+}
+
+.quest-chip {
+  font-size: 10.5px;
+  padding: 3px 7px;
+  border: 1px solid #354768;
+  background: #141c2c;
+  color: #b8cde8;
+  cursor: pointer;
+}
+
+.quest-chip.active {
+  border-color: var(--accent-gold);
+  background: rgba(255, 216, 89, 0.16);
+  color: #ffe896;
+}
+
+.quest-prog-bar {
+  inline-size: 100%;
+  block-size: 5px;
+  background: #1d273b;
+  margin-block: 3px;
+  overflow: hidden;
+}
+
+.quest-prog-fill {
+  block-size: 100%;
+  background: linear-gradient(90deg, #4f9be8, #7ce2ff);
+}
+
+.quest-prog-fill.ready {
+  background: linear-gradient(90deg, #3ea85c, #69e38a);
+}
+
+.quest-pin-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 8px;
+  margin-block-end: 6px;
+  background: rgba(18, 29, 44, 0.94);
+  border: 1px solid #3c5478;
+  border-inline-start: 3px solid var(--accent-gold);
+  font-size: 11px;
+  color: #dbe8f8;
+}
+
+.quest-badge-claim {
+  display: inline-block;
+  padding: 0 4px;
+  border: 1px solid #69e38a;
+  background: #0d261c;
+  color: #fff099;
+  font-weight: 700;
+  font-size: 10px;
+}
+
+.quest-badge-avail {
+  display: inline-block;
+  padding: 0 4px;
+  border: 1px solid #ffd859;
+  background: #151923;
+  color: #ffd859;
+  font-weight: 700;
+  font-size: 10px;
+}
+
 .title-input,
 .title-select,
 .title-textarea {

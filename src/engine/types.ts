@@ -978,6 +978,8 @@ export interface QuestState {
   rewardGp: number;
   rewardXpEach: number;
   rewardItemId?: string;
+  /** Optional bonus supplies awarded on quest turn-in (Holy Water, Potions of Healing, Rations). */
+  rewardSupplies?: { holyWaterVials?: number; healPotions?: number; rations?: number };
   /** Minimum recommended hero level before patrons offer this contract (default derived from dungeon tier). */
   recommendedLevel?: number;
 }
@@ -1274,6 +1276,8 @@ export interface OverworldPoiDef {
   description: string;
   /** Optional dungeon ID whose threat drops or location is revealed when resolved. */
   relatedDungeonId?: string;
+  /** Optional named quest relic item template ID gathered when investigating this POI. */
+  questRelicItemId?: string;
 }
 
 export interface CaravanContract {
@@ -1440,6 +1444,10 @@ export interface WorldState {
   events?: ActiveWorldEvent[];
   /** Persistent roleplay memory flags (NPC deals, rescues, haggling, lore). */
   flags?: Record<string, boolean | number | string>;
+  /** Town IDs the party has physically visited (used to prevent spoilers in Quest Journal leads). */
+  visitedTownIds?: string[];
+  /** Optional pinned quest ID shown as a compact tracker in Overworld & Dungeon HUDs. */
+  pinnedQuestId?: string | null;
   /** BECMI Hexcrawl overworld state (fog of war, boat, caravan escort, wilderness encounters). */
   overworld?: OverworldState;
   currentLocation: LocationRef;

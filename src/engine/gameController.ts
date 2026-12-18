@@ -271,6 +271,24 @@ export interface RetreatPreviewInfo {
   onStairsUp: boolean;
 }
 
+export interface NpcQuestIndicator {
+  hasAvailable: boolean;
+  hasClaimable: boolean;
+  availableIds: string[];
+  claimableIds: string[];
+}
+
+export interface QuestGiverLocationInfo {
+  npcId: string;
+  npcName: string;
+  townId: string;
+  townName: string;
+  buildingId?: BuildingId;
+  buildingLabel?: string;
+  isStreetNpc: boolean;
+  isInCurrentTown: boolean;
+}
+
 export interface BossDefeatBannerInfo {
   name: string;
   xp: number;
@@ -401,6 +419,13 @@ export class GameController {
   }
 
   private emit(): void {
+    if (this.state.world.currentLocation.kind === 'town') {
+      const tid = this.state.world.currentLocation.townId;
+      if (!this.state.world.visitedTownIds) this.state.world.visitedTownIds = [];
+      if (!this.state.world.visitedTownIds.includes(tid)) {
+        this.state.world.visitedTownIds.push(tid);
+      }
+    }
     void saveStore.saveToSlot(saveStore.getActiveSlot(), this.state);
     for (const fn of this.listeners) fn();
   }
@@ -1236,6 +1261,9 @@ export class GameController {
     if (cond.questStatus) {
       const q = state.world.quests[cond.questStatus.questId];
       if (!q || q.status !== cond.questStatus.status) return false;
+      if (cond.questStatus.status === 'available' && !this.isQuestUnlockedForParty(q)) {
+        return false;
+      }
     }
 
     if (cond.hasClass) {
@@ -1428,21 +1456,212 @@ export class GameController {
     return Math.max(1, ...heroes.map((h) => h.level));
   }
 
-  public isQuestUnlockedForParty(q: { id: string; status: string; recommendedLevel?: number; rewardGp?: number }): boolean {
+  public isQuestLevelUnlocked(q: { id: string; status: string; recommendedLevel?: number; rewardGp?: number }): boolean {
     if (q.status !== 'available') return true;
     return this.getPartyMaxLevel() >= getQuestRecommendedLevel(q);
   }
 
-  public getNpcQuestBadge(npc: NpcDefinition): 'claim' | 'available' | null {
-    if (!npc.questIds || npc.questIds.length === 0) return null;
-    for (const qId of npc.questIds) {
-      if (this.state.world.quests[qId]?.status === 'completed') return 'claim';
+  /**
+   * Returns the single easiest currently-offerable quest ID for an NPC giver.
+   * Multi-quest NPCs hold off on offering another quest while any of their quests is active or
+   * awaiting turn-in, and always progress from easiest (lowest recommended level / authored order) first.
+   */
+  public getNpcOfferableQuestIds(npc: NpcDefinition): string[] {
+    const ids = npc.questIds ?? [];
+    if (ids.length === 0) return [];
+    for (const qId of ids) {
+      const st = this.state.world.quests[qId]?.status;
+      if (st === 'active' || st === 'completed') return [];
     }
-    for (const qId of npc.questIds) {
+    const candidates: Array<{ q: QuestState; orderIdx: number }> = [];
+    ids.forEach((qId, idx) => {
       const q = this.state.world.quests[qId];
-      if (q && q.status === 'available' && this.isQuestUnlockedForParty(q)) return 'available';
+      if (q && q.status === 'available' && this.isQuestLevelUnlocked(q)) {
+        candidates.push({ q, orderIdx: idx });
+      }
+    });
+    if (candidates.length === 0) return [];
+    candidates.sort((a, b) => {
+      const lvDiff = getQuestRecommendedLevel(a.q) - getQuestRecommendedLevel(b.q);
+      if (lvDiff !== 0) return lvDiff;
+      return a.orderIdx - b.orderIdx;
+    });
+    return [candidates[0].q.id];
+  }
+
+  public isQuestUnlockedForParty(q: { id: string; status: string; recommendedLevel?: number; rewardGp?: number }): boolean {
+    if (q.status !== 'available') return true;
+    if (!this.isQuestLevelUnlocked(q)) return false;
+    const giver = ALL_NPCS.find((n) => n.questIds?.includes(q.id));
+    if (giver && (giver.questIds?.length ?? 0) > 1) {
+      return this.getNpcOfferableQuestIds(giver).includes(q.id);
     }
+    return true;
+  }
+
+  public isTownVisited(townId: string): boolean {
+    if (
+      this.state.world.currentLocation.kind === 'town' &&
+      this.state.world.currentLocation.townId === townId
+    ) {
+      return true;
+    }
+    return Boolean(this.state.world.visitedTownIds?.includes(townId));
+  }
+
+  public getPinnedQuest(): QuestState | null {
+    const qId = this.state.world.pinnedQuestId;
+    if (!qId) return null;
+    const q = this.state.world.quests[qId];
+    if (!q || q.status === 'claimed') return null;
+    return q;
+  }
+
+  public setPinnedQuest(questId: string | null): void {
+    this.state.world.pinnedQuestId = questId;
+    this.emit();
+  }
+
+  public getNpcQuestIndicator(npc: NpcDefinition): NpcQuestIndicator {
+    const claimableIds: string[] = [];
+    for (const qId of npc.questIds ?? []) {
+      const q = this.state.world.quests[qId];
+      if (q && q.status === 'completed') {
+        claimableIds.push(qId);
+      }
+    }
+    const availableIds = this.getNpcOfferableQuestIds(npc);
+    return {
+      hasAvailable: availableIds.length > 0,
+      hasClaimable: claimableIds.length > 0,
+      availableIds,
+      claimableIds,
+    };
+  }
+
+  public getNpcQuestBadge(npc: NpcDefinition): 'claim' | 'available' | null {
+    const ind = this.getNpcQuestIndicator(npc);
+    if (ind.hasClaimable) return 'claim';
+    if (ind.hasAvailable) return 'available';
     return null;
+  }
+
+  public getBuildingQuestIndicator(townId: string, buildingId: BuildingId): NpcQuestIndicator {
+    const npcs = this.getNpcsForBuilding(townId, buildingId);
+    const availableIds: string[] = [];
+    const claimableIds: string[] = [];
+    for (const npc of npcs) {
+      const ind = this.getNpcQuestIndicator(npc);
+      availableIds.push(...ind.availableIds);
+      claimableIds.push(...ind.claimableIds);
+    }
+    return {
+      hasAvailable: availableIds.length > 0,
+      hasClaimable: claimableIds.length > 0,
+      availableIds,
+      claimableIds,
+    };
+  }
+
+  public getQuestGiverLocation(questId: string): QuestGiverLocationInfo | null {
+    const q = this.state.world.quests[questId];
+    if (!q) return null;
+    const npc = ALL_NPCS.find((n) => n.questIds?.includes(questId));
+    const townId = npc?.townId ?? q.townId;
+    const town = this.state.world.towns[townId];
+    const townName = town?.name ?? townId;
+    const isInCurrentTown =
+      this.state.world.currentLocation.kind === 'town' &&
+      this.state.world.currentLocation.townId === townId;
+
+    if (!npc) {
+      return {
+        npcId: '',
+        npcName: q.giverName,
+        townId,
+        townName,
+        isStreetNpc: false,
+        isInCurrentTown,
+      };
+    }
+
+    const layout = town ? getTownMapLayout(town.id) : null;
+    const streetNpcs =
+      town && layout ? getActiveTownStreetNpcs(layout, town, this.state.world.flags) : [];
+    const isStreetNpc = streetNpcs.some((sn) => sn.npcId === npc.id);
+
+    let effectiveBuilding: BuildingId | undefined;
+    if (!isStreetNpc && town) {
+      const primaryBuilt = npc.buildingId
+        ? Boolean(town.buildings[npc.buildingId]?.unlocked && (town.buildings[npc.buildingId]?.level ?? 0) > 0)
+        : false;
+      effectiveBuilding = primaryBuilt
+        ? npc.buildingId
+        : (npc.fallbackBuildingId ?? npc.buildingId);
+    }
+    const buildingLabel =
+      effectiveBuilding && town?.buildings[effectiveBuilding]
+        ? town.buildings[effectiveBuilding].name
+        : undefined;
+
+    return {
+      npcId: npc.id,
+      npcName: npc.name,
+      townId,
+      townName,
+      buildingId: effectiveBuilding,
+      buildingLabel,
+      isStreetNpc,
+      isInCurrentTown,
+    };
+  }
+
+  public walkToQuestGiver(questId: string): boolean {
+    const town = getCurrentTown(this.state);
+    if (!town || this.activeDialogue) return false;
+    const loc = this.getQuestGiverLocation(questId);
+    if (!loc || !loc.isInCurrentTown || !loc.npcId) return false;
+
+    const curBid = this.getCurrentBuildingId();
+    if (curBid) {
+      if (loc.buildingId === curBid) {
+        const placed = this.getPlacedInteriorNpcs(curBid).find((pn) => pn.npc.id === loc.npcId);
+        if (placed) {
+          this.handleInteriorTileClick(curBid, placed.x, placed.y);
+          return true;
+        }
+        this.startNpcDialogue(loc.npcId);
+        return true;
+      }
+      this.exitTownBuilding();
+    }
+
+    const layout = getTownMapLayout(town.id);
+    if (loc.isStreetNpc) {
+      const sn = getActiveTownStreetNpcs(layout, town, this.state.world.flags).find(
+        (n) => n.npcId === loc.npcId
+      );
+      if (sn) {
+        this.handleTownTileClick(sn.x, sn.y);
+        return true;
+      }
+    }
+
+    if (loc.buildingId) {
+      const plot = layout.buildings.find((p) => p.buildingId === loc.buildingId);
+      if (plot) {
+        this.handleTownTileClick(plot.x, plot.y);
+        this.addLog(
+          `Heading to ${loc.buildingLabel ?? plot.buildingId} to speak with ${loc.npcName}.`,
+          'normal'
+        );
+        this.emit();
+        return true;
+      }
+    }
+
+    this.startNpcDialogue(loc.npcId);
+    return true;
   }
 
   public getNearbyDungeonNpc(targetX?: number, targetY?: number): DungeonNpcEntity | null {
@@ -1557,11 +1776,59 @@ export class GameController {
     const node = def?.nodes[this.activeDialogue.nodeId];
     if (!def || !node) return null;
     const choices: Array<{ index: number; choice: DialogueChoice }> = [];
+    const coveredClaimIds = new Set<string>();
+    const coveredAcceptIds = new Set<string>();
     node.choices.forEach((choice, idx) => {
-      if (this.evaluateDialogueCondition(choice.condition)) {
-        choices.push({ index: idx, choice });
+      if (!this.evaluateDialogueCondition(choice.condition)) return;
+      // Enforce one-at-a-time easiest-first quest pacing on hand-written accept_quest dialogue choices too!
+      const acceptEff = (choice.effects ?? []).find((eff) => eff.type === 'accept_quest');
+      if (acceptEff && acceptEff.type === 'accept_quest') {
+        const targetQ = this.state.world.quests[acceptEff.questId];
+        if (!targetQ || targetQ.status !== 'available' || !this.isQuestUnlockedForParty(targetQ)) {
+          return;
+        }
+      }
+      choices.push({ index: idx, choice });
+      for (const eff of choice.effects ?? []) {
+        if (eff.type === 'claim_quest') coveredClaimIds.add(eff.questId);
+        if (eff.type === 'accept_quest') coveredAcceptIds.add(eff.questId);
       }
     });
+
+    // Multi-quest NPC safety net: if this NPC has any completed or unlocked available quest
+    // not directly offered on the current dialogue node, inject a direct Turn-In / Accept choice
+    // so multi-quest NPCs can never softlock behind a 'done' or alternate node!
+    const ind = this.getNpcQuestIndicator(def);
+    const synthQuests: Array<{ kind: 'claim' | 'accept'; questId: string }> = [];
+    for (const qId of ind.claimableIds) {
+      if (!coveredClaimIds.has(qId)) synthQuests.push({ kind: 'claim', questId: qId });
+    }
+    for (const qId of ind.availableIds) {
+      if (!coveredAcceptIds.has(qId)) synthQuests.push({ kind: 'accept', questId: qId });
+    }
+    if (synthQuests.length > 0) {
+      const injected: Array<{ index: number; choice: DialogueChoice }> = [];
+      synthQuests.forEach((sq, i) => {
+        const q = this.state.world.quests[sq.questId];
+        if (!q) return;
+        injected.push({
+          index: 10000 + i,
+          choice:
+            sq.kind === 'claim'
+              ? {
+                  label: `[?] Hand in completed quest: "${q.title}"`,
+                  tag: `Turn In · ${q.rewardGp} GP`,
+                  tone: 'gold',
+                }
+              : {
+                  label: `[!] Accept quest: "${q.title}" — ${q.description}`,
+                  tag: `Accept · Lv ${getQuestRecommendedLevel(q)}`,
+                  tone: 'gold',
+                },
+        });
+      });
+      choices.unshift(...injected);
+    }
     return { state: this.activeDialogue, text: node.text, choices };
   }
 
@@ -1591,6 +1858,37 @@ export class GameController {
       this.emit();
       return;
     }
+
+    // Handle synthetic multi-quest Turn-In / Accept choice injected by getActiveDialogueView()
+    if (choiceIdx >= 10000) {
+      const coveredClaimIds = new Set<string>();
+      const coveredAcceptIds = new Set<string>();
+      for (const ch of node.choices) {
+        if (!this.evaluateDialogueCondition(ch.condition)) continue;
+        for (const eff of ch.effects ?? []) {
+          if (eff.type === 'claim_quest') coveredClaimIds.add(eff.questId);
+          if (eff.type === 'accept_quest') coveredAcceptIds.add(eff.questId);
+        }
+      }
+      const ind = this.getNpcQuestIndicator(def);
+      const synthQuests: Array<{ kind: 'claim' | 'accept'; questId: string }> = [];
+      for (const qId of ind.claimableIds) {
+        if (!coveredClaimIds.has(qId)) synthQuests.push({ kind: 'claim', questId: qId });
+      }
+      for (const qId of ind.availableIds) {
+        if (!coveredAcceptIds.has(qId)) synthQuests.push({ kind: 'accept', questId: qId });
+      }
+      const picked = synthQuests[choiceIdx - 10000];
+      if (!picked) return;
+      if (picked.kind === 'claim') {
+        this.claimQuestReward(picked.questId);
+      } else {
+        this.acceptQuest(picked.questId);
+      }
+      this.emit();
+      return;
+    }
+
     const choice = node.choices[choiceIdx];
     if (!choice || !this.evaluateDialogueCondition(choice.condition)) return;
 
@@ -3985,9 +4283,26 @@ export class GameController {
         if (pos) this.revealAroundHex(pos.q, pos.r, 0);
         revealedName = this.state.world.dungeons[poi.relatedDungeonId]?.name ?? poi.relatedDungeonId;
       }
+      let gatheredRelicName = '';
+      if (poi.questRelicItemId) {
+        const alreadyHave = this.state.pack.some((i) => i.templateId === poi.questRelicItemId);
+        if (!alreadyHave) {
+          const relic = instantiateNamedItem(poi.questRelicItemId);
+          if (relic) {
+            relic.identified = true;
+            this.state.pack.push(relic);
+            gatheredRelicName = relic.name;
+            this.syncAllActiveQuests();
+          }
+        }
+      }
       sfx.play('heal');
-      this.addLog(`${poi.name}: Restored full HP & gathered +4 fresh Rations!`, 'good');
+      this.addLog(
+        `${poi.name}: Restored full HP & gathered +4 fresh Rations${gatheredRelicName ? ` + ${gatheredRelicName}` : ''}!`,
+        gatheredRelicName ? 'gold' : 'good'
+      );
       const effects = ['Party restored to Full HP & Poison purged', '+4 Fresh Rations gathered'];
+      if (gatheredRelicName) effects.push(`Gathered Quest Item: ${gatheredRelicName}`);
       if (revealedName) effects.push(`Discovered nearby Ruin: ${revealedName}`);
       this.onDiscoveryModal?.({
         icon: poi.kind === 'desert_oasis' ? '🌴' : poi.kind === 'hot_springs' ? '♨️' : '🌿',
@@ -4497,6 +4812,31 @@ export class GameController {
       }
     }
     return undefined;
+  }
+
+  private findInteriorPortalForDungeon(
+    townId: string,
+    dungeonId: string
+  ): { buildingId: BuildingId; standX: number; standY: number; doorX: number; doorY: number } | null {
+    const town = this.state.world.towns[townId];
+    if (!town) return null;
+    const layout = getTownMapLayout(townId);
+    for (const plot of layout.buildings) {
+      const bState = town.buildings[plot.buildingId];
+      if (!bState || bState.level <= 0) continue;
+      const interior = getBuildingInterior(plot.buildingId, townId);
+      const st = interior.stations.find((s) => s.dungeonPortal?.dungeonId === dungeonId);
+      if (st) {
+        return {
+          buildingId: plot.buildingId,
+          standX: st.standX,
+          standY: st.standY,
+          doorX: plot.doorX,
+          doorY: plot.doorY,
+        };
+      }
+    }
+    return null;
   }
 
   private findTownPortalArrivalTile(
@@ -7282,6 +7622,9 @@ export class GameController {
     }
 
     q.status = 'claimed';
+    if (this.state.world.pinnedQuestId === q.id) {
+      this.state.world.pinnedQuestId = null;
+    }
     const crownMult = getCrownRewardMultiplier(this.getReputation('crown'));
     const payoutGp = Math.round(q.rewardGp * crownMult);
     this.state.treasuryGp += payoutGp;
@@ -7298,6 +7641,31 @@ export class GameController {
         item.identified = true;
         this.state.pack.push(item);
         itemText = ` + ${item.name}`;
+      }
+    }
+    if (q.rewardSupplies) {
+      const supParts: string[] = [];
+      if (q.rewardSupplies.holyWaterVials) {
+        this.state.supplies.holyWaterVials =
+          (this.state.supplies.holyWaterVials ?? 0) + q.rewardSupplies.holyWaterVials;
+        supParts.push(`+${q.rewardSupplies.holyWaterVials} Holy Water`);
+      }
+      if (q.rewardSupplies.rations) {
+        this.state.supplies.rations += q.rewardSupplies.rations;
+        supParts.push(`+${q.rewardSupplies.rations} Rations`);
+      }
+      if (q.rewardSupplies.healPotions) {
+        for (let i = 0; i < q.rewardSupplies.healPotions; i++) {
+          const pot = instantiateNamedItem('potion_heal');
+          if (pot) {
+            pot.identified = true;
+            this.state.pack.push(pot);
+          }
+        }
+        supParts.push(`+${q.rewardSupplies.healPotions} Potion(s) of Healing`);
+      }
+      if (supParts.length > 0) {
+        itemText += ` · ${supParts.join(', ')}`;
       }
     }
 
@@ -10108,20 +10476,49 @@ export class GameController {
     this.resetCombatState();
 
     // Place the party right where they actually emerged:
-    // - Matching in-town portal (e.g. Specularum Cellar Trapdoor / Vinter's Lane / Mead Hall, Kota-Hutan Temple Gate)
+    // - Matching in-building dungeon portal (e.g. Tavern Wine Cellar Trapdoor -> emerge right inside the building!)
+    // - Matching in-town street portal (e.g. Specularum Cellar Trapdoor / Vinter's Lane / Mead Hall, Kota-Hutan Temple Gate)
     // - Otherwise just inside the Town Gate when returning from an overland dungeon
     // - Town Square on Party Wipe or explicit Plaza escape trapdoor!
     let arrivalPos: { x: number; y: number } | undefined;
+    let emergedInterior: { buildingId: BuildingId; standX: number; standY: number; doorX: number; doorY: number } | null = null;
     if (!afterWipe && spawnMode !== 'square') {
       if (dungeon) {
-        arrivalPos =
-          this.findTownPortalArrivalTile(townId, dungeon.id, exitDepth) ??
-          this.findTownGateArrivalTile(townId);
+        const streetPortalPos = this.findTownPortalArrivalTile(townId, dungeon.id, exitDepth);
+        if (streetPortalPos) {
+          arrivalPos = streetPortalPos;
+        } else {
+          emergedInterior = this.findInteriorPortalForDungeon(townId, dungeon.id);
+          if (emergedInterior) {
+            arrivalPos = { x: emergedInterior.doorX, y: emergedInterior.doorY };
+          } else {
+            arrivalPos = this.findTownGateArrivalTile(townId);
+          }
+        }
       } else {
         arrivalPos = this.findTownGateArrivalTile(townId);
       }
     }
     this.ensureTownPartyPositions(true, arrivalPos);
+    if (emergedInterior) {
+      this.state.world.currentLocation = {
+        kind: 'town',
+        townId,
+        buildingId: emergedInterior.buildingId,
+      };
+      this.activeInteriorStationId = null;
+      this.state.townInteriorPos = {
+        townId,
+        buildingId: emergedInterior.buildingId,
+        x: emergedInterior.standX,
+        y: emergedInterior.standY,
+      };
+      const living = this.getLivingParty();
+      for (const m of living) {
+        m.x = emergedInterior.standX;
+        m.y = emergedInterior.standY;
+      }
+    }
 
     if (!afterWipe) {
       const revived: string[] = [];
@@ -10311,6 +10708,9 @@ export class GameController {
       return;
     }
     this.emit();
+    if (emergedInterior) {
+      this.onTownPanelAction?.({ kind: 'building', buildingId: emergedInterior.buildingId });
+    }
     if (!afterWipe) this.snapshotSafeTownBackup();
   }
 

@@ -152,6 +152,10 @@ export class HudController {
   private levelUpEl = document.getElementById('levelup-dialog') as HTMLDialogElement;
   private lootEl = document.getElementById('loot-dialog') as HTMLDialogElement;
   private chronicleEl = document.getElementById('chronicle-dialog') as HTMLDialogElement;
+  private questsEl = document.getElementById('quests-dialog') as HTMLDialogElement;
+  private questStatusFilter: 'ready' | 'active' | 'leads' | 'done' | null = null;
+  private questLocationFilter: string = 'all';
+  private questShowLocked = false;
 
   private townView: TownPanelView = { kind: 'overview' };
   private selectedOutfitterHeroId: string | null = null;
@@ -1248,6 +1252,78 @@ export class HudController {
     if (!this.chronicleEl.open) this.chronicleEl.showModal();
   }
 
+  public openQuestJournal(): void {
+    const loc = this.controller.state.world.currentLocation;
+    if (loc.kind === 'town') {
+      if (this.townView.kind === 'quests') {
+        this.setTownView({ kind: 'overview' });
+      } else {
+        this.questStatusFilter = null;
+        this.setTownView({ kind: 'quests' });
+      }
+      return;
+    }
+    if (this.questsEl.open) {
+      this.questsEl.close();
+      return;
+    }
+    this.questStatusFilter = null;
+    this.renderQuestJournalModal();
+    this.questsEl.showModal();
+  }
+
+  private renderQuestJournalModal(): void {
+    const body = this.renderQuestJournalContent(true);
+    this.questsEl.setAttribute('aria-label', 'Expedition Quest Journal');
+    this.questsEl.innerHTML = `
+      <div class="dialog-shell" style="max-inline-size:660px;">
+        <div class="panel-header">
+          <span>📜 EXPEDITION QUEST JOURNAL [J]</span>
+          <button type="button" class="btn btn-sm" data-action="close-quest-journal">Close [Esc]</button>
+        </div>
+        <div class="dialog-body" style="display:flex;flex-direction:column;gap:6px;max-block-size:74vh;overflow-y:auto;">
+          ${body}
+        </div>
+        <div class="lu-footer">
+          <button type="button" class="btn btn-gold" data-action="close-quest-journal">Close Journal [J]</button>
+        </div>
+      </div>
+    `;
+  }
+
+  private renderPinnedQuestStrip(): string {
+    const q = this.controller.getPinnedQuest();
+    if (!q) return '';
+    const giverLoc = this.controller.getQuestGiverLocation(q.id);
+    const dungeonName = q.dungeonId ? this.controller.state.world.dungeons[q.dungeonId]?.name : null;
+    const isReady = q.status === 'completed';
+    const sub = isReady
+      ? `Return to ${giverLoc?.npcName ?? q.giverName}${giverLoc?.buildingLabel ? ` (${giverLoc.buildingLabel})` : ''} in ${giverLoc?.townName ?? 'Town'}`
+      : `${q.progress}/${q.targetCount}${dungeonName ? ` · ${dungeonName}` : ''}`;
+    return `
+      <div class="quest-pin-strip" style="${isReady ? 'border-inline-start-color:#69e38a;' : ''}">
+        <div style="min-inline-size:0;overflow:hidden;">
+          <div style="font-weight:700;color:${isReady ? '#8cf2a7' : '#ffd859'};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">📌 ${isReady ? '[?] ' : ''}${esc(q.title)}</div>
+          <div style="font-size:10px;color:#a9c2e0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(sub)}</div>
+        </div>
+        <button type="button" class="btn btn-sm" data-action="open-quest-journal" title="Open Quest Journal [J]">[J]</button>
+      </div>
+    `;
+  }
+
+  private renderTopBarQuestBtn(): string {
+    const allQ = Object.values(this.controller.state.world.quests);
+    const readyCount = allQ.filter((q) => q.status === 'completed').length;
+    const activeCount = allQ.filter((q) => q.status === 'active').length;
+    const label =
+      readyCount > 0
+        ? `[J] Quests (?${readyCount})`
+        : activeCount > 0
+          ? `[J] Quests (${activeCount})`
+          : '[J] Quests';
+    return `<button type="button" class="btn btn-sm ${readyCount > 0 ? 'btn-gold' : ''}" data-action="open-quest-journal" title="Open Expedition Quest Journal [J] (${readyCount} ready to hand in, ${activeCount} active)">${label}</button>`;
+  }
+
   public openChronicleDialog(): void {
     const state = this.controller.state;
     const cal = getCalendarDate(state.world.day);
@@ -1859,6 +1935,7 @@ export class HudController {
           ${carBadge}
         </div>
         <div class="top-group top-actions">
+          ${this.renderTopBarQuestBtn()}
           <button type="button" class="btn btn-sm" data-action="open-sheet">Pack (${state.pack.length})</button>
           <button type="button" class="btn btn-sm ${!music.muted ? 'active' : ''}" data-action="toggle-bgm" title="Fantasy Soundtrack (${music.muted ? 'OFF' : 'ON'} · ${esc(music.getCurrentTrackLabel())})">BGM</button>
           <button type="button" class="btn btn-sm ${!sfx.muted ? 'active' : ''}" data-action="toggle-sfx" title="Sound Effects (${sfx.muted ? 'OFF' : 'ON'})">SFX</button>
@@ -1921,7 +1998,7 @@ export class HudController {
           <span class="top-stat" title="Unbanked Purse coins weigh 1 cn per GP! Deposit at the Bank to drop weight to 0 cn."><span class="label">GP</span> <span class="val-gold">${state.treasuryGp}</span></span>
           <span class="top-stat" title="Bank Vault reserves (0 cn weight — spent automatically by town shops if Purse is empty)"><span class="label">BANK</span> <span class="val-cyan">${(state.bankedGp ?? 0).toLocaleString()}</span></span>
           <span class="top-stat" title="Equipped ${enc.equippedCn} + Pack ${enc.packCn} + Supplies ${enc.suppliesCn} + Unbanked Coins ${enc.goldCn} cn (Deposit Purse at Bank to cut coin weight!)"><span class="label">LOAD</span> <span class="${enc.tier === 'overloaded' ? 'val-red' : enc.tier === 'heavy' ? 'val-orange' : 'val-cyan'}">${enc.loadCn}/${enc.capacityCn}</span></span>
-          <span class="top-stat" title="${activeQuests} Active / Ready Quests"><span class="label">Q</span> <span class="val-cyan">${activeQuests}</span></span>
+          <button type="button" class="btn btn-sm ${this.townView.kind === 'quests' ? 'active' : ''}" data-action="town-view" data-view="quests" title="${activeQuests} Active / Ready Quests — Open Quest Journal [J]">[J] Q: ${activeQuests}</button>
         </div>
         <div class="top-group top-actions">
           <button type="button" class="btn btn-sm ${this.townView.kind === 'map' ? 'active' : ''}" data-action="town-view" data-view="map">Map</button>
@@ -2062,6 +2139,7 @@ export class HudController {
       </div>
       <div class="top-group top-actions">
         ${cartTopBtn}
+        ${this.renderTopBarQuestBtn()}
         <span class="top-stat"><span class="label">HAUL</span> <span class="val-gold">${state.carriedGp} GP</span></span>
         <span class="top-stat" title="${encTip}${state.supplies.floatingDiscActive ? ' · Floating Disc (+500 cn) active!' : ''}"><span class="label">LOAD</span> <span class="${encClass}">${enc.loadCn}/${enc.capacityCn}${encLabel}${state.supplies.floatingDiscActive ? ' [DISC]' : ''}</span></span>
         ${keyCount > 0 ? `<span class="top-stat" title="Carried Dungeon Keys (unlock locked doors silently): ${esc(keyNames)}"><span class="label">KEYS</span> <span class="val-gold">${keyCount}</span></span>` : ''}
@@ -2542,6 +2620,7 @@ export class HudController {
         <span style="font-size:11px;color:var(--text-dim)">${state.combat.active ? 'Click ready hero' : 'Front -> Rear'}</span>
       </div>
       <div class="scroll-region">
+        ${this.renderPinnedQuestStrip()}
         ${cards}
       </div>
     `;
@@ -3258,6 +3337,7 @@ export class HudController {
 
     this.sidePanelEl.innerHTML = `
       <div class="scroll-region" style="padding:10px;">
+        ${this.renderPinnedQuestStrip()}
         <div class="town-row" style="background:#141d2e;border-color:#3a567a;margin-bottom:6px;">
           <div class="town-row-info">
             <span class="town-row-title" style="color:var(--accent-gold);">${esc(terrain.label)} (${q}, ${r})</span>
@@ -3291,13 +3371,22 @@ export class HudController {
     if (!town) return;
 
     const localQuests = Object.values(state.world.quests).filter((q) => q.townId === town.id);
-    const actionableQuests = localQuests.filter(
-      (q) => q.status === 'available' || q.status === 'completed'
+    const localClaimCount = localQuests.filter((q) => q.status === 'completed').length;
+    const localAvailCount = localQuests.filter(
+      (q) => q.status === 'available' && this.controller.isQuestUnlockedForParty(q)
     ).length;
+    const questTabLabel =
+      localClaimCount > 0 && localAvailCount > 0
+        ? `QUESTS (?${localClaimCount} !${localAvailCount})`
+        : localClaimCount > 0
+          ? `QUESTS (?${localClaimCount})`
+          : localAvailCount > 0
+            ? `QUESTS (!${localAvailCount})`
+            : 'QUESTS';
 
     const navPills: Array<{ id: 'overview' | 'quests' | 'map'; label: string }> = [
       { id: 'overview', label: 'SQUARE' },
-      { id: 'quests', label: actionableQuests > 0 ? `QUESTS (${actionableQuests})` : 'QUESTS' },
+      { id: 'quests', label: questTabLabel },
       { id: 'map', label: 'WORLD MAP' },
     ];
 
@@ -3358,10 +3447,20 @@ export class HudController {
       if (npcs.length > 0) {
         const btns = npcs
           .map((npc) => {
-            const qBadge = this.controller.getNpcQuestBadge(npc);
-            const qMark = qBadge === 'claim' ? ' [★]' : qBadge === 'available' ? ' [!]' : '';
-            const highlight = qBadge ? 'btn-gold' : '';
-            return `<button type="button" class="btn btn-sm ${highlight}" data-action="talk-npc" data-npc-id="${esc(npc.id)}" title="${esc(npc.title)} — Click to Talk">Talk: ${esc(npc.name)}${qMark}</button>`;
+            const qInd = this.controller.getNpcQuestIndicator(npc);
+            const badges =
+              (qInd.hasClaimable ? ' <span class="quest-badge-claim">?</span>' : '') +
+              (qInd.hasAvailable ? ' <span class="quest-badge-avail">!</span>' : '');
+            const highlight = qInd.hasClaimable || qInd.hasAvailable ? 'btn-gold' : '';
+            const tipSuffix =
+              qInd.hasClaimable && qInd.hasAvailable
+                ? ' — [?] Ready to Turn In & [!] New Quest Available'
+                : qInd.hasClaimable
+                  ? ' — [?] Ready to Hand In Quest!'
+                  : qInd.hasAvailable
+                    ? ' — [!] Has a Quest to Offer!'
+                    : ' — Click to Talk';
+            return `<button type="button" class="btn btn-sm ${highlight}" data-action="talk-npc" data-npc-id="${esc(npc.id)}" title="${esc(npc.title)}${tipSuffix}">Talk: ${esc(npc.name)}${badges}</button>`;
           })
           .join('');
         peopleHtml = `
@@ -3370,6 +3469,29 @@ export class HudController {
             <div class="npc-strip-list">${btns}</div>
           </div>
         `;
+      }
+    }
+
+    let portalHtml = '';
+    if (town && !isUnbuilt) {
+      const interior = getBuildingInterior(b.id, town.id);
+      const portalStations = interior.stations.filter((st) => Boolean(st.dungeonPortal));
+      if (portalStations.length > 0) {
+        portalHtml = portalStations
+          .map((st) => {
+            const dp = st.dungeonPortal!;
+            const dun = this.controller.state.world.dungeons[dp.dungeonId];
+            return `
+              <div class="town-row" style="border-color:#c88842;background:#1d1712;margin-top:6px;">
+                <div class="town-row-info">
+                  <span class="town-row-title" style="color:#ffd859;">⬇ ${esc(st.shortLabel)}</span>
+                  <span class="town-row-sub">${esc(dun ? `${dun.name} — ${dun.subtitle}` : st.label)}</span>
+                </div>
+                <button type="button" class="btn btn-sm btn-gold" data-action="descend" data-dungeon-id="${esc(dp.dungeonId)}">Descend</button>
+              </div>
+            `;
+          })
+          .join('');
       }
     }
 
@@ -3382,6 +3504,7 @@ export class HudController {
         <button type="button" class="btn btn-sm" data-action="town-view" data-view="overview">&larr; Square</button>
       </div>
       ${peopleHtml}
+      ${portalHtml}
     `;
   }
 
@@ -3705,15 +3828,15 @@ export class HudController {
             <button type="button" class="btn btn-sm" data-action="dismiss-onboarding" title="Hide starter guide">Hide</button>
           </div>
           <div class="town-row-sub" style="display:flex;justify-content:space-between;align-items:center;gap:6px;${obStep1 ? 'opacity:0.6;text-decoration:line-through;' : ''}">
-            <span>${obStep1 ? '✅' : '1.'} Accept <strong>Rats in the Rusty Torch Cellar</strong></span>
-            ${!obStep1 ? `<button type="button" class="btn btn-sm btn-gold" data-action="town-tab" data-tab="quests">Quests</button>` : ''}
+            <span>${obStep1 ? '✅' : '1.'} Talk to <strong>Bramwell [!]</strong> in the Tavern for the Cellar quest</span>
+            ${!obStep1 ? `<button type="button" class="btn btn-sm btn-gold" data-action="quest-walk-npc" data-quest-id="quest_oakhaven_cellar">Walk to Bramwell</button>` : ''}
           </div>
           <div class="town-row-sub" style="display:flex;justify-content:space-between;align-items:center;gap:6px;${obStep2 ? 'opacity:0.6;text-decoration:line-through;' : ''}">
             <span>${obStep2 ? '✅' : '2.'} Inspect your band’s weapons &amp; spells <strong>[I]</strong></span>
             ${!obStep2 ? `<button type="button" class="btn btn-sm" data-action="open-sheet">Open [I]</button>` : ''}
           </div>
           <div class="town-row-sub" style="display:flex;justify-content:space-between;align-items:center;gap:6px;${obStep3 ? 'opacity:0.6;text-decoration:line-through;' : ''}">
-            <span>${obStep3 ? '✅' : '3.'} Drop into the <strong>Tavern Cellar Trapdoor</strong></span>
+            <span>${obStep3 ? '✅' : '3.'} Drop into the <strong>Wine Cellar Trapdoor</strong> inside the Tavern</span>
             ${!obStep3 ? `<button type="button" class="btn btn-sm btn-gold" data-action="enter-starter-cellar">Enter Cellar</button>` : ''}
           </div>
           <div class="town-row-sub" style="${obStep4 ? 'opacity:0.6;text-decoration:line-through;' : ''}">
@@ -3917,75 +4040,247 @@ export class HudController {
   }
 
   private renderQuestsTab(): string {
+    return this.renderQuestJournalContent(false);
+  }
+
+  private renderQuestJournalContent(isModal: boolean): string {
     const state = this.controller.state;
-    const town = getCurrentTown(state)!;
-    const quests = Object.values(state.world.quests);
-    const local = quests.filter((q) => q.townId === town.id);
-    const otherActive = quests.filter(
-      (q) => q.townId !== town.id && (q.status === 'active' || q.status === 'completed')
-    );
-
+    const loc = state.world.currentLocation;
+    const currentTown = loc.kind === 'town' ? state.world.towns[loc.townId] ?? null : null;
+    const currentDungeon = loc.kind === 'dungeon' ? getCurrentDungeon(state) : null;
     const partyLv = this.controller.getPartyMaxLevel();
-    const localOpen = local
-      .filter((q) => this.controller.isQuestUnlockedForParty(q))
-      .sort((a, b) => getQuestRecommendedLevel(a) - getQuestRecommendedLevel(b));
-    const localLocked = local
-      .filter((q) => !this.controller.isQuestUnlockedForParty(q))
-      .sort((a, b) => getQuestRecommendedLevel(a) - getQuestRecommendedLevel(b));
+    const pinnedId = state.world.pinnedQuestId ?? null;
 
-    const renderCard = (q: (typeof quests)[number]) => {
+    const allQuests = Object.values(state.world.quests);
+    const readyAll = allQuests.filter((q) => q.status === 'completed');
+    const activeAll = allQuests.filter((q) => q.status === 'active');
+    const doneAll = allQuests.filter((q) => q.status === 'claimed');
+    // Leads only reveal quests in visited towns + current town (no spoilers for undiscovered settlements!)
+    const visitedLeads = allQuests.filter(
+      (q) => q.status === 'available' && this.controller.isTownVisited(q.townId)
+    );
+    const unlockedLeadsAll = visitedLeads.filter((q) => this.controller.isQuestUnlockedForParty(q));
+    const lockedLeadsAll = visitedLeads.filter((q) => !this.controller.isQuestLevelUnlocked(q));
+
+    // Pick smart default status filter if user hasn't chosen one manually
+    let activeStatus = this.questStatusFilter;
+    if (!activeStatus) {
+      const hasLocalReady = currentTown
+        ? readyAll.some((q) => q.townId === currentTown.id)
+        : readyAll.length > 0;
+      if (hasLocalReady) activeStatus = 'ready';
+      else if (activeAll.length > 0) activeStatus = 'active';
+      else if (unlockedLeadsAll.length > 0) activeStatus = 'leads';
+      else if (readyAll.length > 0) activeStatus = 'ready';
+      else activeStatus = 'leads';
+    }
+
+    const bucketForStatus = (st: 'ready' | 'active' | 'leads' | 'done') =>
+      st === 'ready'
+        ? readyAll
+        : st === 'active'
+          ? activeAll
+          : st === 'leads'
+            ? unlockedLeadsAll
+            : doneAll;
+
+    const currentBucket = bucketForStatus(activeStatus);
+
+    const matchesHere = (q: (typeof allQuests)[number]): boolean => {
+      if (currentTown) return q.townId === currentTown.id;
+      if (currentDungeon) {
+        return q.dungeonId === currentDungeon.id || q.townId === currentDungeon.connectedTownId;
+      }
+      return true;
+    };
+
+    const filterByLocation = (list: typeof allQuests) => {
+      if (this.questLocationFilter === 'all') return list;
+      if (this.questLocationFilter === 'here') return list.filter(matchesHere);
+      return list.filter((q) => q.townId === this.questLocationFilter);
+    };
+
+    // Build dynamic location filter chips from visited towns (or towns with quests in current bucket)
+    const relevantTownIds = new Set<string>();
+    for (const tid of Object.keys(state.world.towns)) {
+      if (this.controller.isTownVisited(tid) || currentBucket.some((q) => q.townId === tid)) {
+        relevantTownIds.add(tid);
+      }
+    }
+    const hereLabel = currentTown
+      ? `Here (${currentTown.name})`
+      : currentDungeon
+        ? `Here (${currentDungeon.name})`
+        : null;
+    const hereCount = hereLabel ? currentBucket.filter(matchesHere).length : 0;
+
+    if (
+      this.questLocationFilter !== 'all' &&
+      this.questLocationFilter !== 'here' &&
+      !relevantTownIds.has(this.questLocationFilter)
+    ) {
+      this.questLocationFilter = 'all';
+    }
+    if (this.questLocationFilter === 'here' && !hereLabel) {
+      this.questLocationFilter = 'all';
+    }
+
+    const locChipsHtml = [
+      `<button type="button" class="quest-chip ${this.questLocationFilter === 'all' ? 'active' : ''}" data-action="quest-filter-loc" data-loc="all">All (${currentBucket.length})</button>`,
+      ...(hereLabel
+        ? [
+            `<button type="button" class="quest-chip ${this.questLocationFilter === 'here' ? 'active' : ''}" data-action="quest-filter-loc" data-loc="here">${esc(hereLabel)} (${hereCount})</button>`,
+          ]
+        : []),
+      ...[...relevantTownIds]
+        .filter((tid) => !currentTown || tid !== currentTown.id)
+        .map((tid) => {
+          const tName = state.world.towns[tid]?.name ?? tid;
+          const cnt = currentBucket.filter((q) => q.townId === tid).length;
+          return `<button type="button" class="quest-chip ${this.questLocationFilter === tid ? 'active' : ''}" data-action="quest-filter-loc" data-loc="${esc(tid)}">${esc(tName)}${cnt > 0 ? ` (${cnt})` : ''}</button>`;
+        }),
+    ].join('');
+
+    const statusTabsHtml = `
+      <div class="quest-status-tabs">
+        <button type="button" class="btn btn-sm ${activeStatus === 'ready' ? 'active btn-gold' : readyAll.length > 0 ? 'btn-gold' : ''}" data-action="quest-filter-status" data-status="ready">? Ready (${readyAll.length})</button>
+        <button type="button" class="btn btn-sm ${activeStatus === 'active' ? 'active btn-gold' : ''}" data-action="quest-filter-status" data-status="active">⚔ Active (${activeAll.length})</button>
+        <button type="button" class="btn btn-sm ${activeStatus === 'leads' ? 'active btn-gold' : ''}" data-action="quest-filter-status" data-status="leads">! Leads (${unlockedLeadsAll.length})</button>
+        <button type="button" class="btn btn-sm ${activeStatus === 'done' ? 'active btn-gold' : ''}" data-action="quest-filter-status" data-status="done">★ Done (${doneAll.length})</button>
+      </div>
+    `;
+
+    const visibleList = filterByLocation(currentBucket).sort(
+      (a, b) => getQuestRecommendedLevel(a) - getQuestRecommendedLevel(b)
+    );
+    const visibleLocked =
+      activeStatus === 'leads'
+        ? filterByLocation(lockedLeadsAll).sort(
+            (a, b) => getQuestRecommendedLevel(a) - getQuestRecommendedLevel(b)
+          )
+        : [];
+
+    const renderCard = (q: (typeof allQuests)[number], isLocked = false) => {
       const reqLv = getQuestRecommendedLevel(q);
-      const locked = !this.controller.isQuestUnlockedForParty(q);
       const rewardItem = q.rewardItemId ? NAMED_ITEMS[q.rewardItemId]?.name : null;
-      const lvTag = `<span class="pill-badge" style="${locked ? 'color:#ff9b7a;border-color:#ff9b7a;' : 'color:#8cf2cc;border-color:#8cf2cc;'}">Lv ${reqLv}${locked ? '+' : ''}</span>`;
-      const badge =
+      const supRewards: string[] = [];
+      if (q.rewardSupplies?.holyWaterVials) supRewards.push(`+${q.rewardSupplies.holyWaterVials} Holy Water`);
+      if (q.rewardSupplies?.healPotions) supRewards.push(`+${q.rewardSupplies.healPotions} Healing Potion${q.rewardSupplies.healPotions === 1 ? '' : 's'}`);
+      if (q.rewardSupplies?.rations) supRewards.push(`+${q.rewardSupplies.rations} Rations`);
+      const extraRewardText = [rewardItem, ...supRewards].filter(Boolean).join(' · ');
+      const giverLoc = this.controller.getQuestGiverLocation(q.id);
+      const targetDungeonName = q.dungeonId ? state.world.dungeons[q.dungeonId]?.name : null;
+      const isPinned = pinnedId === q.id;
+
+      const lvTag = `<span class="pill-badge" style="${isLocked ? 'color:#ff9b7a;border-color:#ff9b7a;' : 'color:#8cf2cc;border-color:#8cf2cc;'}">Lv ${reqLv}${isLocked ? '+' : ''}</span>`;
+      const statusBadge =
         q.status === 'completed'
-          ? '<span class="pill-badge">READY TO CLAIM!</span>'
+          ? '<span class="quest-badge-claim">? HAND IN</span>'
           : q.status === 'active'
             ? `<span class="pill-badge magic">ACTIVE (${q.progress}/${q.targetCount})</span>`
             : q.status === 'claimed'
-              ? '<span class="pill-badge">CLAIMED</span>'
-              : locked
+              ? '<span class="pill-badge">★ COMPLETED</span>'
+              : isLocked
                 ? '<span class="pill-badge" style="color:#ff9b7a;border-color:#ff9b7a;">🔒 LOCKED</span>'
-                : '<span class="pill-badge">NEW</span>';
+                : '<span class="quest-badge-avail">! TALK TO NPC</span>';
 
-      let actionBtn = '';
-      if (q.status === 'available' && !locked) {
-        actionBtn = `<button type="button" class="btn btn-gold btn-sm" data-action="accept-quest" data-quest-id="${q.id}">Accept</button>`;
-      } else if (q.status === 'available' && locked) {
-        actionBtn = `<span class="town-row-sub" style="color:#ff9b7a;white-space:nowrap;">Reach Lv ${reqLv}</span>`;
-      } else if (q.status === 'completed' && q.townId === town.id) {
-        actionBtn = `<button type="button" class="btn btn-gold btn-sm" data-action="claim-quest" data-quest-id="${q.id}">Claim!</button>`;
-      } else if (q.status === 'completed') {
-        const homeName = state.world.towns[q.townId]?.name ?? 'Town';
-        actionBtn = `<span class="town-row-sub">Turn in at ${esc(homeName)}</span>`;
+      const spotText = giverLoc
+        ? `${giverLoc.npcName} — ${giverLoc.isStreetNpc ? 'Town Street' : (giverLoc.buildingLabel ?? 'Town Square')}, ${giverLoc.townName}`
+        : `${q.giverName} (${q.giverTitle})`;
+
+      const giverPrompt =
+        q.status === 'completed'
+          ? `<span style="color:#8cf2a7;">Return to: <strong>${esc(spotText)}</strong></span>`
+          : q.status === 'available'
+            ? `<span style="color:#ffd859;">Speak with: <strong>${esc(spotText)}</strong></span>`
+            : `<span style="color:#9ec2e6;">Patron: ${esc(spotText)}${targetDungeonName ? ` · Target: <strong>${esc(targetDungeonName)}</strong>` : ''}</span>`;
+
+      const progPct =
+        q.status === 'completed'
+          ? 100
+          : Math.min(100, Math.round((q.progress / Math.max(1, q.targetCount)) * 100));
+      const progBarHtml =
+        q.status === 'active' || q.status === 'completed'
+          ? `<div class="quest-prog-bar"><div class="quest-prog-fill ${q.status === 'completed' ? 'ready' : ''}" style="inline-size:${progPct}%;"></div></div>`
+          : '';
+
+      const actions: string[] = [];
+      if (
+        !isLocked &&
+        !isModal &&
+        (q.status === 'completed' || q.status === 'available') &&
+        giverLoc?.isInCurrentTown &&
+        giverLoc.npcId
+      ) {
+        actions.push(
+          `<button type="button" class="btn btn-sm btn-gold" data-action="quest-walk-npc" data-quest-id="${esc(q.id)}" title="Walk to ${esc(giverLoc.npcName)} to ${q.status === 'completed' ? 'hand in this quest' : 'accept this quest'}">🚶 Walk to ${esc(giverLoc.npcName)}</button>`
+        );
+      } else if (
+        !isLocked &&
+        (q.status === 'completed' || q.status === 'available') &&
+        giverLoc &&
+        !giverLoc.isInCurrentTown
+      ) {
+        actions.push(
+          `<span class="town-row-sub" style="white-space:nowrap;color:#a8bdd9;">In ${esc(giverLoc.townName)}</span>`
+        );
+      }
+      if (q.status === 'active' || q.status === 'completed') {
+        actions.push(
+          `<button type="button" class="btn btn-sm ${isPinned ? 'active btn-gold' : ''}" data-action="quest-pin" data-quest-id="${esc(q.id)}" title="${isPinned ? 'Unpin quest tracker' : 'Pin this quest to your HUD sidebar'}">${isPinned ? '📌 Pinned' : '📌 Pin'}</button>`
+        );
+      }
+      if (isLocked) {
+        actions.push(
+          `<span class="town-row-sub" style="color:#ff9b7a;white-space:nowrap;">Reach Lv ${reqLv}</span>`
+        );
       }
 
       return `
-        <div class="town-row" style="${locked ? 'opacity:0.62;background:#111520;' : ''}">
-          <div class="town-row-info">
-            <span class="town-row-title">${esc(q.title)} ${lvTag} ${badge}</span>
-            <span class="town-row-sub">${esc(q.giverName)} (${esc(q.giverTitle)}) — ${esc(q.description)}</span>
-            <span class="town-row-sub" style="color:var(--accent-gold)">Reward: ${q.rewardGp} GP · +${q.rewardXpEach} XP each${rewardItem ? ` · ${esc(rewardItem)}` : ''}</span>
+        <div class="town-row" style="${isLocked ? 'opacity:0.62;background:#111520;' : q.status === 'completed' ? 'border-color:#69e38a;background:#11221a;' : ''}">
+          <div class="town-row-info" style="min-inline-size:0;">
+            <span class="town-row-title">${esc(q.title)} ${lvTag} ${statusBadge}</span>
+            <span class="town-row-sub">${giverPrompt}</span>
+            <span class="town-row-sub">${esc(q.description)}</span>
+            ${progBarHtml}
+            <span class="town-row-sub" style="color:var(--accent-gold)">Reward: ${q.rewardGp} GP · +${q.rewardXpEach} XP each${extraRewardText ? ` · ${esc(extraRewardText)}` : ''}</span>
           </div>
-          ${actionBtn}
+          <div style="display:flex;flex-direction:column;gap:4px;align-items:flex-end;flex-shrink:0;">
+            ${actions.join('')}
+          </div>
         </div>
       `;
     };
 
+    const emptyCopy: Record<'ready' | 'active' | 'leads' | 'done', string> = {
+      ready: 'No completed quests waiting to be handed in for this location.',
+      active: 'No active quests matching this filter. Look for [!] Quest Givers in town!',
+      leads: 'No unlocked quest leads in this location — visit new settlements or level up!',
+      done: 'No completed quests archived for this location yet.',
+    };
+
+    const lockedToggleHtml =
+      activeStatus === 'leads' && visibleLocked.length > 0
+        ? `
+          <div style="margin-top:6px;">
+            <button type="button" class="btn btn-sm" data-action="quest-toggle-locked" style="width:100%;">
+              ${this.questShowLocked ? '▾ Hide' : '▸ Show'} Higher-Level Locked Leads (${visibleLocked.length} — Highest Hero: Lv ${partyLv})
+            </button>
+            ${this.questShowLocked ? `<div style="margin-top:6px;display:flex;flex-direction:column;gap:5px;">${visibleLocked.map((q) => renderCard(q, true)).join('')}</div>` : ''}
+          </div>
+        `
+        : '';
+
     return `
-      <div class="section-title">${esc(town.name)} — Contracts for Your Band (Highest Hero: Lv ${partyLv})</div>
-      ${localOpen.length ? localOpen.map(renderCard).join('') : '<div class="town-row-sub">No unlocked local postings yet — level up or check other settlements!</div>'}
-      ${
-        localLocked.length
-          ? `<div class="section-title" style="color:#a9b8cf;">🔒 Higher-Rank Contracts (Unlock at Higher Levels)</div>${localLocked.map(renderCard).join('')}`
-          : ''
-      }
-      ${
-        otherActive.length
-          ? `<div class="section-title">Active Quests From Other Towns</div>${otherActive.map(renderCard).join('')}`
-          : ''
-      }
+      <div class="town-row-sub" style="margin-bottom:6px;color:#a8c1de;">
+        Quests are accepted from <span class="quest-badge-avail">!</span> NPCs and handed in to <span class="quest-badge-claim">?</span> NPCs in person.
+      </div>
+      ${statusTabsHtml}
+      <div class="quest-loc-chips">${locChipsHtml}</div>
+      <div style="display:flex;flex-direction:column;gap:5px;">
+        ${visibleList.length > 0 ? visibleList.map((q) => renderCard(q, false)).join('') : `<div class="town-row-sub" style="padding:8px 4px;">${emptyCopy[activeStatus]}</div>`}
+      </div>
+      ${lockedToggleHtml}
     `;
   }
 
@@ -5302,23 +5597,8 @@ export class HudController {
     const nextPop = b.level === 0 ? 10 : b.level === 1 ? 20 : b.level === 2 ? 38 : null;
     const nextRent = b.level === 0 ? 4 : b.level === 1 ? 10 : b.level === 2 ? 22 : null;
 
-    const goldenGrainSecret =
-      town.id === 'orlane' && buildingId === 'cottage_4'
-        ? `
-          <div class="section-title">Golden Grain Taproom &amp; Cellar (N1 #6)</div>
-          <div class="town-row" style="border-color:#c86442;background:#1d1414;">
-            <div class="town-row-info">
-              <span class="town-row-title" style="color:#ffae7a">Rug-Hidden Cellar Trapdoor</span>
-              <span class="town-row-sub">Beneath the ragged crimson rug in the east backroom lies a stout iron-ringed trapdoor leading straight down into the Reptile Cult’s smuggling tunnels and beneath the Temple of Merikka.</span>
-            </div>
-            <button type="button" class="btn btn-sm btn-danger" data-action="descend" data-dungeon-id="orlane_cult_hq">Descend</button>
-          </div>
-        `
-        : '';
-
     return `
       ${this.renderBuildingHeader(b)}
-      ${goldenGrainSecret}
       <div class="section-title">Civic Housing &amp; Tenancy</div>
       <div class="town-row">
         <div class="town-row-info">
@@ -6960,14 +7240,46 @@ export class HudController {
             this.controller.dispatchWatchPatrol(target.dataset.dungeonId);
           }
           break;
-        case 'accept-quest':
-          if (target.dataset.questId) {
-            this.controller.acceptQuest(target.dataset.questId);
+        case 'open-quest-journal':
+          this.openQuestJournal();
+          break;
+        case 'close-quest-journal':
+          if (this.questsEl.open) this.questsEl.close();
+          break;
+        case 'quest-filter-status': {
+          const st = target.dataset.status as 'ready' | 'active' | 'leads' | 'done' | undefined;
+          if (st) {
+            this.questStatusFilter = st;
+            if (this.questsEl.open) this.renderQuestJournalModal();
+            else this.render();
           }
           break;
-        case 'claim-quest':
+        }
+        case 'quest-filter-loc': {
+          const lc = target.dataset.loc;
+          if (lc) {
+            this.questLocationFilter = lc;
+            if (this.questsEl.open) this.renderQuestJournalModal();
+            else this.render();
+          }
+          break;
+        }
+        case 'quest-toggle-locked':
+          this.questShowLocked = !this.questShowLocked;
+          if (this.questsEl.open) this.renderQuestJournalModal();
+          else this.render();
+          break;
+        case 'quest-walk-npc':
           if (target.dataset.questId) {
-            this.controller.claimQuestReward(target.dataset.questId);
+            if (this.questsEl.open) this.questsEl.close();
+            this.controller.walkToQuestGiver(target.dataset.questId);
+          }
+          break;
+        case 'quest-pin':
+          if (target.dataset.questId) {
+            const cur = this.controller.state.world.pinnedQuestId;
+            this.controller.setPinnedQuest(cur === target.dataset.questId ? null : target.dataset.questId);
+            if (this.questsEl.open) this.renderQuestJournalModal();
           }
           break;
         case 'descend':

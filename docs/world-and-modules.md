@@ -63,6 +63,8 @@ Deterministic astronomical cycle (`day <= 1` = none; priority top-to-bottom):
 ## NPC & Dialogue Engine
 
 - **Scale**: **227 NPC / parley / OSR setpiece definitions** (`187` in `src/data/npcs.ts` + `40` in `src/data/modules/classicNpcs.ts`).
+- **NPC-Only Quest Givers, Sequential Pacing & Overhead Symbols (`!` / `?`)**: Every quest is accepted from and handed in to its Quest Giver NPC in dialogue (no remote accept/claim on menus). Multi-quest NPCs hold off on offering a second quest while any of their quests is active or awaiting turn-in, always unlocking their easiest quest first (`recommendedLevel` → authored order). Overhead **`!`** (gold: 1+ unlocked quests to give) and **`?`** (emerald-gold: 1+ completed quests ready to turn in) badges hover over Town Street NPCs, Building Interior NPCs, Dungeon NPCs, and Town Building exteriors housing a quest NPC. Multi-quest NPCs also inject fallback turn-in/accept dialogue choices in `getActiveDialogueView()` so no quest can softlock behind another node.
+- **Filterable Quest Journal (`[J]`)**: Accessible in Town (`QUESTS` tab) and from Overworld/Dungeons (`#quests-dialog` modal) with Status tabs (`? Ready`, `⚔ Active`, `! Leads` filtered to visited towns only, `★ Done`), dynamic Location chips (`All`, `Here`, per-settlement pills), `Walk to <NPC>` in-town navigation, and a 1-line `📌 Pin` tracker in the Overworld/Dungeon sidebar.
 - **Node Resolution**: `NpcDefinition.entryRules` is evaluated in order against `DialogueCondition` (19 fields: world flags, quest status, class presence, leader CHA, gold/rations/supplies, time of day, boss defeated, building level, keys/items, open party slots, missing arcane spells). First match sets entry node; else `'root'`.
 - **68 Discriminated `DialogueEffect` Variants**:
   - *State / Quests / Economy*: `set_flag`, `teach_spell`, `accept_quest`, `claim_quest`, `mark_quest_complete`, `give_gold`, `spend_gold`, `give_rations`, `spend_rations`, `give_torches`, `give_key`, `give_item`, `consume_item`, `log`.
@@ -86,7 +88,9 @@ Deterministic astronomical cycle (`day <= 1` = none; priority top-to-bottom):
 
 | # | Origin / Module | Dungeon (`id`) | Hub Town | Floors | Rec. Lv | Highlights & Key Bosses |
 |---|---|---|---|---|---|---|
-| 1 | Original Starter | The Rusty Torch Wine Cellar (`rusty_torch_cellar`) | Oakhaven | 1 (In-Town) | 1 | Griswold the Rat-King |
+| 1 | Original Starter | The Rusty Torch Wine Cellar (`rusty_torch_cellar`) | Oakhaven (Inn Trapdoor) | 1 (In-Town) | 1 | Griswold the Rat-King |
+| 1b | Original Starter | Old Quarry Cellar (`oakhaven_quarry_cellar`) | Oakhaven (1 hex N) | 1 (BP) | 1 | Skritch the Quarry Sapper, Dorna’s Silver-Inlaid Tongs |
+| 1c | Original Starter | Hollow Oak Hideout (`hollow_oak_hideout`) | Oakhaven (1 hex E) | 1 (BP) | 1 | Red-Cap Merek’s highwaymen, Wax-Sealed Strongbox |
 | 2 | Original Starter | Crypt of Oakhaven (`crypt_of_oakhaven`) | Oakhaven | 2 (Proc) | 1 | Gruk the Barrow Ogre |
 | 3 | Original | Ravine of Chaos (`ravine_of_chaos`) | Oakhaven | 2 (1 BP + 1 Proc) | 1–2 | Vex the Ravine Chieftain |
 | 4 | Original | Sunken Barrow Ruins (`sunken_barrow`) | Ironford Keep | 3 (2 Proc + 1 BP) | 2 | Krell the Barrow Wight, Amulet of Dawn |

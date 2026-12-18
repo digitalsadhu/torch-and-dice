@@ -9,7 +9,8 @@ import { drawWeatherOverlay } from '../data/weather';
 import { getBiomeTilesetSprites } from './biomeTilesets';
 import { getSpriteAtlas, SpriteKey } from './sprites';
 import { WebGLPostProcessor } from './webglPost';
-import { TownHotspotKind, TownRenderer } from './townRenderer';
+import { drawQuestIndicatorBadges, TownHotspotKind, TownRenderer } from './townRenderer';
+import { NPCS } from '../data/npcs';
 import { OverworldRenderer } from './overworldRenderer';
 
 const TILE_PX = 48;
@@ -1151,6 +1152,13 @@ export class CanvasRenderer {
       ctx.font = 'bold 10px monospace';
       ctx.fillStyle = isEscort ? '#67dcff' : '#ffe066';
       ctx.fillText(isEscort ? 'ESCORT' : 'TALK', sx + (isEscort ? 6 : 10), sy + 10);
+      const npcDef = NPCS[npc.npcId];
+      if (npcDef) {
+        const qInd = this.controller.getNpcQuestIndicator(npcDef);
+        if (qInd.hasAvailable || qInd.hasClaimable) {
+          drawQuestIndicatorBadges(ctx, sx + TILE_PX / 2, sy - 14, qInd, now);
+        }
+      }
     }
 
     // 4. Monsters (with smooth tile glide, walk hop & lunge/recoil offsets!)

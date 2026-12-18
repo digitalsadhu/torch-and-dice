@@ -137,7 +137,7 @@ All art is **16×16 procedural pixel art** rendered crisp (`imageSmoothingEnable
 | | `I` | Open Character Sheet / Pack / Spells |
 | | `?` | Open Adventurer's Field Manual (Controls) |
 | **Mouse (Canvas)** | Left Click | Walk / Attack / Cast / Interact (Dungeon), Walk/Interact (Town), Auto-March/Enter Hex (Overworld) |
-| **Dialogue / Loot** | `1`–`6` / `Esc` | Pick dialogue option / Close modal (`Space`/`Enter`/`Esc` closes loot; `I` opens sheet) |
+| **Dialogue / Loot** | `1`–`6` / `Esc` | Pick dialogue option / Close modal (`Space`/`Enter`/`Esc` closes loot; `I` opens sheet; `J` toggles Quest Journal) |
 | **Town** | `E` / `Enter` | Interact with adjacent door, NPC, station, prop, or portal |
 | | `Esc` | Close region map → exit building interior → Town Overview |
 | **Overworld** | `E` / `Enter` | Enter town, dungeon, or POI on current hex |

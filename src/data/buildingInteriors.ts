@@ -115,6 +115,23 @@ const TAVERN_INTERIOR: BuildingInteriorLayout = {
   ],
 };
 
+const OAKHAVEN_TAVERN_INTERIOR: BuildingInteriorLayout = {
+  ...TAVERN_INTERIOR,
+  stations: [
+    ...TAVERN_INTERIOR.stations,
+    {
+      id: 'cellar_trapdoor',
+      label: 'Wine Cellar Trapdoor — Descend into The Rusty Torch Cellar (Lv 1)',
+      shortLabel: 'Cellar Trapdoor',
+      x: 9,
+      y: 1,
+      standX: 9,
+      standY: 2,
+      dungeonPortal: { dungeonId: 'rusty_torch_cellar', depth: 1 },
+    },
+  ],
+};
+
 // ============================================================================
 // 2. OUTFITTER & SMITHY INTERIOR (13x10) — Arms Counter & Delver Supply Rack
 // ============================================================================
@@ -1242,6 +1259,9 @@ export const BUILDING_INTERIORS: Record<BuildingId, BuildingInteriorLayout> = {
 };
 
 export function getBuildingInterior(buildingId: BuildingId, townId?: string): BuildingInteriorLayout {
+  if (townId === 'oakhaven' && buildingId === 'tavern') {
+    return OAKHAVEN_TAVERN_INTERIOR;
+  }
   if (townId === 'orlane' && buildingId === 'cottage_4') {
     return GOLDEN_GRAIN_INTERIOR;
   }

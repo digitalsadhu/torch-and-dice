@@ -226,6 +226,7 @@ async function bootstrap(): Promise<void> {
     const chronicleDialog = document.getElementById('chronicle-dialog') as HTMLDialogElement | null;
     const levelUpDialog = document.getElementById('levelup-dialog') as HTMLDialogElement | null;
     const lootDialog = document.getElementById('loot-dialog') as HTMLDialogElement | null;
+    const questsDialog = document.getElementById('quests-dialog') as HTMLDialogElement | null;
     if (
       heldDirStack.length > 0 &&
       !titleScreen.isOpen() &&
@@ -233,6 +234,7 @@ async function bootstrap(): Promise<void> {
       !chronicleDialog?.open &&
       !levelUpDialog?.open &&
       !lootDialog?.open &&
+      !questsDialog?.open &&
       !controller.activeDialogue &&
       !controller.state.combat.active &&
       !(loc.kind === 'town' && hud.getTownView().kind === 'map')
@@ -278,6 +280,15 @@ async function bootstrap(): Promise<void> {
 
     const chronicleDialog = document.getElementById('chronicle-dialog') as HTMLDialogElement | null;
     if (chronicleDialog?.open) return;
+
+    const questsDialog = document.getElementById('quests-dialog') as HTMLDialogElement | null;
+    if (questsDialog?.open) {
+      if (e.key === 'Escape' || e.key.toLowerCase() === 'j') {
+        e.preventDefault();
+        questsDialog.close();
+      }
+      return;
+    }
 
     const dialog = document.getElementById('sheet-dialog') as HTMLDialogElement | null;
     if (dialog?.open) return;
@@ -334,6 +345,12 @@ async function bootstrap(): Promise<void> {
 
     if (key === 'i') {
       hud.openCharacterSheet(controller.getActiveCombatMember()?.id);
+      return;
+    }
+
+    if (key === 'j') {
+      e.preventDefault();
+      hud.openQuestJournal();
       return;
     }
 
