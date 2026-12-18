@@ -1151,6 +1151,72 @@ const WALLS_INTERIOR: BuildingInteriorLayout = {
   ],
 };
 
+// Custom N1 Interior for #6 The Golden Grain Inn (Orlane):
+// Shady taproom with Bertram Beswill behind the bar & the Rug-Hidden Cellar Trapdoor in the back room!
+const GOLDEN_GRAIN_INTERIOR: BuildingInteriorLayout = {
+  buildingId: 'cottage_4',
+  width: 12,
+  height: 9,
+  spawnX: 5,
+  spawnY: 6,
+  exitTiles: [
+    { x: 5, y: 7 },
+    { x: 6, y: 7 },
+  ],
+  wallStyle: 'timber',
+  ambientRgb: '220, 148, 72',
+  tiles: parseInteriorGrid([
+    '############', // y=0
+    '#..f....#.r#', // y=1  Bertram behind the bar (x=4,y=1) · Back room rug-hidden trapdoor (x=10,y=1)
+    '#CCCCCC.#..#', // y=2  Taproom bar counter
+    '#..........#', // y=3  Open doorway into the east backroom
+    '#..r.r..#..#', // y=4  Dim taproom tables & stained rug
+    '#..r.r..#..#', // y=5
+    '#.......#..#', // y=6
+    '#####EE#####', // y=7  Front door back onto Main Road
+    '############', // y=8
+  ]),
+  props: [
+    { x: 2, y: 1, kind: 'barrel', solid: true, label: 'Cask of Drugged House Ale' },
+    { x: 6, y: 1, kind: 'barrel', solid: true },
+    { x: 3, y: 4, kind: 'table', solid: true },
+    { x: 5, y: 4, kind: 'table', solid: true },
+    { x: 1, y: 5, kind: 'hearth', solid: true, label: 'Smoky Hearth' },
+    { x: 9, y: 1, kind: 'candle_stand', solid: false, label: 'Flickering Tallow Candle' },
+    { x: 9, y: 5, kind: 'bed', solid: true, label: 'Ambush Guest Bed' },
+  ],
+  stations: [
+    {
+      id: 'cottage_hearth',
+      label: 'Golden Grain Taproom Bar (Speak to Bertram Beswill)',
+      shortLabel: 'Taproom Bar',
+      x: 4,
+      y: 2,
+      standX: 4,
+      standY: 3,
+      keeperSprite: 'thief',
+      keeperName: 'Bertram Beswill',
+      keeperX: 4,
+      keeperY: 1,
+    },
+    {
+      id: 'cellar_trapdoor',
+      label: 'Rug-Hidden Cellar Trapdoor — Descend into Cult Tunnels (N1)',
+      shortLabel: 'Cellar Trapdoor',
+      x: 10,
+      y: 1,
+      standX: 10,
+      standY: 2,
+      dungeonPortal: { dungeonId: 'orlane_cult_hq', depth: 1 },
+    },
+  ],
+  npcSeats: [
+    { x: 4, y: 1, preferProprietor: true },
+    { x: 2, y: 4 },
+    { x: 6, y: 4 },
+  ],
+};
+
 export const BUILDING_INTERIORS: Record<BuildingId, BuildingInteriorLayout> = {
   tavern: TAVERN_INTERIOR,
   outfitter: OUTFITTER_INTERIOR,
@@ -1175,7 +1241,10 @@ export const BUILDING_INTERIORS: Record<BuildingId, BuildingInteriorLayout> = {
   walls: WALLS_INTERIOR,
 };
 
-export function getBuildingInterior(buildingId: BuildingId): BuildingInteriorLayout {
+export function getBuildingInterior(buildingId: BuildingId, townId?: string): BuildingInteriorLayout {
+  if (townId === 'orlane' && buildingId === 'cottage_4') {
+    return GOLDEN_GRAIN_INTERIOR;
+  }
   return BUILDING_INTERIORS[buildingId];
 }
 

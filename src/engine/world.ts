@@ -396,6 +396,12 @@ export function migrateCampaignState(parsed: CampaignState): CampaignState | nul
             eb.upgradeCosts = bDef.upgradeCosts;
             eb.upgradeDays = bDef.upgradeDays;
             eb.upgradeNotes = bDef.upgradeNotes;
+            // Orlane is a fully established village: ensure all its N1 buildings are built!
+            if (tid === 'orlane' && bDef.level > 0 && eb.level < bDef.level) {
+              eb.level = bDef.level;
+              eb.unlocked = true;
+              eb.name = bDef.name;
+            }
           }
         }
       }

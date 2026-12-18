@@ -92,6 +92,9 @@ import {
   findBuildingDoorAt,
   findBuildingDoorwayAt,
   findBuildingPlotAt,
+  findScenicBuildingAt,
+  findScenicBuildingDoorAt,
+  findScenicBuildingDoorwayAt,
   findTownPath,
   getActiveTownStreetNpcs,
   getTownMapLayout,
@@ -256,6 +259,7 @@ export interface DiscoveryModalInfo {
 export type TownPanelAction =
   | { kind: 'building'; buildingId: BuildingId; stationId?: InteriorStationId | null }
   | { kind: 'station'; buildingId: BuildingId; stationId: InteriorStationId | null }
+  | { kind: 'scenic'; scenicId: string }
   | { kind: 'exit_building' }
   | { kind: 'quests' }
   | { kind: 'map' }
@@ -1128,6 +1132,9 @@ export class GameController {
 
     const tags: string[] = [];
     let atk = getMemberAttackBonus(actor, isMelee, this.isMemberHoldingOffhandTorch(actor));
+    const starveDays = this.state.world.overworld?.starvationDays ?? 0;
+    if (starveDays >= 2) atk -= 2;
+    else if (starveDays === 1) atk -= 1;
     if (this.isPartyInDarkness()) {
       atk -= 4;
       tags.push('-4 Dark');
@@ -1592,6 +1599,15 @@ export class GameController {
       case 'teleport_party':
         this.activeDialogue = null;
         this.teleportPartyToFloor(eff.targetDepth, eff.targetX, eff.targetY, eff.targetPortalId);
+        break;
+      case 'descend_dungeon':
+        this.activeDialogue = null;
+        this.activeInteriorStationId = null;
+        this.state.townInteriorPos = undefined;
+        this.townAutoPath = [];
+        this.townPendingAction = null;
+        this.onTownPanelAction?.({ kind: 'overview' });
+        this.descendToDungeon(eff.dungeonId, eff.depth ?? 1);
         break;
       case 'curse_party':
         for (const h of this.getLivingHeroes()) {
@@ -2462,6 +2478,7 @@ export class GameController {
     if (!tid || !this.state.world.towns[tid]) return;
     ow.partyHex = { q: TOWN_HEXES[tid].q, r: TOWN_HEXES[tid].r };
     ow.pendingEncounter = null;
+    ow.starvationDays = 0;
     this.state.world.currentLocation = { kind: 'town', townId: tid };
     this.ensureTownPartyPositions(true, this.findTownGateArrivalTile(tid));
 
@@ -2894,6 +2911,9 @@ export class GameController {
     if (calNow.season === 'winter' && finalTerrain !== 'road' && finalTerrain !== 'river' && finalTerrain !== 'coast') {
       dayCost *= 1.25;
     }
+    if ((ow.starvationDays ?? 0) >= 1) {
+      dayCost *= 1.45; // Famished exhaustion slows overland marching by 45%!
+    }
     ow.dayProgress = (ow.dayProgress ?? 0) + dayCost;
     let starved = false;
     while (ow.dayProgress >= 1.0) {
@@ -2910,20 +2930,71 @@ export class GameController {
             ? 1
             : 0;
       const rationNeed = livingHeroes.length + extraWeatherRation;
+      // Auto-draw reserve rations from an attached Expedition Cart before starving!
+      if (this.state.supplies.rations < rationNeed && cart?.attached && cart.supplies.rations > 0) {
+        const pull = Math.min(cart.supplies.rations, rationNeed - this.state.supplies.rations);
+        cart.supplies.rations -= pull;
+        this.state.supplies.rations += pull;
+        this.addLog(`Drew ${pull} reserve Ration(s) from your ${CART_TIER_META[cart.tier].shortName}.`, 'normal');
+      }
       if (this.state.supplies.rations >= rationNeed) {
         this.state.supplies.rations -= rationNeed;
+        ow.starvationDays = 0;
       } else if ((this.state.supplies.heartyRations ?? 0) >= rationNeed) {
         this.state.supplies.heartyRations = (this.state.supplies.heartyRations ?? 0) - rationNeed;
+        ow.starvationDays = 0;
       } else {
         this.state.supplies.rations = 0;
         starved = true;
-        for (const h of livingHeroes) {
-          if (h.hp > 1) h.hp -= 1;
+        const sDays = (ow.starvationDays ?? 0) + 1;
+        ow.starvationDays = sDays;
+        sfx.play('trap');
+
+        if (sDays === 1) {
+          for (const m of this.getLivingParty()) {
+            const dmg = rollDie(3);
+            m.hp = Math.max(1, m.hp - dmg);
+          }
+          this.addLog(
+            'FAMISHED (Day 1 without Food)! Party loses 1d3 HP each, marching slows 45%, and combat suffers -1 ATK — Forage [F] or reach Town!',
+            'danger'
+          );
+        } else if (sDays === 2) {
+          for (const m of this.getLivingParty()) {
+            const dmg = rollDie(4);
+            m.hp = Math.max(1, m.hp - dmg);
+          }
+          // Starving hirelings roll Morale or desert the expedition!
+          const deserters: string[] = [];
+          for (const h of this.getLivingHirelings()) {
+            if (h.hirelingRole === 'warhound') continue;
+            if (rollDice(2, 6) > (h.morale ?? 8)) {
+              h.alive = false;
+              deserters.push(h.name);
+            }
+          }
+          if (deserters.length > 0) {
+            this.state.party = this.state.party.filter((m) => m.alive || m.kind === 'hero');
+          }
+          this.addLog(
+            `STARVING (Day 2 without Food)! Party loses 1d4 HP each (-2 ATK, Slow)${deserters.length > 0 ? ` — ${deserters.join(', ')} deserted for lack of food!` : ''} Forage [F] immediately!`,
+            'danger'
+          );
+        } else {
+          for (const m of [...this.getLivingParty()]) {
+            const dmg = rollDie(6);
+            this.damagePartyMember(m, dmg, 'Wilderness Starvation');
+          }
+          this.addLog(
+            `CRITICAL STARVATION (Day ${sDays} without Food)! Party suffers 1d6 LETHAL starvation damage (-2 ATK, Slow)! Forage [F] or reach a settlement immediately!`,
+            'danger'
+          );
+          if (this.isPartyWiped()) {
+            this.cancelOverworldAutoPath();
+            this.emit();
+            return false;
+          }
         }
-        this.addLog(
-          'OUT OF RATIONS! Marching hungry costs -1 HP each — Forage [F] or buy provisions in Town!',
-          'danger'
-        );
       }
     }
 
@@ -3686,6 +3757,7 @@ export class GameController {
     }
 
     this.advanceWorldDay();
+    ow.starvationDays = 0;
     const watchHero = living.find((h) => h.id === watchMemberId) ?? living[0];
     const watchCls = watchHero?.heroClass;
 
@@ -3798,6 +3870,9 @@ export class GameController {
     const rangerBonus = getRangerForageBonus(this.getReputation('rangers'));
     const found = rollDie(4) + 1 + bonus + rangerBonus;
     this.state.supplies.rations += found;
+    if ((ow.starvationDays ?? 0) > 0 && found > 0) {
+      ow.starvationDays = 0;
+    }
     sfx.play('quest');
     this.addLog(
       `Foraged & hunted in the ${TERRAIN_META[t].label} (0.5d): gathered +${found} Rations${bonus > 0 ? ' (Elf/Halfling woodcraft!)' : ''}${rangerBonus > 0 ? ` (+${rangerBonus} Rangers’ Lodge)` : ''}!`,
@@ -3910,7 +3985,7 @@ export class GameController {
     const town = getCurrentTown(this.state);
     const bid = buildingId ?? this.getCurrentBuildingId();
     if (!town || !bid) return [];
-    const layout = getBuildingInterior(bid);
+    const layout = getBuildingInterior(bid, town.id);
     const npcs = this.getNpcsForBuilding(town.id, bid);
     return placeInteriorNpcs(layout, npcs);
   }
@@ -3941,6 +4016,23 @@ export class GameController {
     const plot = townLayout.buildings.find((p) => p.buildingId === buildingId);
     if (plot) {
       this.state.townPos = { townId: town.id, x: plot.doorX, y: plot.doorY };
+    }
+
+    // N1 Canon: Until High Cleric Abramo is defeated, the Temple of Merikka (#21) is a hostile
+    // cult stronghold enterable straight through its tall bronze front doors!
+    if (
+      town.id === 'orlane' &&
+      buildingId === 'temple' &&
+      !this.state.world.dungeons.orlane_cult_hq?.bossDefeated
+    ) {
+      if (this.getCurrentBuildingId()) {
+        this.state.world.currentLocation = { kind: 'town', townId: town.id };
+        this.activeInteriorStationId = null;
+        this.state.townInteriorPos = undefined;
+        this.ensureTownPartyPositions(false);
+      }
+      this.startNpcDialogue('n1_temple_front_door');
+      return;
     }
 
     this.state.world.currentLocation = { kind: 'town', townId: town.id, buildingId };
@@ -3975,13 +4067,23 @@ export class GameController {
   }
 
   public selectInteriorStation(stationId: InteriorStationId | null): void {
+    const town = getCurrentTown(this.state);
     const bid = this.getCurrentBuildingId();
-    if (!bid) return;
+    if (!town || !bid) return;
+    const layout = getBuildingInterior(bid, town.id);
+    const st = stationId ? layout.stations.find((s) => s.id === stationId) : undefined;
+    if (st?.dungeonPortal) {
+      this.activeInteriorStationId = null;
+      this.state.townInteriorPos = undefined;
+      this.townAutoPath = [];
+      this.townPendingAction = null;
+      this.onTownPanelAction?.({ kind: 'overview' });
+      this.descendToDungeon(st.dungeonPortal.dungeonId, st.dungeonPortal.depth ?? 1);
+      return;
+    }
     this.activeInteriorStationId = stationId;
     if (stationId) {
       const leader = this.getLeader();
-      const layout = getBuildingInterior(bid);
-      const st = layout.stations.find((s) => s.id === stationId);
       if (leader && st && (leader.x !== st.standX || leader.y !== st.standY)) {
         const placed = this.getPlacedInteriorNpcs(bid);
         const path = findInteriorPath(layout, placed, leader.x, leader.y, st.standX, st.standY, false);
@@ -4034,7 +4136,21 @@ export class GameController {
     const match =
       portals.find((p) => p.dungeonId === dungeonId && (depth === undefined || (p.depth ?? 1) === depth)) ??
       portals.find((p) => p.dungeonId === dungeonId);
-    if (!match) return undefined;
+    if (!match) {
+      // Orlane N1 Cult HQ is entered through the Golden Grain Cellar Trapdoor OR the Temple of Merikka front door:
+      // emerge cleanly right outside whichever building the party entered from!
+      if (townId === 'orlane' && dungeonId === 'orlane_cult_hq') {
+        if (
+          this.state.townPos?.townId === 'orlane' &&
+          isTownTileWalkable(layout, town, this.state.world.flags, this.state.townPos.x, this.state.townPos.y)
+        ) {
+          return { x: this.state.townPos.x, y: this.state.townPos.y };
+        }
+        const goldenGrain = layout.buildings.find((b) => b.buildingId === 'cottage_4');
+        if (goldenGrain) return { x: goldenGrain.doorX, y: goldenGrain.doorY };
+      }
+      return undefined;
+    }
 
     const gateSet = new Set(layout.gateTiles.map((g) => `${g.x},${g.y}`));
     const portalSet = new Set(portals.map((p) => `${p.x},${p.y}`));
@@ -4081,7 +4197,7 @@ export class GameController {
         this.state.world.currentLocation = { kind: 'town', townId: town.id };
         this.activeInteriorStationId = null;
       } else {
-        const layout = getBuildingInterior(bid);
+        const layout = getBuildingInterior(bid, town.id);
         const placedNpcs = this.getPlacedInteriorNpcs(bid);
         const leader = walking[0];
         const leaderAlreadyValid =
@@ -4234,9 +4350,42 @@ export class GameController {
     sfx.play('step');
   }
 
+  private interactScenicBuilding(scenicId: string): void {
+    const town = getCurrentTown(this.state);
+    if (!town) return;
+    const layout = getTownMapLayout(town.id);
+    const sc = (layout.scenicBuildings ?? []).find((s) => s.id === scenicId);
+    if (!sc) return;
+    if (sc.dialogueNpcId && NPCS[sc.dialogueNpcId]) {
+      this.startNpcDialogue(sc.dialogueNpcId);
+      return;
+    }
+    const desc =
+      sc.description ??
+      (sc.abandoned
+        ? 'Weathered boards are nailed across the shutters; weeds choke the yard.'
+        : 'A quiet village homestead with latched shutters.');
+    sfx.play('door');
+    this.addLog(`${sc.shortLabel}: ${desc}`, sc.abandoned ? 'warn' : 'normal');
+    this.onDiscoveryModal?.({
+      icon: sc.abandoned ? '🏚️' : '🏡',
+      eyebrow: sc.abandoned ? 'ABANDONED SITE' : `${town.name.toUpperCase()} · VILLAGE SITE`,
+      title: sc.shortLabel,
+      body: desc,
+      effects: sc.abandoned
+        ? ['Nothing of immediate use remains outside, though the silence feels unnatural.']
+        : ['The residents peer cautiously from behind shuttered windows before returning to their chores.'],
+      tone: sc.abandoned ? 'warn' : 'gold',
+    });
+  }
+
   private executeTownAction(action: TownPanelAction): void {
     if (action.kind === 'npc') {
       this.startNpcDialogue(action.npcId);
+      return;
+    }
+    if (action.kind === 'scenic') {
+      this.interactScenicBuilding(action.scenicId);
       return;
     }
     if (action.kind === 'exit_building') {
@@ -4308,6 +4457,13 @@ export class GameController {
       return;
     }
 
+    // 3b. Stepping into a Named Scenic Building's doorway inspects it (or starts its site dialogue!)
+    const scenicDoorway = findScenicBuildingDoorwayAt(layout, nx, ny);
+    if (scenicDoorway && leader.x === scenicDoorway.doorX && leader.y === scenicDoorway.doorY) {
+      this.interactScenicBuilding(scenicDoorway.id);
+      return;
+    }
+
     // 4. Walk onto tile if passable (walking past a doorstep on the street no longer yanks you inside!)
     if (!isTownTileWalkable(layout, town, this.state.world.flags, nx, ny)) return;
     this.stepTownLeaderTo(nx, ny);
@@ -4336,9 +4492,10 @@ export class GameController {
   }
 
   private moveInteriorInput(bid: BuildingId, dx: number, dy: number): void {
+    const town = getCurrentTown(this.state);
     const leader = this.getLeader();
-    if (!leader) return;
-    const layout = getBuildingInterior(bid);
+    if (!town || !leader) return;
+    const layout = getBuildingInterior(bid, town.id);
     const placedNpcs = this.getPlacedInteriorNpcs(bid);
 
     const nx = leader.x + dx;
@@ -4443,6 +4600,32 @@ export class GameController {
       return;
     }
 
+    // 2b. Clicked a Named Scenic Building -> walk to its doorstep & inspect / talk!
+    const scenic = findScenicBuildingAt(layout, tx, ty);
+    if (scenic) {
+      if (leader.x === scenic.doorX && leader.y === scenic.doorY) {
+        this.interactScenicBuilding(scenic.id);
+        return;
+      }
+      const path = findTownPath(
+        layout,
+        town,
+        this.state.world.flags,
+        leader.x,
+        leader.y,
+        scenic.doorX,
+        scenic.doorY,
+        false
+      );
+      if (path && path.length > 0) {
+        this.townAutoPath = path;
+        this.townPendingAction = { kind: 'scenic', scenicId: scenic.id };
+      } else if (Math.abs(leader.x - scenic.doorX) + Math.abs(leader.y - scenic.doorY) <= 1) {
+        this.interactScenicBuilding(scenic.id);
+      }
+      return;
+    }
+
     // 3. Clicked an interactive prop (Notice Board / Signpost)
     const prop = layout.props.find((p) => p.x === tx && p.y === ty && p.action);
     if (prop?.action) {
@@ -4512,9 +4695,10 @@ export class GameController {
   }
 
   private handleInteriorTileClick(bid: BuildingId, tx: number, ty: number): void {
+    const town = getCurrentTown(this.state);
     const leader = this.getLeader();
-    if (!leader) return;
-    const layout = getBuildingInterior(bid);
+    if (!town || !leader) return;
+    const layout = getBuildingInterior(bid, town.id);
     const placedNpcs = this.getPlacedInteriorNpcs(bid);
     if (tx < 0 || ty < 0 || tx >= layout.width || ty >= layout.height) return;
 
@@ -4650,7 +4834,7 @@ export class GameController {
 
     const bid = this.getCurrentBuildingId();
     if (bid) {
-      const layout = getBuildingInterior(bid);
+      const layout = getBuildingInterior(bid, town.id);
       const placedNpcs = this.getPlacedInteriorNpcs(bid);
 
       // Adjacent interior NPC (or directly across a 1-tile counter!)
@@ -4723,6 +4907,16 @@ export class GameController {
       return {
         label: `${verb}: ${bs?.name ?? atDoor.shortLabel} (Press W/↑ or E)`,
         action: { kind: 'building', buildingId: atDoor.buildingId },
+      };
+    }
+
+    // Standing directly at a Scenic Village Site's Doorstep
+    const atScenicDoor = findScenicBuildingDoorAt(layout, leader.x, leader.y);
+    if (atScenicDoor) {
+      const verb = atScenicDoor.dialogueNpcId ? 'Investigate' : 'Inspect';
+      return {
+        label: `${verb}: ${atScenicDoor.shortLabel} (Press W/↑ or E)`,
+        action: { kind: 'scenic', scenicId: atScenicDoor.id },
       };
     }
 
@@ -15208,6 +15402,9 @@ export class GameController {
     actor.facing = this.computeFacing(actor.x, actor.y, target.x, target.y, actor.facing);
     const holdingTorch = this.isMemberHoldingOffhandTorch(actor);
     let bonus = getMemberAttackBonus(actor, isMeleeStrike, holdingTorch);
+    const starveDaysAtk = this.state.world.overworld?.starvationDays ?? 0;
+    if (starveDaysAtk >= 2) bonus -= 2;
+    else if (starveDaysAtk === 1) bonus -= 1;
     const darkPenalty = this.isPartyInDarkness() ? -4 : 0;
     bonus += darkPenalty;
 

@@ -1663,6 +1663,13 @@ export class HudController {
       const carBadge = ow.activeCaravan
         ? `<span class="top-stat" style="border-color:#7dffb2;"><span style="color:#7dffb2;font-weight:bold;">CARAVAN &rarr; ${esc(state.world.towns[ow.activeCaravan.toTownId]?.name ?? '')}</span></span>`
         : '';
+      const starveDays = ow.starvationDays ?? 0;
+      const starveBadge =
+        starveDays >= 2
+          ? `<span class="top-stat" style="border-color:var(--accent-red);background:rgba(255,91,91,0.18);" title="STARVING (Day ${starveDays} without food): 1d4–1d6 daily HP loss, 45% slower travel, hireling desertion risk &amp; -2 ATK! Press [F] Forage or reach a Town!"><span class="val-red">☠ STARVING (D${starveDays})</span></span>`
+          : starveDays === 1
+            ? `<span class="top-stat" style="border-color:var(--accent-orange);background:rgba(255,142,60,0.15);" title="FAMISHED (Day 1 without food): 1d3 daily HP loss, 45% slower travel &amp; -1 ATK! Press [F] Forage or reach a Town!"><span class="val-orange">⚠ FAMISHED</span></span>`
+            : '';
       this.topBarEl.innerHTML = `
         <div class="top-group">
           <span class="top-stat"><span class="val-gold">HEXCRAWL ATLAS</span> <span class="label" style="margin-left:4px;color:var(--accent-cyan);">· ${esc(terrain.label.toUpperCase())}</span></span>
@@ -1670,6 +1677,7 @@ export class HudController {
           <span class="top-stat" title="${esc(wm.label)}: ${esc(wm.flavor)}"><span class="tod-pill" style="color:${wm.color};border-color:${wm.color};">${wm.icon} ${wm.shortLabel}</span></span>
           ${celPill}
           <span class="top-stat"><span class="label">RATIONS</span> <span class="${state.supplies.rations < 4 ? 'val-red' : 'val-gold'}">${state.supplies.rations}${(state.supplies.heartyRations ?? 0) > 0 ? `+${state.supplies.heartyRations}★` : ''}</span></span>
+          ${starveBadge}
           <span class="top-stat"><span class="label">PURSE</span> <span class="val-gold">${state.treasuryGp} GP</span></span>
           ${
             state.carriedGp > 0 || state.delveMonsterXp > 0
@@ -3495,12 +3503,13 @@ export class HudController {
 
   private renderInteriorStationNav(buildingId: BuildingId, activeStation: InteriorStationId | null): string {
     const insideBid = this.controller.getCurrentBuildingId();
-    if (insideBid !== buildingId) return '';
-    const layout = getBuildingInterior(buildingId);
+    const town = getCurrentTown(this.controller.state);
+    if (insideBid !== buildingId || !town) return '';
+    const layout = getBuildingInterior(buildingId, town.id);
     const pills = layout.stations
       .map(
         (st) =>
-          `<button type="button" class="btn btn-sm ${activeStation === st.id ? 'btn-gold active' : ''}" data-action="select-station" data-station-id="${st.id}">${esc(st.shortLabel)}</button>`
+          `<button type="button" class="btn btn-sm ${st.dungeonPortal ? 'btn-danger' : activeStation === st.id ? 'btn-gold active' : ''}" data-action="select-station" data-station-id="${st.id}">${esc(st.shortLabel)}</button>`
       )
       .join('');
     return `
@@ -3519,16 +3528,16 @@ export class HudController {
   private renderInteriorLobbyGuide(buildingId: BuildingId): string {
     const town = getCurrentTown(this.controller.state)!;
     const bState = town.buildings[buildingId];
-    const layout = getBuildingInterior(buildingId);
+    const layout = getBuildingInterior(buildingId, town.id);
     const stationRows = layout.stations
       .map(
         (st) => `
           <div class="town-row">
             <div class="town-row-info">
-              <span class="town-row-title" style="color:var(--accent-gold)">${esc(st.shortLabel)}</span>
+              <span class="town-row-title" style="color:${st.dungeonPortal ? '#ff9f68' : 'var(--accent-gold)'}">${esc(st.shortLabel)}</span>
               <span class="town-row-sub">${esc(st.label)}</span>
             </div>
-            <button type="button" class="btn btn-sm btn-gold" data-action="select-station" data-station-id="${st.id}">Go Here</button>
+            <button type="button" class="btn btn-sm ${st.dungeonPortal ? 'btn-danger' : 'btn-gold'}" data-action="select-station" data-station-id="${st.id}">${st.dungeonPortal ? 'Descend' : 'Go Here'}</button>
           </div>
         `
       )
@@ -4994,8 +5003,23 @@ export class HudController {
     const nextPop = b.level === 0 ? 10 : b.level === 1 ? 20 : b.level === 2 ? 38 : null;
     const nextRent = b.level === 0 ? 4 : b.level === 1 ? 10 : b.level === 2 ? 22 : null;
 
+    const goldenGrainSecret =
+      town.id === 'orlane' && buildingId === 'cottage_4'
+        ? `
+          <div class="section-title">Golden Grain Taproom &amp; Cellar (N1 #6)</div>
+          <div class="town-row" style="border-color:#c86442;background:#1d1414;">
+            <div class="town-row-info">
+              <span class="town-row-title" style="color:#ffae7a">Rug-Hidden Cellar Trapdoor</span>
+              <span class="town-row-sub">Beneath the ragged crimson rug in the east backroom lies a stout iron-ringed trapdoor leading straight down into the Reptile Cult’s smuggling tunnels and beneath the Temple of Merikka.</span>
+            </div>
+            <button type="button" class="btn btn-sm btn-danger" data-action="descend" data-dungeon-id="orlane_cult_hq">Descend</button>
+          </div>
+        `
+        : '';
+
     return `
       ${this.renderBuildingHeader(b)}
+      ${goldenGrainSecret}
       <div class="section-title">Civic Housing &amp; Tenancy</div>
       <div class="town-row">
         <div class="town-row-info">

@@ -822,6 +822,7 @@ export const CLASSIC_6_NPCS: Record<string, NpcDefinition> = {
     sprite: 'thief',
     attitude: 'Wary',
     townId: 'orlane',
+    buildingId: 'cottage_4',
     entryRules: [
       { condition: { questStatus: { questId: 'quest_n1_reptile_god', status: 'claimed' } }, nodeId: 'freed' },
       { condition: { flag: 'n1_golden_grain_exposed' }, nodeId: 'exposed' },
@@ -829,7 +830,7 @@ export const CLASSIC_6_NPCS: Record<string, NpcDefinition> = {
     nodes: {
       root: {
         id: 'root',
-        text: 'A thin, overly eager man stands outside the cheerless Golden Grain Inn. For a split second, his right palm brushes his forehead in a strange gesture. “Ah—wealthy travelers! Come inside! My cook Snigrot just tapped a complimentary cask of our finest dark ale, and we have private rooms with stout locks…”',
+        text: 'Behind the dimly lit bar of the Golden Grain Inn stands a thin, overly eager innkeeper. For a split second, his right palm brushes his forehead in a strange gesture. “Ah—wealthy travelers! Welcome! My cook Snigrot just tapped a complimentary cask of our finest dark ale, and we have private rooms in the back…”',
         choices: [
           {
             label: 'Examine the “complimentary” tankard carefully before drinking.',
@@ -839,7 +840,7 @@ export const CLASSIC_6_NPCS: Record<string, NpcDefinition> = {
               { type: 'set_flag', key: 'n1_golden_grain_exposed', value: true },
               {
                 type: 'log',
-                text: 'CLUE! Bitter sleep-sedative coats the rim of Bertram’s house ale—and muddy boot-tracks lead to a cellar trapdoor right beside the Golden Grain Inn!',
+                text: 'CLUE! Bitter sleep-sedative coats the rim of Bertram’s house ale—and muddy boot-tracks lead straight into the back room toward a loose rug hiding a Cellar Trapdoor!',
                 tone: 'gold',
               },
             ],
@@ -853,7 +854,7 @@ export const CLASSIC_6_NPCS: Record<string, NpcDefinition> = {
               { type: 'set_flag', key: 'n1_golden_grain_exposed', value: true },
               {
                 type: 'log',
-                text: 'CULT SIGN LEARNED! Your palm-to-forehead bluff fools Bertram—he whispers that the cellar tunnels connect straight to the cultists and the Temple of Merikka!',
+                text: 'CULT SIGN LEARNED! Your palm-to-forehead bluff fools Bertram—he points straight to the rug-hidden Cellar Trapdoor in the back room leading to Snigrot’s tunnels!',
                 tone: 'magic',
               },
             ],
@@ -864,23 +865,47 @@ export const CLASSIC_6_NPCS: Record<string, NpcDefinition> = {
       },
       sniffed_ale: {
         id: 'sniffed_ale',
-        text: 'A faint, chalky bitterness hangs over the foam—a potent sleep-draught! Bertram’s smile vanishes into a cold hiss as he steps back toward the cellar trapdoor beside the inn. “Meddling fools… Abramo and Derek Desleigh will hear of this!”',
-        choices: [{ label: 'We found the cellar trapdoor beside the inn!' }],
+        text: 'A faint, chalky bitterness hangs over the foam—a potent sleep-draught! Bertram’s smile vanishes into a cold hiss as he backs away from the east backroom door. “Meddling fools… Abramo and Derek Desleigh will hear of this!”',
+        choices: [{ label: 'Check the rug-hidden Cellar Trapdoor in the east backroom!' }],
       },
       bluffed: {
         id: 'bluffed',
-        text: 'Bertram’s eyes widen in reverent relief. “Forgive me, brethren! I didn’t know High Cleric Abramo sent reinforcements from Hookhill! The cellar trapdoor right beside my east wall leads straight down to Snigrot’s tunnels—and remember the palm-to-forehead sign if you meet the Temple’s undead guards!”',
-        choices: [{ label: 'Nod silently and inspect the cellar trapdoor.' }],
+        text: 'Bertram’s eyes widen in reverent relief. “Forgive me, brethren! I didn’t know High Cleric Abramo sent reinforcements! The rug-hidden Cellar Trapdoor in the northeast backroom right through that archway leads straight down to Snigrot’s tunnels—and remember the palm-to-forehead sign for the Temple’s undead guards!”',
+        choices: [{ label: 'Nod silently and head into the backroom.' }],
       },
       exposed: {
         id: 'exposed',
-        text: 'Bertram glares from the shuttered doorway of the Golden Grain. The cellar trapdoor beside his east wall sits ready if you wish to descend into Snigrot & Derek Desleigh’s ambush tunnels.',
-        choices: [{ label: 'We’ll settle this below.' }],
+        text: 'Bertram glares sullenly behind the bar. Through the east doorway lies the loose rug covering the Cellar Trapdoor down into Snigrot & Derek Desleigh’s ambush tunnels.',
+        choices: [{ label: 'Head for the backroom trapdoor.' }],
       },
       freed: {
         id: 'freed',
-        text: 'With Explictica Defilus dead, the Golden Grain stands shuttered under Mayor Ormond’s guard—never again will travelers be drugged and abducted from its beds.',
+        text: 'With Explictica Defilus dead, the Golden Grain stands seized under Mayor Ormond’s guard—never again will travelers be drugged and abducted from its beds.',
         choices: [{ label: 'Good riddance.' }],
+      },
+    },
+  },
+
+  n1_temple_front_door: {
+    id: 'n1_temple_front_door',
+    name: 'Temple of Merikka (#21 Hilltop Doors)',
+    title: 'Corrupted Cult Stronghold',
+    sprite: 'cleric',
+    attitude: 'Hostile',
+    townId: 'orlane',
+    nodes: {
+      root: {
+        id: 'root',
+        text: 'Heavy granite walls crown the twenty-foot northeast hill of Orlane. Through the tall bronze front doors of the Temple of Merikka drift sickly-sweet dark incense, low chanting, and the low growl of chained wolves. High Cleric Abramo, Misha Devi, and their Reptile Cult hold the sanctuary—and captive villagers—within!',
+        choices: [
+          {
+            label: 'Push open the bronze doors and storm the Temple of Merikka!',
+            tag: 'Enter N1 Sanctum',
+            tone: 'gold',
+            effects: [{ type: 'descend_dungeon', dungeonId: 'orlane_cult_hq', depth: 1 }],
+          },
+          { label: 'Step back down the hill and prepare first.' },
+        ],
       },
     },
   },

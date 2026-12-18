@@ -1,6 +1,7 @@
 import {
   TownBuildingPlot,
   TownMapLayout,
+  TownScenicBuilding,
   TownState,
   TownStreetNpc,
   TownTileKind,
@@ -1792,52 +1793,55 @@ const KOTA_HUTAN_LAYOUT: TownMapLayout = {
 };
 
 // ============================================================================
-// 7. ORLANE — Module-Accurate N1 "Against the Cult of the Reptile God" Village (36x24)
-// Replicates Douglas Niles's exact N1 geography:
-// - Mid-West Creek -> West Bridge (10,10) -> Central Mill Pond (16..21,6..10) -> Outflow Stream -> East Bridge (22,15)
-// - Elm Grove (#27, Ramne & Whiskers) in WNW, Temple of Merikka (#21) atop NE stone terrace hill
-// - Slumbering Serpent (#25) N of West Bridge; Golden Grain (#6), Stables (#8), Mayor (#10), Smithy (#15) along Main Road
-// - Constable (#2), Jeweler (#7), Village Store (#12), Dorian & Llywillan (#9), Carpenter (#14) south of Main Road
+// 7. ORLANE — Complete Module-Accurate N1 Village (44x28, ALL 27 N1 Locations!)
+// Replicates Douglas Niles's complete Village of Orlane map (locations #1–#27):
+// - Mid-West Creek -> West Bridge (11,11) -> Mill Dam (#26) -> Central Pond (21..27,7..11) -> Stream (27,12..27) -> East Bridge (27,16)
+// - ALL 26 physical buildings (14 interactive town buildings + 12 named farmhouses/shops/ruins) + #27 Grove of Stately Elms!
+// - Golden Grain Cellar Trapdoor is INSIDE #6 Golden Grain Inn; #21 Temple of Merikka is entered via its FRONT DOOR!
 // ============================================================================
 const ORLANE_GRID = parseTownGrid([
-  'TTTTTTTTTT:TTTTTTTTTTTTT#########TTT', // y=0  Dim Forest North Border & NE Temple Hill Rim
-  'TT...TT...:.............#.......#..T', // y=1  North Farm Road (x=10) & Temple Terrace (x=25..31)
-  'T.........:.............#.......#..T', // y=2  #23 Clayborn Farm (11..14) · #26 Millhouse (16..19) · #21 Temple (26..30)
-  'T.TTTTTT..:.............#.......#..T', // y=3
-  'T.TT..TT..:.............#.......#..T', // y=4  #27 Grove of Stately Elms (WNW)
-  'T.T....T..:::::::::::...#..:::..#..T', // y=5  North Pond Lane (doors #23, #26) · Temple Courtyard (door 28,5 · portal 26,5)
-  'T.T..g.T..:.....~~~~~~..#...::..#..T', // y=6  #25 Slumbering Serpent (11..14) · Mill Pond (16..21)
-  'T.T....T..:.....~~~~~~..####::###..T', // y=7  Elm Grove Clearing (Ramne at 4,7) · Temple Hill South Gate (28..29,7)
-  'T.T....::::.....~~~~~~......:::....T', // y=8  Footpath into Elm Grove · #20 Vilma's Cottage (24..27) · Temple Lane -> x=30
-  'T.TTTTTT..:::::.~~~~~~........:....T', // y=9  Slumbering Serpent Door Lane (12,9) · Temple Lane (x=30)
-  '~~~~~~~~~~B~~~~~~~~~~~........:....T', // y=10 West Creek -> West Bridge (10,10) -> Mill Dam & Pond
-  'T.........:..........~~.:::::::....T', // y=11 East Bank Spur to #20 Vilma's Cottage (25,11)
-  'T..g......:...........~.......:....T', // y=12 #4 Dairy Garden · #6 Golden Grain (11..14) · #8 Stables (16..18) · #10 Mayor (19..21) · #15 Smithy (24..27)
-  'T..g......:...........~.......:....T', // y=13
-  'T.........:...........~.......:....T', // y=14 #16 Foaming Mug Ruin (29,14)
-  '::::::::::::::::::::::B:::::::::::::', // y=15 Main Hochoch-Orlane-Hookhill Caravan Road · East Bridge (22,15) · W/E Crossroads (10,15 & 30,15)
-  'T.........:...........~.......:....T', // y=16 #5 Galen Weaver (11,16)
-  'T.........:...........~.......:....T', // y=17
-  'T.........:...........~.......:....T', // y=18 #2 Constable (6..9) · #7 Jeweler (11..14) · #12 Store (16..18) · #9 Elven Cottage (19..21) · #14 Carpenter (25..28)
-  'T.........:...........~.......:....T', // y=19
-  'T.........:...........~.......:....T', // y=20
-  'T....:::::::::::::::::B::::::::....T', // y=21 South Village Lane (doors #2, #7, #12, #9, #14) & Footbridge (22,21)
-  'TT...g....:...........~.......:...TT', // y=22 South Farm Road (x=30)
-  'TTTTTTTTTTTTTTTTTTTTTT~TTTTTTT:TTTTT', // y=23 Southern Fens & Rushmoors Outflow Stream
+  'TTTTTTTTTTT:TTTTTTTTTTTTTTTTT###########TTTT', // y=0  Dim Forest North Border & NE Temple Hill Rim
+  'TT...TT....:.................#.........#...T', // y=1  North Farm Road (x=11) & Temple Terrace (x=30..38)
+  'T..........:.................#.........#...T', // y=2  #24 Aband.Farm (6..9) · #23 Clayborn (12..15) · #22 Cult Farm (21..24) · #21 Temple (32..36)
+  'T..........:.................#.........#...T', // y=3
+  'T..........:.................#.........#...T', // y=4
+  'T.TTTTTT...::::::::::::::::..#...:::...#...T', // y=5  North Pond Lane (doors #24, #23, #22) · Temple Courtyard (door 34,5)
+  'T.TT..TT...:.................#....::...#...T', // y=6  #27 Grove of Stately Elms (WNW, x=1..9)
+  'T.T....T...:........~~~~~~~..#####::####...T', // y=7  #25 Slumbering Serpent (12..15) · #26 Mill (17..19) · Mill Pond (20..26) · Temple Gate (34..35,7)
+  'T.T..g.T...:........~~~~~~~......::::......T', // y=8  Elm Grove Clearing (Ramne at 4,8) · #20 Vilma (28..30) · #19 Hog Farm (32..34) · Temple Lane (x=36)
+  'T.T....:::::........~~~~~~~.........:......T', // y=9  Footpath into Elm Grove
+  'T.TTTTTT...::::::::.~~~~~~~.........:......T', // y=10 Slumbering Serpent (13,10) & Millhouse (18,10) Lane
+  '~~~~~~~~~~~B~~~~~~~~~~~~~~~.........:......T', // y=11 West Creek -> West Bridge (11,11) -> Mill Dam & Pond
+  'T..........:...............~:::::::::......T', // y=12 East Bank Spur to #20 Vilma (29,12) & #19 Hog Farm (33,12)
+  'T..........:...............~........:......T', // y=13 #4 Dairy (4..7) · #6 Golden Grain (12..15) · #8 Stables (16..18) · #10 Mayor (19..21) · #11 Tailor (23..25) · #15 Smith (29..31) · #16 Foaming Mug (32..35) · #18 Widow (37..40)
+  'T..g.......:...............~........:......T', // y=14
+  'T..g.......:...............~........:......T', // y=15
+  ':::::::::::::::::::::::::::B::::::::::::::::', // y=16 Main Hochoch-Orlane-Hookhill Caravan Road · W X-rds (11,16) · East Bridge (27,16) · E X-rds (36,16)
+  'T..........:...............~........:......T', // y=17
+  'T..........:...............~........:......T', // y=18
+  'T..........:...............~........:......T', // y=19 #1 Twaine (3..6) · #2 Constable (7..10) · #5 Weaver (12..14) · #7 Jeweler (15..17) · #12 Store (18..20) · #9 Elven (21..23) · #13 Cult Farm (24..26) · #14 Carp (31..34) · #17 Decrepit (37..40)
+  'T..........:...............~........:......T', // y=20
+  'T..........:...............~........:......T', // y=21
+  'T..::::::::::::::::::::::::B::::::::::::::.T', // y=22 South Village Lane (all S-row doors) & South Footbridge (27,22)
+  'T..........:...............~........:......T', // y=23 #3 Empty Barracks (7..10, y=23..25) directly behind #2 Constable!
+  'T..........:...............~........:......T', // y=24
+  'T..........:...............~........:......T', // y=25
+  'T.....::::::...............~........:......T', // y=26 Rear Barracks Walk (#3 door at 8,26) · South Farm Road (x=36)
+  'TTTTTTTTTTTTTTTTTTTTTTTTTTT~TTTTTTTT:TTTTTTT', // y=27 Southern Fens & Rushmoors Outflow Stream
 ]);
 
 const ORLANE_LAYOUT: TownMapLayout = {
   townId: 'orlane',
   style: 'village',
-  width: 36,
-  height: 24,
-  spawnX: 10,
-  spawnY: 15,
+  width: 44,
+  height: 28,
+  spawnX: 11,
+  spawnY: 16,
   gateTiles: [
-    { x: 0, y: 15 },
-    { x: 1, y: 15 },
-    { x: 34, y: 15 },
-    { x: 35, y: 15 },
+    { x: 0, y: 16 },
+    { x: 1, y: 16 },
+    { x: 42, y: 16 },
+    { x: 43, y: 16 },
   ],
   gateLabel: 'Hochoch–Hookhill Caravan Road (World Map)',
   tiles: ORLANE_GRID,
@@ -1845,250 +1849,415 @@ const ORLANE_LAYOUT: TownMapLayout = {
     // #23 Prosperous Farmhouse & Barn (Alan & Marieke Clayborn) — NW, E of N Farm Rd
     {
       buildingId: 'cottage_1',
-      x: 11,
+      x: 12,
       y: 2,
       w: 4,
       h: 3,
-      doorX: 12,
+      doorX: 13,
       doorY: 5,
       roofColor: '#5c4b34',
       roofHighlight: '#856e4d',
       wallStyle: 'timber',
-      shortLabel: 'Clayborn Farm',
+      shortLabel: '#23 Clayborn Farm',
     },
-    // #26 Millhouse & Pond Dam (Kenton Miller) — N/W shore of Central Mill Pond
-    {
-      buildingId: 'cottage_2',
-      x: 16,
-      y: 2,
-      w: 4,
-      h: 3,
-      doorX: 17,
-      doorY: 5,
-      roofColor: '#4c5e6e',
-      roofHighlight: '#6f879c',
-      wallStyle: 'timber',
-      shortLabel: 'Kenton’s Mill',
-    },
-    // #21 Temple of Merikka — Atop elevated NE stone terrace hill!
+    // #21 Temple of Merikka — Atop elevated NE stone terrace hill (enter via Front Door!)
     {
       buildingId: 'temple',
-      x: 26,
+      x: 32,
       y: 2,
       w: 5,
       h: 3,
-      doorX: 28,
+      doorX: 34,
       doorY: 5,
       roofColor: '#4b5a69',
       roofHighlight: '#7c92a6',
       wallStyle: 'shrine',
-      shortLabel: 'Temple of Merikka',
+      shortLabel: '#21 Temple of Merikka',
     },
     // #25 Inn of the Slumbering Serpent (Belba & Ollwin Cralloon) — Center-NW, N of West Bridge
     {
       buildingId: 'tavern',
-      x: 11,
-      y: 6,
+      x: 12,
+      y: 7,
       w: 4,
       h: 3,
-      doorX: 12,
-      doorY: 9,
+      doorX: 13,
+      doorY: 10,
       roofColor: '#2f6a4f',
       roofHighlight: '#4b9e76',
       wallStyle: 'timber',
-      shortLabel: 'Slumbering Serpent',
+      shortLabel: '#25 Slumbering Serpent',
+    },
+    // #26 Millhouse, Waterwheel & Pond Dam (Kenton Miller) — W shore of Central Mill Pond
+    {
+      buildingId: 'cottage_2',
+      x: 17,
+      y: 7,
+      w: 3,
+      h: 3,
+      doorX: 18,
+      doorY: 10,
+      roofColor: '#4c5e6e',
+      roofHighlight: '#6f879c',
+      wallStyle: 'timber',
+      shortLabel: '#26 Kenton’s Mill',
     },
     // #20 Small, Neatly Kept Cottage (Vilma Merridie) — E bank of stream below Temple Hill
     {
       buildingId: 'apothecary',
-      x: 24,
-      y: 8,
-      w: 4,
+      x: 28,
+      y: 9,
+      w: 3,
       h: 3,
-      doorX: 25,
-      doorY: 11,
+      doorX: 29,
+      doorY: 12,
       roofColor: '#3f7356',
       roofHighlight: '#62a680',
       wallStyle: 'timber',
-      shortLabel: 'Vilma’s Cottage',
+      shortLabel: '#20 Vilma’s Cottage',
     },
-    // #6 The Golden Grain Inn (Bertram Beswill — Cult Front!) — NE corner of West Crossroads
+    // #6 The Golden Grain Inn (Bertram Beswill & Cellar Trapdoor INSIDE!) — NE corner of West Crossroads
     {
       buildingId: 'cottage_4',
-      x: 11,
-      y: 12,
+      x: 12,
+      y: 13,
       w: 4,
       h: 3,
-      doorX: 12,
-      doorY: 15,
+      doorX: 13,
+      doorY: 16,
       roofColor: '#8f6924',
       roofHighlight: '#c9983c',
       wallStyle: 'timber',
-      shortLabel: 'Golden Grain Inn',
+      shortLabel: '#6 Golden Grain Inn',
     },
     // #8 Livery Stable (Kilian Gade) — SW of Central Pond
     {
       buildingId: 'stables',
       x: 16,
-      y: 12,
+      y: 13,
       w: 3,
       h: 3,
       doorX: 17,
-      doorY: 15,
+      doorY: 16,
       roofColor: '#754e2c',
       roofHighlight: '#a67346',
       wallStyle: 'timber',
-      shortLabel: 'Livery Stable',
+      shortLabel: '#8 Livery Stable',
     },
-    // #10 Mayor Zakarias Ormond's Residence — Center-S, West bank of stream
+    // #10 Mayor Zakarias Ormond's Residence — Center-S, W of stream
     {
       buildingId: 'house',
       x: 19,
-      y: 12,
+      y: 13,
       w: 3,
       h: 3,
       doorX: 20,
-      doorY: 15,
+      doorY: 16,
       roofColor: '#485a7a',
       roofHighlight: '#6f87b3',
       wallStyle: 'manor',
-      shortLabel: 'Mayor’s Manor',
+      shortLabel: '#10 Mayor’s Manor',
     },
     // #15 Blacksmith's Shop (Charmed Giant Smith) — NE of East Bridge
     {
       buildingId: 'blacksmith',
-      x: 24,
-      y: 12,
-      w: 4,
+      x: 29,
+      y: 13,
+      w: 3,
       h: 3,
-      doorX: 25,
-      doorY: 15,
+      doorX: 30,
+      doorY: 16,
       roofColor: '#5c3328',
       roofHighlight: '#8c5242',
       wallStyle: 'stone',
-      shortLabel: 'Blacksmith',
+      shortLabel: '#15 Blacksmith',
     },
     // #2 Constable's Quarters (Grover Ruskadal — Cultist!) — SW corner of West Crossroads
     {
       buildingId: 'watch',
-      x: 6,
-      y: 18,
+      x: 7,
+      y: 19,
       w: 4,
       h: 3,
       doorX: 8,
-      doorY: 21,
+      doorY: 22,
       roofColor: '#3a4a63',
       roofHighlight: '#5c7294',
       wallStyle: 'stone',
-      shortLabel: 'Constable',
+      shortLabel: '#2 Constable',
     },
     // #7 Jeweler & Moneychanger (Haskali Ull & spy Wylie Dunn) — S of Main Road
     {
       buildingId: 'bank',
-      x: 11,
-      y: 18,
-      w: 4,
+      x: 15,
+      y: 19,
+      w: 3,
       h: 3,
-      doorX: 13,
-      doorY: 21,
+      doorX: 16,
+      doorY: 22,
       roofColor: '#7d652a',
       roofHighlight: '#b59443',
       wallStyle: 'stone',
-      shortLabel: 'Jeweler/Vault',
+      shortLabel: '#7 Jeweler/Vault',
     },
-    // #12 Village Store (Finla — Charmed Cultist!) — S-Center opposite Stables
+    // #12 Village Store (Finla — Charmed Cultist!) — S-Center opposite #8 Stables
     {
       buildingId: 'outfitter',
-      x: 16,
-      y: 18,
+      x: 18,
+      y: 19,
       w: 3,
       h: 3,
-      doorX: 17,
-      doorY: 21,
+      doorX: 19,
+      doorY: 22,
       roofColor: '#694e34',
       roofHighlight: '#96724f',
       wallStyle: 'timber',
-      shortLabel: 'Village Store',
+      shortLabel: '#12 Village Store',
     },
-    // #9 Small Cottage (Dorian & Llywillan — Elven Scouts!) — Opposite Mayor's Residence
+    // #9 Small Cottage (Dorian & Llywillan — Elven Scouts!) — Opposite #10 Mayor
     {
       buildingId: 'cottage_3',
-      x: 19,
-      y: 18,
+      x: 21,
+      y: 19,
       w: 3,
       h: 3,
-      doorX: 20,
-      doorY: 21,
+      doorX: 22,
+      doorY: 22,
       roofColor: '#386352',
       roofHighlight: '#57967d',
       wallStyle: 'timber',
-      shortLabel: 'Elven Cottage',
+      shortLabel: '#9 Elven Cottage',
     },
     // #14 Carpenter's Shop (Recently Charmed Carpenter) — SW corner of East Crossroads
     {
       buildingId: 'carpenter',
-      x: 25,
-      y: 18,
+      x: 31,
+      y: 19,
       w: 4,
       h: 3,
-      doorX: 27,
-      doorY: 21,
+      doorX: 33,
+      doorY: 22,
       roofColor: '#735334',
       roofHighlight: '#a3784e',
       wallStyle: 'timber',
-      shortLabel: 'Carpenter',
+      shortLabel: '#14 Carpenter',
+    },
+  ],
+  scenicBuildings: [
+    // #1 Pleasant Farmhouse & Barn (Hewitt Twaine — Normal) — SW, S of Hochoch rd
+    {
+      id: 'orlane_b01_twaine',
+      x: 3,
+      y: 19,
+      w: 4,
+      h: 3,
+      doorX: 5,
+      doorY: 22,
+      roofColor: '#6b4d32',
+      roofHighlight: '#966e49',
+      wallStyle: 'timber',
+      shortLabel: '#1 Twaine Farm',
+      description: 'Hewitt Twaine’s tidy farmhouse & barn. The polite farmer peeks through the door chain: “Mind the roads after dusk, strangers—and stay at the Slumbering Serpent, not the Golden Grain.”',
+    },
+    // #3 Empty Caravan-Guard Barracks — SW directly behind #2 Constable
+    {
+      id: 'orlane_b03_barracks',
+      x: 7,
+      y: 23,
+      w: 4,
+      h: 3,
+      doorX: 8,
+      doorY: 26,
+      roofColor: '#45484f',
+      roofHighlight: '#676c75',
+      wallStyle: 'stone',
+      shortLabel: '#3 Empty Barracks',
+      abandoned: true,
+      description: 'An empty, dusty caravan-guard barracks behind Constable Grover’s Quarters (#2). Rusted bunks sit stripped bare—clearly no honest garrison patrols Orlane anymore.',
+    },
+    // #4 Dairy Farm (Nowell Graven — Normal, kindly) — W-SW, N of Hochoch rd
+    {
+      id: 'orlane_b04_dairy',
+      x: 4,
+      y: 13,
+      w: 4,
+      h: 3,
+      doorX: 6,
+      doorY: 16,
+      roofColor: '#5f5139',
+      roofHighlight: '#8c7754',
+      wallStyle: 'timber',
+      shortLabel: '#4 Graven Dairy',
+      description: 'Nowell Graven’s kindly dairy farm. Fresh milk churns sit neatly by the stoop while his five daughters hurry indoors at the sight of armed strangers. “Bless you, travelers—don’t trust the Constable (#2) or the Golden Grain (#6)!”',
+    },
+    // #5 Weaver's House & Shop (Galen Weaver — Friendly newlyweds) — SE of W Crossroads
+    {
+      id: 'orlane_b05_weaver',
+      x: 12,
+      y: 19,
+      w: 3,
+      h: 3,
+      doorX: 13,
+      doorY: 22,
+      roofColor: '#664a5e',
+      roofHighlight: '#946e89',
+      wallStyle: 'timber',
+      shortLabel: '#5 Weaver’s Shop',
+      dialogueNpcId: 'n1_galen_weaver',
+    },
+    // #11 Tailor Shop (Myron Tweed — Elderly frightened bachelor) — W bank, N of East Bridge
+    {
+      id: 'orlane_b11_tailor',
+      x: 23,
+      y: 13,
+      w: 3,
+      h: 3,
+      doorX: 24,
+      doorY: 16,
+      roofColor: '#4e596e',
+      roofHighlight: '#7484a3',
+      wallStyle: 'timber',
+      shortLabel: '#11 Tweed’s Tailor',
+      description: 'Elderly tailor Myron Tweed trembles behind bolted shutters, peering through a crack in the velvet curtains. “Please go away! I mind my stitches and ask no questions—and neither should you if you value your lives!”',
+    },
+    // #13 Rundown Farmhouse (Cultist farmer & son) — SW of East Bridge
+    {
+      id: 'orlane_b13_rundown',
+      x: 24,
+      y: 19,
+      w: 3,
+      h: 3,
+      doorX: 25,
+      doorY: 22,
+      roofColor: '#4c463c',
+      roofHighlight: '#6e6658',
+      wallStyle: 'timber',
+      shortLabel: '#13 Rundown Farm',
+      description: 'A weed-choked, destitute farmhouse whose windows are grimed with soot. A gaunt, dead-eyed farmer slams the door in your face—not before his right palm twitches briefly toward his forehead.',
+    },
+    // #16 Abandoned Foaming Mug Inn (3 Troglodytes staging cellar!) — NW corner of East Crossroads
+    {
+      id: 'orlane_b16_foaming_mug',
+      x: 32,
+      y: 13,
+      w: 4,
+      h: 3,
+      doorX: 33,
+      doorY: 16,
+      roofColor: '#4a3d35',
+      roofHighlight: '#6b594e',
+      wallStyle: 'timber',
+      shortLabel: '#16 Foaming Mug',
+      abandoned: true,
+      dialogueNpcId: 'n1_foaming_mug_tracks',
+    },
+    // #17 Decrepit Farmhouse & Barn (Abducted 9 mos ago) — Far SE, SE corner of East Crossroads
+    {
+      id: 'orlane_b17_decrepit',
+      x: 37,
+      y: 19,
+      w: 4,
+      h: 3,
+      doorX: 38,
+      doorY: 22,
+      roofColor: '#423f3b',
+      roofHighlight: '#615d57',
+      wallStyle: 'timber',
+      shortLabel: '#17 Decrepit Farm',
+      abandoned: true,
+      description: 'A sagging, abandoned farmhouse at the edge of the eastern road. The family who farmed these acres vanished nine months ago without a trace—overturned stools and splintered door bolts still scar the parlor.',
+    },
+    // #18 Farmhouse & Barn (Cultist Widow & 3 grown sons) — NE corner of East Crossroads
+    {
+      id: 'orlane_b18_widow',
+      x: 37,
+      y: 13,
+      w: 4,
+      h: 3,
+      doorX: 38,
+      doorY: 16,
+      roofColor: '#594a3b',
+      roofHighlight: '#806b56',
+      wallStyle: 'timber',
+      shortLabel: '#18 East Farmhouse',
+      description: 'A quiet farmhouse perched right on the road toward the Dim Forest and Rushmoors. Three broad-shouldered sons eye your party silently from the barn loft—charmed spies who aid the troglodytes’ midnight abductions.',
+    },
+    // #19 Proud Hog Farm (Normal, hostile/armed farmer) — E-Center, W of Temple Lane
+    {
+      id: 'orlane_b19_hogfarm',
+      x: 32,
+      y: 9,
+      w: 3,
+      h: 3,
+      doorX: 33,
+      doorY: 12,
+      roofColor: '#664a38',
+      roofHighlight: '#916b52',
+      wallStyle: 'timber',
+      shortLabel: '#19 Hog Farm',
+      description: 'A stout, mud-booted hog farmer steps out cradling a pitchfork. “Off my land! I don’t care if you’re cultists or Duke’s men—anyone creeps near my pens after sundown gets skewered!”',
+    },
+    // #22 Shabby Farmhouse & Vineyard (Recently charmed cultist family) — N of Mill Pond
+    {
+      id: 'orlane_b22_vineyard',
+      x: 21,
+      y: 2,
+      w: 4,
+      h: 3,
+      doorX: 22,
+      doorY: 5,
+      roofColor: '#59424f',
+      roofHighlight: '#826374',
+      wallStyle: 'timber',
+      shortLabel: '#22 Cult Vineyard',
+      description: 'Unpruned grapevines tangle around a shabby farmhouse north of the pond. Alan Clayborn (#23) saw this entire family vanish for ten days—now they sit staring blankly at their hearth, numbed by the Naga’s charm.',
+    },
+    // #24 Abandoned Farm (Vilma Merridie's former home) — Far NW, W of N Farm Rd
+    {
+      id: 'orlane_b24_old_farm',
+      x: 6,
+      y: 2,
+      w: 4,
+      h: 3,
+      doorX: 8,
+      doorY: 5,
+      roofColor: '#46433e',
+      roofHighlight: '#66625b',
+      wallStyle: 'timber',
+      shortLabel: '#24 Abandoned Farm',
+      abandoned: true,
+      description: 'Boards are nailed crookedly over the windows of elderly Vilma Merridie’s old family farmstead. Wild briars creep across the silent threshing yard.',
     },
   ],
   props: [
-    { x: 9, y: 14, kind: 'signpost', solid: true, action: 'map', label: 'West Crossroads (Hochoch ← · → Rushmoors)' },
-    { x: 14, y: 9, kind: 'notice_board', solid: true, action: 'quests', label: 'Slumbering Serpent Notice Post' },
-    { x: 15, y: 9, kind: 'lantern', solid: false },
-    { x: 9, y: 9, kind: 'lantern', solid: false },
-    { x: 21, y: 14, kind: 'lantern', solid: false },
-    { x: 23, y: 14, kind: 'lantern', solid: false },
-    { x: 29, y: 14, kind: 'crate_stack', solid: true, label: '#16 Abandoned Foaming Mug Inn (Boarded-Up Ruin)' },
-    { x: 28, y: 6, kind: 'lantern', solid: false },
-    { x: 5, y: 7, kind: 'lantern', solid: false },
-    { x: 4, y: 13, kind: 'well', solid: true, label: '#4 Graven Dairy Farm Well' },
-    { x: 31, y: 14, kind: 'signpost', solid: true, action: 'map', label: 'East Crossroads (To Hookhill & Rushmoors)' },
-    { x: 23, y: 9, kind: 'herb_garden', solid: false },
+    { x: 10, y: 15, kind: 'signpost', solid: true, action: 'map', label: 'West Crossroads (Hochoch ← · → Rushmoors)' },
+    { x: 15, y: 10, kind: 'notice_board', solid: true, action: 'quests', label: 'Slumbering Serpent Notice Post' },
+    { x: 16, y: 10, kind: 'lantern', solid: false },
+    { x: 10, y: 10, kind: 'lantern', solid: false },
+    { x: 22, y: 15, kind: 'lantern', solid: false },
+    { x: 28, y: 15, kind: 'lantern', solid: false },
+    { x: 34, y: 6, kind: 'lantern', solid: false },
+    { x: 5, y: 8, kind: 'lantern', solid: false },
+    { x: 3, y: 14, kind: 'well', solid: true, label: '#4 Graven Dairy Farm Well' },
+    { x: 35, y: 15, kind: 'signpost', solid: true, action: 'map', label: 'East Crossroads (To Hookhill & Rushmoors)' },
+    { x: 27, y: 10, kind: 'herb_garden', solid: false },
   ],
   streetNpcs: [
     // #27 Grove of Stately Elms — Hermit Wizard Ramne & Whiskers!
-    { npcId: 'n1_ramne_hermit', x: 4, y: 7 },
+    { npcId: 'n1_ramne_hermit', x: 4, y: 8 },
     // #23 Prosperous Farmhouse — Retired Ranger Alan Clayborn & Marieke
-    { npcId: 'n1_alan_clayborn', x: 13, y: 5 },
+    { npcId: 'n1_alan_clayborn', x: 14, y: 5 },
     // #26 Millhouse & Pond Dam — Kenton Miller
-    { npcId: 'n1_kenton_miller', x: 16, y: 5 },
-    // #6 The Golden Grain Inn — Cultist Innkeeper Bertram Beswill
-    { npcId: 'n1_bertram_beswill', x: 13, y: 15 },
-    // #5 Weaver's House — Friendly Newlywed Galen Weaver (SE of West Crossroads)
-    { npcId: 'n1_galen_weaver', x: 11, y: 16 },
+    { npcId: 'n1_kenton_miller', x: 19, y: 10 },
+    // #5 Weaver's House — Friendly Newlywed Galen Weaver
+    { npcId: 'n1_galen_weaver', x: 12, y: 17 },
     // #10 Mayor Zakarias Ormond outside his residence on Main Road
-    { npcId: 'n1_mayor_zakarias', x: 21, y: 15 },
+    { npcId: 'n1_mayor_zakarias', x: 21, y: 16 },
     // #9 Elven Scouts Dorian & Llywillan between their cottage & Mayor's Manor
-    { npcId: 'n1_dorian_llywillan', x: 20, y: 17 },
-    // #16 Abandoned Foaming Mug Inn — Suspicious tracks clue
-    { npcId: 'n1_foaming_mug_tracks', x: 29, y: 15 },
+    { npcId: 'n1_dorian_llywillan', x: 22, y: 17 },
   ],
-  portals: [
-    {
-      dungeonId: 'orlane_cult_hq',
-      depth: 1,
-      x: 15,
-      y: 14,
-      label: 'Golden Grain Cellar Trapdoor (N1)',
-      sublabel: 'Sneak down into Bertram & Snigrot’s kidnapping tunnels beneath the Golden Grain Inn!',
-    },
-    {
-      dungeonId: 'orlane_cult_hq',
-      depth: 1,
-      x: 26,
-      y: 5,
-      label: 'Temple of Merikka Sanctum (N1)',
-      sublabel: 'Confront High Cleric Abramo & Misha Devi inside the corrupted hill temple!',
-    },
-  ],
+  // Note: Golden Grain Cellar Trapdoor is INSIDE #6 Golden Grain Inn, and #21 Temple of Merikka is entered via its Front Door!
+  portals: [],
 };
 
 export const TOWN_MAPS: Record<string, TownMapLayout> = {
@@ -2153,6 +2322,42 @@ export function findBuildingDoorwayAt(
   return null;
 }
 
+export function findScenicBuildingAt(
+  layout: TownMapLayout,
+  x: number,
+  y: number
+): TownScenicBuilding | null {
+  for (const b of layout.scenicBuildings ?? []) {
+    if (x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h) {
+      return b;
+    }
+  }
+  return null;
+}
+
+export function findScenicBuildingDoorAt(
+  layout: TownMapLayout,
+  x: number,
+  y: number
+): TownScenicBuilding | null {
+  for (const b of layout.scenicBuildings ?? []) {
+    if (b.doorX === x && b.doorY === y) return b;
+  }
+  return null;
+}
+
+export function findScenicBuildingDoorwayAt(
+  layout: TownMapLayout,
+  x: number,
+  y: number
+): TownScenicBuilding | null {
+  for (const b of layout.scenicBuildings ?? []) {
+    const doorwayY = b.y + b.h - 1;
+    if (b.doorX === x && doorwayY === y) return b;
+  }
+  return null;
+}
+
 export function isTownGateTile(layout: TownMapLayout, x: number, y: number): boolean {
   return layout.gateTiles.some((g) => g.x === x && g.y === y);
 }
@@ -2189,6 +2394,11 @@ export function isTownTileWalkable(
     if (bState && (bState.level > 0 || bState.construction)) {
       return false;
     }
+  }
+
+  // Named village cottages, farms & boarded-up ruins are solid built structures
+  if (findScenicBuildingAt(layout, x, y)) {
+    return false;
   }
 
   // Solid props block walking (lampposts never block movement)

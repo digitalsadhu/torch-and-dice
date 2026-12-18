@@ -1030,6 +1030,26 @@ export interface TownDungeonPortal {
   requireFlag?: string;
 }
 
+export interface TownScenicBuilding {
+  id: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  doorX: number;
+  doorY: number;
+  roofColor: string;
+  roofHighlight: string;
+  wallStyle: 'timber' | 'stone' | 'manor' | 'shrine' | 'palisade';
+  shortLabel: string;
+  /** Optional NPC dialogue ID triggered when knocking/stepping into the front doorway. */
+  dialogueNpcId?: string;
+  /** Optional inspection description when no dialogue NPC is attached. */
+  description?: string;
+  /** True for boarded-up / decrepit ruins (#3 Barracks, #16 Foaming Mug, #17 & #24 Farms). */
+  abandoned?: boolean;
+}
+
 export interface TownMapLayout {
   townId: string;
   style: TownStyle;
@@ -1041,6 +1061,8 @@ export interface TownMapLayout {
   gateLabel: string;
   tiles: TownTileKind[][];
   buildings: TownBuildingPlot[];
+  /** Named village cottages, farms, and boarded-up ruins that complete a module's full map. */
+  scenicBuildings?: TownScenicBuilding[];
   props: TownProp[];
   streetNpcs: TownStreetNpc[];
   portals?: TownDungeonPortal[];
@@ -1107,7 +1129,8 @@ export type InteriorStationId =
   | 'stables_yard'
   | 'mage_study'
   | 'market_counter'
-  | 'walls_battlement';
+  | 'walls_battlement'
+  | 'cellar_trapdoor';
 
 export interface InteriorProp {
   x: number;
@@ -1132,6 +1155,8 @@ export interface InteriorStation {
   keeperName?: string;
   keeperX?: number;
   keeperY?: number;
+  /** Optional in-building dungeon entrance (e.g., Rug-Hidden Cellar Trapdoor inside Orlane's Golden Grain Inn!). */
+  dungeonPortal?: { dungeonId: string; depth?: number };
 }
 
 export interface InteriorSeatSlot {
@@ -1314,6 +1339,8 @@ export interface OverworldState {
   foundTreasureMaps?: string[];
   /** Buried overworld caches already unearthed. */
   dugTreasureMaps?: string[];
+  /** Consecutive days marching overland without rations (1 = Famished, 2 = Starving, 3+ = Lethal Exhaustion!). */
+  starvationDays?: number;
 }
 
 export type LocationRef =
@@ -1450,6 +1477,7 @@ export type DialogueEffect =
   | { type: 'curse_party' }
   | { type: 'damage_party'; amount: number; source: string }
   | { type: 'start_combat_with_speaker' }
+  | { type: 'descend_dungeon'; dungeonId: string; depth?: number }
   | { type: 'heal_party'; amount: number }
   | { type: 'status_party'; status: 'silenced' | 'stenched' | 'laughing' | 'blinded' | 'poisoned'; rounds?: number; message?: string }
   | { type: 'spawn_monsters'; kind: MonsterKind; count: number; name?: string }

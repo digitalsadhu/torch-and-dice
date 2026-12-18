@@ -15,6 +15,8 @@ import {
 import {
   findBuildingDoorAt,
   findBuildingPlotAt,
+  findScenicBuildingAt,
+  findScenicBuildingDoorAt,
   getActiveTownStreetNpcs,
   getTownMapLayout,
   isTownGateTile,
@@ -63,8 +65,8 @@ export class TownRenderer {
     const town = getCurrentTown(controller.state);
     if (!town) return null;
     const bid = controller.getCurrentBuildingId();
-    const w = bid ? getBuildingInterior(bid).width : getTownMapLayout(town.id).width;
-    const h = bid ? getBuildingInterior(bid).height : getTownMapLayout(town.id).height;
+    const w = bid ? getBuildingInterior(bid, town.id).width : getTownMapLayout(town.id).width;
+    const h = bid ? getBuildingInterior(bid, town.id).height : getTownMapLayout(town.id).height;
     const tx = Math.floor((px + this.cameraX) / TILE_PX);
     const ty = Math.floor((py + this.cameraY) / TILE_PX);
     if (tx < 0 || ty < 0 || tx >= w || ty >= h) return null;
@@ -80,7 +82,7 @@ export class TownRenderer {
     if (!town) return false;
     const bid = controller.getCurrentBuildingId();
     if (bid) {
-      const layout = getBuildingInterior(bid);
+      const layout = getBuildingInterior(bid, town.id);
       if (isInteriorExitTile(layout, tx, ty)) return true;
       if (findInteriorStationAt(layout, tx, ty)) return true;
       const placed = controller.getPlacedInteriorNpcs(bid);
@@ -88,7 +90,14 @@ export class TownRenderer {
       return false;
     }
     const layout = getTownMapLayout(town.id);
-    if (findBuildingPlotAt(layout, tx, ty) || findBuildingDoorAt(layout, tx, ty)) return true;
+    if (
+      findBuildingPlotAt(layout, tx, ty) ||
+      findBuildingDoorAt(layout, tx, ty) ||
+      findScenicBuildingAt(layout, tx, ty) ||
+      findScenicBuildingDoorAt(layout, tx, ty)
+    ) {
+      return true;
+    }
     if (isTownGateTile(layout, tx, ty)) return true;
     if (layout.props.some((p) => p.x === tx && p.y === ty && p.action)) return true;
     if (
@@ -372,6 +381,65 @@ export class TownRenderer {
       );
     }
 
+    const hoveredScenic = hoverTile
+      ? findScenicBuildingAt(layout, hoverTile.x, hoverTile.y) ??
+        findScenicBuildingDoorAt(layout, hoverTile.x, hoverTile.y)
+      : null;
+
+    for (const scenic of layout.scenicBuildings ?? []) {
+      const syntheticPlot: TownBuildingPlot = {
+        buildingId: 'cottage_1',
+        x: scenic.x,
+        y: scenic.y,
+        w: scenic.w,
+        h: scenic.h,
+        doorX: scenic.doorX,
+        doorY: scenic.doorY,
+        roofColor: scenic.roofColor,
+        roofHighlight: scenic.roofHighlight,
+        wallStyle: scenic.wallStyle,
+        shortLabel: scenic.shortLabel,
+      };
+      const syntheticState: TownState['buildings'][BuildingId] = {
+        id: 'cottage_1',
+        name: scenic.shortLabel,
+        level: 1,
+        maxLevel: 1,
+        unlocked: true,
+        description: scenic.description ?? scenic.shortLabel,
+      };
+      this.drawBuildingPlot(
+        ctx,
+        syntheticPlot,
+        syntheticState,
+        camX,
+        camY,
+        now,
+        scenic.abandoned ? 'day' : tod,
+        hoveredScenic?.id === scenic.id,
+        false,
+        false,
+        scenic.abandoned ? [] : lightPoints,
+        flicker,
+        cal.season === 'winter'
+      );
+      if (scenic.abandoned) {
+        // Draw nailed wooden planks over boarded-up ruin doorway!
+        const dx = scenic.doorX * TILE_PX - camX;
+        const dy = (scenic.y + scenic.h - 1) * TILE_PX - camY;
+        ctx.save();
+        ctx.strokeStyle = '#705130';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(dx + 12, dy + 10);
+        ctx.lineTo(dx + TILE_PX - 12, dy + TILE_PX - 6);
+        ctx.moveTo(dx + TILE_PX - 12, dy + 10);
+        ctx.lineTo(dx + 12, dy + TILE_PX - 6);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
     // 5. Props & Streetlamps
     const actionableQuests = Object.values(controller.state.world.quests).filter(
       (q) => q.townId === town.id && (q.status === 'available' || q.status === 'completed')
@@ -623,6 +691,11 @@ export class TownRenderer {
 
     const blocked = new Set<string>();
     for (const b of layout.buildings) {
+      for (let by = b.y; by < b.y + b.h; by++) {
+        for (let bx = b.x; bx < b.x + b.w; bx++) blocked.add(`${bx},${by}`);
+      }
+    }
+    for (const b of layout.scenicBuildings ?? []) {
       for (let by = b.y; by < b.y + b.h; by++) {
         for (let bx = b.x; bx < b.x + b.w; bx++) blocked.add(`${bx},${by}`);
       }
@@ -1263,6 +1336,10 @@ export class TownRenderer {
       ctx.fillStyle = bs && bs.level > 0 ? b.roofHighlight : 'rgba(180, 152, 92, 0.45)';
       ctx.fillRect(ox + b.x * scale, oy + b.y * scale, b.w * scale, b.h * scale);
     }
+    for (const b of layout.scenicBuildings ?? []) {
+      ctx.fillStyle = b.abandoned ? 'rgba(122, 114, 106, 0.72)' : b.roofHighlight;
+      ctx.fillRect(ox + b.x * scale, oy + b.y * scale, b.w * scale, b.h * scale);
+    }
 
     for (const g of layout.gateTiles) {
       ctx.fillStyle = '#ffd859';
@@ -1310,6 +1387,11 @@ export class TownRenderer {
           const bs = town.buildings[plot.buildingId];
           const status = bs?.level === 0 ? 'Unbuilt Plot — Click to Build' : `Lv ${bs?.level} — Click to Visit`;
           text = `${bs?.name ?? plot.shortLabel} (${status})`;
+        } else if (findScenicBuildingAt(layout, hoverTile.x, hoverTile.y) || findScenicBuildingDoorAt(layout, hoverTile.x, hoverTile.y)) {
+          const sc =
+            findScenicBuildingAt(layout, hoverTile.x, hoverTile.y) ??
+            findScenicBuildingDoorAt(layout, hoverTile.x, hoverTile.y)!;
+          text = `${sc.shortLabel} — Step into doorway or Click to ${sc.abandoned ? 'Inspect Ruin' : 'Knock & Talk'}`;
         } else if (isTownGateTile(layout, hoverTile.x, hoverTile.y)) {
           text = `${layout.gateLabel} — Click to Depart`;
         } else {
@@ -1420,7 +1502,7 @@ export class TownRenderer {
     viewH: number,
     hoverPos: { x: number; y: number } | null
   ): void {
-    const layout = getBuildingInterior(bid);
+    const layout = getBuildingInterior(bid, town.id);
     const bState = town.buildings[bid];
     const sceneKey = `${town.id}:${bid}`;
     this.updateInteriorCamera(sceneKey, layout, controller, viewW, viewH);
@@ -1573,13 +1655,56 @@ export class TownRenderer {
 
       ctx.fillStyle = active
         ? 'rgba(98, 229, 255, 0.24)'
-        : hovered
-          ? 'rgba(255, 216, 89, 0.25)'
-          : 'rgba(255, 214, 128, 0.11)';
+        : st.dungeonPortal
+          ? hovered
+            ? 'rgba(255, 132, 74, 0.34)'
+            : 'rgba(220, 88, 48, 0.18)'
+          : hovered
+            ? 'rgba(255, 216, 89, 0.25)'
+            : 'rgba(255, 214, 128, 0.11)';
       ctx.fillRect(padX + 6, padY + 6, TILE_PX - 12, TILE_PX - 12);
-      ctx.strokeStyle = active ? '#62e5ff' : hovered ? '#ffd859' : 'rgba(255, 214, 128, 0.5)';
+      ctx.strokeStyle = active
+        ? '#62e5ff'
+        : st.dungeonPortal
+          ? hovered
+            ? '#ffb07c'
+            : '#d96b43'
+          : hovered
+            ? '#ffd859'
+            : 'rgba(255, 214, 128, 0.5)';
       ctx.lineWidth = active || hovered ? 2 : 1;
       ctx.strokeRect(padX + 6, padY + 6, TILE_PX - 12, TILE_PX - 12);
+
+      // Draw a recessed iron-ringed cellar trapdoor on interior dungeon portal stations
+      if (st.dungeonPortal) {
+        const txPx = st.x * TILE_PX - camX;
+        const tyPx = st.y * TILE_PX - camY;
+        ctx.fillStyle = '#24140d';
+        ctx.fillRect(txPx + 5, tyPx + 5, TILE_PX - 10, TILE_PX - 10);
+        ctx.fillStyle = '#5c341d';
+        ctx.fillRect(txPx + 8, tyPx + 8, TILE_PX - 16, TILE_PX - 16);
+        // Wooden trapdoor plank lines
+        ctx.strokeStyle = '#2f190e';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(txPx + 8, tyPx + TILE_PX * 0.38);
+        ctx.lineTo(txPx + TILE_PX - 8, tyPx + TILE_PX * 0.38);
+        ctx.moveTo(txPx + 8, tyPx + TILE_PX * 0.62);
+        ctx.lineTo(txPx + TILE_PX - 8, tyPx + TILE_PX * 0.62);
+        ctx.stroke();
+        // Iron hinges & pull-ring
+        ctx.fillStyle = '#9aa3b2';
+        ctx.fillRect(txPx + 9, tyPx + 10, 5, 4);
+        ctx.fillRect(txPx + 9, tyPx + TILE_PX - 14, 5, 4);
+        ctx.strokeStyle = hovered ? '#ffe082' : '#c7cfdc';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(txPx + TILE_PX - 15, tyPx + TILE_PX / 2, 4, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.strokeStyle = hovered ? '#ffb86c' : 'rgba(232, 118, 66, 0.75)';
+        ctx.lineWidth = hovered ? 2.5 : 1.5;
+        ctx.strokeRect(txPx + 5, tyPx + 5, TILE_PX - 10, TILE_PX - 10);
+      }
 
       // Draw generic station keeper behind counter if no named NPC occupies that exact tile
       if (st.keeperSprite && st.keeperX !== undefined && st.keeperY !== undefined) {
