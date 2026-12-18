@@ -2330,7 +2330,14 @@ export class GameController {
       return;
     }
     this.state.party.splice(idx, 1);
-    this.addLog(`${m.name} parts ways with the expedition at The Rusty Torch.`, 'normal');
+    if (this.state.cart?.guardMemberId === m.id) {
+      this.state.cart.guardMemberId = undefined;
+    }
+    if (this.state.torchCarrierId === m.id) {
+      this.state.torchCarrierId = undefined;
+    }
+    const town = getCurrentTown(this.state);
+    this.addLog(`${m.name} parts ways with the expedition in ${town?.name ?? 'town'}.`, 'normal');
     this.emit();
   }
 

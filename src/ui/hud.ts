@@ -636,15 +636,20 @@ export class HudController {
   }
 
   public playSleepTransition(info: SleepTransitionInfo): void {
-    document.getElementById('sleep-transition')?.remove();
+    const prev = document.getElementById('sleep-transition') as HTMLDialogElement | null;
+    if (prev) {
+      if (prev.open) prev.close();
+      prev.remove();
+    }
     if (this.sleepTimer !== null) {
       window.clearTimeout(this.sleepTimer);
       this.sleepTimer = null;
     }
 
-    const el = document.createElement('div');
+    const el = document.createElement('dialog');
     el.id = 'sleep-transition';
     el.className = 'sleep-transition';
+    el.setAttribute('aria-label', `Dawn of ${info.dateLabel}`);
     const festHtml = info.festivalName
       ? `<div class="sleep-festival">${info.festivalIcon ?? '★'} ${esc(info.festivalName.toUpperCase())} BEGINS!</div>`
       : '';
@@ -670,10 +675,16 @@ export class HudController {
         window.clearTimeout(this.sleepTimer);
         this.sleepTimer = null;
       }
+      if (el.open) el.close();
       el.remove();
     };
     el.addEventListener('click', dismiss, { once: true });
+    el.addEventListener('cancel', (ev) => {
+      ev.preventDefault();
+      dismiss();
+    });
     document.body.appendChild(el);
+    el.showModal();
     this.sleepTimer = window.setTimeout(dismiss, 2300);
   }
 
@@ -3562,7 +3573,9 @@ export class HudController {
           </span>`
         : m.alive
           ? `<button type="button" class="btn btn-sm" data-action="open-sheet" data-member-id="${m.id}">Sheet</button>`
-          : '';
+          : inTown && m.kind === 'hireling'
+            ? `<button type="button" class="btn btn-sm btn-danger" data-action="dismiss-member" data-member-id="${m.id}" title="Dismiss fallen hireling">×</button>`
+            : '';
 
     const levelBadge =
       inTown && canLevelUp(m)
@@ -5673,21 +5686,24 @@ export class HudController {
         <button type="button" class="btn btn-sm btn-gold" data-action="hire-hireling" data-role="warhound" ${hireCount >= 2 || this.controller.getAvailableTownGp() < houndWage ? 'disabled' : ''}>${houndWage} GP</button>
       </div>
       ${state.party
-        .filter((m) => m.alive && m.kind === 'hireling' && m.hirelingRole !== 'warhound')
+        .filter((m) => m.alive && m.kind === 'hireling')
         .map((ret) => {
+          const isHound = ret.hirelingRole === 'warhound';
           const delves = ret.delvesSurvived ?? 0;
-          const canPromote = delves >= 3 && heroCount < 4;
+          const canPromote = !isHound && delves >= 3 && heroCount < 4;
+          const roleName = getRoleLabel(ret);
+          const subText = isHound
+            ? `Trained Warhound · HP ${ret.hp}/${ret.maxHp} · Morale ${ret.morale ?? 10}`
+            : canPromote
+              ? 'Veteran Retainer ready! Promote into a full Level 1 Hero (keeps name, Morale & epithet):'
+              : delves >= 3
+                ? 'Veteran Retainer ready — free a Hero slot (max 4) to promote!'
+                : `${roleName} · Survive ${3 - delves} more delve${3 - delves === 1 ? '' : 's'} for Hero Promotion.`;
           return `
             <div class="town-row" style="${canPromote ? 'border-color:#ffd859;background:#221c10;' : 'background:#121926;'}">
               <div class="town-row-info">
-                <span class="town-row-title">🛡️ Retainer ${esc(ret.name)} <span class="pill-badge">${delves}/3 Delves</span></span>
-                <span class="town-row-sub">${
-                  canPromote
-                    ? 'Veteran Retainer ready! Promote into a full Level 1 Hero (keeps name, Morale & epithet):'
-                    : delves >= 3
-                      ? 'Veteran Retainer ready — free a Hero slot (max 4) to promote!'
-                      : `Survive ${3 - delves} more delve${3 - delves === 1 ? '' : 's'} to unlock Classic B/X Hero Promotion.`
-                }</span>
+                <span class="town-row-title">${isHound ? '🐺' : '🛡️'} ${esc(ret.name)} ${!isHound ? `<span class="pill-badge">${delves}/3 Delves</span>` : '<span class="pill-badge">Warhound</span>'}</span>
+                <span class="town-row-sub">${subText}</span>
                 ${
                   canPromote
                     ? `<div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:4px;">
@@ -5699,6 +5715,7 @@ export class HudController {
                     : ''
                 }
               </div>
+              <button type="button" class="btn btn-sm btn-danger" data-action="dismiss-member" data-member-id="${ret.id}" title="Dismiss ${esc(ret.name)} from the expedition">Dismiss</button>
             </div>`;
         })
         .join('')}
@@ -8110,6 +8127,11 @@ export class HudController {
             </div>
             <div class="sheet-vitals-sub">${esc(getClassTitle(member))} · Level ${member.level}${holdingTorch ? ' · 🔥 Holding Torch' : ''}</div>
           </div>
+          ${
+            isTown && member.kind === 'hireling'
+              ? `<button type="button" class="btn btn-sm btn-danger" data-action="dismiss-member" data-member-id="${member.id}" title="Dismiss this hireling in town">Dismiss</button>`
+              : ''
+          }
         </div>
         <div class="sheet-bars-stack">
           <div class="sheet-bar-group">
@@ -8596,6 +8618,9 @@ export class HudController {
           e.stopPropagation();
           if (target.dataset.memberId) {
             this.controller.dismissMemberInTown(target.dataset.memberId);
+            if (this.dialogEl.open) {
+              this.renderSheetDialog();
+            }
           }
           break;
         case 'town-view': {
