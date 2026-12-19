@@ -85,5 +85,20 @@ export function getTownStreetBarks(
   if ((rep.merchants ?? 0) >= 50) barks.push(`Guild discounts for friends of the road!`);
   if ((rep.dawn_church ?? 0) >= 50) barks.push(`Dawn’s light walk with you, champions!`);
 
+  // 7. Employer Reputation (Retainer treatment & Wergild) reactions
+  const empRep = state.employerRep;
+  const unpaid = empRep?.unpaidWergild ?? [];
+  if (unpaid.length >= 3) {
+    barks.push(`“Torchbearer’s grave,” they call that band — not a soul will carry their light!`);
+    barks.push(`Pay the kin’s wergild at the Chapel before asking for hirelings!`);
+  } else if (unpaid.length >= 1) {
+    const recentFallen = unpaid[0];
+    barks.push(`Heard poor ${recentFallen.name} never walked out of the dark with them...`);
+    barks.push(`Demand hazard pay if you sign on with that crew!`);
+  } else if ((empRep?.delvesSurvived ?? 0) >= 3) {
+    barks.push(`Fair Captain! Their torchbearers always come home whole and paid!`);
+    barks.push(`Good coin and steady shields — folks line up to serve that band!`);
+  }
+
   return barks;
 }

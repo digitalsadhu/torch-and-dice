@@ -65,12 +65,13 @@ body {
     'bottom side';
 }
 
-/* Top Resource / Initiative Bar — Stable 3-Zone Layout across Town, Overworld, Dungeon & Combat */
+/* Top Resource / Initiative Bar — Responsive Flex Layout (never overlaps even with Celestial / Festival pills!) */
 .top-bar {
   grid-area: top;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: space-between;
   row-gap: 4px;
   column-gap: 12px;
   padding: 5px 12px;
@@ -80,14 +81,7 @@ body {
   border-block-end: 2px solid var(--border-gold);
   box-shadow: inset 0 -1px 0 var(--border-dark);
   min-inline-size: 0;
-}
-
-@media (max-width: 1180px) {
-  .top-bar {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: space-between;
-  }
+  max-inline-size: 100%;
 }
 
 .top-bar.combat-active {
@@ -100,8 +94,9 @@ body {
   align-items: center;
   flex-wrap: wrap;
   row-gap: 4px;
-  column-gap: 10px;
+  column-gap: 8px;
   min-inline-size: 0;
+  max-inline-size: 100%;
 }
 
 .top-group.top-resources {
@@ -109,13 +104,11 @@ body {
   border-inline-start: 1px solid rgba(120, 148, 190, 0.25);
   border-inline-end: 1px solid rgba(120, 148, 190, 0.25);
   column-gap: 10px;
-  flex-shrink: 0;
 }
 
 .top-group.top-actions {
   margin-inline-start: auto;
   column-gap: 4px;
-  flex-shrink: 0;
 }
 
 .top-stat {
@@ -974,7 +967,18 @@ body {
 .dialog-shell {
   display: flex;
   flex-direction: column;
+  inline-size: 100%;
+  max-inline-size: 100% !important;
   max-block-size: 86dvb;
+}
+
+#quests-dialog.retro-dialog,
+#chronicle-dialog.retro-dialog {
+  inline-size: min(680px, 94vw);
+}
+
+#codex-dialog.retro-dialog {
+  inline-size: min(700px, 94vw);
 }
 
 .dialog-body {

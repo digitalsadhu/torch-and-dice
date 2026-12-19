@@ -18,6 +18,7 @@ import {
   DungeonFloor,
   DungeonNpcEntity,
   DungeonState,
+  EmployerReputationState,
   FacingDir,
   FieldCodexState,
   FloatingText,
@@ -39,6 +40,7 @@ import {
   SpellId,
   TimeOfDay,
   TrapEntity,
+  UnpaidRetainerWergild,
   VisualEffect,
   WeatherId,
   WanderingGroupEntry,
@@ -2380,6 +2382,153 @@ export class GameController {
     this.emit();
   }
 
+  private ensureEmployerRep(): EmployerReputationState {
+    if (!this.state.employerRep) {
+      this.state.employerRep = {
+        totalLost: 0,
+        delvesSurvived: 0,
+        unpaidWergild: [],
+      };
+    }
+    if (!Array.isArray(this.state.employerRep.unpaidWergild)) {
+      this.state.employerRep.unpaidWergild = [];
+    }
+    return this.state.employerRep;
+  }
+
+  public getEmployerReputation(): {
+    tier: 'fair_captain' | 'standard' | 'grim' | 'notorious' | 'blacklisted';
+    label: string;
+    color: string;
+    costMult: number;
+    moraleMod: number;
+    canHire: boolean;
+    unpaidCount: number;
+    totalLost: number;
+    delvesSurvived: number;
+    unpaidWergild: UnpaidRetainerWergild[];
+    summary: string;
+  } {
+    const rep = this.state.employerRep;
+    const unpaidWergild = rep?.unpaidWergild ?? [];
+    const unpaidCount = unpaidWergild.length;
+    const totalLost = rep?.totalLost ?? 0;
+    const delvesSurvived = rep?.delvesSurvived ?? 0;
+
+    if (unpaidCount >= 3) {
+      return {
+        tier: 'blacklisted',
+        label: 'Blacklisted (Meat-Grinder)',
+        color: '#ff5b5b',
+        costMult: 1.9,
+        moraleMod: -2,
+        canHire: false,
+        unpaidCount,
+        totalLost,
+        delvesSurvived,
+        unpaidWergild,
+        summary:
+          'Local retainers refuse to sign on! Pay funeral stipends (Wergild) at the Chapel or Graveyard to clear your name.',
+      };
+    }
+    if (unpaidCount === 2) {
+      return {
+        tier: 'notorious',
+        label: 'Notorious Employer',
+        color: '#ff8a4c',
+        costMult: 1.6,
+        moraleMod: -2,
+        canHire: true,
+        unpaidCount,
+        totalLost,
+        delvesSurvived,
+        unpaidWergild,
+        summary:
+          '+60% Hazard Pay · −2 Starting Morale on new human retainers. 1 more unpaid death will blacklist your band!',
+      };
+    }
+    if (unpaidCount === 1) {
+      return {
+        tier: 'grim',
+        label: 'Grim Reputation',
+        color: '#f4b860',
+        costMult: 1.3,
+        moraleMod: -1,
+        canHire: true,
+        unpaidCount,
+        totalLost,
+        delvesSurvived,
+        unpaidWergild,
+        summary:
+          '+30% Hazard Pay · −1 Starting Morale on new human retainers until Wergild is paid at the Chapel or Graveyard.',
+      };
+    }
+    if (delvesSurvived >= 3) {
+      return {
+        tier: 'fair_captain',
+        label: 'Fair Captain',
+        color: '#7ce89e',
+        costMult: 0.85,
+        moraleMod: 1,
+        canHire: true,
+        unpaidCount,
+        totalLost,
+        delvesSurvived,
+        unpaidWergild,
+        summary:
+          '−15% Retainer Wages · +1 Starting Morale — folks trust your band to bring torchbearers home alive!',
+      };
+    }
+    return {
+      tier: 'standard',
+      label: 'Standard Standing',
+      color: '#b8c7dc',
+      costMult: 1.0,
+      moraleMod: 0,
+      canHire: true,
+      unpaidCount,
+      totalLost,
+      delvesSurvived,
+      unpaidWergild,
+      summary: `Standard wages & Morale. Bring retainers home safely across ${Math.max(1, 3 - delvesSurvived)} more delve${3 - delvesSurvived === 1 ? '' : 's'} to earn Fair Captain standing.`,
+    };
+  }
+
+  public getEffectiveHirelingCost(role: HirelingRole): number {
+    const town = getCurrentTown(this.state);
+    const baseCost = role === 'warhound' ? 35 : role === 'porter' ? 15 : 10;
+    const tavMult = town && town.buildings.tavern.level >= 2 ? 0.8 : 1.0;
+    const repMult = role === 'warhound' ? 1.0 : this.getEmployerReputation().costMult;
+    return Math.max(1, Math.round(baseCost * tavMult * repMult));
+  }
+
+  public payRetainerWergild(wergildId: string): void {
+    const town = getCurrentTown(this.state);
+    if (!town) return;
+    const rep = this.ensureEmployerRep();
+    const idx = rep.unpaidWergild.findIndex((w) => w.id === wergildId);
+    if (idx === -1) return;
+    const entry = rep.unpaidWergild[idx];
+    if (!this.spendTownGold(entry.wergildGp)) {
+      this.addLog(`Need ${entry.wergildGp} GP to pay ${entry.name}’s funeral stipend (Wergild).`, 'warn');
+      this.emit();
+      return;
+    }
+    rep.unpaidWergild.splice(idx, 1);
+    sfx.play('heal');
+    const updated = this.getEmployerReputation();
+    this.recordChronicle(
+      'hero',
+      `Wergild Paid for ${entry.name}`,
+      `Paid a ${entry.wergildGp} GP funeral stipend to the kin of fallen ${entry.roleLabel} ${entry.name} in ${town.name}, honoring their service and mending the band’s standing.`
+    );
+    this.addLog(
+      `Paid ${entry.wergildGp} GP Wergild to the kin of fallen ${entry.roleLabel} ${entry.name}. Employer Standing is now: ${updated.label}!`,
+      'good'
+    );
+    this.emit();
+  }
+
   public hireHireling(role: HirelingRole): void {
     const town = getCurrentTown(this.state);
     if (!town) return;
@@ -2388,8 +2537,16 @@ export class GameController {
       this.emit();
       return;
     }
-    const baseCost = role === 'warhound' ? 35 : role === 'porter' ? 15 : 10;
-    const cost = town.buildings.tavern.level >= 2 ? Math.floor(baseCost * 0.8) : baseCost;
+    const rep = this.getEmployerReputation();
+    if (role !== 'warhound' && !rep.canHire) {
+      this.addLog(
+        `BLACKLISTED! No ${role} will sign on while ${rep.unpaidCount} fallen retainers remain uncompensated — pay Wergild at the Chapel or Graveyard first!`,
+        'danger'
+      );
+      this.emit();
+      return;
+    }
+    const cost = this.getEffectiveHirelingCost(role);
     if (!this.spendTownGold(cost)) {
       this.addLog(`Need ${cost} GP to hire a ${role}.`, 'warn');
       this.emit();
@@ -2399,9 +2556,18 @@ export class GameController {
       hashSeed(this.state.world.seed, `hire:${this.state.world.day}:${this.state.party.length}:${Date.now()}`)
     );
     const hireling = createHireling(role, rng);
+    if (role !== 'warhound' && rep.moraleMod !== 0) {
+      hireling.morale = Math.max(4, Math.min(12, hireling.morale + rep.moraleMod));
+    }
     this.state.party.push(hireling);
     this.ensureTownPartyPositions(false);
-    this.addLog(`Hired ${hireling.name} the ${getRoleLabel(hireling)} for ${cost} GP.`, 'good');
+    const repNote =
+      role !== 'warhound' && rep.moraleMod < 0
+        ? ` (Hazard Pay · Nervous Morale ${hireling.morale})`
+        : role !== 'warhound' && rep.moraleMod > 0
+          ? ` (Fair Captain Discount · Steady Morale ${hireling.morale})`
+          : '';
+    this.addLog(`Hired ${hireling.name} the ${getRoleLabel(hireling)} for ${cost} GP${repNote}.`, 'good');
     this.emit();
   }
 
@@ -4652,16 +4818,27 @@ export class GameController {
         cartHere.haulGp = 0;
       }
       const monsterXpBanked = this.state.delveMonsterXp;
+      const empRepBefore = this.ensureEmployerRep();
+      const prevRepDelves = empRepBefore.delvesSurvived;
       for (const m of this.state.party) {
         if (!m.alive) continue;
         const prevDelves = m.delvesSurvived ?? 0;
         m.delvesSurvived = prevDelves + 1;
-        if (m.kind === 'hireling' && m.hirelingRole !== 'warhound' && prevDelves < 3 && m.delvesSurvived >= 3) {
-          this.addLog(
-            `VETERAN RETAINER!! ${m.name} has survived 3 delves beside your band — visit the Tavern to promote them into a full Level 1 Hero!`,
-            'gold'
-          );
+        if (m.kind === 'hireling' && m.hirelingRole !== 'warhound') {
+          empRepBefore.delvesSurvived += 1;
+          if (prevDelves < 3 && m.delvesSurvived >= 3) {
+            this.addLog(
+              `VETERAN RETAINER!! ${m.name} has survived 3 delves beside your band — visit the Tavern to promote them into a full Level 1 Hero!`,
+              'gold'
+            );
+          }
         }
+      }
+      if (empRepBefore.unpaidWergild.length === 0 && prevRepDelves < 3 && empRepBefore.delvesSurvived >= 3) {
+        this.addLog(
+          'FAIR CAPTAIN! Word spreads that retainers return safely from your delves (−15% retainer wages & +1 starting Morale)!',
+          'gold'
+        );
       }
       const momentum = getDelveMomentum(this.state.delveStreak ?? 0);
       const totalXpPool = Math.round((goldBanked + monsterXpBanked) * momentum.xpMult);
@@ -4752,7 +4929,6 @@ export class GameController {
       m.fearWardRounds = 0;
       m.blessedDelve = false;
     }
-    this.state.supplies.floatingDiscActive = false;
     this.state.partySneaking = false;
     this.peekedTiles.clear();
     this.exploreDistractionAim = null;
@@ -5881,6 +6057,7 @@ export class GameController {
       },
     ];
     this.state.party[idx] = promoted;
+    this.ensureEmployerRep().delvesSurvived += 3;
     sfx.play('levelup');
     this.addLog(
       `RETAINER PROMOTED!! Loyal veteran ${promoted.name} ${promoted.epithet} takes up arms as a Level 1 ${CLASS_META[heroClass].label} (HP ${promoted.maxHp}, Morale ${promoted.morale})!`,
@@ -9154,6 +9331,7 @@ export class GameController {
     this.advanceWorldDay();
     this.state.world.timeOfDay = 'dawn';
 
+    this.state.supplies.floatingDiscActive = false;
     const healAll = (list: PartyMember[]) => {
       for (const m of list) {
         if (!m.alive && m.unconscious) {
@@ -12548,7 +12726,6 @@ export class GameController {
   public emergeToStagingClearing(dungeon: DungeonState, fledCombat = false): void {
     this.dungeonAutoPath = [];
     this.resetCombatState();
-    this.state.supplies.floatingDiscActive = false;
     this.state.world.currentLocation = {
       kind: 'dungeon',
       dungeonId: dungeon.id,
@@ -12767,7 +12944,6 @@ export class GameController {
       m.fearWardRounds = 0;
       m.blessedDelve = false;
     }
-    this.state.supplies.floatingDiscActive = false;
     this.state.partySneaking = false;
     this.peekedTiles.clear();
     this.exploreDistractionAim = null;
@@ -12820,16 +12996,27 @@ export class GameController {
       if (goldBanked > 0 || monsterXpBanked > 0) {
         delveSpentDay = true;
         // Increment survived delve count for every returning survivor; flag newly Veteran Retainers!
+        const empRepBefore = this.ensureEmployerRep();
+        const prevRepDelves = empRepBefore.delvesSurvived;
         for (const m of this.state.party) {
           if (!m.alive) continue;
           const prevDelves = m.delvesSurvived ?? 0;
           m.delvesSurvived = prevDelves + 1;
-          if (m.kind === 'hireling' && prevDelves < 3 && m.delvesSurvived >= 3) {
-            this.addLog(
-              `VETERAN RETAINER!! ${m.name} has survived 3 delves beside your band — visit the Tavern to promote them into a full Level 1 Hero!`,
-              'gold'
-            );
+          if (m.kind === 'hireling' && m.hirelingRole !== 'warhound') {
+            empRepBefore.delvesSurvived += 1;
+            if (prevDelves < 3 && m.delvesSurvived >= 3) {
+              this.addLog(
+                `VETERAN RETAINER!! ${m.name} has survived 3 delves beside your band — visit the Tavern to promote them into a full Level 1 Hero!`,
+                'gold'
+              );
+            }
           }
+        }
+        if (empRepBefore.unpaidWergild.length === 0 && prevRepDelves < 3 && empRepBefore.delvesSurvived >= 3) {
+          this.addLog(
+            'FAIR CAPTAIN! Word spreads that retainers return safely from your delves (−15% retainer wages & +1 starting Morale)!',
+            'gold'
+          );
         }
       }
       const momentum = getDelveMomentum(this.state.delveStreak ?? 0);
@@ -14332,7 +14519,7 @@ export class GameController {
         (h) => h.spellsRemaining.includes('knock') || h.scrolls.includes('knock')
       );
       if (!caster) return;
-      const src = this.consumeSpellOrScroll(caster, 'knock');
+      const src = this.consumeSpellOrScroll(caster, 'knock', true);
       if (!src) return;
       chest.locked = false;
       chest.jammed = false;
@@ -14465,7 +14652,7 @@ export class GameController {
         (h) => h.spellsRemaining.includes('knock') || h.scrolls.includes('knock')
       );
       if (!caster) return;
-      const src = this.consumeSpellOrScroll(caster, 'knock');
+      const src = this.consumeSpellOrScroll(caster, 'knock', true);
       if (!src) return;
       floor.tiles[ny][nx] = 'door_open';
       if (floor.jammedDoors) floor.jammedDoors = floor.jammedDoors.filter((k) => k !== doorKey);
@@ -16670,17 +16857,26 @@ export class GameController {
     if (this.state.combat.active) return;
     const floor = getCurrentFloor(this.state);
     const leader = this.getLeader();
+    const spellSchool = SPELLS[spellId]?.school;
+    const hasPackScroll = this.state.pack.some((i) => i.category === 'scroll' && i.spellId === spellId);
+    const canCastSchool = (m: PartyMember): boolean =>
+      spellSchool === 'arcane'
+        ? m.heroClass === 'magic-user' || m.heroClass === 'elf'
+        : spellSchool === 'divine'
+          ? m.heroClass === 'cleric'
+          : false;
     const caster =
       this.getLivingHeroes().find((m) => m.spellsRemaining.includes(spellId)) ??
-      this.getLivingHeroes().find((m) => m.scrolls.includes(spellId));
+      this.getLivingHeroes().find((m) => m.scrolls.includes(spellId)) ??
+      (hasPackScroll ? this.getLivingHeroes().find((m) => canCastSchool(m)) : undefined);
     if (!caster) {
-      this.addLog(`No living hero has ${SPELLS[spellId].name} memorized or on a scroll.`, 'warn');
+      this.addLog(`No living hero can cast ${SPELLS[spellId].name} (requires memorized slot or matching scroll).`, 'warn');
       this.emit();
       return;
     }
 
     if (spellId === 'continual-light') {
-      const src = this.consumeSpellOrScroll(caster, 'continual-light');
+      const src = this.consumeSpellOrScroll(caster, 'continual-light', true);
       if (!src) return;
       this.state.supplies.torchTurnsLeft = 999;
       this.state.supplies.lightSpellTurns = 999;
@@ -16706,7 +16902,7 @@ export class GameController {
         this.emit();
         return;
       }
-      const src = this.consumeSpellOrScroll(caster, 'cure-disease');
+      const src = this.consumeSpellOrScroll(caster, 'cure-disease', true);
       if (!src) return;
       afflicted.diseased = false;
       afflicted.poisoned = false;
@@ -16735,7 +16931,7 @@ export class GameController {
         this.emit();
         return;
       }
-      const src = this.consumeSpellOrScroll(caster, 'remove-curse');
+      const src = this.consumeSpellOrScroll(caster, 'remove-curse', true);
       if (!src) return;
       cursed.weaponCursed = false;
       cursed.backupWeaponCursed = false;
@@ -16754,7 +16950,7 @@ export class GameController {
     }
 
     if (spellId === 'light') {
-      const src = this.consumeSpellOrScroll(caster, 'light');
+      const src = this.consumeSpellOrScroll(caster, 'light', true);
       if (!src) return;
       this.state.supplies.torchTurnsLeft = 60;
       this.state.supplies.lightSpellTurns = 60;
@@ -16783,7 +16979,7 @@ export class GameController {
         this.emit();
         return;
       }
-      const src = this.consumeSpellOrScroll(caster, 'cure-light-wounds');
+      const src = this.consumeSpellOrScroll(caster, 'cure-light-wounds', true);
       if (!src) return;
       const celHeal = getCelestialAlignment(this.state.world.day)?.healBonus ?? 0;
     const heal = rollDie(6) + 1 + celHeal;
@@ -16806,7 +17002,7 @@ export class GameController {
         this.emit();
         return;
       }
-      const src = this.consumeSpellOrScroll(caster, 'floating-disc');
+      const src = this.consumeSpellOrScroll(caster, 'floating-disc', true);
       if (!src) return;
       this.state.supplies.floatingDiscActive = true;
       sfx.play('magic');
@@ -16847,7 +17043,7 @@ export class GameController {
         this.emit();
         return;
       }
-      const src = this.consumeSpellOrScroll(caster, 'detect-magic');
+      const src = this.consumeSpellOrScroll(caster, 'detect-magic', true);
       if (!src) return;
       sfx.play('magic');
       this.vfx.spawnArcaneImpact(caster.x, caster.y, '183, 132, 255');
@@ -16900,7 +17096,7 @@ export class GameController {
         this.emit();
         return;
       }
-      const src = this.consumeSpellOrScroll(caster, 'knock');
+      const src = this.consumeSpellOrScroll(caster, 'knock', true);
       if (!src) return;
       sfx.play('door');
       this.vfx.spawnArcaneImpact(best.x, best.y, '255, 216, 89');
@@ -16932,7 +17128,7 @@ export class GameController {
 
     if (spellId === 'find-traps') {
       if (!floor || !leader) return;
-      const src = this.consumeSpellOrScroll(caster, 'find-traps');
+      const src = this.consumeSpellOrScroll(caster, 'find-traps', true);
       if (!src) return;
       sfx.play('magic');
       this.vfx.spawnHolyWave(caster.x, caster.y);
@@ -16969,7 +17165,7 @@ export class GameController {
         this.emit();
         return;
       }
-      const src = this.consumeSpellOrScroll(caster, 'invisibility');
+      const src = this.consumeSpellOrScroll(caster, 'invisibility', true);
       if (!src) return;
       target.invisible = true;
       sfx.play('magic');
@@ -21493,7 +21689,11 @@ export class GameController {
     this.emit();
   }
 
-  private consumeSpellOrScroll(actor: PartyMember, spellId: SpellId): 'slot' | 'scroll' | null {
+  private consumeSpellOrScroll(
+    actor: PartyMember,
+    spellId: SpellId,
+    allowPackScroll = false
+  ): 'slot' | 'scroll' | null {
     if ((actor.silencedRounds ?? 0) > 0) {
       this.spawnFloat(actor.x, actor.y, 'SILENCED!', '#62e5ff');
       this.addLog(`SILENCED! ${actor.name} cannot speak arcane or divine words (${actor.silencedRounds} turn(s) remaining)!`, 'warn');
@@ -21508,6 +21708,22 @@ export class GameController {
     if (scrollIdx !== -1) {
       actor.scrolls.splice(scrollIdx, 1);
       return 'scroll';
+    }
+    if (allowPackScroll) {
+      const spSchool = SPELLS[spellId]?.school;
+      const schoolOk =
+        spSchool === 'arcane'
+          ? actor.heroClass === 'magic-user' || actor.heroClass === 'elf'
+          : spSchool === 'divine'
+            ? actor.heroClass === 'cleric'
+            : false;
+      if (schoolOk) {
+        const packIdx = this.state.pack.findIndex((i) => i.category === 'scroll' && i.spellId === spellId);
+        if (packIdx !== -1) {
+          this.state.pack.splice(packIdx, 1);
+          return 'scroll';
+        }
+      }
     }
     return null;
   }
@@ -23376,6 +23592,56 @@ export class GameController {
           h.fleeing = true;
           this.spawnFloat(h.x, h.y, 'PANICS!', '#ffae38');
           this.addLog(`${h.name} (Hireling) panics at the death (Morale ${mRoll} > ${h.morale + rallyBonus})!`, 'warn');
+        }
+      }
+    } else if (member.kind === 'hireling') {
+      // Fellow-Retainer Panic: witnessing another hireling die shakes all surviving retainers immediately!
+      const rallyBonus = this.hasPartyBackstoryPerk('hireling_rally') ? 1 : 0;
+      for (const h of this.getLivingHirelings()) {
+        if (h.id === member.id || h.fleeing) continue;
+        h.morale = Math.max(4, h.morale - 1);
+        const checkTarget = Math.max(3, h.morale + rallyBonus - 2);
+        const mRoll = rollDice(2, 6);
+        if (mRoll > checkTarget) {
+          h.fleeing = true;
+          this.spawnFloat(h.x, h.y, 'PANICS!', '#ffae38');
+          this.addLog(
+            `${h.name} sees fellow retainer ${member.name} cut down and PANICS (Morale ${mRoll} > ${checkTarget})!`,
+            'warn'
+          );
+        } else {
+          this.addLog(
+            `${h.name} is shaken by ${member.name}’s death (Morale −1, now ${h.morale}).`,
+            'warn'
+          );
+        }
+      }
+
+      // Humanoid retainer death stains Employer Reputation & creates an unpaid Wergild stipend!
+      if (member.hirelingRole !== 'warhound') {
+        const rep = this.ensureEmployerRep();
+        rep.totalLost += 1;
+        const wergildGp = member.hirelingRole === 'porter' ? 60 : 50;
+        rep.unpaidWergild.unshift({
+          id: makeId('wergild'),
+          name: member.name,
+          roleLabel: getRoleLabel(member),
+          day: this.state.world.day,
+          dungeonName: dungeon?.name ?? 'the Wilds',
+          causeOfDeath: sourceName,
+          wergildGp,
+        });
+        const standing = this.getEmployerReputation();
+        if (!standing.canHire) {
+          this.addLog(
+            `EMPLOYER BLACKLISTED! Word of ${member.name}’s death spreads — Taverns refuse to hire retainers until ${wergildGp} GP Wergild is paid at the Chapel or Graveyard!`,
+            'danger'
+          );
+        } else {
+          this.addLog(
+            `REPUTATION STAINED (${standing.label})! ${member.name}’s death raises Tavern hazard pay and lowers retainer morale — pay ${wergildGp} GP Wergild to their kin at the Chapel or Graveyard.`,
+            'warn'
+          );
         }
       }
     }

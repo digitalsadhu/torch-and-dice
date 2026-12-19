@@ -120,6 +120,14 @@ Up to **2** living hirelings may accompany the party (hired at Tavern; `-20%` wa
 | `warhound` | 9 | +1 | Bite (1d6) / Leather | +100 cn | +4 | 10 | 35 GP |
 
 - **Veteran Promotion (`promoteHirelingToHero`)**: Humanoid hirelings (`torchbearer` / `porter`) surviving **`delvesSurvived >= 3`** can be promoted in Town into a Level 1 Hero of any class (`starterBoost=true`), keeping their name, scars, and epithet (`the Steadfast`), and earning the **`Promoted Retainer`** Origin (`+1` Save vs. Death & Paralysis).
+- **Fellow-Retainer Panic (In-Dungeon Consequence)**: When any hireling dies in the dungeon, every other living, non-fleeing hireling in the party immediately suffers **`-1` Morale** (floor `4`) and must pass a **Morale check at `-2`** (`2d6 <= Morale + rallyBonus - 2`) or panic and flee.
+- **Employer Reputation & Wergild (`employerRep`, `getEmployerReputation`, `payRetainerWergild`)**: Every slain humanoid retainer (`torchbearer` / `porter`) stains the party’s Employer Standing and records an unpaid funeral stipend (**Wergild**: `50 GP` for a Torchbearer, `60 GP` for a Porter) payable to their kin at the **Chapel** or **Graveyard**:
+  - **Fair Captain** (`0` unpaid deaths and `>= 3` safe retainer delves returned): **`-15%` wages** and **`+1` starting Morale** on newly hired humanoid retainers (warhounds are unaffected).
+  - **Standard Standing** (`0` unpaid deaths, `< 3` safe delves): normal wages & Morale.
+  - **Grim Reputation** (`1` unpaid death): **`+30%` Hazard Pay** and **`-1` starting Morale**.
+  - **Notorious Employer** (`2` unpaid deaths): **`+60%` Hazard Pay** and **`-2` starting Morale**.
+  - **Blacklisted** (`3+` unpaid deaths): Tavern retainers **refuse to sign on** until Wergild is paid at the Chapel or Graveyard.
+  - Townsfolk street barks dynamically react to your Employer Standing (praising a Fair Captain or calling out unpaid wergild).
 
 ---
 

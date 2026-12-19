@@ -27,7 +27,7 @@ import {
   isInteriorExitTile,
 } from '../data/buildingInteriors';
 import { NPCS } from '../data/npcs';
-import { getCalendarDate, SEASON_META } from '../data/calendar';
+import { FESTIVAL_DECOR_META, FestivalDecorMeta, getCalendarDate, SEASON_META } from '../data/calendar';
 import { computeTownPopulation } from '../data/worldPack';
 import { getSpriteAtlas, SpriteKey } from './sprites';
 import { getTownSprites } from './townSprites';
@@ -403,6 +403,15 @@ export class TownRenderer {
       });
     }
 
+    const activeWorldFestival = (controller.state.world.events ?? []).find(
+      (ev) => ev.effect === 'festival_discount' && (!ev.townId || ev.townId === town.id)
+    );
+    const festivalDecor: FestivalDecorMeta | null = cal.activeFestival
+      ? FESTIVAL_DECOR_META[cal.activeFestival.decorTheme]
+      : activeWorldFestival
+        ? FESTIVAL_DECOR_META.revels
+        : null;
+
     // 4. Buildings & Buildable Plots
     const hoveredBuilding = hoverTile
       ? findBuildingPlotAt(layout, hoverTile.x, hoverTile.y) ??
@@ -428,7 +437,8 @@ export class TownRenderer {
         isStoneConverted,
         lightPoints,
         flicker,
-        cal.season === 'winter'
+        cal.season === 'winter',
+        festivalDecor
       );
       if (bState.level > 0) {
         const bQuest = controller.getBuildingQuestIndicator(town.id, plot.buildingId);
@@ -480,7 +490,8 @@ export class TownRenderer {
         false,
         scenic.abandoned ? [] : lightPoints,
         flicker,
-        cal.season === 'winter'
+        cal.season === 'winter',
+        scenic.abandoned ? null : festivalDecor
       );
       if (scenic.abandoned) {
         // Draw nailed wooden planks over boarded-up ruin doorway!
@@ -505,7 +516,7 @@ export class TownRenderer {
     ).length;
 
     for (const prop of layout.props) {
-      this.drawTownProp(ctx, prop, camX, camY, now, hoverTile, actionableQuests, lightPoints, flicker);
+      this.drawTownProp(ctx, prop, camX, camY, now, hoverTile, actionableQuests, lightPoints, flicker, festivalDecor);
     }
 
     // 6. Auto-Walk Breadcrumb Dots
@@ -614,9 +625,14 @@ export class TownRenderer {
       );
     }
 
+    // 9b. World-Space Cross-Street Overhead Festival Garlands, Paper Lanterns & Gate Standards!
+    if (festivalDecor) {
+      this.drawStreetFestivalCanopy(ctx, layout, town, camX, camY, viewW, viewH, now, tod, lightPoints, flicker, festivalDecor);
+    }
+
     // 10. Day/Night Atmospheric Lighting, Warm Streetlamps, Seasonal Weather & Festival Pennants!
     this.renderTownLighting(ctx, viewW, viewH, tod, lightPoints);
-    this.renderTownSeasonAndFestivalFx(ctx, viewW, viewH, now, cal.season, tod, Boolean(cal.activeFestival));
+    this.renderTownSeasonAndFestivalFx(ctx, viewW, viewH, now, cal.season, tod, festivalDecor);
 
     // 11. Town Minimap (top-right, togglable — hidden by default on mobile!)
     if (showMinimap) {
@@ -665,7 +681,7 @@ export class TownRenderer {
     now: number,
     season: 'spring' | 'summer' | 'autumn' | 'winter',
     tod: TimeOfDay,
-    isFestival: boolean
+    festivalDecor: FestivalDecorMeta | null
   ): void {
     const meta = SEASON_META[season];
     if (meta.townAmbientTint) {
@@ -711,29 +727,238 @@ export class TownRenderer {
       }
     }
 
-    // Celebratory Festival Pennant String along the top viewport edge on Calendar Festival days!
-    if (isFestival) {
-      const pennantCols = ['#ff5964', '#ffd859', '#67dcff', '#8fff6b', '#d96bff'];
-      const step = 36;
-      ctx.strokeStyle = 'rgba(255, 228, 160, 0.55)';
+    // Celebratory Festival Confetti / Lantern Sparks & Subtle Top Bunting on Festival Days!
+    if (festivalDecor) {
+      const pennantCols = festivalDecor.pennants;
+      const step = 38;
+      ctx.save();
+      ctx.strokeStyle = festivalDecor.garlandColor;
+      ctx.globalAlpha = 0.72;
       ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.moveTo(0, 6);
+      ctx.moveTo(0, 5);
       for (let x = 0; x <= viewW; x += step) {
-        const sag = 8 + Math.sin((x / viewW) * Math.PI * 3) * 4;
+        const sag = 7 + Math.sin((x / Math.max(1, viewW)) * Math.PI * 3) * 3.5;
         ctx.lineTo(x, sag);
       }
       ctx.stroke();
+      ctx.globalAlpha = 0.88;
       for (let x = 14, idx = 0; x < viewW - 14; x += step, idx++) {
         const sway = Math.sin(now * 0.004 + idx) * 2;
-        const py = 8 + Math.sin((x / viewW) * Math.PI * 3) * 4;
+        const py = 7 + Math.sin((x / Math.max(1, viewW)) * Math.PI * 3) * 3.5;
         ctx.fillStyle = pennantCols[idx % pennantCols.length];
         ctx.beginPath();
-        ctx.moveTo(x - 6, py);
-        ctx.lineTo(x + 6, py);
-        ctx.lineTo(x + sway, py + 12);
+        ctx.moveTo(x - 5.5, py);
+        ctx.lineTo(x + 5.5, py);
+        ctx.lineTo(x + sway, py + 10);
         ctx.closePath();
         ctx.fill();
+      }
+
+      // Drifting Festival Celebration Particles (confetti, petals, embers, or golden starlight glints)
+      const pCols = festivalDecor.particleColors;
+      const count = 20;
+      for (let i = 0; i < count; i++) {
+        const seed = i * 83.7;
+        const rise = festivalDecor.accentKind === 'bonfire' || festivalDecor.accentKind === 'candles' || festivalDecor.accentKind === 'sparks';
+        const px = ((seed * 31 + Math.sin(now * 0.0014 + i) * 28 + now * (rise ? 0.006 : 0.014)) % viewW + viewW) % viewW;
+        const pyRaw = rise
+          ? viewH - ((seed * 23 + now * 0.024) % viewH)
+          : (seed * 23 + now * 0.022) % viewH;
+        const py = ((pyRaw % viewH) + viewH) % viewH;
+        const twinkle = 0.45 + 0.5 * Math.abs(Math.sin(now * 0.005 + i * 1.3));
+        ctx.globalAlpha = twinkle;
+        ctx.fillStyle = pCols[i % pCols.length];
+        if (rise) {
+          ctx.fillRect(Math.round(px), Math.round(py), 3, 3);
+        } else {
+          ctx.fillRect(Math.round(px), Math.round(py), 4, 2);
+        }
+      }
+      ctx.restore();
+    }
+  }
+
+  private drawStreetFestivalCanopy(
+    ctx: CanvasRenderingContext2D,
+    layout: TownMapLayout,
+    town: TownState,
+    camX: number,
+    camY: number,
+    viewW: number,
+    viewH: number,
+    now: number,
+    tod: TimeOfDay,
+    lightPoints: Array<{ x: number; y: number; r: number; rgb: string }>,
+    flicker: number,
+    decor: FestivalDecorMeta
+  ): void {
+    const drawCatenary = (
+      x1: number,
+      y1: number,
+      x2: number,
+      y2: number,
+      seedOffset: number
+    ) => {
+      if (
+        Math.max(x1, x2) < -40 ||
+        Math.min(x1, x2) > viewW + 40 ||
+        Math.max(y1, y2) < -40 ||
+        Math.min(y1, y2) > viewH + 40
+      ) {
+        return;
+      }
+      const dist = Math.hypot(x2 - x1, y2 - y1);
+      const sag = Math.min(22, Math.max(8, dist * 0.1));
+      const mx = (x1 + x2) / 2;
+      const my = (y1 + y2) / 2 + sag;
+
+      ctx.save();
+      ctx.strokeStyle = decor.garlandColor;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.quadraticCurveTo(mx, my, x2, y2);
+      ctx.stroke();
+
+      const segs = Math.max(4, Math.min(12, Math.floor(dist / 24)));
+      for (let i = 1; i < segs; i++) {
+        const t = i / segs;
+        const omt = 1 - t;
+        const px = omt * omt * x1 + 2 * omt * t * mx + t * t * x2;
+        const py = omt * omt * y1 + 2 * omt * t * my + t * t * y2;
+        const sway = Math.sin(now * 0.0045 + seedOffset + i * 0.9) * 2;
+        const col = decor.pennants[(i + seedOffset) % decor.pennants.length];
+
+        if (i % 3 === 0) {
+          // Glowing hanging paper lantern!
+          ctx.fillStyle = '#241b16';
+          ctx.fillRect(Math.round(px) - 3, Math.round(py) + 1, 6, 2);
+          ctx.fillStyle = decor.lanternColor;
+          ctx.fillRect(Math.round(px) - 4, Math.round(py) + 3, 8, 9);
+          ctx.fillStyle = '#fff9de';
+          ctx.fillRect(Math.round(px) - 2, Math.round(py) + 5, 4, 5);
+          ctx.fillStyle = '#241b16';
+          ctx.fillRect(Math.round(px) - 3, Math.round(py) + 12, 6, 1.5);
+          if (tod === 'dusk' || tod === 'night' || tod === 'dawn') {
+            lightPoints.push({
+              x: px,
+              y: py + 8,
+              r: 68 * flicker,
+              rgb: decor.lanternRgb,
+            });
+          }
+        } else {
+          // Swaying colored pennant triangle
+          ctx.fillStyle = col;
+          ctx.beginPath();
+          ctx.moveTo(px - 5, py);
+          ctx.lineTo(px + 5, py);
+          ctx.lineTo(px + sway, py + 11);
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+      ctx.restore();
+    };
+
+    // 1. String overhead garlands across main streets between built buildings facing each other
+    const builtPlots = layout.buildings.filter((p) => (town.buildings[p.buildingId]?.level ?? 0) > 0);
+    const drawnPairs = new Set<string>();
+    for (let i = 0; i < builtPlots.length; i++) {
+      const a = builtPlots[i];
+      for (let j = i + 1; j < builtPlots.length; j++) {
+        const b = builtPlots[j];
+        // Vertical street span (building A north of building B across a 1-4 tile road)
+        const overlapX1 = Math.max(a.x, b.x);
+        const overlapX2 = Math.min(a.x + a.w, b.x + b.w);
+        if (overlapX2 - overlapX1 >= 1) {
+          const north = a.y < b.y ? a : b;
+          const south = a.y < b.y ? b : a;
+          const gapY = south.y - (north.y + north.h);
+          if (gapY >= 1 && gapY <= 4) {
+            const anchorTileX = (overlapX1 + overlapX2) / 2;
+            const key = `v:${north.buildingId}:${south.buildingId}`;
+            if (!drawnPairs.has(key)) {
+              drawnPairs.add(key);
+              const x1 = anchorTileX * TILE_PX - camX;
+              const y1 = (north.y + north.h) * TILE_PX - camY - 10;
+              const x2 = anchorTileX * TILE_PX - camX;
+              const y2 = south.y * TILE_PX - camY + 12;
+              drawCatenary(x1 - 14, y1, x2 + 14, y2, i + j);
+            }
+          }
+        }
+        // Horizontal span between neighboring shop eaves across a 1-4 tile lane
+        const overlapY1 = Math.max(a.y, b.y);
+        const overlapY2 = Math.min(a.y + a.h, b.y + b.h);
+        if (overlapY2 - overlapY1 >= 1) {
+          const west = a.x < b.x ? a : b;
+          const east = a.x < b.x ? b : a;
+          const gapX = east.x - (west.x + west.w);
+          if (gapX >= 1 && gapX <= 5) {
+            const anchorY = (overlapY1 + overlapY2) / 2;
+            const key = `h:${west.buildingId}:${east.buildingId}`;
+            if (!drawnPairs.has(key)) {
+              drawnPairs.add(key);
+              const x1 = (west.x + west.w) * TILE_PX - camX - 4;
+              const y1 = anchorY * TILE_PX - camY;
+              const x2 = east.x * TILE_PX - camX + 4;
+              const y2 = anchorY * TILE_PX - camY;
+              drawCatenary(x1, y1, x2, y2, i * 3 + j);
+            }
+          }
+        }
+      }
+    }
+
+    // 2. Connect nearby lantern posts with festive street-spanning pennant cables!
+    const lanterns = layout.props.filter((p) => p.kind === 'lantern');
+    for (let i = 0; i < lanterns.length; i++) {
+      for (let j = i + 1; j < lanterns.length; j++) {
+        const la = lanterns[i];
+        const lb = lanterns[j];
+        const d = Math.hypot(lb.x - la.x, lb.y - la.y);
+        if (d >= 2.5 && d <= 7.5 && (Math.abs(lb.x - la.x) <= 1 || Math.abs(lb.y - la.y) <= 1)) {
+          drawCatenary(
+            la.x * TILE_PX + TILE_PX / 2 - camX,
+            la.y * TILE_PX + 10 - camY,
+            lb.x * TILE_PX + TILE_PX / 2 - camX,
+            lb.y * TILE_PX + 10 - camY,
+            17 + i + j
+          );
+        }
+      }
+    }
+
+    // 3. Twin Fluttering Festival Entrance Standards flanking the Town Gate!
+    if (layout.gateTiles.length > 0) {
+      const sortedGates = [...layout.gateTiles].sort((a, b) => a.x - b.x || a.y - b.y);
+      const leftGate = sortedGates[0];
+      const rightGate = sortedGates[sortedGates.length - 1];
+      const gatePosts = [
+        { x: leftGate.x * TILE_PX + 4 - camX, y: leftGate.y * TILE_PX + 6 - camY, idx: 0 },
+        { x: rightGate.x * TILE_PX + TILE_PX - 8 - camX, y: rightGate.y * TILE_PX + 6 - camY, idx: 1 },
+      ];
+      for (const gp of gatePosts) {
+        const wave = Math.round(Math.sin(now * 0.006 + gp.idx * 2) * 2.5);
+        ctx.save();
+        ctx.fillStyle = '#5c3c22';
+        ctx.fillRect(gp.x, gp.y - 16, 4, 38);
+        ctx.fillStyle = '#ffd859';
+        ctx.fillRect(gp.x - 1, gp.y - 19, 6, 4);
+        ctx.fillStyle = decor.pennants[gp.idx % decor.pennants.length];
+        ctx.beginPath();
+        ctx.moveTo(gp.x + 4, gp.y - 14);
+        ctx.lineTo(gp.x + 22, gp.y - 11 + wave);
+        ctx.lineTo(gp.x + 17, gp.y - 5 + wave * 0.6);
+        ctx.lineTo(gp.x + 22, gp.y + 1 + wave);
+        ctx.lineTo(gp.x + 4, gp.y + 2);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = decor.pennants[(gp.idx + 1) % decor.pennants.length];
+        ctx.fillRect(gp.x + 4, gp.y - 8, 12, 3);
+        ctx.restore();
       }
     }
   }
@@ -972,7 +1197,8 @@ export class TownRenderer {
     isStoneConverted: boolean,
     lightPoints: Array<{ x: number; y: number; r: number; rgb: string }>,
     flicker: number,
-    isWinter = false
+    isWinter = false,
+    festivalDecor: FestivalDecorMeta | null = null
   ): void {
     const ts = getTownSprites();
     const sx = plot.x * TILE_PX - camX;
@@ -1150,6 +1376,105 @@ export class TownRenderer {
       ctx.fillRect(sx + pw - 16, sy + roofH - 4, 8, 16 - wave);
     }
 
+    // Festival Eave Bunting, Doorway Wreath, Glowing Lanterns & Themed Doorstep Accents!
+    if (festivalDecor) {
+      // 1. Draped eave garland + colorful bunting flags along the front roofline
+      ctx.save();
+      ctx.strokeStyle = festivalDecor.garlandColor;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(sx + 4, wallY + 2);
+      const buntingCount = Math.max(4, Math.floor((pw - 8) / 18));
+      for (let bi = 1; bi <= buntingCount; bi++) {
+        const bx = sx + 4 + ((pw - 8) * bi) / buntingCount;
+        const midX = sx + 4 + ((pw - 8) * (bi - 0.5)) / buntingCount;
+        ctx.quadraticCurveTo(midX, wallY + 7, bx, wallY + 2);
+      }
+      ctx.stroke();
+      for (let bi = 0; bi < buntingCount; bi++) {
+        const px = sx + 4 + ((pw - 8) * (bi + 0.5)) / buntingCount;
+        const sway = Math.sin(now * 0.005 + plot.x + bi) * 1.5;
+        ctx.fillStyle = festivalDecor.pennants[(bi + plot.x + plot.y) % festivalDecor.pennants.length];
+        ctx.beginPath();
+        ctx.moveTo(px - 5, wallY + 3);
+        ctx.lineTo(px + 5, wallY + 3);
+        ctx.lineTo(px + sway, wallY + 12);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // 2. Festive Doorway Wreath / Emblem centered above the door
+      const wreathY = wallY + 8;
+      ctx.fillStyle = festivalDecor.garlandColor;
+      ctx.beginPath();
+      ctx.arc(doorCenterX, wreathY, 6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = festivalDecor.pennants[0];
+      ctx.fillRect(doorCenterX - 2, wreathY - 2, 4, 4);
+      ctx.fillStyle = festivalDecor.pennants[1] ?? '#ffd859';
+      ctx.fillRect(doorCenterX - 3, wreathY + 4, 6, 3);
+
+      // 3. Twin Glowing Paper Lanterns flanking the doorway
+      const lanternXs = [dSx + 5, dSx + TILE_PX - 11];
+      for (const lx of lanternXs) {
+        const ly = wallY + 10;
+        ctx.fillStyle = '#241b16';
+        ctx.fillRect(lx, ly - 1, 6, 2);
+        ctx.fillStyle = festivalDecor.lanternColor;
+        ctx.fillRect(lx, ly + 1, 6, 8);
+        ctx.fillStyle = '#fff9de';
+        ctx.fillRect(lx + 1.5, ly + 3, 3, 4);
+      }
+      if (tod === 'dusk' || tod === 'night' || tod === 'dawn') {
+        lightPoints.push({
+          x: doorCenterX,
+          y: wallY + 16,
+          r: 86 * flicker,
+          rgb: festivalDecor.lanternRgb,
+        });
+      }
+
+      // 4. Themed Doorstep Props (Pumpkins, Candles, Flowers, or Fire Bowls)
+      const stepY = sy + ph - 9;
+      if (festivalDecor.accentKind === 'pumpkins') {
+        for (const px of [dSx + 4, dSx + TILE_PX - 12]) {
+          ctx.fillStyle = '#e76f28';
+          ctx.fillRect(px, stepY, 8, 7);
+          ctx.fillStyle = '#ffbf47';
+          ctx.fillRect(px + 2, stepY + 2, 2, 2);
+          ctx.fillRect(px + 5, stepY + 2, 2, 2);
+          ctx.fillStyle = '#3b7a3e';
+          ctx.fillRect(px + 3, stepY - 2, 2, 2);
+        }
+      } else if (festivalDecor.accentKind === 'candles') {
+        for (const cx of [dSx + 5, dSx + 10, dSx + TILE_PX - 12, dSx + TILE_PX - 7]) {
+          ctx.fillStyle = '#f5ecd7';
+          ctx.fillRect(cx, stepY + 1, 3, 6);
+          ctx.fillStyle = '#ffd859';
+          ctx.fillRect(cx, stepY - 2 + Math.round(Math.sin(now * 0.014 + cx) * 0.8), 3, 3);
+        }
+      } else if (festivalDecor.accentKind === 'flowers' || festivalDecor.accentKind === 'evergreen') {
+        for (const fx of [dSx + 3, dSx + TILE_PX - 13]) {
+          ctx.fillStyle = '#3a6b35';
+          ctx.fillRect(fx, stepY + 1, 10, 6);
+          ctx.fillStyle = festivalDecor.pennants[0];
+          ctx.fillRect(fx + 1, stepY, 3, 3);
+          ctx.fillStyle = festivalDecor.pennants[1] ?? '#ffd859';
+          ctx.fillRect(fx + 6, stepY + 1, 3, 3);
+        }
+      } else if (festivalDecor.accentKind === 'bonfire') {
+        for (const bx of [dSx + 4, dSx + TILE_PX - 12]) {
+          ctx.fillStyle = '#4a3d35';
+          ctx.fillRect(bx, stepY + 2, 8, 5);
+          ctx.fillStyle = '#ff9f1c';
+          ctx.fillRect(bx + 1, stepY - 2, 6, 4);
+          ctx.fillStyle = '#fff3b0';
+          ctx.fillRect(bx + 3, stepY - 3, 2, 3);
+        }
+      }
+      ctx.restore();
+    }
+
     // Hover or Selected highlight outline
     if (isHovered || isSelected) {
       ctx.strokeStyle = isSelected ? '#62e5ff' : '#ffd859';
@@ -1178,7 +1503,8 @@ export class TownRenderer {
     hoverTile: { x: number; y: number } | null,
     actionableQuests: number,
     lightPoints: Array<{ x: number; y: number; r: number; rgb: string }>,
-    flicker: number
+    flicker: number,
+    festivalDecor: FestivalDecorMeta | null = null
   ): void {
     const ts = getTownSprites();
     const sx = prop.x * TILE_PX - camX;
@@ -1188,11 +1514,24 @@ export class TownRenderer {
     switch (prop.kind) {
       case 'lantern':
         ctx.drawImage(ts.lantern_post, 0, 0, 16, 16, sx + 4, sy - 2, TILE_PX - 8, TILE_PX);
+        if (festivalDecor) {
+          // Festive ribbon wrap + twin colored hanging festival lanterns on every streetlamp!
+          ctx.fillStyle = festivalDecor.pennants[0];
+          ctx.fillRect(sx + TILE_PX / 2 - 2, sy + 20, 4, 3);
+          ctx.fillStyle = festivalDecor.pennants[1] ?? '#ffd859';
+          ctx.fillRect(sx + TILE_PX / 2 - 2, sy + 27, 4, 3);
+          ctx.fillStyle = festivalDecor.lanternColor;
+          ctx.fillRect(sx + 8, sy + 12, 6, 8);
+          ctx.fillRect(sx + TILE_PX - 14, sy + 12, 6, 8);
+          ctx.fillStyle = '#fff9de';
+          ctx.fillRect(sx + 10, sy + 14, 2, 4);
+          ctx.fillRect(sx + TILE_PX - 12, sy + 14, 2, 4);
+        }
         lightPoints.push({
           x: sx + TILE_PX / 2,
           y: sy + 14,
-          r: 120 * flicker,
-          rgb: '255, 188, 86',
+          r: (festivalDecor ? 145 : 120) * flicker,
+          rgb: festivalDecor ? festivalDecor.lanternRgb : '255, 188, 86',
         });
         break;
       case 'well':
@@ -1209,6 +1548,12 @@ export class TownRenderer {
         ctx.fillRect(sx + TILE_PX - 13, sy + 6, 4, 20);
         ctx.fillStyle = '#8f5a32';
         ctx.fillRect(sx + 6, sy + 4, TILE_PX - 12, 8);
+        if (festivalDecor) {
+          for (let bi = 0; bi < 4; bi++) {
+            ctx.fillStyle = festivalDecor.pennants[bi % festivalDecor.pennants.length];
+            ctx.fillRect(sx + 8 + bi * 8, sy + 12, 6, 5);
+          }
+        }
         break;
       case 'fountain': {
         ctx.fillStyle = '#5f6b7d';
@@ -1220,8 +1565,28 @@ export class TownRenderer {
         ctx.arc(sx + TILE_PX / 2, sy + TILE_PX / 2 + 2, 13, 0, Math.PI * 2);
         ctx.fill();
         const jet = 3 + Math.round(Math.sin(now * 0.01) * 2);
-        ctx.fillStyle = '#9fe6ff';
+        ctx.fillStyle = festivalDecor ? festivalDecor.lanternColor : '#9fe6ff';
         ctx.fillRect(sx + TILE_PX / 2 - 2, sy + TILE_PX / 2 - 8 - jet, 4, 10 + jet);
+        if (festivalDecor) {
+          // Ring the town fountain rim with glowing candles, floating petals, pumpkins, or festive lanterns!
+          for (let k = 0; k < 6; k++) {
+            const ang = (k / 6) * Math.PI * 2 + now * 0.0005;
+            const fx = sx + TILE_PX / 2 + Math.cos(ang) * 16;
+            const fy = sy + TILE_PX / 2 + 2 + Math.sin(ang) * 16;
+            ctx.fillStyle = festivalDecor.pennants[k % festivalDecor.pennants.length];
+            ctx.fillRect(Math.round(fx) - 2, Math.round(fy) - 2, 5, 5);
+            if (festivalDecor.accentKind === 'candles' || festivalDecor.accentKind === 'bonfire' || festivalDecor.accentKind === 'sparks') {
+              ctx.fillStyle = '#fff9de';
+              ctx.fillRect(Math.round(fx) - 1, Math.round(fy) - 4, 2, 3);
+            }
+          }
+          lightPoints.push({
+            x: sx + TILE_PX / 2,
+            y: sy + TILE_PX / 2,
+            r: 110 * flicker,
+            rgb: festivalDecor.lanternRgb,
+          });
+        }
         break;
       }
       case 'notice_board':
@@ -1263,20 +1628,36 @@ export class TownRenderer {
         ctx.fillStyle = '#5c3c22';
         ctx.fillRect(sx + 4, sy + 24, TILE_PX - 8, 18);
         for (let stripe = 0; stripe < 4; stripe++) {
-          ctx.fillStyle = stripe % 2 === 0 ? '#b83535' : '#f0d8a8';
+          ctx.fillStyle = festivalDecor
+            ? festivalDecor.pennants[stripe % Math.min(2, festivalDecor.pennants.length)]
+            : stripe % 2 === 0
+              ? '#b83535'
+              : '#f0d8a8';
           ctx.fillRect(sx + 4 + stripe * 10, sy + 8, 10, 18);
         }
         ctx.strokeStyle = '#181412';
         ctx.lineWidth = 1.5;
         ctx.strokeRect(sx + 4, sy + 8, TILE_PX - 8, 18);
+        if (festivalDecor) {
+          ctx.fillStyle = festivalDecor.lanternColor;
+          ctx.fillRect(sx + TILE_PX / 2 - 3, sy + 24, 6, 7);
+          ctx.fillStyle = '#fff9de';
+          ctx.fillRect(sx + TILE_PX / 2 - 1, sy + 26, 2, 3);
+          lightPoints.push({
+            x: sx + TILE_PX / 2,
+            y: sy + 26,
+            r: 72 * flicker,
+            rgb: festivalDecor.lanternRgb,
+          });
+        }
         break;
       case 'festival_banner': {
         const sway = Math.round(Math.sin(now * 0.006 + prop.x) * 2);
         ctx.fillStyle = '#6e4729';
         ctx.fillRect(sx + TILE_PX / 2 - 2, sy + 4, 4, TILE_PX - 8);
-        ctx.fillStyle = '#d4423b';
+        ctx.fillStyle = festivalDecor ? festivalDecor.pennants[0] : '#d4423b';
         ctx.fillRect(sx + TILE_PX / 2 + 2, sy + 6, 16, 10 + sway);
-        ctx.fillStyle = '#ffd859';
+        ctx.fillStyle = festivalDecor ? (festivalDecor.pennants[1] ?? '#ffd859') : '#ffd859';
         ctx.fillRect(sx + TILE_PX / 2 + 2, sy + 10, 16, 3);
         break;
       }

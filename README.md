@@ -79,7 +79,7 @@ These core rules are enforced across the engine and UI—keep them intact when e
 
 | Mode | Key Controls |
 |---|---|
-| **Global** | `WASD` / `Arrows` Move · `I` Character Sheet & Pack · `?` Field Manual · Left-Click tile/hex to walk or interact |
+| **Global** | `WASD` / `Arrows` Move · `I` Party & Pack · `?` Field Manual · Left-Click tile/hex to walk or interact |
 | **Town** | `E` / `Enter` Interact (doors, NPCs, stations) · `Esc` Exit building / close map |
 | **Overworld** | `E` / `Enter` Enter hex feature · `C` Campfire dialog · `F` Forage · `Esc` Cancel auto-march |
 | **Dungeon (Explore)** | `E` Talk/Prop/Stairs · `F` Search · `P` 10' Pole · `L` Listen/Peek · `R` Disarm · `O` Close Door · `K` Spike Door · `C` Camp · `T` Light Torch · `X` Creep/Stealth · `G` Toss Stone · `Y` Bait · `V` Pick Pocket |

@@ -1,5 +1,115 @@
 import { SeasonId } from '../engine/types';
 
+export type FestivalDecorTheme =
+  | 'blossom'
+  | 'market'
+  | 'tourney'
+  | 'solstice'
+  | 'harvest'
+  | 'masquerade'
+  | 'lantern_vigil'
+  | 'frost_hearth'
+  | 'candlemas'
+  | 'revels';
+
+export interface FestivalDecorMeta {
+  /** Pennant & bunting colors strung across eaves and streets. */
+  pennants: string[];
+  /** Garland cord / foliage color (e.g. evergreen, floral vine, gilded cord). */
+  garlandColor: string;
+  /** Primary lantern/candle glow hex color. */
+  lanternColor: string;
+  /** RGB triplet for dynamic lightmap halos around lanterns & braziers. */
+  lanternRgb: string;
+  /** Centerpiece accent style around town fountains, statues, and doorsteps. */
+  accentKind: 'flowers' | 'banners' | 'bonfire' | 'pumpkins' | 'masks' | 'candles' | 'evergreen' | 'sparks';
+  /** Ambient celebration particle colors. */
+  particleColors: string[];
+}
+
+export const FESTIVAL_DECOR_META: Record<FestivalDecorTheme, FestivalDecorMeta> = {
+  blossom: {
+    pennants: ['#ff8fab', '#fff0c4', '#8ce99a', '#ffd859', '#ffc6ff'],
+    garlandColor: '#4fa85b',
+    lanternColor: '#ffe8a3',
+    lanternRgb: '255, 224, 150',
+    accentKind: 'flowers',
+    particleColors: ['#ff9ebb', '#fff2cc', '#a8f0b8', '#ffd859'],
+  },
+  market: {
+    pennants: ['#d9383a', '#ffd859', '#2ec4b6', '#f4a261', '#fff3d6'],
+    garlandColor: '#c99a3b',
+    lanternColor: '#ffcf6b',
+    lanternRgb: '255, 198, 96',
+    accentKind: 'banners',
+    particleColors: ['#ffd859', '#ff8c61', '#67dcff'],
+  },
+  tourney: {
+    pennants: ['#d62828', '#ffd859', '#2b6cb0', '#f8f9fa'],
+    garlandColor: '#d9a441',
+    lanternColor: '#ffd978',
+    lanternRgb: '255, 210, 110',
+    accentKind: 'banners',
+    particleColors: ['#ffd859', '#ff6b6b', '#74c0fc'],
+  },
+  solstice: {
+    pennants: ['#ff9f1c', '#ffd859', '#ff595e', '#ffca3a'],
+    garlandColor: '#d97706',
+    lanternColor: '#ffb703',
+    lanternRgb: '255, 168, 52',
+    accentKind: 'bonfire',
+    particleColors: ['#ffd859', '#ff9f1c', '#ff6b35'],
+  },
+  harvest: {
+    pennants: ['#e76f51', '#f4a261', '#e9c46a', '#9b2226'],
+    garlandColor: '#b5651d',
+    lanternColor: '#ffba52',
+    lanternRgb: '255, 174, 72',
+    accentKind: 'pumpkins',
+    particleColors: ['#f4a261', '#e76f51', '#ffd859'],
+  },
+  masquerade: {
+    pennants: ['#b5179e', '#ffd859', '#4cc9f0', '#7209b7', '#ff6b6b'],
+    garlandColor: '#c77dff',
+    lanternColor: '#f78cf7',
+    lanternRgb: '238, 130, 238',
+    accentKind: 'masks',
+    particleColors: ['#ffd859', '#e0aaff', '#67dcff', '#ff70a6'],
+  },
+  lantern_vigil: {
+    pennants: ['#ff9f1c', '#9d4edd', '#ffd166', '#e07a5f'],
+    garlandColor: '#6d4c7d',
+    lanternColor: '#ffbe4f',
+    lanternRgb: '255, 178, 72',
+    accentKind: 'candles',
+    particleColors: ['#ffd166', '#ff9f1c', '#c77dff'],
+  },
+  frost_hearth: {
+    pennants: ['#d62828', '#2a9d8f', '#ffd859', '#caf0f8'],
+    garlandColor: '#2d6a4f',
+    lanternColor: '#ffcf70',
+    lanternRgb: '255, 196, 98',
+    accentKind: 'evergreen',
+    particleColors: ['#ffd859', '#caf0f8', '#ff6b6b'],
+  },
+  candlemas: {
+    pennants: ['#ffd859', '#fff8dc', '#90e0ef', '#f4d35e'],
+    garlandColor: '#e9c46a',
+    lanternColor: '#fff0a6',
+    lanternRgb: '255, 232, 148',
+    accentKind: 'candles',
+    particleColors: ['#fff3b0', '#ffd859', '#90e0ef'],
+  },
+  revels: {
+    pennants: ['#ff5964', '#ffd859', '#67dcff', '#8fff6b', '#d96bff'],
+    garlandColor: '#e0b84c',
+    lanternColor: '#ffe07d',
+    lanternRgb: '255, 214, 112',
+    accentKind: 'sparks',
+    particleColors: ['#ffd859', '#ff6b8b', '#67dcff', '#8fff6b'],
+  },
+};
+
 export interface CalendarFestival {
   id: string;
   name: string;
@@ -8,6 +118,8 @@ export interface CalendarFestival {
   /** Optional multi-day span (default 1 day). */
   durationDays?: number;
   season: SeasonId;
+  /** Visual town decoration palette & centerpiece style. */
+  decorTheme: FestivalDecorTheme;
   icon: string;
   shortDesc: string;
   announcement: string;
@@ -121,6 +233,7 @@ export const CALENDAR_FESTIVALS: CalendarFestival[] = [
     dayOfYear: 1,
     durationDays: 1,
     season: 'spring',
+    decorTheme: 'revels',
     icon: '★',
     shortDesc: 'Free Chapel Blessing & +2 Rations on Tavern Rest',
     announcement: 'NEW YEAR’S HEARTHWAKE (1 Thawmarch): Bells ring across the Borderlands! Chapels offer free Delve Blessings and inns pack +2 free Rations on rest!',
@@ -133,6 +246,7 @@ export const CALENDAR_FESTIVALS: CalendarFestival[] = [
     dayOfYear: 7,
     durationDays: 2,
     season: 'spring',
+    decorTheme: 'blossom',
     icon: '✿',
     shortDesc: '15% Off Shops & Free Chapel Blessing',
     announcement: 'FESTIVAL OF FIRST SPROUT (7–8 Thawmarch): Garlanded stalls line every square — 15% off town shops and free Chapel Delve Blessings!',
@@ -145,6 +259,7 @@ export const CALENDAR_FESTIVALS: CalendarFestival[] = [
     dayOfYear: 15,
     durationDays: 2,
     season: 'spring',
+    decorTheme: 'market',
     icon: '⚜',
     shortDesc: '20% Off All Town Outfitters & Merchants',
     announcement: 'GREENLEAF MARKET FAIRE (5–6 Bloomtide): Caravan wagons roll into town — enjoy 20% off all Outfitter, Apothecary & Emporium prices!',
@@ -156,6 +271,7 @@ export const CALENDAR_FESTIVALS: CalendarFestival[] = [
     dayOfYear: 28,
     durationDays: 1,
     season: 'spring',
+    decorTheme: 'blossom',
     icon: '♫',
     shortDesc: 'Half-Price Tavern Rest & +25% Carousing XP',
     announcement: 'EVE OF CLEAR SKIES (8 Rainmoot): Bards fill every tavern — half-price rest and +25% bonus XP when carousing!',
@@ -168,6 +284,7 @@ export const CALENDAR_FESTIVALS: CalendarFestival[] = [
     dayOfYear: 35,
     durationDays: 2,
     season: 'summer',
+    decorTheme: 'tourney',
     icon: '⚔',
     shortDesc: '15% Off Arms & +25% Carousing XP',
     announcement: 'HIGHSUN BLADES TOURNEY (5–6 Suncrest): Sparring banners flutter across the keep — 15% off all gear and +25% Carousing XP!',
@@ -180,6 +297,7 @@ export const CALENDAR_FESTIVALS: CalendarFestival[] = [
     dayOfYear: 45,
     durationDays: 2,
     season: 'summer',
+    decorTheme: 'solstice',
     icon: '☀',
     shortDesc: '25% Off Town-Wide + Free Chapel Blessing',
     announcement: 'MIDSUMMER SOLSTICE JUBILEE (5–6 Highgold): Bonfires blaze at dusk! Grand 25% festival discount across every shop plus free Chapel Blessings!',
@@ -193,6 +311,7 @@ export const CALENDAR_FESTIVALS: CalendarFestival[] = [
     dayOfYear: 58,
     durationDays: 2,
     season: 'summer',
+    decorTheme: 'market',
     icon: '◈',
     shortDesc: '20% Off Shops & +2 Rations on Rest',
     announcement: 'CARAVANSERAI GRAND FAIR (8–9 Emberwane): Exotic merchants flood the Borderlands — 20% off all wares and +2 Rations on rest!',
@@ -205,6 +324,7 @@ export const CALENDAR_FESTIVALS: CalendarFestival[] = [
     dayOfYear: 65,
     durationDays: 2,
     season: 'autumn',
+    decorTheme: 'harvest',
     icon: '🍺',
     shortDesc: 'Half-Price Tavern, +25% Carouse XP & +3 Rations',
     announcement: 'HARVEST ALE FESTIVAL (5–6 Harvestmoon): Fresh cider and harvest pies overflow every hearth — half-price Tavern Rest, +3 free Rations, and +25% Carousing XP!',
@@ -218,6 +338,7 @@ export const CALENDAR_FESTIVALS: CalendarFestival[] = [
     dayOfYear: 77,
     durationDays: 2,
     season: 'autumn',
+    decorTheme: 'masquerade',
     icon: '🎭',
     shortDesc: '20% Off Shops & +20% Carousing XP',
     announcement: 'FESTIVAL OF LUCOR (7–8 Amberfall): Painted masks and lantern parades sweep from Specularum to Oakhaven — 20% off shops and +20% Carousing XP!',
@@ -230,6 +351,7 @@ export const CALENDAR_FESTIVALS: CalendarFestival[] = [
     dayOfYear: 88,
     durationDays: 2,
     season: 'autumn',
+    decorTheme: 'lantern_vigil',
     icon: '🕯',
     shortDesc: 'Half-Price Torches & Holy Water + Free Blessing',
     announcement: 'ALL HALLOWS’ LANTERN VIGIL (8–9 Duskwind): Townsfolk light wards against the restless dead — Torches & Holy Water are half-price, +2 free Torches on rest, and free Chapel Blessings!',
@@ -243,6 +365,7 @@ export const CALENDAR_FESTIVALS: CalendarFestival[] = [
     dayOfYear: 95,
     durationDays: 2,
     season: 'winter',
+    decorTheme: 'frost_hearth',
     icon: '❄',
     shortDesc: '15% Off Shops + Free Warm Torches & Rations',
     announcement: 'FIRST FROST HEARTHFAIR (5–6 Frostwatch): Mulled wine steams in every inn — 15% off town wares plus +2 Torches & +2 Rations on rest!',
@@ -256,6 +379,7 @@ export const CALENDAR_FESTIVALS: CalendarFestival[] = [
     dayOfYear: 105,
     durationDays: 2,
     season: 'winter',
+    decorTheme: 'candlemas',
     icon: '✦',
     shortDesc: '25% Off Town-Wide, Free Blessing & +3 Torches',
     announcement: 'MIDWINTER CANDLEMAS (5–6 Deepchill): Hundreds of golden candles defy the longest night — 25% off shops, free Chapel Blessing, and +3 Torches on rest!',
@@ -269,6 +393,7 @@ export const CALENDAR_FESTIVALS: CalendarFestival[] = [
     dayOfYear: 118,
     durationDays: 3,
     season: 'winter',
+    decorTheme: 'revels',
     icon: '★',
     shortDesc: '20% Off Shops, Half-Price Inn & +30% Carouse XP',
     announcement: 'YEAR’S END REVELS (8–10 Starwane): Every settlement toasts the turning year — 20% off shops, half-price Tavern Rest, and +30% Carousing XP!',

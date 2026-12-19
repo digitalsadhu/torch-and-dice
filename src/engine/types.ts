@@ -1849,6 +1849,22 @@ export interface FieldCodexState {
   unreadCount: number;
 }
 
+export interface UnpaidRetainerWergild {
+  id: string;
+  name: string;
+  roleLabel: string;
+  day: number;
+  dungeonName: string;
+  causeOfDeath: string;
+  wergildGp: number;
+}
+
+export interface EmployerReputationState {
+  totalLost: number;
+  delvesSurvived: number;
+  unpaidWergild: UnpaidRetainerWergild[];
+}
+
 export interface CampaignState {
   version: number;
   world: WorldState;
@@ -1887,6 +1903,8 @@ export interface CampaignState {
   /** Current position inside an entered building interior (cleared on exit). */
   townInteriorPos?: { townId: string; buildingId: BuildingId; x: number; y: number };
   fallen: FallenRecord[];
+  /** Employer reputation for hiring retainers (hazard pay, morale & unpaid funeral wergild). */
+  employerRep?: EmployerReputationState;
   /** Expedition Field Codex (Bestiary, Lore Ledger, Biome Atlas & Architecture Feats). */
   codex?: FieldCodexState;
   combat: CombatState;

@@ -148,6 +148,45 @@ function spellToCombatMode(spell: SpellId): CombatActionMode | null {
 const MOBILE_SHORTCUT_RE =
   /\s*\[(?:[A-Z0-9?]|Esc|Space|Enter|5\/Space|E\s*\/\s*Enter|R\s*\/\s*Enter)\]\s*/g;
 
+function sanitizeChoiceTag(rawTag: string | undefined): string {
+  if (!rawTag) return '';
+  const parts = rawTag
+    .split(/\s*[·|]\s*/)
+    .map((part) => {
+      let s = part.trim();
+      if (!s) return '';
+      // Preserve explicit rest tags neutrally without "Safe"
+      if (/\bsafe\s+(?:haven\s+)?rest\b/i.test(s)) return 'Rest';
+      // Normalize "10ft Pole Safe" -> "10' Pole"
+      if (/^10\s*(?:ft|')\s*pole\b/i.test(s)) return "10' Pole";
+      // Strip whole segments that spoil hidden outcomes, traps, ambushes, curses, risk, or exact hidden loot
+      if (
+        /\b(safe|risky|risk|danger|dangerous|trap|ambush|curse|greedy|boon|blessing|reward|loot|stash|hoard|lightning|shock|ward|zombie|weird|reveal|bestiary|codex|clue|random|crossing|passage|refuse\s*→|resist\s+curse)\b/i.test(
+          s
+        )
+      ) {
+        // Keep a pure leading tool/cost prefix separated by "/" (e.g. "Crowbar / Greedy" -> "Crowbar")
+        const slashParts = s
+          .split(/\s*\/\s*/)
+          .map((p) => p.trim())
+          .filter(
+            (p) =>
+              p &&
+              !/\b(safe|risky|risk|danger|dangerous|trap|ambush|curse|greedy|boon|blessing|reward|loot|stash|hoard|reveal|random|gp)\b/i.test(
+                p
+              )
+          );
+        return slashParts.join(' / ');
+      }
+      // Strip pure spoiler stat deltas like "-2 HP", "+25T Light" while keeping up-front costs like "10 GP", "-1 Torch", "-1 Oil"
+      if (/^[-+]\d+\s*(hp|xp|atk|ac)\b/i.test(s)) return '';
+      s = s.replace(/\s*\([^)]*(?:curse|trap|risk|safe|hp|atk|save)[^)]*\)/gi, '').trim();
+      return s;
+    })
+    .filter(Boolean);
+  return parts.join(' · ');
+}
+
 function isMobileTouchUi(): boolean {
   if (typeof window === 'undefined' || !window.matchMedia) return false;
   return (
@@ -461,7 +500,7 @@ export class HudController {
     if (tab === 'controls') {
       body = `
         <div class="town-row"><div class="town-row-info"><span class="town-row-title">Movement &amp; Exploration</span><span class="town-row-sub"><strong>WASD / Arrow Keys</strong> or <strong>Click any tile</strong> to walk in Town, Dungeons, or the Overworld Hex Atlas.</span></div></div>
-        <div class="town-row"><div class="town-row-info"><span class="town-row-title">Key Dungeon Actions</span><span class="town-row-sub"><strong>[E]</strong> Interact / Open Chest / Use Stairs · <strong>[F]</strong> Search for Secret Doors &amp; Traps · <strong>[L]</strong> Listen at Closed Doors · <strong>[O]</strong> Close Open Door · <strong>[K]</strong> Spike Door Shut · <strong>[C]</strong> Make Camp · <strong>[I]</strong> Character Sheet, Pack &amp; Spells.</span></div></div>
+        <div class="town-row"><div class="town-row-info"><span class="town-row-title">Key Dungeon Actions</span><span class="town-row-sub"><strong>[E]</strong> Interact / Open Chest / Use Stairs · <strong>[F]</strong> Search for Secret Doors &amp; Traps · <strong>[L]</strong> Listen &amp; Peek at Doors · <strong>[O]</strong> Close Door · <strong>[K]</strong> Spike Door · <strong>[C]</strong> Make Camp · <strong>[I]</strong> Party &amp; Pack.</span></div></div>
         <div class="town-row"><div class="town-row-info"><span class="town-row-title">Combat Hotkeys</span><span class="town-row-sub">Click adjacent foes to Melee, click distant foes with Bows/Spells, click <strong>[Space]</strong> to End a Hero’s Turn, or click <strong>[R]</strong> to Retreat toward the Stairs!</span></div></div>`;
     } else if (tab === 'combat') {
       body = `
@@ -1201,7 +1240,7 @@ export class HudController {
                   <span class="lu-choice-name">Save Mastery Point for Later</span>
                   <span class="pill-badge">Hold</span>
                 </div>
-                <div class="lu-choice-desc">Keep your unspent point in the [I] Character Sheet until you find a new magic weapon.</div>
+                <div class="lu-choice-desc">Keep your unspent point in Party &amp; Pack [I] until you find a new magic weapon.</div>
               </button>
             </div>
           </div>
@@ -2453,33 +2492,10 @@ export class HudController {
       .map((opt) => {
         const disabled = Boolean(opt.disabled);
         const keyBadge = disabled ? '—' : String(++hotkeyNum);
-        const borderColor = disabled
-          ? '#2b364d'
-          : opt.tone === 'gold'
-            ? '#c9a23f'
-            : opt.tone === 'magic'
-              ? '#9b72e6'
-              : opt.tone === 'danger'
-                ? '#c44b4b'
-                : '#41557a';
-        const tagBg = disabled
-          ? 'rgba(255,255,255,0.05)'
-          : opt.tone === 'gold'
-            ? 'rgba(255,216,89,0.14)'
-            : opt.tone === 'magic'
-              ? 'rgba(190,145,255,0.16)'
-              : opt.tone === 'danger'
-                ? 'rgba(255,92,92,0.16)'
-                : 'rgba(122,167,232,0.14)';
-        const tagFg = disabled
-          ? '#7f8da6'
-          : opt.tone === 'gold'
-            ? '#ffe07a'
-            : opt.tone === 'magic'
-              ? '#dcc2ff'
-              : opt.tone === 'danger'
-                ? '#ff9e9e'
-                : '#b8d4ff';
+        const borderColor = disabled ? '#2b364d' : '#41557a';
+        const tagBg = disabled ? 'rgba(255,255,255,0.05)' : 'rgba(122,167,232,0.12)';
+        const tagFg = disabled ? '#7f8da6' : '#b8d4ff';
+        const cleanTag = sanitizeChoiceTag(opt.tag);
         return `
           <button
             type="button"
@@ -2494,7 +2510,7 @@ export class HudController {
                 <span style="display:inline-block;min-width:22px;color:${tagFg};">[${keyBadge}]</span>
                 ${esc(opt.label)}
               </span>
-              <span style="flex-shrink:0;padding:2px 7px;background:${tagBg};border:1px solid ${borderColor};color:${tagFg};font-size:11px;white-space:nowrap;">${esc(opt.tag)}</span>
+              ${cleanTag ? `<span style="flex-shrink:0;padding:2px 7px;background:${tagBg};border:1px solid ${borderColor};color:${tagFg};font-size:11px;white-space:nowrap;">${esc(cleanTag)}</span>` : ''}
             </div>
             <div style="font-size:11.5px;color:${disabled ? '#7f8da6' : '#b7c7e2'};line-height:1.38;padding-left:26px;white-space:normal;overflow-wrap:break-word;">
               ${esc(opt.detail)}
@@ -2698,7 +2714,7 @@ export class HudController {
         </div>
         <div class="lu-footer">
           ${canDetectMagic ? `<button type="button" class="btn" data-action="loot-detect-magic">✦ Cast Detect Magic</button>` : ''}
-          <button type="button" class="btn" data-action="loot-open-pack">Open [I] Pack &amp; Equip</button>
+          <button type="button" class="btn" data-action="loot-open-pack">Open Party &amp; Pack [I]</button>
           <button type="button" class="btn btn-gold" data-action="loot-close">Continue Delving [Space]</button>
         </div>
       </div>
@@ -2825,14 +2841,10 @@ export class HudController {
         if (choiceUsesRations) costHints.push(`Have ${totalRations} Rations`);
         if (choiceUsesTorches) costHints.push(`Have ${totalTorches} Torches`);
 
-        const toneClass = isQuestChoice
-          ? 'btn-quest'
-          : c.tone === 'gold'
-            ? 'btn-gold'
-            : c.tone === 'danger'
-              ? 'btn-danger'
-              : '';
-        const mergedTag = [c.tag, ...costHints].filter(Boolean).join(' · ');
+        // Keep dialogue options visually neutral so color never telegraphs traps, ambushes, or "correct" picks!
+        const toneClass = isQuestChoice ? 'btn-quest' : '';
+        const cleanChoiceTag = sanitizeChoiceTag(c.tag);
+        const mergedTag = [cleanChoiceTag, ...costHints].filter(Boolean).join(' · ');
         const tagHtml = mergedTag
           ? `<span class="dialogue-choice-tag">${esc(mergedTag)}</span>`
           : '';
@@ -3014,7 +3026,7 @@ export class HudController {
                 `;
               })
               .join('')
-          : `<div class="town-row-sub">No loose loot to sell in Expedition Pack.</div>`;
+          : `<div class="town-row-sub">No loose loot to sell in your Pack.</div>`;
 
       companionHtml = `
         <div class="service-side-pane ${this.mobileServicePane === 'side' ? '' : 'mobile-pane-hidden'}">
@@ -3029,7 +3041,7 @@ export class HudController {
             <span class="sheet-supply-chip">📌 ${s.ironSpikes} Spikes</span>
             ${(s.holyWaterVials ?? 0) > 0 ? `<span class="sheet-supply-chip">💧 ${s.holyWaterVials} Holy</span>` : ''}
           </div>
-          <button type="button" class="btn btn-sm" data-action="open-sheet">Open Full Pack &amp; Gear [I]</button>
+          <button type="button" class="btn btn-sm" data-action="open-sheet">Open Party &amp; Pack [I]</button>
 
           <div class="section-title">Quick-Sell Pack Loot (${sellablePack.length})</div>
           ${quickSellHtml}
@@ -3139,7 +3151,7 @@ export class HudController {
         ${extra}
         ${this.renderTopBarQuestBtn()}
         ${this.renderTopBarCodexBtn()}
-        ${opts?.hidePack ? '' : `<button type="button" class="btn btn-sm" data-action="open-sheet">Pack (${state.pack.length})</button>`}
+        ${opts?.hidePack ? '' : `<button type="button" class="btn btn-sm" data-action="open-sheet" title="Open Party &amp; Pack [I]: Hero gear, stats, spells &amp; carried items">🎒 Pack (${state.pack.length})</button>`}
         <button type="button" class="btn btn-sm mobile-only-btn ${readyLevels > 0 ? 'btn-gold' : ''}" data-action="toggle-mobile-drawer" title="Open side panel">${drawerLabel}</button>
         <button type="button" class="btn btn-sm" data-action="open-feedback" title="Report a Bug or Send Playtest Feedback (with Screenshot &amp; Diagnostics)">🐞</button>
         <button type="button" class="btn btn-sm mobile-only-btn" data-action="open-mobile-menu" title="Menu, Audio &amp; Save Settings">☰</button>
@@ -3287,13 +3299,11 @@ export class HudController {
       this.topBarEl.innerHTML = `
         <div class="top-group top-location">
           <span class="top-stat"><span class="val-gold">${esc(town?.name ?? 'TOWN')}</span>${tierInfo ? ` <span class="label" title="${esc(tierTip)}" style="color:var(--accent-cyan);">· ${esc(tierInfo.label.toUpperCase())} (${tierInfo.population})</span>` : ''}</span>
-          <span class="top-stat" title="${esc(calTip)}">
-            <span class="val-cyan">${cal.seasonIcon} ${esc(cal.formattedDate)}</span>
-            <span class="tod-pill tod-${tod}" title="${todTip}">${todIcon} ${tod.toUpperCase()}</span>
-            <span class="tod-pill" style="color:${wm.color};border-color:${wm.color};" title="${esc(wm.label)}: ${esc(wm.flavor)}">${wm.icon} ${wm.shortLabel}</span>
-            ${celTownPill}
-            <button type="button" class="btn btn-sm" data-action="pass-time" title="${waitTip}">Wait</button>
-          </span>
+          <span class="top-stat" title="${esc(calTip)}"><span class="val-cyan">${cal.seasonIcon} ${esc(cal.formattedDate)}</span></span>
+          <span class="tod-pill tod-${tod}" title="${todTip}">${todIcon} ${tod.toUpperCase()}</span>
+          <span class="tod-pill" style="color:${wm.color};border-color:${wm.color};" title="${esc(wm.label)}: ${esc(wm.flavor)}">${wm.icon} ${wm.shortLabel}</span>
+          ${celTownPill}
+          <button type="button" class="btn btn-sm" data-action="pass-time" title="${waitTip}">Wait</button>
           ${festPill}
         </div>
         <div class="top-group top-resources">
@@ -3892,13 +3902,13 @@ export class HudController {
     const orderControls =
       allowReorder && m.alive
         ? `<span class="order-btns">
-            <button type="button" class="btn btn-sm" data-action="open-sheet" data-member-id="${m.id}" title="Character Sheet, Saves, Spells & Pack">Sheet</button>
+            <button type="button" class="btn btn-sm" data-action="open-sheet" data-member-id="${m.id}" title="Open Party &amp; Pack for ${esc(m.name)} [I]">Inspect</button>
             <button type="button" class="btn btn-sm" data-action="order-up" data-idx="${idx}" ${idx === 0 ? 'disabled' : ''}>↑</button>
             <button type="button" class="btn btn-sm" data-action="order-down" data-idx="${idx}" ${idx === state.party.length - 1 ? 'disabled' : ''}>↓</button>
             ${inTown ? `<button type="button" class="btn btn-sm btn-danger" data-action="dismiss-member" data-member-id="${m.id}" title="Dismiss from party">×</button>` : ''}
           </span>`
         : m.alive
-          ? `<button type="button" class="btn btn-sm" data-action="open-sheet" data-member-id="${m.id}">Sheet</button>`
+          ? `<button type="button" class="btn btn-sm" data-action="open-sheet" data-member-id="${m.id}" title="Open Party &amp; Pack for ${esc(m.name)} [I]">Inspect</button>`
           : inTown && m.kind === 'hireling'
             ? `<button type="button" class="btn btn-sm btn-danger" data-action="dismiss-member" data-member-id="${m.id}" title="Dismiss fallen hireling">×</button>`
             : '';
@@ -3992,10 +4002,43 @@ export class HudController {
           )
           .join('');
         this.actionBarEl.classList.remove('combat-grid');
+        const clearingHasSpell = (spId: SpellId): boolean => {
+          const spSchool = SPELLS[spId]?.school;
+          const schoolCaster = this.controller.getLivingHeroes().some((h) =>
+            spSchool === 'arcane'
+              ? h.heroClass === 'magic-user' || h.heroClass === 'elf'
+              : spSchool === 'divine'
+                ? h.heroClass === 'cleric'
+                : false
+          );
+          return (
+            this.controller
+              .getLivingHeroes()
+              .some((m) => m.spellsRemaining.includes(spId) || m.scrolls.includes(spId)) ||
+            (schoolCaster && state.pack.some((i) => i.category === 'scroll' && i.spellId === spId))
+          );
+        };
+        const clearingMostWounded = [...this.controller.getLivingParty()]
+          .filter((m) => m.hp < m.maxHp)
+          .sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp)[0];
+        const clearingUtilityBtns = [
+          !state.supplies.floatingDiscActive && clearingHasSpell('floating-disc')
+            ? `<button type="button" class="btn btn-gold" data-action="cast-explore-utility" data-spell="floating-disc" title="Cast Floating Disc: +2000 cn carrying capacity!">✨ Disc +2000</button>`
+            : '',
+          clearingMostWounded && clearingHasSpell('cure-light-wounds')
+            ? `<button type="button" class="btn btn-gold" data-action="cast-explore-cure" title="Cast Cure Light Wounds on ${esc(clearingMostWounded.name)}">✨ Cure</button>`
+            : '',
+          state.pack.some((i) => !i.identified) && clearingHasSpell('detect-magic')
+            ? `<button type="button" class="btn" data-action="cast-explore-utility" data-spell="detect-magic" title="Cast Detect Magic to identify a Pack item">✨ Detect Magic</button>`
+            : '',
+        ]
+          .filter(Boolean)
+          .join('');
         this.actionBarEl.innerHTML = `
           ${primaryClearingBtn}
           ${clearingShortcuts}
           ${cartBtnHtml}
+          ${clearingUtilityBtns}
           <button type="button" class="btn" data-action="clearing-camp" ${canCamp ? '' : 'disabled'} title="Camp at the Staging Clearing campfire (-1 ration/hero, +1 Day, heals 1d4+1 HP [1d6+1 w/ Hearty Rations] & restores spells; rest at a Town Inn for full HP)">🔥 Camp at Clearing</button>
           <button type="button" class="btn" data-action="clearing-leave">← Exit to Overworld</button>
           <button type="button" class="btn" data-action="open-sheet">[I] Pack (${state.pack.length})</button>
@@ -4009,26 +4052,45 @@ export class HudController {
           : false;
       const heroCount = this.controller.getLivingHeroes().length;
       const canCamp = state.supplies.rations + (state.supplies.heartyRations ?? 0) >= heroCount && heroCount > 0;
-      const countExploreCharges = (spId: SpellId): number =>
-        this.controller
-          .getLivingHeroes()
-          .reduce(
-            (sum, m) =>
-              sum +
-              m.spellsRemaining.filter((sp) => sp === spId).length +
-              m.scrolls.filter((sp) => sp === spId).length,
-            0
-          );
+      const countExploreCharges = (spId: SpellId): number => {
+        const spSchool = SPELLS[spId]?.school;
+        const livingHeroes = this.controller.getLivingHeroes();
+        const ready = livingHeroes.reduce(
+          (sum, m) =>
+            sum +
+            m.spellsRemaining.filter((sp) => sp === spId).length +
+            m.scrolls.filter((sp) => sp === spId).length,
+          0
+        );
+        const canReadPack = livingHeroes.some((h) =>
+          spSchool === 'arcane'
+            ? h.heroClass === 'magic-user' || h.heroClass === 'elf'
+            : spSchool === 'divine'
+              ? h.heroClass === 'cleric'
+              : false
+        );
+        const inPack = canReadPack
+          ? state.pack.filter((i) => i.category === 'scroll' && i.spellId === spId).length
+          : 0;
+        return ready + inPack;
+      };
       const cureCharges = countExploreCharges('cure-light-wounds');
       const mostWounded = [...this.controller.getLivingParty()]
         .filter((m) => m.hp < m.maxHp)
         .sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp)[0];
       const lightCharges = countExploreCharges('light');
+      const contLightCharges = countExploreCharges('continual-light');
       const discCharges = countExploreCharges('floating-disc');
       const detectCharges = countExploreCharges('detect-magic');
       const knockCharges = countExploreCharges('knock');
       const findTrapsCharges = countExploreCharges('find-traps');
       const invisCharges = countExploreCharges('invisibility');
+      const cureDisCharges = countExploreCharges('cure-disease');
+      const remCurseCharges = countExploreCharges('remove-curse');
+      const hasAfflicted = this.controller.getLivingParty().some((m) => m.diseased || m.poisoned);
+      const hasCursed = this.controller
+        .getLivingParty()
+        .some((m) => m.weaponCursed || m.backupWeaponCursed || m.pitCursed || m.petrified);
       const exploreOpenerSpells: Array<{ id: SpellId; label: string; tip: string }> = [
         { id: 'sleep', label: 'Sleep', tip: 'Aim Sleep out of combat (6-tile range, LOS) to open a fight by putting up to 2d8 HD of foes to sleep!' },
         { id: 'magic-missile', label: 'M.Missile', tip: 'Aim Magic Missile out of combat (auto-hit 1d6+1 force bolts) to open a fight or detonate an oil cask!' },
@@ -4164,6 +4226,21 @@ export class HudController {
         ${
           lightCharges > 0
             ? `<button type="button" class="btn ${lowLight ? 'btn-gold' : ''}" data-action="cast-explore-light" title="Cast Light spell (60T bright light, frees off-hand torch!)">Light (${lightCharges})</button>`
+            : ''
+        }
+        ${
+          contLightCharges > 0 && (state.supplies.lightSpellTurns ?? 0) < 500
+            ? `<button type="button" class="btn ${lowLight ? 'btn-gold' : ''}" data-action="cast-explore-utility" data-spell="continual-light" title="Cast Continual Light: permanent delve daylight (0 torch burn)!">C.Light (${contLightCharges})</button>`
+            : ''
+        }
+        ${
+          cureDisCharges > 0 && hasAfflicted
+            ? `<button type="button" class="btn btn-gold" data-action="cast-explore-utility" data-spell="cure-disease" title="Cast Cure Disease: purges poison &amp; disease and heals 1d6 HP!">Cure Dis (${cureDisCharges})</button>`
+            : ''
+        }
+        ${
+          remCurseCharges > 0 && hasCursed
+            ? `<button type="button" class="btn btn-gold" data-action="cast-explore-utility" data-spell="remove-curse" title="Cast Remove Curse: breaks curses &amp; cursed gear bonds!">Uncurse (${remCurseCharges})</button>`
             : ''
         }
         ${
@@ -4470,12 +4547,32 @@ export class HudController {
       rs.canForageHere && (rs.level === 'starving' || rs.level === 'empty')
         ? 'Forage!'
         : 'Forage';
+    const owHasUtilitySpell = (spId: SpellId): boolean => {
+      const spSchool = SPELLS[spId]?.school;
+      const livingHeroes = this.controller.getLivingHeroes();
+      const canReadPack = livingHeroes.some((h) =>
+        spSchool === 'arcane'
+          ? h.heroClass === 'magic-user' || h.heroClass === 'elf'
+          : spSchool === 'divine'
+            ? h.heroClass === 'cleric'
+            : false
+      );
+      return (
+        livingHeroes.some((m) => m.spellsRemaining.includes(spId) || m.scrolls.includes(spId)) ||
+        (canReadPack && state.pack.some((i) => i.category === 'scroll' && i.spellId === spId))
+      );
+    };
+    const owDiscBtn =
+      !state.supplies.floatingDiscActive && owHasUtilitySpell('floating-disc')
+        ? `<button type="button" class="btn btn-gold" data-action="cast-explore-utility" data-spell="floating-disc" title="Cast Floating Disc (+2000 cn carrying capacity for hauling dungeon treasure!)">${isMob ? '✨ Disc' : '✨ Floating Disc (+2000 cn)'}</button>`
+        : '';
     this.actionBarEl.innerHTML = `
       ${primaryBtn}
       <button type="button" class="btn ${surveyCheck.ok ? 'btn-gold' : ''}" data-action="ow-survey" ${surveyCheck.ok ? '' : 'disabled'} title="${esc(surveyBtnTitle)}">${surveyBtnLabel}</button>
       <button type="button" class="btn" data-action="ow-camp" title="Camp in the wilds (-1 ration/hero, +1 day, heals 1d4 HP or 1d6+1 with Hearty Rations & restores spells!)">${isMob ? 'Camp' : '[C] Wilderness Camp'}</button>
       <button type="button" class="${forageBtnClass}" data-action="ow-forage" ${rs.canForageHere ? '' : 'disabled'} title="${esc(forageTitle)}">${isMob ? mobForageLabel : forageLabel}</button>
       <button type="button" class="btn" data-action="ow-open-pin" title="Drop or edit a custom personal note pin on hex (${ow.partyHex.q}, ${ow.partyHex.r})">${isMob ? 'Pin' : '[N] Pin Hex'}</button>
+      ${owDiscBtn}
       ${autoPath.length > 0 ? `<button type="button" class="btn btn-danger ${isMob ? 'btn-primary-span' : ''}" data-action="ow-stop-march">Stop March (${autoPath.length} hexes)</button>` : ''}
       ${isMob ? '' : `<button type="button" class="btn" data-action="open-sheet">[I] Pack (${state.pack.length})</button>`}
     `;
@@ -5324,7 +5421,7 @@ export class HudController {
           </div>
           <div class="town-row-sub" style="display:flex;justify-content:space-between;align-items:center;gap:6px;${obStep2 ? 'opacity:0.6;text-decoration:line-through;' : ''}">
             <span>${obStep2 ? '✅' : '2.'} Inspect your band’s weapons &amp; spells <strong>[I]</strong></span>
-            ${!obStep2 ? `<button type="button" class="btn btn-sm" data-action="open-sheet">Open [I]</button>` : ''}
+            ${!obStep2 ? `<button type="button" class="btn btn-sm" data-action="open-sheet">Open Party &amp; Pack [I]</button>` : ''}
           </div>
           <div class="town-row-sub" style="display:flex;justify-content:space-between;align-items:center;gap:6px;${obStep3 ? 'opacity:0.6;text-decoration:line-through;' : ''}">
             <span>${obStep3 ? '✅' : '3.'} Drop into the <strong>Wine Cellar Trapdoor</strong> inside the Tavern</span>
@@ -5826,10 +5923,11 @@ export class HudController {
     const heroCount = this.controller.getLivingHeroes().length;
     const hireCount = this.controller.getLivingHirelings().length;
     const restFee = tav.level >= 2 ? 0 : this.controller.getAvailableTownGp() >= 5 ? 5 : 0;
-    const wageDiscount = tav.level >= 2 ? 0.8 : 1.0;
-    const torchWage = Math.round(10 * wageDiscount);
-    const porterWage = Math.round(15 * wageDiscount);
-    const houndWage = Math.round(35 * wageDiscount);
+    const empRep = this.controller.getEmployerReputation();
+    const torchWage = this.controller.getEffectiveHirelingCost('torchbearer');
+    const porterWage = this.controller.getEffectiveHirelingCost('porter');
+    const houndWage = this.controller.getEffectiveHirelingCost('warhound');
+    const humanHireDisabled = !empRep.canHire;
 
     const recruitsHtml = town.tavernRecruits
       .map((rec) => {
@@ -5927,19 +6025,25 @@ export class HudController {
       ${recruitsHtml || '<div class="town-row-sub">Rest overnight to draw new travelers to town.</div>'}
 
       <div class="section-title">Hire Retainers (${hireCount}/2 Hirelings)</div>
-      <div class="town-row">
+      <div class="town-row" style="border-color:${empRep.color};background:#121722;">
         <div class="town-row-info">
-          <span class="town-row-title">Torchbearer (HP 3, +350 cn)</span>
-          <span class="town-row-sub">Expands dungeon torchlight radius while alive &amp; steady.</span>
+          <span class="town-row-title" style="color:${empRep.color};">⚖️ Employer Standing: ${esc(empRep.label)}${empRep.unpaidCount > 0 ? ` <span class="pill-badge danger">${empRep.unpaidCount} UNPAID WERGILD</span>` : empRep.tier === 'fair_captain' ? ' <span class="pill-badge">−15% WAGES · +1 MORALE</span>' : ''}</span>
+          <span class="town-row-sub">${esc(empRep.summary)}</span>
         </div>
-        <button type="button" class="btn btn-sm" data-action="hire-hireling" data-role="torchbearer" ${hireCount >= 2 || this.controller.getAvailableTownGp() < torchWage ? 'disabled' : ''}>${torchWage} GP</button>
       </div>
       <div class="town-row">
         <div class="town-row-info">
-          <span class="town-row-title">Porter (HP 4, +800 cn Capacity!)</span>
-          <span class="town-row-sub">Huge loot capacity so heavy gold hauls don't slow your party.</span>
+          <span class="town-row-title">Torchbearer (HP 3, +350 cn · Morale ${Math.max(4, Math.min(12, 7 + empRep.moraleMod))})</span>
+          <span class="town-row-sub">Expands dungeon torchlight radius while alive &amp; steady.${humanHireDisabled ? ' <span style="color:#ff7b7b;">Refuses to sign on until Wergild is paid!</span>' : ''}</span>
         </div>
-        <button type="button" class="btn btn-sm" data-action="hire-hireling" data-role="porter" ${hireCount >= 2 || this.controller.getAvailableTownGp() < porterWage ? 'disabled' : ''}>${porterWage} GP</button>
+        <button type="button" class="btn btn-sm" data-action="hire-hireling" data-role="torchbearer" ${humanHireDisabled || hireCount >= 2 || this.controller.getAvailableTownGp() < torchWage ? 'disabled' : ''}>${humanHireDisabled ? 'Refused' : `${torchWage} GP`}</button>
+      </div>
+      <div class="town-row">
+        <div class="town-row-info">
+          <span class="town-row-title">Porter (HP 4, +800 cn Capacity · Morale ${Math.max(4, Math.min(12, 7 + empRep.moraleMod))})</span>
+          <span class="town-row-sub">Huge loot capacity so heavy gold hauls don't slow your party.${humanHireDisabled ? ' <span style="color:#ff7b7b;">Refuses to sign on until Wergild is paid!</span>' : ''}</span>
+        </div>
+        <button type="button" class="btn btn-sm" data-action="hire-hireling" data-role="porter" ${humanHireDisabled || hireCount >= 2 || this.controller.getAvailableTownGp() < porterWage ? 'disabled' : ''}>${humanHireDisabled ? 'Refused' : `${porterWage} GP`}</button>
       </div>
       <div class="town-row" style="border-color:#7ea8be;background:#131d29;">
         <div class="town-row-info">
@@ -6300,6 +6404,7 @@ export class HudController {
             .join('')}
         `;
       })()}
+      ${this.renderWergildSection()}
       ${this.renderBuildingUpgradeCard(chap)}
     `
       : '';
@@ -6650,7 +6755,7 @@ export class HudController {
               `;
             })
             .join('')
-        : '<div class="town-row-sub">Expedition Pack is empty — traveling light!</div>';
+        : '<div class="town-row-sub">Your Pack is empty — traveling light!</div>';
 
     const stashRows =
       stash.length > 0
@@ -6765,7 +6870,7 @@ export class HudController {
       ${
         showStash
           ? `
-      <div class="section-title">Stash Expedition Pack (${state.pack.length} Carried · ${enc.packCn} cn) ${state.pack.length > 0 ? `<button type="button" class="btn btn-sm" style="float:right;margin-top:-3px" data-action="house-stash-all">Stash All</button>` : ''}</div>
+      <div class="section-title">Stash Pack (${state.pack.length} Carried · ${enc.packCn} cn) ${state.pack.length > 0 ? `<button type="button" class="btn btn-sm" style="float:right;margin-top:-3px" data-action="house-stash-all">Stash All</button>` : ''}</div>
       ${packRows}
       <div class="section-title">${esc(town.name)} Armory Chest (${stash.length} Stored · 0 cn)</div>
       ${stashRows}
@@ -7397,13 +7502,43 @@ export class HudController {
     `;
   }
 
+  private renderWergildSection(): string {
+    const empRep = this.controller.getEmployerReputation();
+    if (empRep.unpaidWergild.length === 0) return '';
+    const availGp = this.controller.getAvailableTownGp();
+    return `
+      <div class="section-title">Funeral Stipends — Retainer Wergild (${empRep.unpaidWergild.length} Unpaid)</div>
+      <div class="town-row" style="border-color:${empRep.color};background:#181316;">
+        <div class="town-row-info">
+          <span class="town-row-title" style="color:${empRep.color};">⚖️ Employer Standing: ${esc(empRep.label)}</span>
+          <span class="town-row-sub">Paying a fallen retainer’s Wergild honors their kin, lowers Tavern hazard pay, and lifts blacklists.</span>
+        </div>
+      </div>
+      ${empRep.unpaidWergild
+        .map(
+          (w) => `
+            <div class="town-row">
+              <div class="town-row-info">
+                <span class="town-row-title">🕯️ ${esc(w.name)} (${esc(w.roleLabel)}) <span class="pill-badge danger">UNPAID</span></span>
+                <span class="town-row-sub">Fell to ${esc(w.causeOfDeath)} in ${esc(w.dungeonName)} (Day ${w.day}). Pay funeral stipend to their kin.</span>
+              </div>
+              <button type="button" class="btn btn-sm btn-gold" data-action="pay-wergild" data-wergild-id="${w.id}" ${availGp < w.wergildGp ? 'disabled' : ''}>Pay ${w.wergildGp} GP</button>
+            </div>
+          `
+        )
+        .join('')}
+    `;
+  }
+
   private renderGraveyardBuilding(): string {
     const town = getCurrentTown(this.controller.state)!;
     const grave = town.buildings.graveyard;
     const fallen = this.controller.state.fallen;
+    const wergildHtml = this.renderWergildSection();
     if (fallen.length === 0) {
       return `
         ${this.renderBuildingHeader(grave)}
+        ${wergildHtml}
         <div class="section-title">Memorial Stones (0)</div>
         <div class="town-row">
           <div class="town-row-info">
@@ -7427,6 +7562,7 @@ export class HudController {
 
     return `
       ${this.renderBuildingHeader(grave)}
+      ${wergildHtml}
       <div class="section-title">Memorial Stones (${fallen.length})</div>
       ${cards}
     `;
@@ -7452,7 +7588,7 @@ export class HudController {
     this.actionBarEl.innerHTML = `
       ${interactBtn}
       ${exitBtn}
-      <button type="button" class="btn" data-action="open-sheet">Pack &amp; Spells (${state.pack.length})</button>
+      <button type="button" class="btn" data-action="open-sheet">[I] Party &amp; Pack (${state.pack.length})</button>
       ${rightActionBtn}
     `;
   }
@@ -7591,14 +7727,21 @@ export class HudController {
           .join('');
 
         const utilityCastButtons: string[] = [];
-        const hasReady = (sp: SpellId) => member.spellsRemaining.includes(sp) || member.scrolls.includes(sp);
+        const hasReady = (sp: SpellId) => {
+          if (member.spellsRemaining.includes(sp) || member.scrolls.includes(sp)) return true;
+          const spSchool = SPELLS[sp]?.school;
+          const matchesHero =
+            (spSchool === 'arcane' && isArcaneCaster(member)) ||
+            (spSchool === 'divine' && member.heroClass === 'cleric');
+          return matchesHero && state.pack.some((i) => i.category === 'scroll' && i.spellId === sp);
+        };
         if (!state.combat.active) {
           if (hasReady('cure-light-wounds')) {
             const woundedAllies = living.filter((p) => p.hp < p.maxHp);
             if (woundedAllies.length > 0) {
               for (const w of woundedAllies) {
                 utilityCastButtons.push(
-                  `<button type="button" class="btn btn-sm btn-gold" data-action="cast-explore-cure" data-target-id="${w.id}">Heal ${esc(w.name)} (${w.hp}/${w.maxHp})</button>`
+                  `<button type="button" class="btn btn-sm btn-gold" data-action="cast-explore-cure" data-target-id="${w.id}">✨ Heal ${esc(w.name)} (${w.hp}/${w.maxHp})</button>`
                 );
               }
             } else {
@@ -7607,51 +7750,57 @@ export class HudController {
               );
             }
           }
-          if (!isTown && hasReady('light')) {
-            utilityCastButtons.push(
-              `<button type="button" class="btn btn-sm btn-gold" data-action="cast-explore-light">Cast Light (60T)</button>`
-            );
-          }
-          if (!isTown && hasReady('floating-disc') && !state.supplies.floatingDiscActive) {
-            utilityCastButtons.push(
-              `<button type="button" class="btn btn-sm btn-gold" data-action="cast-explore-utility" data-spell="floating-disc">Floating Disc (+2000 cn)</button>`
-            );
+          if (hasReady('floating-disc')) {
+            if (state.supplies.floatingDiscActive) {
+              utilityCastButtons.push(
+                `<span class="pill-badge magic">✨ Floating Disc Active (+2000 cn) ✓</span>`
+              );
+            } else {
+              utilityCastButtons.push(
+                `<button type="button" class="btn btn-sm btn-gold" data-action="cast-explore-utility" data-spell="floating-disc">✨ Cast Floating Disc (+2000 cn)</button>`
+              );
+            }
           }
           if (hasReady('detect-magic')) {
             utilityCastButtons.push(
-              `<button type="button" class="btn btn-sm btn-gold" data-action="cast-explore-utility" data-spell="detect-magic">Detect Magic (ID Pack)</button>`
+              `<button type="button" class="btn btn-sm btn-gold" data-action="cast-explore-utility" data-spell="detect-magic">✨ Cast Detect Magic (ID Pack)</button>`
+            );
+          }
+          if (!isTown && hasReady('light')) {
+            utilityCastButtons.push(
+              `<button type="button" class="btn btn-sm btn-gold" data-action="cast-explore-light">✨ Cast Light (60T)</button>`
             );
           }
           if (!isTown && hasReady('knock')) {
             utilityCastButtons.push(
-              `<button type="button" class="btn btn-sm btn-gold" data-action="cast-explore-utility" data-spell="knock">Knock (Unlock)</button>`
+              `<button type="button" class="btn btn-sm btn-gold" data-action="cast-explore-utility" data-spell="knock">✨ Cast Knock (Unlock)</button>`
             );
           }
           if (!isTown && hasReady('find-traps')) {
             utilityCastButtons.push(
-              `<button type="button" class="btn btn-sm btn-gold" data-action="cast-explore-utility" data-spell="find-traps">Find Traps (6T)</button>`
+              `<button type="button" class="btn btn-sm btn-gold" data-action="cast-explore-utility" data-spell="find-traps">✨ Cast Find Traps (6T)</button>`
             );
           }
           if (!isTown && hasReady('invisibility')) {
             for (const ally of living.filter((p) => !p.invisible)) {
               utilityCastButtons.push(
-                `<button type="button" class="btn btn-sm" data-action="cast-explore-utility" data-spell="invisibility" data-target-id="${ally.id}">Invis: ${esc(ally.name)}</button>`
+                `<button type="button" class="btn btn-sm" data-action="cast-explore-utility" data-spell="invisibility" data-target-id="${ally.id}">✨ Invis: ${esc(ally.name)}</button>`
               );
             }
           }
           if (!isTown && hasReady('continual-light')) {
             utilityCastButtons.push(
-              `<button type="button" class="btn btn-sm btn-gold" data-action="cast-explore-utility" data-spell="continual-light">Continual Light (Delve)</button>`
+              `<button type="button" class="btn btn-sm btn-gold" data-action="cast-explore-utility" data-spell="continual-light">✨ Cast Continual Light</button>`
             );
           }
           if (hasReady('cure-disease')) {
             utilityCastButtons.push(
-              `<button type="button" class="btn btn-sm btn-gold" data-action="cast-explore-utility" data-spell="cure-disease">Cure Disease/Poison</button>`
+              `<button type="button" class="btn btn-sm btn-gold" data-action="cast-explore-utility" data-spell="cure-disease">✨ Cast Cure Disease/Poison</button>`
             );
           }
           if (hasReady('remove-curse')) {
             utilityCastButtons.push(
-              `<button type="button" class="btn btn-sm btn-gold" data-action="cast-explore-utility" data-spell="remove-curse">Remove Curse</button>`
+              `<button type="button" class="btn btn-sm btn-gold" data-action="cast-explore-utility" data-spell="remove-curse">✨ Cast Remove Curse</button>`
             );
           }
           if (!isTown) {
@@ -7689,12 +7838,28 @@ export class HudController {
         const tierLabel = tierParts.join(', ');
         spellbookHtml = `
           <div class="section-title">Vancian Spellbook (${member.spellsRemaining.length}/${maxSlots} Ready · ${tierLabel})${isTown ? ' — Pick Memorized Spells' : ''}</div>
-          ${utilityCastButtons.length > 0 ? `<div class="town-row" style="flex-wrap:wrap;gap:4px">${utilityCastButtons.join('')}</div>` : ''}
+          ${
+            utilityCastButtons.length > 0
+              ? `<div class="town-row" style="flex-direction:column;align-items:stretch;gap:5px;border-color:rgba(183,132,255,0.45);background:#171d2e;">
+                   <div class="town-row-sub" style="color:#c89bff;font-weight:700;">Cast Out-of-Combat Spells</div>
+                   <div style="display:flex;flex-wrap:wrap;gap:4px;">${utilityCastButtons.join('')}</div>
+                 </div>`
+              : ''
+          }
           ${slotRows}
         `;
       }
       if (isArcaneCaster(member)) {
         const cap = getScrollCaseCapacity(member);
+        const scrollUtilityIds = new Set<SpellId>([
+          'floating-disc',
+          'detect-magic',
+          'light',
+          'continual-light',
+          'knock',
+          'find-traps',
+          'invisibility',
+        ]);
         const scrollRows =
           member.scrolls.length > 0
             ? member.scrolls
@@ -7704,23 +7869,31 @@ export class HudController {
                   const copyCost = this.controller.getSpellCopyCost(spId);
                   const circleLocked = Boolean(spDef && spDef.level > getMaxCastableSpellLevel(member));
                   const reqLv = spDef ? getRequiredHeroLevelForSpell(member.heroClass, spDef.level) : 1;
+                  const canDirectCast =
+                    !state.combat.active &&
+                    scrollUtilityIds.has(spId) &&
+                    (!isTown || spId === 'floating-disc' || spId === 'detect-magic') &&
+                    !(spId === 'floating-disc' && state.supplies.floatingDiscActive);
+                  const castBtn = canDirectCast
+                    ? spId === 'light'
+                      ? `<button type="button" class="btn btn-sm btn-gold" data-action="cast-explore-light">Cast</button>`
+                      : `<button type="button" class="btn btn-sm btn-gold" data-action="cast-explore-utility" data-spell="${spId}">Cast</button>`
+                    : '';
                   const copyBtn = !known && spDef?.school === 'arcane'
                     ? circleLocked
                       ? `<button type="button" class="btn btn-sm" disabled title="Requires Hero Lv ${reqLv} (Circle ${spDef.level} slots) to copy into Spellbook — you may still read this scroll as a one-shot!">Book Lv ${reqLv}+</button>`
                       : `<button type="button" class="btn btn-sm btn-gold" data-action="copy-case-scroll" data-member-id="${member.id}" data-scroll-idx="${sIdx}" title="Consume scroll to permanently inscribe ${esc(spDef.name)} into ${esc(member.name)}'s Spellbook (100% success)">Copy to Book${copyCost > 0 ? ` (${copyCost}g)` : ' (Free)'}</button>`
                     : '';
-                  return `<span style="display:inline-flex;align-items:center;gap:4px;"><span class="pill-badge magic">${esc(spDef?.name ?? spId)}${spDef && spDef.level >= 2 ? ` [L${spDef.level}]` : ''}</span>${copyBtn}</span>`;
+                  return `<span style="display:inline-flex;align-items:center;gap:4px;"><span class="pill-badge magic">${esc(spDef?.name ?? spId)}${spDef && spDef.level >= 2 ? ` [L${spDef.level}]` : ''}</span>${castBtn}${copyBtn}</span>`;
                 })
                 .join(' ')
             : '<span class="town-row-sub">Empty — scribe scrolls at an Arcane Emporium or loot them in vaults.</span>';
-        const canCastExploreLight = !isTown && !state.combat.active && member.scrolls.includes('light');
         spellbookHtml += `
           <div class="section-title">Arcane Scroll Case (${member.scrolls.length}/${cap} Carried · Lv3: 4, Lv5: 5)</div>
           <div class="town-row">
             <div class="town-row-info">
               <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">${scrollRows}</div>
             </div>
-            ${canCastExploreLight ? `<button type="button" class="btn btn-sm" data-action="cast-explore-light">Cast Light</button>` : ''}
           </div>
         `;
       }
@@ -7922,6 +8095,36 @@ export class HudController {
                     })()
                   : '';
 
+              const utilityPackScrollIds = new Set<SpellId>([
+                'floating-disc',
+                'detect-magic',
+                'light',
+                'continual-light',
+                'knock',
+                'find-traps',
+                'invisibility',
+                'cure-disease',
+                'remove-curse',
+              ]);
+              const packScrollDirectCastBtn =
+                !state.combat.active &&
+                item.category === 'scroll' &&
+                item.spellId &&
+                utilityPackScrollIds.has(item.spellId) &&
+                (!isTown ||
+                  item.spellId === 'floating-disc' ||
+                  item.spellId === 'detect-magic' ||
+                  item.spellId === 'cure-disease' ||
+                  item.spellId === 'remove-curse') &&
+                !(item.spellId === 'floating-disc' && state.supplies.floatingDiscActive) &&
+                ((scrollDef?.school === 'arcane' &&
+                  this.controller.getLivingHeroes().some((h) => isArcaneCaster(h))) ||
+                  (scrollDef?.school === 'divine' && Boolean(partyCleric)))
+                  ? item.spellId === 'light'
+                    ? `<button type="button" class="btn btn-sm btn-gold" data-action="cast-explore-light" title="Cast ${esc(scrollDef?.name ?? 'Scroll')} directly from your Pack">✨ Cast</button>`
+                    : `<button type="button" class="btn btn-sm btn-gold" data-action="cast-explore-utility" data-spell="${item.spellId}" title="Cast ${esc(scrollDef?.name ?? 'Scroll')} directly from your Pack">✨ Cast</button>`
+                  : '';
+
               const isQuestItem =
                 Boolean(item.questId) ||
                 (item.category === 'relic' && item.trait !== 'heavy_idol' && !isCapturedBook);
@@ -7942,6 +8145,7 @@ export class HudController {
                     ${traitLabel ? `<div class="sheet-trait-line ${item.cursed ? 'cursed' : ''}">✦ ${esc(traitLabel)}</div>` : ''}
                   </div>
                   <div class="order-btns">
+                    ${packScrollDirectCastBtn}
                     ${packScrollCopyBtn}
                     ${item.category !== 'relic' ? `<button type="button" class="btn btn-sm ${canSelectedUse && !packScrollCopyBtn ? 'btn-gold' : ''}" data-action="use-pack-item" data-item-id="${item.id}" data-member-id="${member.id}" ${!canSelectedUse ? 'disabled' : ''}>${actionLabel}</button>` : ''}
                     ${isTown && !item.identified ? `<button type="button" class="btn btn-sm" data-action="identify-item" data-item-id="${item.id}" ${this.controller.getAvailableTownGp() < idCost ? 'disabled' : ''}>ID ${idCost}g</button>` : ''}
@@ -8539,7 +8743,7 @@ export class HudController {
     this.dialogEl.innerHTML = `
       <div class="dialog-shell">
         <div class="panel-header sheet-header">
-          <span>CHARACTER SHEET &amp; EXPEDITION PACK</span>
+          <span>🎒 PARTY &amp; PACK</span>
           <div class="sheet-header-right">
             <div class="sheet-load-pill ${encTierCls}" title="Party Encumbrance (${enc.tier.toUpperCase()}): 1 GP = 1 cn">
               <span>Load ${enc.loadCn}/${enc.capacityCn} cn</span>
@@ -8557,9 +8761,9 @@ export class HudController {
 
         ${noticeHtml}
 
-        <div class="mobile-pane-tabs" role="tablist" aria-label="Sheet View">
-          <button type="button" class="btn btn-sm ${this.mobileSheetPane === 'hero' ? 'active btn-gold' : ''}" data-action="mobile-sheet-pane" data-pane="hero">🧙 ${esc(member.name)} &amp; Gear</button>
-          <button type="button" class="btn btn-sm ${this.mobileSheetPane === 'pack' ? 'active btn-gold' : ''}" data-action="mobile-sheet-pane" data-pane="pack">🎒 Pack (${state.pack.length}) &amp; Supplies</button>
+        <div class="mobile-pane-tabs" role="tablist" aria-label="Party and Pack View">
+          <button type="button" class="btn btn-sm ${this.mobileSheetPane === 'hero' ? 'active btn-gold' : ''}" data-action="mobile-sheet-pane" data-pane="hero">🧙 ${esc(member.name)}</button>
+          <button type="button" class="btn btn-sm ${this.mobileSheetPane === 'pack' ? 'active btn-gold' : ''}" data-action="mobile-sheet-pane" data-pane="pack">🎒 Pack (${state.pack.length})</button>
         </div>
 
         <div class="sheet-workspace">
@@ -8579,7 +8783,7 @@ export class HudController {
           <div class="sheet-pane sheet-pane-right ${this.mobileSheetPane === 'hero' ? 'mobile-pane-hidden' : ''}">
             <div class="sheet-pack-top">
               <div class="sheet-pack-title-row">
-                <span class="sheet-pack-title">${this.sheetPackFilter === 'supplies' ? 'Expedition Supplies' : 'Expedition Pack'}</span>
+                <span class="sheet-pack-title">${this.sheetPackFilter === 'supplies' ? 'Supplies' : 'Pack'}</span>
                 <span class="sheet-pack-context">${this.sheetPackFilter === 'supplies' ? (isTown ? 'Sell extra supplies or check tools' : 'Drop heavy supplies to shed load') : `Applies to ${esc(member.name)}${memberWounded ? ' · Wounded!' : ''}`}</span>
               </div>
               <div class="sheet-pack-filters">
@@ -9432,6 +9636,11 @@ export class HudController {
             target.dataset.role === 'warhound'
           ) {
             this.controller.hireHireling(target.dataset.role);
+          }
+          break;
+        case 'pay-wergild':
+          if (target.dataset.wergildId) {
+            this.controller.payRetainerWergild(target.dataset.wergildId);
           }
           break;
         case 'promote-hireling': {
