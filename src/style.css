@@ -32,7 +32,7 @@ body {
   margin: 0;
   padding: 0;
   inline-size: 100%;
-  block-size: 100dvb;
+  block-size: var(--app-vh, 100svb);
   background: var(--bg-void);
   color: var(--text-main);
   font-family: var(--font-retro);
@@ -46,7 +46,7 @@ body {
 .game-shell {
   display: grid;
   inline-size: 100%;
-  block-size: 100dvb;
+  block-size: var(--app-vh, 100svb);
   grid-template-columns: minmax(0, 1fr) 330px;
   grid-template-rows: minmax(44px, auto) minmax(0, 1fr) 136px;
   grid-template-areas:
@@ -3603,6 +3603,64 @@ body {
   border-top: 1px solid #25344c;
 }
 
+/* Floating Viewport Minimap Toggle Chip */
+.minimap-toggle-btn {
+  position: absolute;
+  top: 8px;
+  right: 10px;
+  z-index: 15;
+  padding: 4px 9px;
+  font-family: var(--font-retro);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: #e6eefc;
+  background: rgba(14, 20, 32, 0.88);
+  border: 1.5px solid rgba(154, 178, 214, 0.55);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.55);
+  cursor: pointer;
+}
+
+.minimap-toggle-btn.active {
+  color: var(--accent-gold);
+  border-color: var(--border-gold);
+  background: rgba(24, 34, 52, 0.94);
+}
+
+.minimap-toggle-btn[hidden] {
+  display: none;
+}
+
+/* Prominent, Sticky Dialog Close Buttons (Desktop & Mobile) */
+.retro-dialog .panel-header {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+}
+
+.retro-dialog .panel-header button[data-action*='close'],
+.retro-dialog .panel-header button[data-fb-action='close'],
+.mobile-drawer-head button[data-action*='close'] {
+  background: linear-gradient(180deg, #6b242c 0%, #44151c 100%);
+  border: 2px solid #eb7a72;
+  color: #fff5f3;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  padding: 5px 11px;
+  min-block-size: 32px;
+  min-inline-size: 52px;
+  flex-shrink: 0;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+}
+
+.retro-dialog .panel-header button[data-action*='close']:hover,
+.retro-dialog .panel-header button[data-fb-action='close']:hover,
+.mobile-drawer-head button[data-action*='close']:hover {
+  background: linear-gradient(180deg, #872e38 0%, #591c25 100%);
+  border-color: #ff9c94;
+}
+
 @media (max-width: 860px) {
   .game-shell,
   .game-shell.mode-town {
@@ -3728,7 +3786,7 @@ body {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto auto;
     padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
-    padding-block-end: env(safe-area-inset-bottom);
+    padding-block-end: max(12px, calc(env(safe-area-inset-bottom) + 8px));
     position: relative;
   }
 
@@ -3770,22 +3828,42 @@ body {
   }
 
   .action-bar {
-    max-block-size: 116px;
+    max-block-size: 132px;
     padding: 6px 8px;
-    gap: 6px;
+    gap: 5px;
     grid-template-columns: repeat(3, minmax(0, 1fr));
+    overscroll-behavior: contain;
+  }
+
+  .game-shell.mode-town .action-bar.overworld-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    max-block-size: 148px;
   }
 
   .action-bar .btn {
-    min-block-size: 38px;
-    font-size: 11.5px;
-    padding: 6px 6px;
+    min-block-size: 36px;
+    font-size: 11px;
+    padding: 5px 5px;
   }
 
   .action-bar.combat-grid {
-    grid-auto-rows: minmax(36px, auto);
+    grid-auto-rows: minmax(34px, auto);
     padding: 6px 8px;
     gap: 5px;
+  }
+
+  .retro-dialog .panel-header button[data-action*='close'],
+  .retro-dialog .panel-header button[data-fb-action='close'] {
+    min-block-size: 38px;
+    min-inline-size: 68px;
+    padding: 7px 13px;
+    font-size: 13px;
+  }
+
+  .minimap-toggle-btn {
+    min-block-size: 30px;
+    padding: 5px 10px;
+    font-size: 11.5px;
   }
 
   /* Full-Screen Mobile Modals & Single-Column Tabbed Sheets */

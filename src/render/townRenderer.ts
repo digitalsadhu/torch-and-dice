@@ -220,7 +220,8 @@ export class TownRenderer {
     viewW: number,
     viewH: number,
     hoverPos: { x: number; y: number } | null,
-    selectedHotspotId: string | null = null
+    selectedHotspotId: string | null = null,
+    showMinimap = true
   ): void {
     const dt = this.lastFrameTime > 0 ? Math.min(0.05, Math.max(0.001, (now - this.lastFrameTime) / 1000)) : 1 / 60;
     this.lastFrameTime = now;
@@ -617,8 +618,10 @@ export class TownRenderer {
     this.renderTownLighting(ctx, viewW, viewH, tod, lightPoints);
     this.renderTownSeasonAndFestivalFx(ctx, viewW, viewH, now, cal.season, tod, Boolean(cal.activeFestival));
 
-    // 11. Town Minimap (top-right)
-    this.renderTownMinimap(ctx, layout, town, controller, viewW);
+    // 11. Town Minimap (top-right, togglable — hidden by default on mobile!)
+    if (showMinimap) {
+      this.renderTownMinimap(ctx, layout, town, controller, viewW);
+    }
 
     // 12. Bottom-left Contextual Prompt / Hover Tooltip
     this.renderTownTooltip(ctx, layout, town, controller, hoverTile, viewW, viewH);
@@ -1352,11 +1355,11 @@ export class TownRenderer {
     controller: GameController,
     viewW: number
   ): void {
-    const scale = 5;
+    const scale = viewW <= 640 ? 3 : 5;
     const mmW = layout.width * scale;
     const mmH = layout.height * scale;
     const ox = viewW - mmW - 14;
-    const oy = 14;
+    const oy = 42;
 
     ctx.fillStyle = 'rgba(8, 12, 20, 0.82)';
     ctx.fillRect(ox - 4, oy - 4, mmW + 8, mmH + 8);
@@ -1424,7 +1427,10 @@ export class TownRenderer {
     let text = '';
     const near = controller.getNearbyTownInteraction();
     if (near) {
-      text = isTouch ? `Tap: ${near.label}` : `[E] ${near.label}`;
+      const cleanLabel = isTouch
+        ? near.label.replace(/\s*\(Press[^)]*\)/gi, '').trim()
+        : near.label;
+      text = isTouch ? `Tap: ${cleanLabel}` : `[E] ${near.label}`;
     }
 
     if (hoverTile) {
@@ -2328,7 +2334,10 @@ export class TownRenderer {
     let text = '';
     const near = controller.getNearbyTownInteraction();
     if (near) {
-      text = isTouch ? `Tap: ${near.label}` : `[E] ${near.label}`;
+      const cleanLabel = isTouch
+        ? near.label.replace(/\s*\(Press[^)]*\)/gi, '').trim()
+        : near.label;
+      text = isTouch ? `Tap: ${cleanLabel}` : `[E] ${near.label}`;
     }
 
     if (hoverTile) {

@@ -17,6 +17,7 @@ import { OverworldRenderer } from './overworldRenderer';
 const TILE_PX = 48;
 const CRT_KEY = 'torch_and_dice_crt_on';
 const FX_KEY = 'torch_and_dice_glsl_fx';
+const MINIMAP_KEY = 'torch_and_dice_minimap_on';
 
 export class CanvasRenderer {
   private canvas: HTMLCanvasElement;
@@ -42,6 +43,7 @@ export class CanvasRenderer {
   public showRegionMap = false;
   public crtEnabled = false;
   public shaderFxEnabled = true;
+  public minimapEnabled = true;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -63,12 +65,18 @@ export class CanvasRenderer {
     this.lightCanvas = document.createElement('canvas');
     this.lightCtx = this.lightCanvas.getContext('2d')!;
 
+    const isMobileDefault =
+      typeof window !== 'undefined' &&
+      Boolean(window.matchMedia?.('(max-width: 860px)').matches);
     try {
       this.crtEnabled = localStorage.getItem(CRT_KEY) === '1';
       this.shaderFxEnabled = localStorage.getItem(FX_KEY) !== '0';
+      const savedMm = localStorage.getItem(MINIMAP_KEY);
+      this.minimapEnabled = savedMm === null ? !isMobileDefault : savedMm === '1';
     } catch {
       this.crtEnabled = false;
       this.shaderFxEnabled = true;
+      this.minimapEnabled = !isMobileDefault;
     }
 
     this.attachPointerListeners();
@@ -96,6 +104,16 @@ export class CanvasRenderer {
       // ignore
     }
     return this.crtEnabled;
+  }
+
+  public toggleMinimap(): boolean {
+    this.minimapEnabled = !this.minimapEnabled;
+    try {
+      localStorage.setItem(MINIMAP_KEY, this.minimapEnabled ? '1' : '0');
+    } catch {
+      // ignore
+    }
+    return this.minimapEnabled;
   }
 
   private attachPointerListeners(): void {
@@ -305,7 +323,8 @@ export class CanvasRenderer {
           viewW,
           viewH,
           this.mousePos,
-          this.selectedTownHotspotId
+          this.selectedTownHotspotId,
+          this.minimapEnabled
         );
         if (!this.controller.getCurrentBuildingId()) {
           drawWeatherOverlay(this.ctx, viewW, viewH, this.controller.getWeather(), now);
@@ -339,7 +358,9 @@ export class CanvasRenderer {
       drawWeatherOverlay(this.ctx, viewW, viewH, this.controller.getWeather(), now);
     }
     this.renderVignetteAndPostFx(viewW, viewH);
-    this.renderMinimap(floor, viewW);
+    if (this.minimapEnabled) {
+      this.renderMinimap(floor, viewW);
+    }
     this.renderHoverTooltip(floor, viewH);
 
     if (this.glPost) {
@@ -2339,12 +2360,13 @@ export class CanvasRenderer {
 
   private renderMinimap(floor: DungeonFloor, viewW: number): void {
     const ctx = this.ctx;
-    const cell = 4;
-    const pad = 6;
+    const isCompact = viewW <= 640;
+    const cell = isCompact ? 3 : 4;
+    const pad = isCompact ? 4 : 6;
     const mapW = floor.width * cell;
     const mapH = floor.height * cell;
     const ox = viewW - mapW - pad * 2 - 10;
-    const oy = 10;
+    const oy = 42;
 
     ctx.fillStyle = 'rgba(11, 15, 24, 0.86)';
     ctx.fillRect(ox - pad, oy - pad, mapW + pad * 2, mapH + pad * 2);

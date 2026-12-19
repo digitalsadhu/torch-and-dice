@@ -173,8 +173,15 @@ function stripShortcutTokensFromNode(el: HTMLElement): void {
     }
   }
   const trimmed = (el.textContent ?? '').trim();
-  if (trimmed === '' && el.tagName === 'BUTTON') {
-    el.textContent = '✕';
+  if (el.tagName === 'BUTTON') {
+    const isHeaderClose =
+      Boolean(el.closest('.panel-header')) &&
+      /close/i.test(el.dataset.action ?? '');
+    if (isHeaderClose) {
+      el.textContent = trimmed === '' || trimmed === '✕' || /^close$/i.test(trimmed) ? '✕ Close' : trimmed;
+    } else if (trimmed === '') {
+      el.textContent = '✕';
+    }
   }
 }
 
@@ -202,6 +209,7 @@ export class HudController {
   private questsEl = document.getElementById('quests-dialog') as HTMLDialogElement;
   private codexEl = document.getElementById('codex-dialog') as HTMLDialogElement;
   private mobileMenuEl = document.getElementById('mobile-menu-dialog') as HTMLDialogElement;
+  private minimapToggleEl = document.getElementById('minimap-toggle-btn') as HTMLButtonElement | null;
   private mobileDrawerBackdropEl = document.getElementById('mobile-drawer-backdrop') as HTMLElement | null;
   private mobileLogToggleEl = document.getElementById('mobile-log-toggle') as HTMLButtonElement | null;
   private mobileDrawerOpen = false;
@@ -248,7 +256,9 @@ export class HudController {
     private onToggleShaderFx?: () => boolean,
     private isShaderFxEnabled?: () => boolean,
     private onOpenTitleScreen?: () => void,
-    private onOpenFeedback?: () => void
+    private onOpenFeedback?: () => void,
+    private onToggleMinimap?: () => boolean,
+    private isMinimapEnabled?: () => boolean
   ) {
     this.controller.onSleepTransition = (info) => this.playSleepTransition(info);
     this.controller.onBossDefeated = (info) => this.playBossDefeatBanner(info);
@@ -334,6 +344,27 @@ export class HudController {
     if (typeof window !== 'undefined' && window.matchMedia) {
       const mq = window.matchMedia('(max-width: 860px)');
       mq.addEventListener?.('change', () => this.render());
+    }
+
+    // Allow tapping the dark backdrop outside info/menu modals to dismiss them cleanly on mobile!
+    const backdropDismissDialogs = [
+      this.dialogEl,
+      this.serviceEl,
+      this.chronicleEl,
+      this.questsEl,
+      this.codexEl,
+      this.mobileMenuEl,
+    ];
+    for (const dlg of backdropDismissDialogs) {
+      dlg?.addEventListener('click', (ev) => {
+        if (ev.target === dlg && dlg.open) {
+          if (dlg === this.serviceEl) {
+            this.controller.closeServiceDialog();
+          } else {
+            dlg.close();
+          }
+        }
+      });
     }
   }
 
@@ -869,8 +900,10 @@ export class HudController {
 
     this.renderTopBar();
     this.renderViewportOverlay();
+    this.renderMinimapToggleButton();
     this.renderLog();
 
+    this.actionBarEl.classList.remove('overworld-grid');
     if (isTown) {
       this.renderTownSidebar();
       this.renderTownActionHints();
@@ -1673,8 +1706,9 @@ export class HudController {
           <button type="button" class="btn ${!sfx.muted ? 'active' : ''}" data-action="toggle-sfx">🔊 SFX: ${sfx.muted ? 'OFF' : 'ON'}</button>
           <button type="button" class="btn ${this.isShaderFxEnabled?.() ? 'active' : ''}" data-action="toggle-glsl">✨ Shaders: ${this.isShaderFxEnabled?.() ? 'ON' : 'OFF'}</button>
           <button type="button" class="btn ${this.isCrtEnabled?.() ? 'active' : ''}" data-action="toggle-crt">📺 CRT: ${this.isCrtEnabled?.() ? 'ON' : 'OFF'}</button>
+          <button type="button" class="btn ${this.isMinimapEnabled?.() ? 'active' : ''}" data-action="toggle-minimap">🗺 Minimap: ${this.isMinimapEnabled?.() ? 'ON' : 'OFF'}</button>
           <button type="button" class="btn ${saveWarn}" data-action="open-save-manager">💾 Save Slot S${saveStore.getActiveSlot()}</button>
-          <button type="button" class="btn" data-action="open-manual">❓ Field Manual</button>
+          <button type="button" class="btn full-span" data-action="open-manual">❓ Field Manual</button>
           <button type="button" class="btn full-span" data-action="open-feedback">🐞 Report Bug / Feedback</button>
           <button type="button" class="btn full-span" data-action="open-title">🏠 Return to Title Screen</button>
         </div>
@@ -3395,6 +3429,25 @@ export class HudController {
     `;
   }
 
+  private renderMinimapToggleButton(): void {
+    const btn = this.minimapToggleEl;
+    if (!btn) return;
+    const loc = this.controller.state.world.currentLocation;
+    const inTownStreet =
+      loc.kind === 'town' &&
+      !this.controller.getCurrentBuildingId() &&
+      this.townView.kind !== 'map';
+    const inDungeon = loc.kind === 'dungeon';
+    const showBtn = inTownStreet || inDungeon;
+    btn.hidden = !showBtn;
+    if (!showBtn) return;
+    const on = Boolean(this.isMinimapEnabled?.());
+    btn.classList.toggle('active', on);
+    btn.setAttribute('aria-pressed', String(on));
+    btn.textContent = on ? '🗺 Map ✕' : '🗺 Map';
+    btn.title = on ? 'Hide minimap' : 'Show minimap';
+  }
+
   private renderViewportOverlay(): void {
     const state = this.controller.state;
     if (this.controller.isPartyWiped() && state.world.currentLocation.kind !== 'town') {
@@ -4335,6 +4388,7 @@ export class HudController {
       .filter(Boolean)
       .join(' ');
 
+    this.actionBarEl.classList.remove('overworld-grid');
     this.actionBarEl.classList.add('combat-grid');
     this.actionBarEl.innerHTML = `
       <button type="button" class="btn ${mode === 'move_or_attack' || mode === 'attack' ? 'active' : ''}" data-action="combat-mode" data-mode="attack" ${acted ? 'disabled' : ''} title="Melee or ranged attack against a target">[1] ${subdueOn ? 'Subdue' : 'Attack'}</button>
@@ -4395,19 +4449,29 @@ export class HudController {
       : 'Cannot forage on barren Desert or Deep Sea — march to green land or a Town!';
 
     this.actionBarEl.classList.remove('combat-grid');
+    this.actionBarEl.classList.add('overworld-grid');
+    const isMob = isMobileTouchUi();
     const surveyCheck = this.controller.canSurveyCurrentHex();
-    const surveyBtnLabel = surveyCheck.alreadySurveyed ? 'Surveyed ✓' : '[V] Survey Hex (0.5d)';
+    const surveyBtnLabel = surveyCheck.alreadySurveyed
+      ? 'Surveyed ✓'
+      : isMob
+        ? 'Survey'
+        : '[V] Survey Hex (0.5d)';
     const surveyBtnTitle = surveyCheck.ok
       ? 'Spend 0.5 days scouting this hex for uncharted ruins, shrines, supply caches, monster tracks & a wider map sweep (Thief/Elf/Halfling/Poacher bonus!)'
       : surveyCheck.reason ?? 'Cannot survey this hex';
+    const mobForageLabel =
+      rs.canForageHere && (rs.level === 'starving' || rs.level === 'empty')
+        ? 'Forage!'
+        : 'Forage';
     this.actionBarEl.innerHTML = `
       ${primaryBtn}
       <button type="button" class="btn ${surveyCheck.ok ? 'btn-gold' : ''}" data-action="ow-survey" ${surveyCheck.ok ? '' : 'disabled'} title="${esc(surveyBtnTitle)}">${surveyBtnLabel}</button>
-      <button type="button" class="btn" data-action="ow-camp" title="Camp in the wilds (-1 ration/hero, +1 day, heals 1d4 HP or 1d6+1 with Hearty Rations & restores spells!)">[C] Wilderness Camp</button>
-      <button type="button" class="${forageBtnClass}" data-action="ow-forage" ${rs.canForageHere ? '' : 'disabled'} title="${esc(forageTitle)}">${forageLabel}</button>
-      <button type="button" class="btn" data-action="ow-open-pin" title="Drop or edit a custom personal note pin on hex (${ow.partyHex.q}, ${ow.partyHex.r})">[N] Pin Hex</button>
-      ${autoPath.length > 0 ? `<button type="button" class="btn btn-danger" data-action="ow-stop-march">Stop March (${autoPath.length} hexes)</button>` : ''}
-      <button type="button" class="btn" data-action="open-sheet">[I] Pack (${state.pack.length})</button>
+      <button type="button" class="btn" data-action="ow-camp" title="Camp in the wilds (-1 ration/hero, +1 day, heals 1d4 HP or 1d6+1 with Hearty Rations & restores spells!)">${isMob ? 'Camp' : '[C] Wilderness Camp'}</button>
+      <button type="button" class="${forageBtnClass}" data-action="ow-forage" ${rs.canForageHere ? '' : 'disabled'} title="${esc(forageTitle)}">${isMob ? mobForageLabel : forageLabel}</button>
+      <button type="button" class="btn" data-action="ow-open-pin" title="Drop or edit a custom personal note pin on hex (${ow.partyHex.q}, ${ow.partyHex.r})">${isMob ? 'Pin' : '[N] Pin Hex'}</button>
+      ${autoPath.length > 0 ? `<button type="button" class="btn btn-danger ${isMob ? 'btn-primary-span' : ''}" data-action="ow-stop-march">Stop March (${autoPath.length} hexes)</button>` : ''}
+      ${isMob ? '' : `<button type="button" class="btn" data-action="open-sheet">[I] Pack (${state.pack.length})</button>`}
     `;
   }
 
@@ -8749,6 +8813,11 @@ export class HudController {
           break;
         case 'close-mobile-menu':
           if (this.mobileMenuEl.open) this.mobileMenuEl.close();
+          break;
+        case 'toggle-minimap':
+          this.onToggleMinimap?.();
+          this.renderMinimapToggleButton();
+          if (this.mobileMenuEl.open) this.renderMobileMenuDialog();
           break;
         case 'mobile-sheet-pane': {
           const p = target.dataset.pane as 'hero' | 'pack' | undefined;

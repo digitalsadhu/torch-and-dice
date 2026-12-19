@@ -92,6 +92,19 @@ async function bootstrap(): Promise<void> {
       controller.descendToDungeon(action.dungeonId);
     }
   });
+  // Sync exact visual viewport height into --app-vh so iOS Safari's floating bottom toolbar never hides the action bar!
+  const syncVisualViewportHeight = () => {
+    const h = Math.round(window.visualViewport?.height ?? window.innerHeight);
+    if (h > 100) {
+      document.documentElement.style.setProperty('--app-vh', `${h}px`);
+    }
+  };
+  syncVisualViewportHeight();
+  window.visualViewport?.addEventListener('resize', syncVisualViewportHeight);
+  window.visualViewport?.addEventListener('scroll', syncVisualViewportHeight);
+  window.addEventListener('resize', syncVisualViewportHeight);
+  window.addEventListener('orientationchange', () => window.setTimeout(syncVisualViewportHeight, 120));
+
   const hud = new HudController(
     controller,
     (view) => {
@@ -114,7 +127,9 @@ async function bootstrap(): Promise<void> {
     },
     () => {
       void feedbackRef?.open();
-    }
+    },
+    () => renderer.toggleMinimap(),
+    () => renderer.minimapEnabled
   );
   hudRef = hud;
 

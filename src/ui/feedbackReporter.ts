@@ -577,7 +577,7 @@ export class FeedbackReporter {
       <div class="dialog-shell">
         <div class="panel-header">
           <span>🐞 REPORT BUG OR FEEDBACK</span>
-          <button type="button" class="btn btn-sm" data-fb-action="close">✕</button>
+          <button type="button" class="btn btn-sm" data-fb-action="close">✕ Close</button>
         </div>
         <div class="fb-body">
           ${statusHtml}
