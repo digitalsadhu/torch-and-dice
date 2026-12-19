@@ -160,6 +160,13 @@ export class HudController {
   private chronicleEl = document.getElementById('chronicle-dialog') as HTMLDialogElement;
   private questsEl = document.getElementById('quests-dialog') as HTMLDialogElement;
   private codexEl = document.getElementById('codex-dialog') as HTMLDialogElement;
+  private mobileMenuEl = document.getElementById('mobile-menu-dialog') as HTMLDialogElement;
+  private mobileDrawerBackdropEl = document.getElementById('mobile-drawer-backdrop') as HTMLElement | null;
+  private mobileLogToggleEl = document.getElementById('mobile-log-toggle') as HTMLButtonElement | null;
+  private mobileDrawerOpen = false;
+  private mobileLogExpanded = false;
+  private mobileSheetPane: 'hero' | 'pack' = 'hero';
+  private mobileServicePane: 'main' | 'side' = 'main';
   private codexTab: 'bestiary' | 'lore' | 'atlas' = 'bestiary';
   private codexBestiaryFilter: 'all' | 'mastered' | 'undead' | 'boss' = 'all';
   private codexLoreFilter: 'all' | 'note' | 'vault' | 'library' | 'landmark' | 'monolith' = 'all';
@@ -211,6 +218,7 @@ export class HudController {
     this.controller.onRoomNarration = (narr) => this.showRoomNarration(narr);
     this.controller.onTacticalTip = (tip) => this.showTacticalTipToast(tip);
     this.controller.onOpenCartManifest = () => this.openCartDialog();
+    this.mobileDrawerBackdropEl?.addEventListener('click', () => this.toggleMobileDrawer(false));
     this.levelUpEl.addEventListener('close', () => {
       if (this.pendingLevelUp) {
         this.finalizeLevelUpDialog();
@@ -1291,16 +1299,6 @@ export class HudController {
   }
 
   public openQuestJournal(): void {
-    const loc = this.controller.state.world.currentLocation;
-    if (loc.kind === 'town') {
-      if (this.townView.kind === 'quests') {
-        this.setTownView({ kind: 'overview' });
-      } else {
-        this.questStatusFilter = null;
-        this.setTownView({ kind: 'quests' });
-      }
-      return;
-    }
     if (this.questsEl.open) {
       this.questsEl.close();
       return;
@@ -1329,20 +1327,29 @@ export class HudController {
     `;
   }
 
-  private renderPinnedQuestStrip(mode: 'dungeon' | 'overworld' = 'dungeon'): string {
+  private renderPinnedQuestStrip(mode: 'dungeon' | 'overworld' | 'town' = 'dungeon'): string {
     const state = this.controller.state;
     const allQ = Object.values(state.world.quests);
     const activeOrReady = allQ.filter((q) => q.status === 'active' || q.status === 'completed');
     const pinned = this.controller.getPinnedQuest();
+    const currentTown = mode === 'town' ? getCurrentTown(state) : null;
 
     if (activeOrReady.length === 0) {
+      const localLeads = currentTown
+        ? allQ.filter(
+            (q) =>
+              q.townId === currentTown.id &&
+              q.status === 'available' &&
+              this.controller.isQuestUnlockedForParty(q)
+          )
+        : [];
       return `
-        <div class="quest-pin-strip" style="border-inline-start-color:#465978;margin-bottom:6px;">
+        <div class="quest-pin-strip" style="border-inline-start-color:${localLeads.length > 0 ? 'var(--accent-quest)' : '#465978'};margin-bottom:6px;">
           <div style="min-inline-size:0;overflow:hidden;">
-            <div style="font-weight:700;color:#9db2d1;font-size:11px;">📜 No Active Quests</div>
-            <div style="font-size:10px;color:#788cab;">Check [J] Quest Journal for town leads</div>
+            <div style="font-weight:700;color:${localLeads.length > 0 ? 'var(--accent-quest-text)' : '#9db2d1'};font-size:11px;">📜 ${localLeads.length > 0 ? `${localLeads.length} Local Quest Lead${localLeads.length === 1 ? '' : 's'} Here` : 'No Active Quests'}</div>
+            <div style="font-size:10px;color:#788cab;">${localLeads.length > 0 ? `Open [J] Quests or talk to [!] townsfolk in ${esc(currentTown!.name)}` : 'Check [J] Quest Journal for town leads'}</div>
           </div>
-          <button type="button" class="btn btn-sm" data-action="open-quest-journal" title="Open Quest Journal [J]">[J] Quests</button>
+          <button type="button" class="btn btn-sm ${localLeads.length > 0 ? 'btn-quest' : ''}" data-action="open-quest-journal" title="Open Quest Journal [J]">[J] Quests</button>
         </div>
       `;
     }
@@ -1353,7 +1360,12 @@ export class HudController {
     const scoreQuest = (q: (typeof activeOrReady)[number]): number => {
       let s = 0;
       if (pinned && q.id === pinned.id) s += 100;
-      if (mode === 'dungeon' && currentDungeon) {
+      if (mode === 'town' && currentTown) {
+        if (q.townId === currentTown.id && q.status === 'completed') s += 90;
+        else if (q.status === 'completed') s += 55;
+        else if (q.townId === currentTown.id) s += 45;
+        else s += 20;
+      } else if (mode === 'dungeon' && currentDungeon) {
         if (q.dungeonId === currentDungeon.id && q.status === 'active') s += 80;
         else if (q.dungeonId === currentDungeon.id && q.status === 'completed') s += 70;
         else if (q.status === 'completed') s += 40;
@@ -1366,7 +1378,7 @@ export class HudController {
     };
 
     const sorted = [...activeOrReady].sort((a, b) => scoreQuest(b) - scoreQuest(a));
-    const maxInline = mode === 'overworld' ? 4 : 3;
+    const maxInline = mode === 'town' ? 2 : mode === 'overworld' ? 4 : 3;
     const shown = sorted.slice(0, maxInline);
     const hiddenCount = Math.max(0, sorted.length - shown.length);
 
@@ -1374,7 +1386,10 @@ export class HudController {
       .map((q) => {
         const isReady = q.status === 'completed';
         const isPinned = pinned?.id === q.id;
-        const isHere = Boolean(currentDungeon && q.dungeonId === currentDungeon.id);
+        const isHere = Boolean(
+          (currentDungeon && q.dungeonId === currentDungeon.id) ||
+            (currentTown && q.townId === currentTown.id)
+        );
         const giverLoc = this.controller.getQuestGiverLocation(q.id);
         const dun = q.dungeonId ? state.world.dungeons[q.dungeonId] : null;
 
@@ -1382,7 +1397,9 @@ export class HudController {
         let marchBtn = '';
         if (isReady) {
           sub = `✓ Hand in to ${giverLoc?.npcName ?? q.giverName} (${giverLoc?.townName ?? 'Town'})`;
-          if (ow && TOWN_HEXES[q.townId]) {
+          if (currentTown && giverLoc?.isInCurrentTown && giverLoc.npcId) {
+            marchBtn = `<button type="button" class="btn btn-sm btn-quest" data-action="quest-walk-npc" data-quest-id="${q.id}" title="Walk straight to ${esc(giverLoc.npcName)} to hand in">Walk</button>`;
+          } else if (ow && TOWN_HEXES[q.townId]) {
             const tPos = TOWN_HEXES[q.townId];
             const dist = hexDistance(ow.partyHex.q, ow.partyHex.r, tPos.q, tPos.r);
             marchBtn =
@@ -1438,16 +1455,30 @@ export class HudController {
   }
 
   private renderTopBarQuestBtn(): string {
-    const allQ = Object.values(this.controller.state.world.quests);
+    const state = this.controller.state;
+    const allQ = Object.values(state.world.quests);
     const readyCount = allQ.filter((q) => q.status === 'completed').length;
     const activeCount = allQ.filter((q) => q.status === 'active').length;
+    const curTown = state.world.currentLocation.kind === 'town' ? getCurrentTown(state) : null;
+    const localAvail = curTown
+      ? allQ.filter(
+          (q) =>
+            q.townId === curTown.id &&
+            q.status === 'available' &&
+            this.controller.isQuestUnlockedForParty(q)
+        ).length
+      : 0;
+    const pips: string[] = [];
+    if (readyCount > 0) pips.push(`?${readyCount}`);
+    if (localAvail > 0) pips.push(`!${localAvail}`);
     const label =
-      readyCount > 0
-        ? `[J] Quests (?${readyCount})`
+      pips.length > 0
+        ? `[J] Quests (${pips.join(' ')})`
         : activeCount > 0
           ? `[J] Quests (${activeCount})`
           : '[J] Quests';
-    return `<button type="button" class="btn btn-sm ${readyCount > 0 ? 'btn-gold' : ''}" data-action="open-quest-journal" title="Open Expedition Quest Journal [J] (${readyCount} ready to hand in, ${activeCount} active)">${label}</button>`;
+    const cls = readyCount > 0 || localAvail > 0 ? 'btn-quest' : '';
+    return `<button type="button" class="btn btn-sm ${cls}" data-action="open-quest-journal" title="Open Expedition Quest Journal [J] (${readyCount} ready to hand in, ${activeCount} active${localAvail > 0 ? `, ${localAvail} available in ${esc(curTown!.name)}` : ''})">${label}</button>`;
   }
 
   private renderTopBarCodexBtn(): string {
@@ -1455,6 +1486,66 @@ export class HudController {
     const unread = codex.unreadCount ?? 0;
     const badge = unread > 0 ? ` (+${unread})` : '';
     return `<button type="button" class="btn btn-sm ${unread > 0 ? 'btn-gold' : ''}" data-action="open-codex" title="Open Expedition Field Codex &amp; Bestiary [B]">📖 Codex${badge}</button>`;
+  }
+
+  public toggleMobileDrawer(force?: boolean): void {
+    const next = force ?? !this.mobileDrawerOpen;
+    this.mobileDrawerOpen = next;
+    document.body.classList.toggle('mobile-drawer-open', next);
+    if (this.mobileDrawerBackdropEl) {
+      this.mobileDrawerBackdropEl.hidden = !next;
+    }
+  }
+
+  public toggleMobileLog(force?: boolean): void {
+    const next = force ?? !this.mobileLogExpanded;
+    this.mobileLogExpanded = next;
+    document.body.classList.toggle('mobile-log-expanded', next);
+    if (this.mobileLogToggleEl) {
+      this.mobileLogToggleEl.setAttribute('aria-expanded', String(next));
+      this.mobileLogToggleEl.textContent = next ? '▼ Log' : '▲ Log';
+    }
+    this.logEl.scrollTop = this.logEl.scrollHeight;
+  }
+
+  private renderMobileDrawerHeader(title: string, subtitle?: string): string {
+    return `
+      <div class="mobile-drawer-head">
+        <span>${esc(title)}${subtitle ? ` <span style="color:var(--text-dim);font-weight:500;font-size:10.5px;">· ${esc(subtitle)}</span>` : ''}</span>
+        <button type="button" class="btn btn-sm" data-action="close-mobile-drawer">✕ Close</button>
+      </div>
+    `;
+  }
+
+  public openMobileMenu(): void {
+    this.toggleMobileDrawer(false);
+    this.renderMobileMenuDialog();
+    if (!this.mobileMenuEl.open) {
+      this.mobileMenuEl.showModal();
+    }
+  }
+
+  private renderMobileMenuDialog(): void {
+    const state = this.controller.state;
+    const saveWarn =
+      state.world.day >= 10 && state.world.day - saveStore.getLastExportDay() >= 10 ? 'btn-gold' : '';
+    this.mobileMenuEl.innerHTML = `
+      <div class="dialog-shell">
+        <div class="panel-header">
+          <span>☰ GAME MENU &amp; SETTINGS</span>
+          <button type="button" class="btn btn-sm" data-action="close-mobile-menu">✕</button>
+        </div>
+        <div class="mobile-menu-grid">
+          <button type="button" class="btn ${!music.muted ? 'active' : ''}" data-action="toggle-bgm">🎵 Music: ${music.muted ? 'OFF' : 'ON'}</button>
+          <button type="button" class="btn ${!sfx.muted ? 'active' : ''}" data-action="toggle-sfx">🔊 SFX: ${sfx.muted ? 'OFF' : 'ON'}</button>
+          <button type="button" class="btn ${this.isShaderFxEnabled?.() ? 'active' : ''}" data-action="toggle-glsl">✨ Shaders: ${this.isShaderFxEnabled?.() ? 'ON' : 'OFF'}</button>
+          <button type="button" class="btn ${this.isCrtEnabled?.() ? 'active' : ''}" data-action="toggle-crt">📺 CRT: ${this.isCrtEnabled?.() ? 'ON' : 'OFF'}</button>
+          <button type="button" class="btn ${saveWarn}" data-action="open-save-manager">💾 Save Slot S${saveStore.getActiveSlot()}</button>
+          <button type="button" class="btn" data-action="open-manual">❓ Field Manual</button>
+          <button type="button" class="btn full-span" data-action="open-title">🏠 Return to Title Screen</button>
+        </div>
+      </div>
+    `;
   }
 
   public openFieldCodex(initialTab?: 'bestiary' | 'lore' | 'atlas'): void {
@@ -2114,20 +2205,20 @@ export class HudController {
         return `
           <button
             type="button"
-            class="btn"
+            class="btn btn-choice-card"
             data-action="lock-action-pick"
             data-lock-method="${opt.method}"
             ${disabled ? 'disabled' : ''}
             style="display:flex;flex-direction:column;align-items:stretch;gap:4px;text-align:left;padding:9px 11px;border:1px solid ${borderColor};background:${disabled ? 'rgba(16,21,32,0.65)' : 'rgba(15,23,38,0.94)'};opacity:${disabled ? '0.58' : '1'};"
           >
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-              <span style="font-size:13px;font-weight:700;color:${disabled ? '#8c9bb5' : '#f2f6ff'};">
+            <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;min-inline-size:0;">
+              <span style="flex:1 1 auto;min-inline-size:0;font-size:13px;font-weight:700;line-height:1.3;color:${disabled ? '#8c9bb5' : '#f2f6ff'};">
                 <span style="display:inline-block;min-width:22px;color:${tagFg};">[${keyBadge}]</span>
                 ${esc(opt.label)}
               </span>
-              <span style="padding:2px 7px;background:${tagBg};border:1px solid ${borderColor};color:${tagFg};font-size:11px;white-space:nowrap;">${esc(opt.tag)}</span>
+              <span style="flex-shrink:0;padding:2px 7px;background:${tagBg};border:1px solid ${borderColor};color:${tagFg};font-size:11px;white-space:nowrap;">${esc(opt.tag)}</span>
             </div>
-            <div style="font-size:11.5px;color:${disabled ? '#7f8da6' : '#b7c7e2'};line-height:1.38;padding-left:26px;">
+            <div style="font-size:11.5px;color:${disabled ? '#7f8da6' : '#b7c7e2'};line-height:1.38;padding-left:26px;white-space:normal;overflow-wrap:break-word;">
               ${esc(opt.detail)}
             </div>
           </button>
@@ -2220,20 +2311,20 @@ export class HudController {
         return `
           <button
             type="button"
-            class="btn"
+            class="btn btn-choice-card"
             data-action="oddity-action-pick"
             data-oddity-action-id="${esc(opt.actionId)}"
             ${disabled ? 'disabled' : ''}
             style="display:flex;flex-direction:column;align-items:stretch;gap:4px;text-align:left;padding:9px 11px;border:1px solid ${borderColor};background:${disabled ? 'rgba(16,21,32,0.65)' : 'rgba(15,23,38,0.94)'};opacity:${disabled ? '0.58' : '1'};"
           >
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-              <span style="font-size:13px;font-weight:700;color:${disabled ? '#8c9bb5' : '#f2f6ff'};">
+            <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;min-inline-size:0;">
+              <span style="flex:1 1 auto;min-inline-size:0;font-size:13px;font-weight:700;line-height:1.3;color:${disabled ? '#8c9bb5' : '#f2f6ff'};">
                 <span style="display:inline-block;min-width:22px;color:${tagFg};">[${keyBadge}]</span>
                 ${esc(opt.label)}
               </span>
-              <span style="padding:2px 7px;background:${tagBg};border:1px solid ${borderColor};color:${tagFg};font-size:11px;white-space:nowrap;">${esc(opt.tag)}</span>
+              <span style="flex-shrink:0;padding:2px 7px;background:${tagBg};border:1px solid ${borderColor};color:${tagFg};font-size:11px;white-space:nowrap;">${esc(opt.tag)}</span>
             </div>
-            <div style="font-size:11.5px;color:${disabled ? '#7f8da6' : '#b7c7e2'};line-height:1.38;padding-left:26px;">
+            <div style="font-size:11.5px;color:${disabled ? '#7f8da6' : '#b7c7e2'};line-height:1.38;padding-left:26px;white-space:normal;overflow-wrap:break-word;">
               ${esc(opt.detail)}
             </div>
           </button>
@@ -2754,7 +2845,7 @@ export class HudController {
           : `<div class="town-row-sub">No loose loot to sell in Expedition Pack.</div>`;
 
       companionHtml = `
-        <div class="service-side-pane">
+        <div class="service-side-pane ${this.mobileServicePane === 'side' ? '' : 'mobile-pane-hidden'}">
           <div class="section-title" style="margin-top:0;">Active Party</div>
           <div class="service-mini-party">${miniPartyHtml}</div>
 
@@ -2811,8 +2902,16 @@ export class HudController {
           </div>
         </div>
         ${tabsHtml}
+        ${
+          showCompanionPane
+            ? `<div class="mobile-pane-tabs" role="tablist" aria-label="Shop View">
+                 <button type="button" class="btn btn-sm ${this.mobileServicePane === 'main' ? 'active btn-gold' : ''}" data-action="mobile-service-pane" data-pane="main">🏪 ${esc(bState.name)}</button>
+                 <button type="button" class="btn btn-sm ${this.mobileServicePane === 'side' ? 'active btn-gold' : ''}" data-action="mobile-service-pane" data-pane="side">👥 Party &amp; Sell (${state.pack.filter((i) => !i.questId && (i.category !== 'relic' || i.trait === 'heavy_idol' || Boolean(i.spellbookSpells?.length))).length})</button>
+               </div>`
+            : ''
+        }
         <div class="service-workspace ${showCompanionPane ? '' : 'single-col'}">
-          <div class="service-main-pane">
+          <div class="service-main-pane ${showCompanionPane && this.mobileServicePane === 'side' ? 'mobile-pane-hidden' : ''}">
             ${mainBodyHtml}
           </div>
           ${companionHtml}
@@ -2850,22 +2949,34 @@ export class HudController {
 
   private renderTopBarActions(opts?: { extraPrefixHtml?: string; hidePack?: boolean }): string {
     const state = this.controller.state;
+    const locKind = state.world.currentLocation.kind;
     const extra = opts?.extraPrefixHtml ?? '';
     const saveWarn =
       state.world.day >= 10 && state.world.day - saveStore.getLastExportDay() >= 10 ? 'btn-gold' : '';
+    const readyLevels = locKind === 'town' ? state.party.filter((m) => canLevelUp(m)).length : 0;
+    const drawerLabel =
+      locKind === 'town'
+        ? readyLevels > 0
+          ? `🏘 Town (★${readyLevels})`
+          : '🏘 Town'
+        : locKind === 'overworld'
+          ? '🧭 Atlas'
+          : '👥 Party';
     return `
       <div class="top-group top-actions">
         ${extra}
         ${this.renderTopBarQuestBtn()}
         ${this.renderTopBarCodexBtn()}
         ${opts?.hidePack ? '' : `<button type="button" class="btn btn-sm" data-action="open-sheet">Pack (${state.pack.length})</button>`}
-        <button type="button" class="btn btn-sm ${!music.muted ? 'active' : ''}" data-action="toggle-bgm" title="Fantasy Soundtrack (${music.muted ? 'OFF' : 'ON'} · ${esc(music.getCurrentTrackLabel())})">BGM</button>
-        <button type="button" class="btn btn-sm ${!sfx.muted ? 'active' : ''}" data-action="toggle-sfx" title="Sound Effects (${sfx.muted ? 'OFF' : 'ON'})">SFX</button>
-        <button type="button" class="btn btn-sm ${this.isShaderFxEnabled?.() ? 'active' : ''}" data-action="toggle-glsl" title="Toggle WebGL2 GLSL Shaders (Mist, Heat Shimmer, Bloom, Bayer Dither)">GLSL</button>
-        <button type="button" class="btn btn-sm ${this.isCrtEnabled?.() ? 'active' : ''}" data-action="toggle-crt">CRT</button>
-        <button type="button" class="btn btn-sm" data-action="open-manual" title="Adventurer's Field Manual & Hotkeys [?]">?</button>
-        <button type="button" class="btn btn-sm ${saveWarn}" data-action="open-save-manager" title="Save Slots (Slot ${saveStore.getActiveSlot()}), Safe-Town Backups, .JSON Export &amp; Save Codes">💾 S${saveStore.getActiveSlot()}</button>
-        <button type="button" class="btn btn-sm" data-action="open-title" title="Return to Title Screen">Title</button>
+        <button type="button" class="btn btn-sm mobile-only-btn ${readyLevels > 0 ? 'btn-gold' : ''}" data-action="toggle-mobile-drawer" title="Open side panel">${drawerLabel}</button>
+        <button type="button" class="btn btn-sm mobile-only-btn" data-action="open-mobile-menu" title="Menu, Audio &amp; Save Settings">☰</button>
+        <button type="button" class="btn btn-sm top-util-btn ${!music.muted ? 'active' : ''}" data-action="toggle-bgm" title="Fantasy Soundtrack (${music.muted ? 'OFF' : 'ON'} · ${esc(music.getCurrentTrackLabel())})">BGM</button>
+        <button type="button" class="btn btn-sm top-util-btn ${!sfx.muted ? 'active' : ''}" data-action="toggle-sfx" title="Sound Effects (${sfx.muted ? 'OFF' : 'ON'})">SFX</button>
+        <button type="button" class="btn btn-sm top-util-btn ${this.isShaderFxEnabled?.() ? 'active' : ''}" data-action="toggle-glsl" title="Toggle WebGL2 GLSL Shaders (Mist, Heat Shimmer, Bloom, Bayer Dither)">GLSL</button>
+        <button type="button" class="btn btn-sm top-util-btn ${this.isCrtEnabled?.() ? 'active' : ''}" data-action="toggle-crt">CRT</button>
+        <button type="button" class="btn btn-sm top-util-btn" data-action="open-manual" title="Adventurer's Field Manual & Hotkeys [?]">?</button>
+        <button type="button" class="btn btn-sm top-util-btn ${saveWarn}" data-action="open-save-manager" title="Save Slots (Slot ${saveStore.getActiveSlot()}), Safe-Town Backups, .JSON Export &amp; Save Codes">💾 S${saveStore.getActiveSlot()}</button>
+        <button type="button" class="btn btn-sm top-util-btn" data-action="open-title" title="Return to Title Screen">Title</button>
       </div>
     `;
   }
@@ -2930,6 +3041,16 @@ export class HudController {
           ? '0 · OUT!'
           : `${rs.standard}${rs.hearty > 0 ? `+${rs.hearty}★` : ''}${rs.cartRations > 0 ? `+${rs.cartRations}🛒` : ''} (~${rs.daysLeft.toFixed(1)}d)`;
       const rationTip = `Road Food: ${rs.standard} Iron · ${rs.hearty} Hearty${rs.cartRations > 0 ? ` · ${rs.cartRations} in Cart` : ''} = ${rs.total} total (${rs.dailyBurn}/day${rs.extraWeatherRation > 0 ? ' incl. +1 harsh weather' : ''} → ~${rs.daysLeft.toFixed(1)}d left).`;
+      const owTownId = findTownAtHex(ow.partyHex.q, ow.partyHex.r);
+      const owTownHere = owTownId ? state.world.towns[owTownId] : null;
+      const owDunId = findDungeonAtHex(ow.partyHex.q, ow.partyHex.r);
+      const owDunHere =
+        owDunId && ow.discoveredDungeons.includes(owDunId) ? state.world.dungeons[owDunId] : null;
+      const owNavToggleBtn = owTownHere
+        ? `<button type="button" class="btn btn-sm btn-gold" data-action="ow-enter-town" title="Enter ${esc(owTownHere.name)} [E]">🏘 Enter ${esc(owTownHere.name)}</button>`
+        : owDunHere
+          ? `<button type="button" class="btn btn-sm btn-gold" data-action="ow-descend" title="Descend into ${esc(owDunHere.name)} [E]">⚔ Enter Dungeon</button>`
+          : `<button type="button" class="btn btn-sm active" disabled title="Currently viewing the Overworld Atlas — march to a settlement hex to enter town">🗺 World Map</button>`;
       this.topBarEl.innerHTML = `
         <div class="top-group top-location">
           <span class="top-stat"><span class="val-gold">HEXCRAWL ATLAS</span> <span class="label" style="margin-left:4px;color:var(--accent-cyan);">· ${esc(terrain.label.toUpperCase())}</span></span>
@@ -2950,7 +3071,7 @@ export class HudController {
           <span class="${rationStatClass}" title="${esc(rationTip)}"><span class="label">RAT</span> <span class="${rationValClass}">${rationDaysStr}</span></span>
           ${starveBadge}
         </div>
-        ${this.renderTopBarActions()}
+        ${this.renderTopBarActions({ extraPrefixHtml: owNavToggleBtn })}
       `;
       return;
     }
@@ -2988,7 +3109,7 @@ export class HudController {
         ? `${tierInfo.label} (Pop ${tierInfo.population})${tierInfo.nextTierLabel ? ` — Next: ${tierInfo.nextTierLabel} at Pop ${tierInfo.nextPopNeeded}` : ' — Highest Settlement Tier!'}${tierInfo.weeklyIncomeGp > 0 ? ` · Weekly Housing Rent: +${tierInfo.weeklyIncomeGp} GP / 7d` : ''}`
         : '';
       const totalRations = state.supplies.rations + (state.supplies.heartyRations ?? 0);
-      const townMapBtn = `<button type="button" class="btn btn-sm ${this.townView.kind === 'map' ? 'active' : ''}" data-action="town-view" data-view="map">Map</button>`;
+      const townMapBtn = `<button type="button" class="btn btn-sm btn-gold" data-action="town-view" data-view="map" title="Leave ${esc(town?.name ?? 'Town')} to the Overworld Hex Atlas">🗺 World Map</button>`;
       this.topBarEl.innerHTML = `
         <div class="top-group top-location">
           <span class="top-stat"><span class="val-gold">${esc(town?.name ?? 'TOWN')}</span>${tierInfo ? ` <span class="label" title="${esc(tierTip)}" style="color:var(--accent-cyan);">· ${esc(tierInfo.label.toUpperCase())} (${tierInfo.population})</span>` : ''}</span>
@@ -3366,25 +3487,28 @@ export class HudController {
         floor.blueprintId === 'caves_of_chaos_f4';
       const currDun = getCurrentDungeon(state);
       const isOverlandExit = Boolean(currDun && DUNGEON_HEXES[currDun.id]);
-      const label =
-        floor.depth === 1 || floor.scriptState?.collapseActive || isB6Streets || isB6Chambers
+      const label = floor.isExteriorClearing
+        ? `Exit to World Map${state.carriedGp > 0 ? ` (Haul: ${state.carriedGp} GP)` : ''}`
+        : floor.depth === 1 || floor.scriptState?.collapseActive || isB6Streets || isB6Chambers
           ? isOverlandExit
-            ? `Exit to Overworld Map${state.carriedGp > 0 ? ` (Haul: ${state.carriedGp} GP)` : ''}`
+            ? `Exit to Staging Clearing${state.carriedGp > 0 ? ` (Haul: ${state.carriedGp} GP)` : ''}`
             : `Return to ${isB6Streets || isB6Chambers ? 'Specularum' : 'Town'} & Tally XP (+${state.carriedGp} GP)`
           : isChaosCaveExit
             ? 'Step Out into the Ravine of Chaos'
             : `Ascend to Floor ${floor.depth - 1}`;
-      const title = floor.scriptState?.collapseActive
-        ? 'Sunlit Escape Shaft (Pit Collapsing!)'
-        : isRavineTrailhead
-          ? 'Ravine Trailhead'
-          : isChaosCaveExit
-            ? 'Cave Mouth Exit'
-            : isB6Streets
-              ? 'Vinter’s Lane Alley / Cellar Hatch'
-              : isB6Chambers
-                ? 'Blue Water Mead Hall Exit'
-                : 'Stone Stairs Up';
+      const title = floor.isExteriorClearing
+        ? 'Wilderness Trailhead'
+        : floor.scriptState?.collapseActive
+          ? 'Sunlit Escape Shaft (Pit Collapsing!)'
+          : isRavineTrailhead
+            ? 'Ravine Trailhead'
+            : isChaosCaveExit
+              ? 'Cave Mouth Exit'
+              : isB6Streets
+                ? 'Vinter’s Lane Alley / Cellar Hatch'
+                : isB6Chambers
+                  ? 'Blue Water Mead Hall Exit'
+                  : 'Stone Stairs Up';
       const secondaryBtn = isB6Streets
         ? `<button type="button" class="btn btn-sm" data-action="use-stairs-prev">Descend Hatch &rarr; Cellars (F1)</button>`
         : isB6Chambers
@@ -3400,16 +3524,20 @@ export class HudController {
     } else if (tile === 'stairs_down') {
       const isB6CellarUp = floor.blueprintId === 'b6_cellars_f1';
       const isB6MeadHall = floor.blueprintId === 'b6_streets_f2';
-      const downTitle = isB6CellarUp
-        ? 'Cellar Stairs Up to Specularum Streets (Act II)'
-        : isB6MeadHall
-          ? 'Blue Water Mead Hall Entrance (Act III)'
-          : `Stairs Down to Floor ${floor.depth + 1}`;
-      const downAction = isB6CellarUp
-        ? 'Climb Up to Streets'
-        : isB6MeadHall
-          ? 'Enter Mead Hall (Act III)'
-          : 'Descend Deeper';
+      const downTitle = floor.isExteriorClearing
+        ? 'Dungeon Entrance Archway'
+        : isB6CellarUp
+          ? 'Cellar Stairs Up to Specularum Streets (Act II)'
+          : isB6MeadHall
+            ? 'Blue Water Mead Hall Entrance (Act III)'
+            : `Stairs Down to Floor ${floor.depth + 1}`;
+      const downAction = floor.isExteriorClearing
+        ? 'Enter Floor 1'
+        : isB6CellarUp
+          ? 'Climb Up to Streets'
+          : isB6MeadHall
+            ? 'Enter Mead Hall (Act III)'
+            : 'Descend Deeper';
       this.overlayEl.innerHTML = `
         <div class="stairs-prompt">
           <span>${downTitle}</span>
@@ -3618,6 +3746,7 @@ export class HudController {
       .join('');
 
     this.sidePanelEl.innerHTML = `
+      ${this.renderMobileDrawerHeader('PARTY & ORDER', state.combat.active ? 'Tap ready hero' : 'Front → Rear')}
       <div class="panel-header">
         <span>MARCHING ORDER</span>
         <span style="font-size:11px;color:var(--text-dim)">${state.combat.active ? 'Click ready hero' : 'Front -> Rear'}</span>
@@ -4493,7 +4622,16 @@ export class HudController {
         `
         : '';
 
+    const owFooterButtons = townHere
+      ? `<button type="button" class="btn btn-gold" data-action="ow-enter-town">&larr; ENTER ${esc(townHere.name.toUpperCase())}</button>`
+      : dungeonHere
+        ? `<button type="button" class="btn btn-gold" data-action="ow-descend">⚔ ENTER ${esc(dungeonHere.name.toUpperCase())}</button>`
+        : poiUnvisited && poiHere
+          ? `<button type="button" class="btn btn-gold" data-action="ow-poi">✦ EXPLORE ${esc(poiHere.name.toUpperCase())}</button>`
+          : `<button type="button" class="btn" data-action="ow-camp">⛺ Camp</button><button type="button" class="btn" data-action="ow-survey">🧭 Survey Hex</button>`;
+
     this.sidePanelEl.innerHTML = `
+      ${this.renderMobileDrawerHeader('HEXCRAWL ATLAS', `${terrain.label} (${q},${r})`)}
       <div class="scroll-region" style="padding:10px;">
         ${this.renderPinnedQuestStrip('overworld')}
         ${cartoBanner}
@@ -4518,6 +4656,9 @@ export class HudController {
         <div class="section-title">Marching Party</div>
         ${partyCards}
       </div>
+      <div class="town-footer" style="flex-wrap:wrap;">
+        ${owFooterButtons}
+      </div>
     `;
   }
 
@@ -4530,60 +4671,24 @@ export class HudController {
     const town = getCurrentTown(state);
     if (!town) return;
 
-    const localQuests = Object.values(state.world.quests).filter((q) => q.townId === town.id);
-    const localClaimCount = localQuests.filter((q) => q.status === 'completed').length;
-    const localAvailCount = localQuests.filter(
-      (q) => q.status === 'available' && this.controller.isQuestUnlockedForParty(q)
-    ).length;
-    const questTabLabel =
-      localClaimCount > 0 && localAvailCount > 0
-        ? `QUESTS (?${localClaimCount} !${localAvailCount})`
-        : localClaimCount > 0
-          ? `QUESTS (?${localClaimCount})`
-          : localAvailCount > 0
-            ? `QUESTS (!${localAvailCount})`
-            : 'QUESTS';
-
-    const navPills: Array<{ id: 'overview' | 'quests' | 'map'; label: string }> = [
-      { id: 'overview', label: 'SQUARE' },
-      { id: 'quests', label: questTabLabel },
-      { id: 'map', label: 'WORLD MAP' },
-    ];
-
-    const navButtons = navPills
-      .map(
-        (p) =>
-          `<button type="button" role="tab" class="tab-btn" aria-selected="${this.townView.kind === p.id ? 'true' : 'false'}" data-action="town-view" data-view="${p.id}">${p.label}</button>`
-      )
-      .join('');
-
     let panelBody = '';
-    if (this.townView.kind === 'overview') {
-      panelBody = this.renderTownOverviewPanel();
-    } else if (this.townView.kind === 'quests') {
-      panelBody = this.renderQuestsTab();
-    } else if (this.townView.kind === 'map') {
-      panelBody = this.renderMapTab();
-    } else {
+    if (this.townView.kind === 'building') {
       panelBody = this.renderBuildingPanel(
         this.townView.buildingId,
         this.townView.stationId ?? this.controller.activeInteriorStationId
       );
+    } else {
+      panelBody = this.renderTownOverviewPanel();
     }
 
     const insideBid = this.controller.getCurrentBuildingId();
-    const footerButtons =
-      this.townView.kind === 'map'
-        ? `<button type="button" class="btn" data-action="town-view" data-view="overview">&larr; RETURN TO ${esc(town.name.toUpperCase())}</button>`
-        : insideBid
-          ? `<button type="button" class="btn btn-gold" data-action="exit-building">&larr; EXIT TO ${esc(town.name.toUpperCase())} STREETS</button>`
-          : `<button type="button" class="btn btn-gold" data-action="town-view" data-view="map">LEAVE TOWN &rarr; WORLD MAP</button>`;
+    const footerButtons = insideBid
+      ? `<button type="button" class="btn btn-gold" data-action="exit-building">&larr; EXIT TO ${esc(town.name.toUpperCase())} STREETS</button>`
+      : `<button type="button" class="btn btn-gold" data-action="town-view" data-view="map">🗺 LEAVE TOWN &rarr; WORLD MAP</button>`;
 
     this.sidePanelEl.innerHTML = `
-      <div class="tablist" role="tablist" aria-label="Town Navigation">
-        ${navButtons}
-      </div>
-      <div class="scroll-region" role="tabpanel">
+      ${this.renderMobileDrawerHeader(town.name.toUpperCase(), insideBid ? town.buildings[insideBid]?.name : 'Town Square')}
+      <div class="scroll-region" role="region" aria-label="${esc(town.name)} Panel">
         ${panelBody}
       </div>
       <div class="town-footer" style="flex-wrap:wrap;">
@@ -4920,15 +5025,9 @@ export class HudController {
     `;
 
     const cal = getCalendarDate(state.world.day);
-    const seasonMeta = SEASON_META[cal.season];
     const festivalBanner = cal.activeFestival
       ? `<div class="town-banner" style="background:linear-gradient(90deg,#2e2310,#3b2b12);border-color:#ffd859;color:#ffe699;">${cal.activeFestival.icon} <strong>${esc(cal.activeFestival.name)}</strong> (${esc(cal.formattedDate)}) — ${esc(cal.activeFestival.shortDesc)}!</div>`
-      : `<div class="town-row" style="background:#121926;margin-bottom:6px;padding:6px 9px;">
-           <div class="town-row-info">
-             <span class="town-row-title">${cal.seasonIcon} ${esc(cal.formattedDate)} · ${cal.seasonLabel}</span>
-             <span class="town-row-sub">${esc(seasonMeta.flavor)} Next festival: <strong style="color:#ffd859">${esc(cal.nextFestival.festival.name)}</strong> in ${cal.nextFestival.daysUntil} day${cal.nextFestival.daysUntil === 1 ? '' : 's'}.</span>
-           </div>
-         </div>`;
+      : '';
 
     const festActive = this.controller.isTownFestivalActive();
     const festDay = state.world.day;
@@ -5006,17 +5105,17 @@ export class HudController {
       </div>`
       : '';
 
-    const hasAnyRep = WORLD_FACTION_ORDER.some((fid) => this.controller.getReputation(fid) !== 0);
+    const knownFactionsCount = WORLD_FACTION_ORDER.filter((fid) => this.controller.getReputation(fid) >= 25).length;
 
     return `
       ${onboardingCardHtml}
-      ${settlementCard}
-      ${festivalBanner}
+      ${this.renderPinnedQuestStrip('town')}
       ${returnBanner}
       ${eventsBanner}
+      ${festivalBanner}
       ${festPavilionHtml}
       ${constructionHtml}
-      <div class="section-title">${esc(town.name)} Square — Active Party (${heroCount}/4 Heroes, ${hireCount}/2 Hirelings)</div>
+      <div class="section-title">Active Party (${heroCount}/4 Heroes, ${hireCount}/2 Hirelings)</div>
       ${
         heroCount === 0
           ? `<div class="town-row" style="border-color:var(--accent-gold);background:#251d10;margin-bottom:8px;">
@@ -5035,18 +5134,18 @@ export class HudController {
       <div style="display:flex;flex-wrap:wrap;gap:5px;margin-bottom:8px;">
         ${builtFastWalkButtons}
       </div>
-      ${
-        unbuiltFastWalkButtons || residentialButtons
-          ? `<details style="margin-bottom:8px;">
-               <summary class="section-title" style="cursor:pointer;user-select:none;">▸ Town Expansion Plots &amp; Residential Quarter</summary>
-               ${unbuiltFastWalkButtons ? `<div style="display:flex;flex-wrap:wrap;gap:5px;margin:6px 0;">${unbuiltFastWalkButtons}</div>` : ''}
-               ${residentialButtons ? `<div style="display:flex;flex-wrap:wrap;gap:5px;margin:6px 0;">${residentialButtons}</div>` : ''}
-             </details>`
-          : ''
-      }
-      <details style="margin-bottom:8px;" ${hasAnyRep ? '' : ''}>
-        <summary class="section-title" style="cursor:pointer;user-select:none;">▸ Borderland Factions &amp; Renown (${WORLD_FACTION_ORDER.filter((fid) => this.controller.getReputation(fid) >= 25).length}/6 Known+)</summary>
-        <div style="margin-top:5px;">
+      <details style="margin-bottom:8px;">
+        <summary class="section-title" style="cursor:pointer;user-select:none;">▸ Town Info, Civic &amp; Reputation (${esc(tierInfo.label)} · ${knownFactionsCount}/6 Factions)</summary>
+        <div style="margin-top:6px;">
+          ${settlementCard}
+          ${
+            unbuiltFastWalkButtons || residentialButtons
+              ? `<div class="section-title" style="margin-top:6px;">Expansion Plots &amp; Residential Quarter</div>
+                 ${unbuiltFastWalkButtons ? `<div style="display:flex;flex-wrap:wrap;gap:5px;margin:4px 0 6px;">${unbuiltFastWalkButtons}</div>` : ''}
+                 ${residentialButtons ? `<div style="display:flex;flex-wrap:wrap;gap:5px;margin:4px 0 6px;">${residentialButtons}</div>` : ''}`
+              : ''
+          }
+          <div class="section-title" style="margin-top:6px;">Borderland Factions &amp; Renown</div>
           ${WORLD_FACTION_ORDER.map((fid) => {
             const def = WORLD_FACTIONS[fid];
             const score = this.controller.getReputation(fid);
@@ -5067,12 +5166,6 @@ export class HudController {
           }).join('')}
         </div>
       </details>
-      <div class="town-row" style="background:#131a29;border-style:dashed">
-        <div class="town-row-info">
-          <span class="town-row-title" style="color:var(--accent-cyan)">Walk ${esc(town.name)}</span>
-          <span class="town-row-sub">Use WASD / Arrows or click anywhere on the town map to walk. Bump or click buildings, street NPCs, Notice Board, or the Gate to interact.</span>
-        </div>
-      </div>
     `;
   }
 
@@ -5251,10 +5344,6 @@ export class HudController {
         break;
     }
     return content;
-  }
-
-  private renderQuestsTab(): string {
-    return this.renderQuestJournalContent(false);
   }
 
   private renderQuestJournalContent(isModal: boolean): string {
@@ -5495,88 +5584,6 @@ export class HudController {
         ${visibleList.length > 0 ? visibleList.map((q) => renderCard(q, false)).join('') : `<div class="town-row-sub" style="padding:8px 4px;">${emptyCopy[activeStatus]}</div>`}
       </div>
       ${lockedToggleHtml}
-    `;
-  }
-
-  private renderMapTab(): string {
-    const state = this.controller.state;
-    const currTown = getCurrentTown(state)!;
-    const canDescend = this.controller.getLivingHeroes().length > 0;
-    const isNight = this.controller.getTimeOfDay() === 'night';
-
-    const hasExpressCoach = (currTown.buildings.stables?.level ?? 0) >= 3;
-    const hasWaygate = (currTown.buildings.mage_tower?.level ?? 0) >= 3;
-    const coachCost = this.controller.getEffectivePrice(15);
-    const waygateCost = this.controller.getEffectivePrice(25);
-    const availGp = this.controller.getAvailableTownGp();
-
-    const townRows = Object.values(state.world.towns)
-      .map((t) => {
-        const isHere = t.id === currTown.id;
-        const maxWatch = Math.max(currTown.buildings.watch?.level ?? 0, t.buildings.watch?.level ?? 0);
-        const maxStables = Math.max(currTown.buildings.stables?.level ?? 0, t.buildings.stables?.level ?? 0);
-        const currWalls = currTown.buildings.walls?.level ?? 0;
-        const nightRisk = !isHere && isNight && maxWatch < 2 && maxStables < 2 && currWalls < 1;
-        const tier = getSettlementTierInfo(t);
-        const fastBtns = !isHere
-          ? `${hasExpressCoach ? `<button type="button" class="btn btn-sm" data-action="fast-travel" data-mode="stagecoach" data-town-id="${t.id}" ${availGp < coachCost ? 'disabled' : ''} title="Stables Lv 3 Express Stagecoach: 0 days, 0% ambush risk">Coach (${coachCost}g·0d)</button>` : ''}${hasWaygate ? `<button type="button" class="btn btn-sm btn-gold" data-action="fast-travel" data-mode="waygate" data-town-id="${t.id}" ${availGp < waygateCost ? 'disabled' : ''} title="Mage's Tower Lv 3 Arcane Waygate: instant 0-day teleport!">Waygate (${waygateCost}g·0d)</button>` : ''}`
-          : '';
-        return `
-          <div class="town-row">
-            <div class="town-row-info">
-              <span class="town-row-title">${esc(t.name)} <span class="pill-badge">${esc(tier.label.toUpperCase())} · POP ${tier.population}</span> ${isHere ? '<span class="pill-badge">CURRENT</span>' : ''}</span>
-              <span class="town-row-sub">${esc(t.description)}</span>
-              <span class="town-row-sub">Tavern Lv${t.buildings.tavern.level} · Outfitter Lv${t.buildings.outfitter.level} · Chapel Lv${t.buildings.temple.level}${maxStables >= 2 ? ' · Safe Highway (Stables)' : ''}</span>
-            </div>
-            <div style="display:flex;flex-direction:column;gap:4px;align-items:flex-end;">
-              <button type="button" class="btn btn-sm ${!isHere ? 'btn-gold' : ''}" data-action="travel-town" data-town-id="${t.id}" ${nightRisk ? 'title="Departing at Night adds +15% road ambush risk (Watch Lv 2, Stables Lv 2, or Town Walls negate)!"' : ''} ${isHere ? 'disabled' : ''}>${isHere ? 'Here' : nightRisk ? 'Travel (1d·Night!)' : 'Travel (1d)'}</button>
-              ${fastBtns}
-            </div>
-          </div>
-        `;
-      })
-      .join('');
-
-    const dungeonRows = Object.values(state.world.dungeons)
-      .map((d) => {
-        const reachable = currTown.connectedDungeonIds.includes(d.id);
-        const mapped = Object.keys(d.floors).length;
-        const hasBlueprint = Object.values(d.floorSpecs).some((s) => s.kind === 'blueprint');
-        const townName = state.world.towns[d.connectedTownId]?.name ?? 'Unknown';
-        const threatBadge = d.bossDefeated
-          ? '<span class="pill-badge" style="color:var(--accent-green);border-color:var(--accent-green)">PACIFIED</span>'
-          : `<span class="pill-badge ${(d.threat ?? 0) >= 60 ? 'danger' : ''}">THREAT ${d.threat ?? 0}%</span>`;
-        return `
-          <div class="town-row">
-            <div class="town-row-info">
-              <span class="town-row-title">${esc(d.name)} ${threatBadge} ${hasBlueprint ? '<span class="pill-badge magic">HANDCRAFTED+PROC</span>' : ''}</span>
-              <span class="town-row-sub">${esc(d.subtitle)}</span>
-              <span class="town-row-sub">Near ${esc(townName)} · Mapped Floors: ${mapped}/${d.maxDepth} · ${'*'.repeat(d.difficulty)} ${d.theme.toUpperCase()}</span>
-            </div>
-            <button type="button" class="btn btn-sm ${reachable ? 'btn-gold' : ''}" data-action="descend" data-dungeon-id="${d.id}" ${!reachable || !canDescend ? 'disabled' : ''}>${reachable ? 'Delve' : `Via ${esc(townName)}`}</button>
-          </div>
-        `;
-      })
-      .join('');
-
-    const enc = computePartyEncumbrance(state);
-    const overloadBankBanner =
-      enc.tier === 'overloaded' && state.treasuryGp > 0
-        ? `<div class="town-row" style="border-color:var(--accent-red);background:#33181d">
-            <div class="town-row-info">
-              <span class="town-row-title" style="color:#ff9c9c">Carrying ${state.treasuryGp} Unbanked GP (${enc.loadCn}/${enc.capacityCn} cn OVERLOADED!)</span>
-              <span class="town-row-sub">Unbanked coins weigh 1 cn/GP! Deposit them in the Bank Vault before delving.</span>
-            </div>
-            <button type="button" class="btn btn-sm btn-gold" data-action="bank-deposit-gp" data-amount="all">Bank All GP</button>
-          </div>`
-        : '';
-
-    return `
-      ${overloadBankBanner}
-      <div class="section-title">${esc(state.world.regionName)} — Settlements</div>
-      ${townRows}
-      <div class="section-title">Known Dungeons &amp; Ruins</div>
-      ${dungeonRows}
     `;
   }
 
@@ -5854,16 +5861,24 @@ export class HudController {
 
     const torchCap = getMaxTorchCapacity(state);
     const torchFull = state.supplies.torches >= torchCap;
-    const renderSupplySellBtns = (
+    const availSupplyGp = this.controller.getAvailableTownGp();
+    const renderSupplyActions = (
       kind: 'torch' | 'rations' | 'oil' | 'spikes' | 'holy_water',
-      owned: number
+      owned: number,
+      buyPrice: number,
+      isFull = false
     ): string => {
-      if (owned <= 0) return '';
       const p1 = this.controller.getSupplySellPrice(kind, 1);
-      const p5 = owned >= 5 ? this.controller.getSupplySellPrice(kind, 5) : 0;
+      const p5 = this.controller.getSupplySellPrice(kind, 5);
+      const canSell5 = owned >= 5;
+      const canSell1 = owned >= 1;
+      const canBuy = !isFull && availSupplyGp >= buyPrice;
       return `
-        <button type="button" class="btn btn-sm" data-action="sell-supply" data-supply="${kind}" data-qty="1" title="Sell 1 for +${p1} GP">Sell (${p1} GP)</button>
-        ${owned >= 5 ? `<button type="button" class="btn btn-sm" data-action="sell-supply" data-supply="${kind}" data-qty="5" title="Sell 5 for +${p5} GP">-5 (${p5} GP)</button>` : ''}
+        <div class="supply-action-grid">
+          <button type="button" class="btn btn-sm" data-action="sell-supply" data-supply="${kind}" data-qty="5" ${canSell5 ? '' : 'disabled'} title="${canSell5 ? `Sell 5 for +${p5} GP` : 'Need at least 5 to sell in bulk'}">-5 (+${p5}g)</button>
+          <button type="button" class="btn btn-sm" data-action="sell-supply" data-supply="${kind}" data-qty="1" ${canSell1 ? '' : 'disabled'} title="${canSell1 ? `Sell 1 for +${p1} GP` : 'None owned to sell'}">Sell (+${p1}g)</button>
+          <button type="button" class="btn btn-sm ${canBuy ? 'btn-gold' : ''}" data-action="buy-supply" data-supply="${kind}" ${canBuy ? '' : 'disabled'}>${isFull ? 'Full' : `Buy ${buyPrice}g`}</button>
+        </div>
       `;
     };
 
@@ -5875,71 +5890,56 @@ export class HudController {
           <span class="town-row-title">Torch (Owned: ${state.supplies.torches}/${torchCap}${state.supplies.torches > torchCap ? ' · OVER CAP' : ''})</span>
           <span class="town-row-sub">60 turns of warm light (30 cn · Cap: 2/hero + 4 per Torch-Bearer/Porter).</span>
         </div>
-        <div style="display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end;">
-          <button type="button" class="btn btn-sm" data-action="buy-supply" data-supply="torch" ${torchFull || this.controller.getAvailableTownGp() < pTorch ? 'disabled' : ''}>${torchFull ? 'Full' : `${pTorch} GP`}</button>
-          ${renderSupplySellBtns('torch', state.supplies.torches)}
-        </div>
+        ${renderSupplyActions('torch', state.supplies.torches, pTorch, torchFull)}
       </div>
       <div class="town-row">
         <div class="town-row-info">
           <span class="town-row-title">4x Iron Rations (Owned: ${state.supplies.rations})</span>
           <span class="town-row-sub">Used for in-dungeon [C] Field Camp (+1d3 HP, keeps Streak!).</span>
         </div>
-        <div style="display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end;">
-          <button type="button" class="btn btn-sm" data-action="buy-supply" data-supply="rations" ${this.controller.getAvailableTownGp() < pRations ? 'disabled' : ''}>${pRations} GP</button>
-          ${renderSupplySellBtns('rations', state.supplies.rations)}
-        </div>
+        ${renderSupplyActions('rations', state.supplies.rations, pRations)}
       </div>
       <div class="town-row">
         <div class="town-row-info">
           <span class="town-row-title">Flask of Oil (Owned: ${state.supplies.oilFlasks})</span>
           <span class="town-row-sub">Throw for 1d8 fire + 3 rounds of burning oil flames (10 cn).</span>
         </div>
-        <div style="display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end;">
-          <button type="button" class="btn btn-sm" data-action="buy-supply" data-supply="oil" ${this.controller.getAvailableTownGp() < pOil ? 'disabled' : ''}>${pOil} GP</button>
-          ${renderSupplySellBtns('oil', state.supplies.oilFlasks)}
-        </div>
+        ${renderSupplyActions('oil', state.supplies.oilFlasks, pOil)}
       </div>
       <div class="town-row">
         <div class="town-row-info">
           <span class="town-row-title">2x Iron Spikes (Owned: ${state.supplies.ironSpikes})</span>
           <span class="town-row-sub">Jam doors shut to escape monsters or secure a 0% ambush Camp (5 cn each).</span>
         </div>
-        <div style="display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end;">
-          <button type="button" class="btn btn-sm" data-action="buy-supply" data-supply="spikes" ${this.controller.getAvailableTownGp() < pSpikes ? 'disabled' : ''}>${pSpikes} GP</button>
-          ${renderSupplySellBtns('spikes', state.supplies.ironSpikes)}
-        </div>
+        ${renderSupplyActions('spikes', state.supplies.ironSpikes, pSpikes)}
       </div>
       <div class="town-row">
         <div class="town-row-info">
           <span class="town-row-title">10-Foot Pole (${state.supplies.hasTenFootPole ? 'Carried' : 'None'})</span>
           <span class="town-row-sub">Probe flagstones ahead for hidden traps &amp; safely spring detected floor traps from 1 tile away (40 cn).</span>
         </div>
-        <button type="button" class="btn btn-sm" data-action="buy-supply" data-supply="pole" ${state.supplies.hasTenFootPole || this.controller.getAvailableTownGp() < pPole ? 'disabled' : ''}>${state.supplies.hasTenFootPole ? 'Owned' : `${pPole} GP`}</button>
+        <button type="button" class="btn btn-sm ${!state.supplies.hasTenFootPole && availSupplyGp >= pPole ? 'btn-gold' : ''}" data-action="buy-supply" data-supply="pole" ${state.supplies.hasTenFootPole || availSupplyGp < pPole ? 'disabled' : ''}>${state.supplies.hasTenFootPole ? 'Owned' : `Buy ${pPole}g`}</button>
       </div>
       <div class="town-row">
         <div class="town-row-info">
           <span class="town-row-title">Thieves’ Tools (${state.supplies.hasThievesTools ? 'Carried' : 'None'})</span>
           <span class="town-row-sub">Lockpick &amp; trap kit: +15% Open Locks &amp; Disarm Traps (10 cn; snaps on a 95+ lockpick fumble).</span>
         </div>
-        <button type="button" class="btn btn-sm" data-action="buy-supply" data-supply="thieves_tools" ${state.supplies.hasThievesTools || this.controller.getAvailableTownGp() < pTools ? 'disabled' : ''}>${state.supplies.hasThievesTools ? 'Owned' : `${pTools} GP`}</button>
+        <button type="button" class="btn btn-sm ${!state.supplies.hasThievesTools && availSupplyGp >= pTools ? 'btn-gold' : ''}" data-action="buy-supply" data-supply="thieves_tools" ${state.supplies.hasThievesTools || availSupplyGp < pTools ? 'disabled' : ''}>${state.supplies.hasThievesTools ? 'Owned' : `Buy ${pTools}g`}</button>
       </div>
       <div class="town-row">
         <div class="town-row-info">
           <span class="town-row-title">Iron Crowbar (${state.supplies.hasCrowbar ? 'Carried' : 'None'})</span>
           <span class="town-row-sub">Permanent tool: +4 STR to Pry Doors &amp; Chests, quieter noise &amp; lower fragile loot smash risk (20 cn).</span>
         </div>
-        <button type="button" class="btn btn-sm" data-action="buy-supply" data-supply="crowbar" ${state.supplies.hasCrowbar || this.controller.getAvailableTownGp() < pCrowbar ? 'disabled' : ''}>${state.supplies.hasCrowbar ? 'Owned' : `${pCrowbar} GP`}</button>
+        <button type="button" class="btn btn-sm ${!state.supplies.hasCrowbar && availSupplyGp >= pCrowbar ? 'btn-gold' : ''}" data-action="buy-supply" data-supply="crowbar" ${state.supplies.hasCrowbar || availSupplyGp < pCrowbar ? 'disabled' : ''}>${state.supplies.hasCrowbar ? 'Owned' : `Buy ${pCrowbar}g`}</button>
       </div>
       <div class="town-row">
         <div class="town-row-info">
           <span class="town-row-title">Vial of Holy Water (Owned: ${state.supplies.holyWaterVials ?? 0})</span>
           <span class="town-row-sub">Throw in combat vs Undead: 1d8 radiant dmg + 1d4 splash, full dmg vs Wights (10 cn).</span>
         </div>
-        <div style="display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end;">
-          <button type="button" class="btn btn-sm" data-action="buy-supply" data-supply="holy_water" ${this.controller.getAvailableTownGp() < pHolyWater ? 'disabled' : ''}>${pHolyWater} GP</button>
-          ${renderSupplySellBtns('holy_water', state.supplies.holyWaterVials ?? 0)}
-        </div>
+        ${renderSupplyActions('holy_water', state.supplies.holyWaterVials ?? 0, pHolyWater)}
       </div>
       ${
         apothLv === 0
@@ -8040,18 +8040,21 @@ export class HudController {
       kind: 'torch' | 'rations' | 'oil' | 'spikes' | 'holy_water',
       count: number
     ): string => {
-      if (count <= 0) return '';
       if (isTown) {
         const p1 = this.controller.getSupplySellPrice(kind, 1);
-        const p5 = count >= 5 ? this.controller.getSupplySellPrice(kind, 5) : 0;
+        const p5 = this.controller.getSupplySellPrice(kind, 5);
         return `
-          <button type="button" class="btn btn-sm" data-action="sell-supply" data-supply="${kind}" data-qty="1">Sell -1 (+${p1}g)</button>
-          ${count >= 5 ? `<button type="button" class="btn btn-sm" data-action="sell-supply" data-supply="${kind}" data-qty="5">Sell -5 (+${p5}g)</button>` : ''}
+          <div class="supply-sell-pair">
+            <button type="button" class="btn btn-sm" data-action="sell-supply" data-supply="${kind}" data-qty="1" ${count >= 1 ? '' : 'disabled'}>Sell -1 (+${p1}g)</button>
+            <button type="button" class="btn btn-sm" data-action="sell-supply" data-supply="${kind}" data-qty="5" ${count >= 5 ? '' : 'disabled'}>Sell -5 (+${p5}g)</button>
+          </div>
         `;
       }
       return `
-        <button type="button" class="btn btn-sm btn-danger" data-action="drop-supply" data-supply="${kind}" data-qty="1">Drop -1</button>
-        ${count >= 5 ? `<button type="button" class="btn btn-sm btn-danger" data-action="drop-supply" data-supply="${kind}" data-qty="5">Drop -5</button>` : ''}
+        <div class="supply-sell-pair">
+          <button type="button" class="btn btn-sm btn-danger" data-action="drop-supply" data-supply="${kind}" data-qty="1" ${count >= 1 ? '' : 'disabled'}>Drop -1</button>
+          <button type="button" class="btn btn-sm btn-danger" data-action="drop-supply" data-supply="${kind}" data-qty="5" ${count >= 5 ? '' : 'disabled'}>Drop -5</button>
+        </div>
       `;
     };
     const tools: string[] = [];
@@ -8260,8 +8263,13 @@ export class HudController {
 
         ${noticeHtml}
 
+        <div class="mobile-pane-tabs" role="tablist" aria-label="Sheet View">
+          <button type="button" class="btn btn-sm ${this.mobileSheetPane === 'hero' ? 'active btn-gold' : ''}" data-action="mobile-sheet-pane" data-pane="hero">🧙 ${esc(member.name)} &amp; Gear</button>
+          <button type="button" class="btn btn-sm ${this.mobileSheetPane === 'pack' ? 'active btn-gold' : ''}" data-action="mobile-sheet-pane" data-pane="pack">🎒 Pack (${state.pack.length}) &amp; Supplies</button>
+        </div>
+
         <div class="sheet-workspace">
-          <div class="sheet-pane sheet-pane-left">
+          <div class="sheet-pane sheet-pane-left ${this.mobileSheetPane === 'pack' ? 'mobile-pane-hidden' : ''}">
             ${heroVitalsHtml}
             <div class="sheet-subtabs" role="tablist">
               <button type="button" class="sheet-subtab ${this.sheetHeroTab === 'gear' ? 'active' : ''}" data-action="sheet-hero-tab" data-tab="gear">⚔ Gear</button>
@@ -8274,7 +8282,7 @@ export class HudController {
             </div>
           </div>
 
-          <div class="sheet-pane sheet-pane-right">
+          <div class="sheet-pane sheet-pane-right ${this.mobileSheetPane === 'hero' ? 'mobile-pane-hidden' : ''}">
             <div class="sheet-pack-top">
               <div class="sheet-pack-title-row">
                 <span class="sheet-pack-title">${this.sheetPackFilter === 'supplies' ? 'Expedition Supplies' : 'Expedition Pack'}</span>
@@ -8340,23 +8348,29 @@ export class HudController {
             music.syncToGameState(this.controller.state);
           }
           this.render();
+          if (this.mobileMenuEl.open) this.renderMobileMenuDialog();
           break;
         case 'toggle-sfx':
           sfx.toggleMute();
           this.render();
+          if (this.mobileMenuEl.open) this.renderMobileMenuDialog();
           break;
         case 'toggle-crt':
           this.onToggleCrt?.();
           this.render();
+          if (this.mobileMenuEl.open) this.renderMobileMenuDialog();
           break;
         case 'toggle-glsl':
           this.onToggleShaderFx?.();
           this.render();
+          if (this.mobileMenuEl.open) this.renderMobileMenuDialog();
           break;
         case 'open-save-manager':
+          if (this.mobileMenuEl.open) this.mobileMenuEl.close();
           void this.openSaveManagerDialog();
           break;
         case 'open-title':
+          if (this.mobileMenuEl.open) this.mobileMenuEl.close();
           if (this.chronicleEl.open) this.chronicleEl.close();
           if (this.dialogEl.open) this.dialogEl.close();
           this.onOpenTitleScreen?.();
@@ -8485,8 +8499,40 @@ export class HudController {
           input.click();
           break;
         }
+        case 'toggle-mobile-drawer':
+          this.toggleMobileDrawer();
+          break;
+        case 'close-mobile-drawer':
+          this.toggleMobileDrawer(false);
+          break;
+        case 'toggle-mobile-log':
+          this.toggleMobileLog();
+          break;
+        case 'open-mobile-menu':
+          this.openMobileMenu();
+          break;
+        case 'close-mobile-menu':
+          if (this.mobileMenuEl.open) this.mobileMenuEl.close();
+          break;
+        case 'mobile-sheet-pane': {
+          const p = target.dataset.pane as 'hero' | 'pack' | undefined;
+          if (p) {
+            this.mobileSheetPane = p;
+            this.renderSheetDialog();
+          }
+          break;
+        }
+        case 'mobile-service-pane': {
+          const p = target.dataset.pane as 'main' | 'side' | undefined;
+          if (p) {
+            this.mobileServicePane = p;
+            this.renderServiceDialog();
+          }
+          break;
+        }
         case 'open-sheet':
           e.stopPropagation();
+          this.toggleMobileDrawer(false);
           this.openCharacterSheet(target.dataset.memberId);
           break;
         case 'close-sheet':
@@ -8498,12 +8544,14 @@ export class HudController {
           const sid = (target.dataset.stationId || null) as InteriorStationId | null;
           const npcId = target.dataset.npcId || null;
           if (bid) {
+            this.toggleMobileDrawer(false);
             this.controller.openServiceDialog(bid, sid, npcId);
           }
           break;
         }
         case 'talk-npc':
           if (target.dataset.npcId) {
+            this.toggleMobileDrawer(false);
             this.controller.startNpcDialogue(target.dataset.npcId, {
               monsterId: target.dataset.monsterId,
               dungeonNpcId: target.dataset.dungeonNpcId,
@@ -8696,6 +8744,8 @@ export class HudController {
           if (v) {
             if (v === 'map') {
               this.controller.enterOverworld();
+            } else if (v === 'quests') {
+              this.openQuestJournal();
             } else if (v === 'overview' && this.controller.getCurrentBuildingId()) {
               this.controller.exitTownBuilding();
             } else {
@@ -8705,9 +8755,11 @@ export class HudController {
           break;
         }
         case 'ow-enter-town':
+          this.toggleMobileDrawer(false);
           this.controller.enterTownFromOverworld();
           break;
         case 'ow-descend':
+          this.toggleMobileDrawer(false);
           this.controller.descendFromOverworld();
           break;
         case 'ow-poi':
@@ -8785,6 +8837,7 @@ export class HudController {
           const mq = Number(target.dataset.q);
           const mr = Number(target.dataset.r);
           if (!Number.isNaN(mq) && !Number.isNaN(mr)) {
+            this.toggleMobileDrawer(false);
             this.controller.setOverworldAutoPath(mq, mr);
           }
           break;
@@ -8818,6 +8871,7 @@ export class HudController {
           this.controller.returnToOverworldFromSkirmish();
           break;
         case 'exit-building':
+          this.toggleMobileDrawer(false);
           this.controller.exitTownBuilding();
           break;
         case 'select-station': {
@@ -8830,6 +8884,7 @@ export class HudController {
         case 'open-building': {
           const bid = target.dataset.buildingId as BuildingId | undefined;
           if (bid) {
+            this.toggleMobileDrawer(false);
             this.controller.fastWalkToBuilding(bid);
           }
           break;
@@ -9200,6 +9255,8 @@ export class HudController {
           break;
         }
         case 'open-manual':
+          if (this.mobileMenuEl.open) this.mobileMenuEl.close();
+          this.toggleMobileDrawer(false);
           this.openFieldManual('controls');
           break;
         case 'manual-tab': {

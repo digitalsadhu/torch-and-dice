@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <link
       rel="icon"
       type="image/svg+xml"
@@ -20,10 +20,21 @@
         <div id="viewport-overlay" class="viewport-overlay"></div>
       </main>
 
+      <div id="mobile-drawer-backdrop" class="mobile-drawer-backdrop" hidden></div>
       <aside id="side-panel" class="side-panel"></aside>
 
       <footer id="bottom-bar" class="bottom-bar">
         <section class="log-panel" aria-label="Dungeon Log">
+          <button
+            id="mobile-log-toggle"
+            class="mobile-log-toggle"
+            type="button"
+            data-action="toggle-mobile-log"
+            aria-expanded="false"
+            title="Expand or collapse event log"
+          >
+            ▲ Log
+          </button>
           <div id="event-log" class="event-log"></div>
         </section>
         <section id="action-bar" class="action-bar" aria-label="Actions"></section>
@@ -38,6 +49,7 @@
     <dialog id="chronicle-dialog" class="retro-dialog" aria-label="The Karameikan Herald and Memorial Ledger"></dialog>
     <dialog id="quests-dialog" class="retro-dialog" aria-label="Expedition Quest Journal"></dialog>
     <dialog id="codex-dialog" class="retro-dialog" aria-label="Expedition Field Codex and Bestiary"></dialog>
+    <dialog id="mobile-menu-dialog" class="retro-dialog mobile-menu-dialog" aria-label="Game Menu and Settings"></dialog>
 
     <script type="module" src="/src/main.ts"></script>
   </body>

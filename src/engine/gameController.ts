@@ -13362,22 +13362,30 @@ export class GameController {
     }
 
     if (tile === 'stairs_up') {
+      const currDun = getCurrentDungeon(this.state);
+      const isOverland = Boolean(currDun && DUNGEON_HEXES[currDun.id]);
       this.addLog(
-        floor.depth === 1
-          ? 'At the stairs back to town. Press [E] to return & tally all XP!'
-          : floor.scriptState?.collapseActive
-            ? 'SUNLIT ESCAPE SHAFT! Press [E] to scramble out of the collapsing Pit to Town!'
-            : floor.blueprintId === 'b6_streets_f2'
-              ? 'At the cellar hatch down to Act I: Specularum Cellars. Press [E] to descend back into the cellars.'
-              : `At stairs up to Floor ${floor.depth - 1}. Press [E] to ascend.`,
+        floor.isExteriorClearing
+          ? 'At the wilderness trailhead back to the World Map. Press [E] to leave.'
+          : floor.depth === 1
+            ? isOverland
+              ? 'At the stairs back out to the staging clearing. Press [E] to step outside.'
+              : 'At the stairs back to town. Press [E] to return & tally all XP!'
+            : floor.scriptState?.collapseActive
+              ? 'SUNLIT ESCAPE SHAFT! Press [E] to scramble out of the collapsing Pit to Town!'
+              : floor.blueprintId === 'b6_streets_f2'
+                ? 'At the cellar hatch down to Act I: Specularum Cellars. Press [E] to descend back into the cellars.'
+                : `At stairs up to Floor ${floor.depth - 1}. Press [E] to ascend.`,
         'gold'
       );
     } else if (tile === 'stairs_down') {
       this.addLog(
-        floor.blueprintId === 'b6_cellars_f1'
-          ? 'Cellar stairs lead UP to Specularum Street Level (Act II). Press [E] to climb up to the streets!'
-          : `Stone stairs descend to Floor ${floor.depth + 1}. Press [E] to descend.`,
-        floor.blueprintId === 'b6_cellars_f1' ? 'gold' : 'warn'
+        floor.isExteriorClearing
+          ? 'At the dungeon entrance archway. Press [E] to enter Floor 1.'
+          : floor.blueprintId === 'b6_cellars_f1'
+            ? 'Cellar stairs lead UP to Specularum Street Level (Act II). Press [E] to climb up to the streets!'
+            : `Stone stairs descend to Floor ${floor.depth + 1}. Press [E] to descend.`,
+        floor.blueprintId === 'b6_cellars_f1' || floor.isExteriorClearing ? 'gold' : 'warn'
       );
     }
 

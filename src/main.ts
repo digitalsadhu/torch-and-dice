@@ -79,7 +79,7 @@ async function bootstrap(): Promise<void> {
     if (action.kind === 'building') {
       hudRef?.setTownView({ kind: 'building', buildingId: action.buildingId });
     } else if (action.kind === 'quests') {
-      hudRef?.setTownView({ kind: 'quests' });
+      hudRef?.openQuestJournal();
     } else if (action.kind === 'map') {
       controller.enterOverworld();
     } else if (action.kind === 'overview') {
@@ -135,7 +135,7 @@ async function bootstrap(): Promise<void> {
     } else if (action.kind === 'exit_building') {
       hudRef?.setTownView({ kind: 'overview' });
     } else if (action.kind === 'quests') {
-      hudRef?.setTownView({ kind: 'quests' });
+      hudRef?.openQuestJournal();
     } else if (action.kind === 'map') {
       controller.enterOverworld();
     } else if (action.kind === 'overview') {
