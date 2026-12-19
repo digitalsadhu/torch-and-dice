@@ -129,7 +129,9 @@ async function bootstrap(): Promise<void> {
       void feedbackRef?.open();
     },
     () => renderer.toggleMinimap(),
-    () => renderer.minimapEnabled
+    () => renderer.minimapEnabled,
+    (factor) => renderer.zoomOverworld(factor),
+    () => renderer.centerOverworldOnParty()
   );
   hudRef = hud;
 

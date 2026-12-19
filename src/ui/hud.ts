@@ -210,6 +210,7 @@ export class HudController {
   private codexEl = document.getElementById('codex-dialog') as HTMLDialogElement;
   private mobileMenuEl = document.getElementById('mobile-menu-dialog') as HTMLDialogElement;
   private minimapToggleEl = document.getElementById('minimap-toggle-btn') as HTMLButtonElement | null;
+  private owZoomControlsEl = document.getElementById('overworld-zoom-controls') as HTMLElement | null;
   private mobileDrawerBackdropEl = document.getElementById('mobile-drawer-backdrop') as HTMLElement | null;
   private mobileLogToggleEl = document.getElementById('mobile-log-toggle') as HTMLButtonElement | null;
   private mobileDrawerOpen = false;
@@ -258,7 +259,9 @@ export class HudController {
     private onOpenTitleScreen?: () => void,
     private onOpenFeedback?: () => void,
     private onToggleMinimap?: () => boolean,
-    private isMinimapEnabled?: () => boolean
+    private isMinimapEnabled?: () => boolean,
+    private onZoomOverworld?: (factor: number) => void,
+    private onCenterOverworld?: () => void
   ) {
     this.controller.onSleepTransition = (info) => this.playSleepTransition(info);
     this.controller.onBossDefeated = (info) => this.playBossDefeatBanner(info);
@@ -3430,9 +3433,12 @@ export class HudController {
   }
 
   private renderMinimapToggleButton(): void {
+    const loc = this.controller.state.world.currentLocation;
+    if (this.owZoomControlsEl) {
+      this.owZoomControlsEl.hidden = loc.kind !== 'overworld';
+    }
     const btn = this.minimapToggleEl;
     if (!btn) return;
-    const loc = this.controller.state.world.currentLocation;
     const inTownStreet =
       loc.kind === 'town' &&
       !this.controller.getCurrentBuildingId() &&
@@ -8818,6 +8824,15 @@ export class HudController {
           this.onToggleMinimap?.();
           this.renderMinimapToggleButton();
           if (this.mobileMenuEl.open) this.renderMobileMenuDialog();
+          break;
+        case 'ow-zoom-in':
+          this.onZoomOverworld?.(1.3);
+          break;
+        case 'ow-zoom-out':
+          this.onZoomOverworld?.(1 / 1.3);
+          break;
+        case 'ow-center-party':
+          this.onCenterOverworld?.();
           break;
         case 'mobile-sheet-pane': {
           const p = target.dataset.pane as 'hero' | 'pack' | undefined;

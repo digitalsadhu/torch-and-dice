@@ -27,19 +27,156 @@ export class OverworldRenderer {
   private lastHexR = 26;
   private lastOriginX = 40;
   private lastOriginY = 40;
+  private lastViewW = 800;
+  private lastViewH = 600;
+  /** Current hex radius (initialized lazily: fit-to-screen on desktop, thumb-friendly zoomed-in on mobile). */
+  private currentHexR: number | null = null;
+  /** Zoom-invariant camera center in multiples of hex radius r. */
+  private camU = ((OVERWORLD_WIDTH - 1) * SQRT3) / 2;
+  private camV = ((OVERWORLD_HEIGHT - 1) * 1.5) / 2;
+  private followParty = true;
+  private lastPartyKey = '';
+  private cameraInitialized = false;
 
-  private computeLayout(viewW: number, viewH: number): { r: number; ox: number; oy: number } {
-    const padX = 28;
-    const padY = 38;
-    const availW = Math.max(200, viewW - padX * 2);
-    const availH = Math.max(160, viewH - padY * 2 - 26); // leave room for bottom tooltip strip
+  private getFitRadius(viewW: number, viewH: number): number {
+    const isNarrow = viewW <= 680;
+    const padX = isNarrow ? 10 : 28;
+    const padY = isNarrow ? 12 : 38;
+    const availW = Math.max(160, viewW - padX * 2);
+    const availH = Math.max(140, viewH - padY * 2 - 26);
     const rByW = availW / ((OVERWORLD_WIDTH + 0.5) * SQRT3);
     const rByH = availH / (OVERWORLD_HEIGHT * 1.5 + 0.5);
-    const r = Math.max(16, Math.min(34, Math.min(rByW, rByH)));
-    const gridW = (OVERWORLD_WIDTH + 0.5) * SQRT3 * r;
-    const gridH = (OVERWORLD_HEIGHT * 1.5 + 0.5) * r;
-    const ox = Math.floor((viewW - gridW) / 2 + (SQRT3 * r) / 2);
-    const oy = Math.floor((viewH - 22 - gridH) / 2 + r);
+    return Math.max(11, Math.min(34, Math.min(rByW, rByH)));
+  }
+
+  private getDefaultRadius(viewW: number, viewH: number): number {
+    const fitR = this.getFitRadius(viewW, viewH);
+    // On mobile/compact screens, default to large thumb-friendly hexes (~62px wide) centered on the party!
+    if (viewW <= 680) {
+      return Math.max(fitR, Math.min(40, Math.round(viewW / 8.6)));
+    }
+    return Math.max(18, fitR);
+  }
+
+  private clampCamera(viewW: number, viewH: number, r: number): void {
+    const minU = -SQRT3 * 0.65;
+    const maxU = (OVERWORLD_WIDTH - 0.5) * SQRT3 + SQRT3 * 0.65;
+    const minV = -1.2;
+    const maxV = (OVERWORLD_HEIGHT - 1) * 1.5 + 1.3;
+    const spanU = maxU - minU;
+    const spanV = maxV - minV;
+    const usableH = Math.max(100, viewH - 26);
+    const halfViewU = viewW / (2 * r);
+    const halfViewV = usableH / (2 * r);
+
+    if (spanU <= halfViewU * 2) {
+      this.camU = (minU + maxU) / 2;
+    } else {
+      this.camU = Math.max(minU + halfViewU, Math.min(maxU - halfViewU, this.camU));
+    }
+    if (spanV <= halfViewV * 2) {
+      this.camV = (minV + maxV) / 2;
+    } else {
+      this.camV = Math.max(minV + halfViewV, Math.min(maxV - halfViewV, this.camV));
+    }
+  }
+
+  public panBy(dxPx: number, dyPx: number): void {
+    if (this.lastHexR <= 0) return;
+    this.followParty = false;
+    this.camU -= dxPx / this.lastHexR;
+    this.camV -= dyPx / this.lastHexR;
+    this.clampCamera(this.lastViewW, this.lastViewH, this.lastHexR);
+  }
+
+  public zoomBy(factor: number, anchorX?: number, anchorY?: number): void {
+    const viewW = this.lastViewW;
+    const viewH = this.lastViewH;
+    const fitR = this.getFitRadius(viewW, viewH);
+    const minR = Math.max(10, fitR);
+    const maxR = 54;
+    const oldR = this.currentHexR ?? this.getDefaultRadius(viewW, viewH);
+    const newR = Math.max(minR, Math.min(maxR, oldR * factor));
+    if (Math.abs(newR - oldR) < 0.05) return;
+
+    if (anchorX !== undefined && anchorY !== undefined) {
+      const usableH = Math.max(100, viewH - 26);
+      const oldOx = viewW / 2 - this.camU * oldR;
+      const oldOy = usableH / 2 - this.camV * oldR;
+      const worldU = (anchorX - oldOx) / oldR;
+      const worldV = (anchorY - oldOy) / oldR;
+      this.camU = worldU - (anchorX - viewW / 2) / newR;
+      this.camV = worldV - (anchorY - usableH / 2) / newR;
+      this.followParty = false;
+    }
+
+    this.currentHexR = newR;
+    this.clampCamera(viewW, viewH, newR);
+  }
+
+  public centerOnParty(): void {
+    this.followParty = true;
+    const viewW = this.lastViewW;
+    const viewH = this.lastViewH;
+    if (viewW <= 680) {
+      const defR = this.getDefaultRadius(viewW, viewH);
+      if ((this.currentHexR ?? defR) < defR * 0.85) {
+        this.currentHexR = defR;
+      }
+    }
+  }
+
+  public isZoomedOutOverview(): boolean {
+    const fitR = this.getFitRadius(this.lastViewW, this.lastViewH);
+    return (this.currentHexR ?? fitR) <= fitR * 1.15;
+  }
+
+  private computeLayout(
+    viewW: number,
+    viewH: number,
+    partyHex: { q: number; r: number }
+  ): { r: number; ox: number; oy: number } {
+    const prevW = this.lastViewW;
+    this.lastViewW = viewW;
+    this.lastViewH = viewH;
+
+    // Re-initialize default zoom if first frame or crossing mobile/desktop breakpoint
+    if (this.currentHexR === null || (prevW <= 680) !== (viewW <= 680)) {
+      this.currentHexR = this.getDefaultRadius(viewW, viewH);
+      this.followParty = true;
+      this.cameraInitialized = false;
+    }
+
+    const fitR = this.getFitRadius(viewW, viewH);
+    const r = Math.max(Math.max(10, fitR), Math.min(54, this.currentHexR));
+    this.currentHexR = r;
+
+    const pKey = `${partyHex.q},${partyHex.r}`;
+    if (pKey !== this.lastPartyKey) {
+      this.lastPartyKey = pKey;
+      this.followParty = true;
+    }
+
+    const targetU = (partyHex.q + 0.5 * (partyHex.r & 1)) * SQRT3;
+    const targetV = partyHex.r * 1.5;
+    if (!this.cameraInitialized) {
+      this.camU = targetU;
+      this.camV = targetV;
+      this.cameraInitialized = true;
+    } else if (this.followParty) {
+      this.camU += (targetU - this.camU) * 0.22;
+      this.camV += (targetV - this.camV) * 0.22;
+      if (Math.hypot(targetU - this.camU, targetV - this.camV) < 0.02) {
+        this.camU = targetU;
+        this.camV = targetV;
+      }
+    }
+
+    this.clampCamera(viewW, viewH, r);
+
+    const usableH = Math.max(100, viewH - 26);
+    const ox = Math.round(viewW / 2 - this.camU * r);
+    const oy = Math.round(usableH / 2 - this.camV * r);
     this.lastHexR = r;
     this.lastOriginX = ox;
     this.lastOriginY = oy;
@@ -235,7 +372,7 @@ export class OverworldRenderer {
     const world = controller.state.world;
     const cal = getCalendarDate(world.day);
     const now = performance.now();
-    const { r, ox, oy } = this.computeLayout(viewW, viewH);
+    const { r, ox, oy } = this.computeLayout(viewW, viewH, ow.partyHex);
 
     // Rich antique maritime parchment-slate background
     const bgGrad = ctx.createRadialGradient(viewW / 2, viewH / 2, 40, viewW / 2, viewH / 2, Math.max(viewW, viewH) * 0.72);
@@ -244,15 +381,18 @@ export class OverworldRenderer {
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, viewW, viewH);
 
-    // Title Banner
-    ctx.fillStyle = '#f2d38a';
-    ctx.font = 'bold 14px monospace';
-    ctx.textAlign = 'center';
-    ctx.fillText(
-      `THE ${world.regionName.toUpperCase()} — HEXCRAWL ATLAS (${cal.seasonIcon} ${cal.formattedDate})`,
-      viewW / 2,
-      20
-    );
+    // Title Banner (desktop only — on mobile the top bar already displays Hex Atlas & date)
+    if (viewW > 640) {
+      ctx.fillStyle = '#f2d38a';
+      ctx.font = 'bold 14px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(
+        `THE ${world.regionName.toUpperCase()} — HEXCRAWL ATLAS (${cal.seasonIcon} ${cal.formattedDate})`,
+        viewW / 2,
+        20,
+        viewW - 24
+      );
+    }
 
     const exploredSet = new Set(ow.exploredHexes);
     const discoveredSet = new Set(ow.discoveredDungeons);
@@ -510,7 +650,8 @@ export class OverworldRenderer {
       }
 
       const hovered = hoverHex?.q === pos.q && hoverHex?.r === pos.r;
-      if (hovered || hasActiveQuest || (ow.partyHex.q === pos.q && ow.partyHex.r === pos.r)) {
+      const partyHere = ow.partyHex.q === pos.q && ow.partyHex.r === pos.r;
+      if (hovered || partyHere || (hasActiveQuest && r >= 22)) {
         this.drawPill(ctx, dx, dy + r * 0.72, d.name, hasActiveQuest ? '#ffd859' : isPacified ? '#66e088' : '#ffb8a8');
       }
     }
@@ -903,16 +1044,18 @@ export class OverworldRenderer {
 
   private drawPill(ctx: CanvasRenderingContext2D, cx: number, cy: number, text: string, color: string): void {
     ctx.save();
-    ctx.font = 'bold 9.5px monospace';
-    const w = ctx.measureText(text).width + 10;
-    ctx.fillStyle = 'rgba(10, 15, 24, 0.86)';
-    ctx.fillRect(cx - w / 2, cy - 8, w, 13);
+    const fontPx = this.lastHexR >= 30 ? 11 : 9.5;
+    const pillH = this.lastHexR >= 30 ? 16 : 13;
+    ctx.font = `bold ${fontPx}px monospace`;
+    const w = ctx.measureText(text).width + 12;
+    ctx.fillStyle = 'rgba(10, 15, 24, 0.88)';
+    ctx.fillRect(cx - w / 2, cy - pillH * 0.62, w, pillH);
     ctx.strokeStyle = color;
     ctx.lineWidth = 1;
-    ctx.strokeRect(cx - w / 2, cy - 8, w, 13);
+    ctx.strokeRect(cx - w / 2, cy - pillH * 0.62, w, pillH);
     ctx.fillStyle = color;
     ctx.textAlign = 'center';
-    ctx.fillText(text, cx, cy + 1.5);
+    ctx.fillText(text, cx, cy + pillH * 0.16);
     ctx.restore();
   }
 }

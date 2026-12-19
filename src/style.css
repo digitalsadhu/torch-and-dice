@@ -209,6 +209,7 @@ body {
   block-size: 100%;
   image-rendering: pixelated;
   cursor: crosshair;
+  touch-action: none;
 }
 
 .viewport-overlay {
@@ -3629,6 +3630,43 @@ body {
 
 .minimap-toggle-btn[hidden] {
   display: none;
+}
+
+/* Floating Overworld Map Zoom & Center Controls */
+.overworld-zoom-controls {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 15;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.overworld-zoom-controls[hidden] {
+  display: none;
+}
+
+.ow-zoom-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 36px;
+  block-size: 36px;
+  font-family: var(--font-retro);
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--accent-gold);
+  background: rgba(14, 20, 32, 0.9);
+  border: 1.5px solid rgba(218, 180, 96, 0.65);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.55);
+  cursor: pointer;
+}
+
+.ow-zoom-btn:active {
+  background: rgba(34, 48, 72, 0.96);
+  transform: translateY(1px);
 }
 
 /* Prominent, Sticky Dialog Close Buttons (Desktop & Mobile) */

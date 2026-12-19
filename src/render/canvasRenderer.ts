@@ -44,6 +44,12 @@ export class CanvasRenderer {
   public crtEnabled = false;
   public shaderFxEnabled = true;
   public minimapEnabled = true;
+  private owPointers = new Map<number, { x: number; y: number }>();
+  private owDragStart: { x: number; y: number } | null = null;
+  private owDragMoved = false;
+  private owLastPinchDist: number | null = null;
+  private owLastPinchMid: { x: number; y: number } | null = null;
+  private owSuppressClickUntil = 0;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -116,6 +122,14 @@ export class CanvasRenderer {
     return this.minimapEnabled;
   }
 
+  public zoomOverworld(factor: number): void {
+    this.overworldRenderer.zoomBy(factor);
+  }
+
+  public centerOverworldOnParty(): void {
+    this.overworldRenderer.centerOnParty();
+  }
+
   private attachPointerListeners(): void {
     this.canvas.addEventListener('mousemove', (e) => {
       const rect = this.canvas.getBoundingClientRect();
@@ -141,9 +155,104 @@ export class CanvasRenderer {
       this.mousePos = null;
     });
 
+    this.canvas.addEventListener('pointerdown', (e) => {
+      if (this.controller.state.world.currentLocation.kind !== 'overworld') return;
+      const rect = this.canvas.getBoundingClientRect();
+      const px = e.clientX - rect.left;
+      const py = e.clientY - rect.top;
+      this.owPointers.set(e.pointerId, { x: px, y: py });
+      try {
+        this.canvas.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore unsupported capture
+      }
+      if (this.owPointers.size === 1) {
+        this.owDragStart = { x: px, y: py };
+        this.owDragMoved = false;
+        this.owLastPinchDist = null;
+        this.owLastPinchMid = null;
+      } else if (this.owPointers.size === 2) {
+        const pts = [...this.owPointers.values()];
+        this.owLastPinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        this.owLastPinchMid = { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 };
+        this.owDragMoved = true;
+      }
+    });
+
+    this.canvas.addEventListener('pointermove', (e) => {
+      if (this.controller.state.world.currentLocation.kind !== 'overworld') return;
+      const prev = this.owPointers.get(e.pointerId);
+      if (!prev) return;
+      const rect = this.canvas.getBoundingClientRect();
+      const px = e.clientX - rect.left;
+      const py = e.clientY - rect.top;
+
+      if (this.owPointers.size === 1) {
+        const dx = px - prev.x;
+        const dy = py - prev.y;
+        this.owPointers.set(e.pointerId, { x: px, y: py });
+        if (!this.owDragMoved && this.owDragStart) {
+          if (Math.hypot(px - this.owDragStart.x, py - this.owDragStart.y) > 9) {
+            this.owDragMoved = true;
+          }
+        }
+        if (this.owDragMoved) {
+          this.overworldRenderer.panBy(dx, dy);
+        }
+      } else if (this.owPointers.size >= 2) {
+        this.owPointers.set(e.pointerId, { x: px, y: py });
+        const pts = [...this.owPointers.values()].slice(0, 2);
+        const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        const mid = { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 };
+        if (this.owLastPinchMid) {
+          this.overworldRenderer.panBy(mid.x - this.owLastPinchMid.x, mid.y - this.owLastPinchMid.y);
+        }
+        if (this.owLastPinchDist && this.owLastPinchDist > 8 && dist > 8) {
+          this.overworldRenderer.zoomBy(dist / this.owLastPinchDist, mid.x, mid.y);
+        }
+        this.owLastPinchDist = dist;
+        this.owLastPinchMid = mid;
+        this.owDragMoved = true;
+      }
+    });
+
+    const endOwPointer = (e: PointerEvent) => {
+      if (!this.owPointers.has(e.pointerId)) return;
+      this.owPointers.delete(e.pointerId);
+      if (this.owDragMoved) {
+        this.owSuppressClickUntil = performance.now() + 260;
+      }
+      if (this.owPointers.size < 2) {
+        this.owLastPinchDist = null;
+        this.owLastPinchMid = null;
+      }
+      if (this.owPointers.size === 1) {
+        const [only] = [...this.owPointers.values()];
+        this.owDragStart = { x: only.x, y: only.y };
+      } else if (this.owPointers.size === 0) {
+        this.owDragStart = null;
+        this.owDragMoved = false;
+      }
+    };
+    this.canvas.addEventListener('pointerup', endOwPointer);
+    this.canvas.addEventListener('pointercancel', endOwPointer);
+
+    this.canvas.addEventListener(
+      'wheel',
+      (e) => {
+        if (this.controller.state.world.currentLocation.kind !== 'overworld') return;
+        e.preventDefault();
+        const rect = this.canvas.getBoundingClientRect();
+        const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+        this.overworldRenderer.zoomBy(factor, e.clientX - rect.left, e.clientY - rect.top);
+      },
+      { passive: false }
+    );
+
     this.canvas.addEventListener('click', (e) => {
       const loc = this.controller.state.world.currentLocation;
       if (loc.kind === 'overworld') {
+        if (performance.now() < this.owSuppressClickUntil) return;
         const rect = this.canvas.getBoundingClientRect();
         const hex = this.overworldRenderer.screenToHex(e.clientX - rect.left, e.clientY - rect.top);
         if (hex) {
