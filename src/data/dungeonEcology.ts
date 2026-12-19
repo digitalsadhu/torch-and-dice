@@ -447,6 +447,74 @@ export function runDungeonEcologyOnEntry(
     }
   }
 
+  // 1d. Natural Off-Duty Guard States (Slumbering / Distracted room groups for stealth & heists!)
+  if (!floor.isExteriorClearing && dungeon.id !== '__wilderness__' && !floor.guardStatesSeeded) {
+    floor.guardStatesSeeded = true;
+    const guardRng = new SeededRng(hashSeed(dungeon.seed, `guards:${dungeon.id}:f${floor.depth}`));
+    const nonSleepableKinds = new Set([
+      'sirenflower',
+      'shrieker',
+      'archer_bush',
+      'vampire_rose',
+      'gelatinous_cube',
+      'ochre_jelly',
+      'gray_ooze',
+      'black_pudding',
+      'green_slime',
+      'yellow_mold',
+      'iron_golem',
+      'bone_golem',
+      'living_statue',
+      'gargoyle',
+    ]);
+    const eligible = floor.monsters.filter((m) => {
+      if (!m.alive || m.asleep || m.boss || m.bossId || m.undead || m.charmedInnocent || m.dialogueNpcId) return false;
+      if (m.disposition === 'truce' || m.disposition === 'surrendered') return false;
+      if (nonSleepableKinds.has(m.kind)) return false;
+      if (Math.hypot(m.x - floor.stairsUp.x, m.y - floor.stairsUp.y) < 5) return false;
+      return true;
+    });
+
+    // Cluster nearby same-faction room-mates into groups (radius <= 4 tiles)
+    const visitedIds = new Set<string>();
+    const groups: MonsterEntity[][] = [];
+    for (const m of eligible) {
+      if (visitedIds.has(m.id)) continue;
+      const fac = getFac(m);
+      const grp = eligible.filter(
+        (o) => !visitedIds.has(o.id) && getFac(o) === fac && Math.hypot(o.x - m.x, o.y - m.y) <= 4.2
+      );
+      for (const o of grp) visitedIds.add(o.id);
+      if (grp.length > 0) groups.push(grp);
+    }
+
+    let seededGroups = 0;
+    const maxSeeded = Math.max(2, Math.min(4, Math.ceil(groups.length * 0.45)));
+    for (const grp of groups) {
+      if (seededGroups >= maxSeeded) break;
+      const roll = guardRng.next();
+      if (roll < 0.28) {
+        // Slumbering camp/den: if 3+ intelligent guards, keep 1 drowsy/distracted watchman awake!
+        const leaveSentry = grp.length >= 3 && isIntelligentFaction(getFac(grp[0]));
+        grp.forEach((m, idx) => {
+          if (leaveSentry && idx === 0) {
+            m.distracted = true;
+          } else {
+            m.asleep = true;
+            m.naturalSleep = true;
+          }
+        });
+        seededGroups += 1;
+      } else if (roll < 0.58) {
+        // Off-duty / carousing / gnawing bones — reduced detection radius!
+        for (const m of grp) {
+          m.distracted = true;
+        }
+        seededGroups += 1;
+      }
+    }
+  }
+
   // 2. Gygaxian Dungeon Restocking & Fortification (7+ days absent while dungeon boss lives)
   const prevDay = floor.lastVisitedDay;
   floor.lastVisitedDay = currentDay;

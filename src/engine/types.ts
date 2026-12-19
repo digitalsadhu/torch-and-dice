@@ -774,6 +774,14 @@ export interface MonsterEntity {
   alarmSounded?: boolean;
   /** Active patrol/reinforcement destination for mobilized room groups. */
   patrolTarget?: { x: number; y: number };
+  /** Natural off-duty/carousing/foraging state (reduces detection radius until startled). */
+  distracted?: boolean;
+  /** True when slumbering naturally (distinct from Sleep spell; wakes on loud noise or adjacent bump). */
+  naturalSleep?: boolean;
+  /** Two-stage stealth awareness countdown (? Suspicious before full ! combat aggro). */
+  suspiciousTurns?: number;
+  /** Remaining turns occupied feeding on tossed ration bait (ignores party unless bumped/attacked). */
+  baitedTurns?: number;
   /** Guards against double-awarding XP if a routed/surrendered foe is later fought again. */
   xpAwarded?: boolean;
   moraleCheckedHalf?: boolean;
@@ -936,6 +944,12 @@ export interface DungeonFloor {
   lastVisitedDay?: number;
   /** True once environmental storytelling wall-lore notes have been placed on this floor. */
   ecologySeeded?: boolean;
+  /** True once natural sleeping/distracted guard states have been rolled for this floor. */
+  guardStatesSeeded?: boolean;
+  /** Active dropped ration bait bundles on this floor that lure & occupy hungry monsters. */
+  baitSpots?: Array<{ x: number; y: number; turnsLeft: number }>;
+  /** True once Ghosting bonus XP/Streak was awarded for bypassing this floor's stairs down. */
+  ghostedStairsAwarded?: boolean;
   /** Room indices already narrated by the DM boxed-text narrator on this floor. */
   visitedRooms?: number[];
 }
@@ -1824,6 +1838,7 @@ export interface CodexDiscoveryStats {
   shrinesExamined: number;
   odditiesExplored?: number;
   hexesSurveyed?: number;
+  ghostedEncounters?: number;
 }
 
 export interface FieldCodexState {
@@ -1856,6 +1871,8 @@ export interface CampaignState {
   keys?: Array<{ id: string; name: string }>;
   /** Active dungeon faction disguise (e.g. 'chaos_cult' from Shrine Area 54 robes & amulets!) */
   partyDisguise?: string | null;
+  /** Party-wide Stealth / Creep exploration posture (usable by any party to slip past foes). */
+  partySneaking?: boolean;
   /** Current walkable town position (remembered per town so you don't snap back unexpectedly). */
   townPos?: { townId: string; x: number; y: number };
   /** Current position inside an entered building interior (cleared on exit). */

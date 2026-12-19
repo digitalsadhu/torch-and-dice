@@ -653,6 +653,8 @@ export class GameController {
   public activeDialogue: ActiveDialogueState | null = null;
   public activeServiceDialog: ActiveServiceDialogState | null = null;
   public exploreSpellAim: { casterId: string; spellId: SpellId; mode: CombatActionMode } | null = null;
+  public exploreDistractionAim: 'stone' | 'bait' | null = null;
+  public peekedTiles: Set<string> = new Set();
   public townAutoPath: Array<{ x: number; y: number }> = [];
   public dungeonAutoPath: Array<{ x: number; y: number }> = [];
   public overworldAutoPath: Array<{ q: number; r: number }> = [];
@@ -4739,6 +4741,9 @@ export class GameController {
       m.blessedDelve = false;
     }
     this.state.supplies.floatingDiscActive = false;
+    this.state.partySneaking = false;
+    this.peekedTiles.clear();
+    this.exploreDistractionAim = null;
 
     const ow = this.getOverworldState();
     ow.partyHex = { q: hex.q, r: hex.r };
@@ -12307,6 +12312,24 @@ export class GameController {
     if (tile === 'stairs_down' && floor.depth < dungeon.maxDepth) {
       const nextDepth = floor.depth + 1;
       const fromClearing = Boolean(floor.isExteriorClearing);
+      let ghostedFloorMsg: string | null = null;
+      if (!fromClearing && !floor.ghostedStairsAwarded) {
+        const livingHostiles = floor.monsters.filter(
+          (m) => m.alive && !m.fleeing && m.disposition !== 'truce' && m.disposition !== 'surrendered'
+        ).length;
+        const slainCount = floor.monsters.filter((m) => !m.alive).length;
+        if (livingHostiles >= 2 && (this.isPartyStealthActive() || slainCount <= livingHostiles)) {
+          floor.ghostedStairsAwarded = true;
+          this.state.delveMonsterXp += 40;
+          this.state.delveStreak = (this.state.delveStreak ?? 0) + 1;
+          const codex = this.getCodex();
+          codex.stats.ghostedEncounters = (codex.stats.ghostedEncounters ?? 0) + 1;
+          ghostedFloorMsg = `SHADOW DELVER! Bypassed ${livingHostiles} living defender(s) on Floor ${floor.depth} without a massacre (+40 Delve XP & +1 Delve Streak)!`;
+        }
+      }
+      this.peekedTiles.clear();
+      this.exploreDistractionAim = null;
+      this.exploreSpellAim = null;
       this.state.world.currentLocation = {
         kind: 'dungeon',
         dungeonId: dungeon.id,
@@ -12346,6 +12369,9 @@ export class GameController {
             : `Descended into ${dungeon.name} — Floor ${nextDepth}! Delve Momentum rises to ${mom.label}!`,
           'gold'
         );
+        if (ghostedFloorMsg) {
+          this.addLog(ghostedFloorMsg, 'magic');
+        }
       }
       const ecoNext = runDungeonEcologyOnEntry(dungeon, nextFloor, this.state.world.day, this.state.fallen);
       for (const l of ecoNext.logs) this.addLog(l.text, l.tone);
@@ -12593,6 +12619,9 @@ export class GameController {
       m.blessedDelve = false;
     }
     this.state.supplies.floatingDiscActive = false;
+    this.state.partySneaking = false;
+    this.peekedTiles.clear();
+    this.exploreDistractionAim = null;
 
     let delveSpentDay = afterWipe;
     if (afterWipe) {
@@ -13228,6 +13257,8 @@ export class GameController {
 
     // Advance party in Marching Order (or Shift+Move to PULL an adjacent barrel/brazier out of a corner!)
     this.exploreSpellAim = null;
+    this.exploreDistractionAim = null;
+    this.peekedTiles.clear();
     this.pendingBarrelConfirmId = null;
     sfx.play('step');
     const living = this.getLivingParty();
@@ -14723,6 +14754,33 @@ export class GameController {
       }
     }
 
+    // Shadow Heist / Ghosting Bonus: plundering a guarded chest without alerting nearby hostiles!
+    if (!this.state.combat.active && witnesses.length === 0) {
+      const bypassedGuards = floor.monsters.filter((m) => {
+        if (!m.alive || m.alerted || m.fleeing) return false;
+        if (m.disposition === 'truce' || m.disposition === 'surrendered') return false;
+        const inSameRoom =
+          chestRoom !== undefined &&
+          m.x >= chestRoom.x &&
+          m.x < chestRoom.x + chestRoom.w &&
+          m.y >= chestRoom.y &&
+          m.y < chestRoom.y + chestRoom.h;
+        return inSameRoom || Math.hypot(m.x - chest.x, m.y - chest.y) <= 7.5;
+      });
+      if (bypassedGuards.length > 0) {
+        const bonusXp = 30;
+        this.state.delveMonsterXp += bonusXp;
+        this.state.delveStreak = (this.state.delveStreak ?? 0) + 1;
+        const codex = this.getCodex();
+        codex.stats.ghostedEncounters = (codex.stats.ghostedEncounters ?? 0) + 1;
+        this.spawnFloat(chest.x, chest.y - 0.75, `GHOSTED! +${bonusXp} XP`, '#c89bff');
+        this.addLog(
+          `SHADOW HEIST! Plundered the hoard right under ${bypassedGuards[0].name}'s nose without raising the alarm (+${bonusXp} Delve XP & +1 Delve Streak)!`,
+          'magic'
+        );
+      }
+    }
+
     const enc = computePartyEncumbrance(this.state);
     if (enc.tier === 'overloaded') {
       this.addLog(
@@ -14928,6 +14986,76 @@ export class GameController {
     ).findRemoveTrapsPct;
   }
 
+  public isPartyInvisible(): boolean {
+    const livingHeroes = this.getLivingHeroes();
+    if (livingHeroes.length === 0) return false;
+    if (livingHeroes.every((h) => Boolean(h.invisible))) return true;
+    const leader = this.getLeader();
+    return Boolean(
+      leader?.invisible && (livingHeroes.length === 1 || Boolean(this.state.partySneaking))
+    );
+  }
+
+  public isPartyStealthActive(): boolean {
+    if (this.state.combat.active) {
+      return this.getLivingHeroes().some((h) => Boolean(h.stealthed || h.invisible));
+    }
+    return (
+      Boolean(this.state.partySneaking) ||
+      this.getLivingHeroes().some((h) => Boolean(h.stealthed)) ||
+      this.isPartyInvisible()
+    );
+  }
+
+  public getMonsterDetectionRadius(m: MonsterEntity): number {
+    if (!m.alive || m.fleeing || m.disposition === 'truce' || m.disposition === 'surrendered') {
+      return 0;
+    }
+    const sneaking = this.isPartyStealthActive();
+    const silentStep = this.hasPartyTrait('silent_step');
+    const hasPlate = this.getLivingHeroes().some((h) => h.armorId === 'plate');
+
+    if (m.asleep) {
+      // Naturally slumbering foes only wake if you step right beside them (slightly wider in clanking Plate!)
+      return m.naturalSleep && !sneaking && hasPlate && !silentStep ? 2.2 : 1.45;
+    }
+    if ((m.baitedTurns ?? 0) > 0) {
+      // Occupied feeding on tossed rations!
+      return 1.45;
+    }
+    if (this.isPartyInvisible()) {
+      return m.boss || m.undead ? 2.2 : 1.35;
+    }
+    if (!sneaking && !m.distracted) {
+      return 99;
+    }
+
+    let r = sneaking ? 4.2 : 5.2;
+    if (m.boss || m.undead) r += 0.9;
+    if (m.distracted) r -= 1.6;
+    if (sneaking) {
+      const leader = this.getLeader();
+      const stealthedThief = this.getLivingHeroes().some((h) => h.heroClass === 'thief' && h.stealthed);
+      if (stealthedThief) {
+        r -= 1.8;
+      } else if (
+        leader &&
+        (leader.heroClass === 'thief' || leader.heroClass === 'halfling' || leader.heroClass === 'elf')
+      ) {
+        r -= 0.8;
+      }
+      if (silentStep) r -= 1.0;
+      if (this.isPartyInDarkness()) r -= 1.1;
+      if (!silentStep) {
+        if (hasPlate) r += 1.2;
+        else if (this.getLivingHeroes().some((h) => h.armorId === 'chain')) r += 0.4;
+      }
+      if (computePartyEncumbrance(this.state).tier === 'overloaded') r += 1.2;
+    }
+    if ((m.suspiciousTurns ?? 0) > 0) r += 0.9;
+    return Math.max(1.4, Math.min(6.8, Number(r.toFixed(2))));
+  }
+
   public toggleThiefStealth(): void {
     const floor = getCurrentFloor(this.state);
     if (!floor) return;
@@ -14980,36 +15108,50 @@ export class GameController {
       return;
     }
 
-    const thief = this.getLivingHeroes().find((m) => m.heroClass === 'thief');
-    if (!thief) {
-      this.addLog('Recruit a Thief to use Hide in Shadows / Move Silently [X]!', 'warn');
-      this.emit();
-      return;
-    }
-    if (thief.stealthed) {
-      thief.stealthed = false;
-      this.spawnFloat(thief.x, thief.y, 'VISIBLE', '#9aa7b8');
-      this.addLog(`${thief.name} emerges from the shadows.`, 'normal');
-      this.emit();
-      return;
-    }
     const leader = this.getLeader();
-    const skills = getThiefSkills(thief, Boolean(this.state.supplies.hasThievesTools), leader?.id === thief.id);
-    const roll = rollDie(100);
+    if (!leader) return;
+    const thief = this.getLivingHeroes().find((m) => m.heroClass === 'thief');
+
+    if (this.state.partySneaking || thief?.stealthed) {
+      this.state.partySneaking = false;
+      for (const h of this.getLivingHeroes()) h.stealthed = false;
+      this.spawnFloat(leader.x, leader.y, 'STANDING', '#9aa7b8');
+      this.addLog('Your party rises from stealth and resumes normal marching pace.', 'normal');
+      this.emit();
+      return;
+    }
+
+    this.state.partySneaking = true;
     this.advanceExplorationTurn(floor);
-    if (roll <= skills.stealthPct) {
-      thief.stealthed = true;
+
+    if (thief) {
+      const skills = getThiefSkills(thief, Boolean(this.state.supplies.hasThievesTools), leader.id === thief.id);
+      const roll = rollDie(100);
+      if (roll <= skills.stealthPct) {
+        thief.stealthed = true;
+        sfx.play('step');
+        this.vfx.spawnBurst(thief.x, thief.y, 10, ['#7f89b5', '#b784ff', '#2a2f45'], 55, 260);
+        this.spawnFloat(thief.x, thief.y, `STEALTH (${skills.stealthPct}%)!`, '#b784ff');
+        this.addLog(
+          `${thief.name} slips into deep Stealth (${roll} vs ${skills.stealthPct}%) — detection rings shrink, enabling Pick Pocket [V], bypassing guards, & opening Backstab ×${skills.backstabMult}!`,
+          'magic'
+        );
+      } else {
+        sfx.play('step');
+        this.spawnFloat(leader.x, leader.y, 'CREEPING', '#8fb6ff');
+        this.addLog(
+          `${thief.name} misses pure shadow-meld (${roll} vs ${skills.stealthPct}%), but the party drops into a quiet Creep — watch enemy detection rings & use [G] Stone / [Y] Bait!`,
+          'normal'
+        );
+      }
+    } else {
       sfx.play('step');
-      this.vfx.spawnBurst(thief.x, thief.y, 10, ['#7f89b5', '#b784ff', '#2a2f45'], 55, 260);
-      this.spawnFloat(thief.x, thief.y, `STEALTH (${skills.stealthPct}%)!`, '#b784ff');
+      this.vfx.spawnBurst(leader.x, leader.y, 8, ['#6b7fa8', '#8fb6ff', '#2a2f45'], 45, 220);
+      this.spawnFloat(leader.x, leader.y, 'CREEPING', '#8fb6ff');
       this.addLog(
-        `${thief.name} slips into Stealth (${roll} vs ${skills.stealthPct}%) — enemy detection shrinks to 2 tiles, enabling scouting, Pick Pocket & opening Backstab ×${skills.backstabMult}!`,
+        `${leader.name} signals the band into a quiet Creep — enemy detection rings appear! Use [L] Listen/Peek, [G] Toss Stone, or [Y] Bait to slip past guards.`,
         'magic'
       );
-    } else {
-      sfx.play('miss');
-      this.spawnFloat(thief.x, thief.y, 'CLATTER!', '#ff9447');
-      this.addLog(`${thief.name}'s boot scrapes loose grit (${roll} vs ${skills.stealthPct}%) — try again!`, 'warn');
     }
     this.emit();
   }
@@ -16190,7 +16332,32 @@ export class GameController {
       return;
     }
 
-    // Scan monsters within 6 tiles on the far side of the door!
+    // Scan monsters within 6 tiles on the far side of the door & crack-door / keyhole peek!
+    this.peekedTiles.clear();
+    const peekRadius = 5.5;
+    for (let dy = -6; dy <= 6; dy++) {
+      for (let dx = -6; dx <= 6; dx++) {
+        const tx = targetDoor.x + dx;
+        const ty = targetDoor.y + dy;
+        if (tx < 0 || ty < 0 || tx >= floor.width || ty >= floor.height) continue;
+        const dot = (tx - leader.x) * targetDoor.dx + (ty - leader.y) * targetDoor.dy;
+        if (dot <= 0) continue;
+        if (Math.hypot(dx, dy) > peekRadius) continue;
+        if (!hasLineOfSight(floor, targetDoor.x, targetDoor.y, tx, ty)) continue;
+        this.peekedTiles.add(`${tx},${ty}`);
+        floor.explored[ty][tx] = true;
+      }
+    }
+    const dungeonNow = getCurrentDungeon(this.state);
+    if (dungeonNow) {
+      const locLabel = `${dungeonNow.name} (Fl ${floor.depth})`;
+      for (const m of floor.monsters) {
+        if (m.alive && this.peekedTiles.has(`${m.x},${m.y}`)) {
+          this.recordBestiarySighting(m.kind, locLabel);
+        }
+      }
+    }
+
     const beyondMonsters = floor.monsters.filter((m) => {
       if (!m.alive) return false;
       const dist = Math.hypot(m.x - targetDoor!.x, m.y - targetDoor!.y);
@@ -16199,35 +16366,48 @@ export class GameController {
       return dot > 0;
     });
 
+    const peekNote = this.peekedTiles.size > 0 ? ' (cracked open a sliver to peek inside!)' : '';
     sfx.play('step');
     if (beyondMonsters.length === 0) {
       this.spawnFloat(targetDoor.x, targetDoor.y, 'QUIET', '#7dffb2');
       this.addLog(
-        `${leader.name} listens intently: dead silence beyond the door — no living foes nearby.`,
+        `${leader.name} listens & peeks: dead silence beyond the door — no living foes nearby${peekNote}.`,
         'good'
+      );
+    } else if (beyondMonsters.every((m) => m.asleep)) {
+      this.spawnFloat(targetDoor.x, targetDoor.y, 'SNORING (ZzZ)', '#73ecff');
+      this.addLog(
+        `${leader.name} hears slow, rhythmic snoring beyond the door — ${beyondMonsters.length} slumbering foe(s)! Creep in silently to bypass or plunder${peekNote}.`,
+        'magic'
       );
     } else if (beyondMonsters.some((m) => m.boss || m.large)) {
       this.spawnFloat(targetDoor.x, targetDoor.y, 'DANGER!', '#ff5c5c');
       this.addLog(
-        `${leader.name} hears heavy, booming footsteps and thunderous rasps beyond (${beyondMonsters.length} foe(s) — something HUGE lurks inside!).`,
+        `${leader.name} hears heavy, booming footsteps and thunderous rasps beyond (${beyondMonsters.length} foe(s) — something HUGE lurks inside!)${peekNote}.`,
         'danger'
+      );
+    } else if (beyondMonsters.some((m) => m.distracted)) {
+      this.spawnFloat(targetDoor.x, targetDoor.y, `OFF-DUTY (${beyondMonsters.length})`, '#9ee6b8');
+      this.addLog(
+        `${leader.name} hears rowdy chatter and clattering dice — ${beyondMonsters.length} distracted guard(s) off-watch! Reduced sight range${peekNote}.`,
+        'good'
       );
     } else if (beyondMonsters.every((m) => m.undead)) {
       this.spawnFloat(targetDoor.x, targetDoor.y, 'UNDEAD', '#b784ff');
       this.addLog(
-        `${leader.name} hears dry rattling bones and a graveyard chill seeping under the threshold (${beyondMonsters.length} undead nearby).`,
+        `${leader.name} hears dry rattling bones and a graveyard chill seeping under the threshold (${beyondMonsters.length} undead nearby)${peekNote}.`,
         'warn'
       );
     } else if (beyondMonsters.some((m) => m.kind === 'giant_spider')) {
       this.spawnFloat(targetDoor.x, targetDoor.y, 'SKITTER!', '#ffae38');
       this.addLog(
-        `${leader.name} hears soft, chitinous skittering across the stone walls (${beyondMonsters.length} creature(s) beyond).`,
+        `${leader.name} hears soft, chitinous skittering across the stone walls (${beyondMonsters.length} creature(s) beyond)${peekNote}.`,
         'warn'
       );
     } else {
       this.spawnFloat(targetDoor.x, targetDoor.y, `FOES (${beyondMonsters.length})`, '#ffd859');
       this.addLog(
-        `${leader.name} hears harsh guttural chatter and clinking steel beyond the door (${beyondMonsters.length} raider(s) nearby)!`,
+        `${leader.name} hears harsh guttural chatter and clinking steel beyond the door (${beyondMonsters.length} raider(s) nearby)!${peekNote}`,
         'warn'
       );
     }
@@ -16943,13 +17123,14 @@ export class GameController {
       }
     }
 
-    // 4. Heavy Plate Armor clank noise (suppressed by Silent Step relics like Boots of Elvenkind!)
+    // 4. Heavy Plate Armor clank noise (suppressed by Silent Step relics, halved while Creeping!)
     const leader = this.getLeader();
+    const clankDie = this.isPartyStealthActive() ? 24 : 12;
     if (
       leader &&
       !this.hasPartyTrait('silent_step') &&
       this.getLivingHeroes().some((h) => h.armorId === 'plate') &&
-      rollDie(12) === 1
+      rollDie(clankDie) === 1
     ) {
       this.emitDungeonNoise(floor, leader.x, leader.y, 5, true);
     }
@@ -17048,7 +17229,8 @@ export class GameController {
   ): void {
     const listeners = floor.monsters
       .filter((m) => {
-        if (!m.alive || m.asleep || m.fleeing) return false;
+        if (!m.alive || m.fleeing) return false;
+        if (m.asleep && !(m.naturalSleep && (radius >= 7 || mobilizePatrol))) return false;
         if (m.disposition === 'truce' || m.disposition === 'surrendered') return false;
         const d = Math.hypot(m.x - nx, m.y - ny);
         return d > 1.5 && d <= radius;
@@ -17059,6 +17241,11 @@ export class GameController {
     let movedCount = 0;
     for (const m of listeners) {
       if (movedCount >= maxDraw) break;
+      if (m.asleep && m.naturalSleep) {
+        m.asleep = false;
+        m.naturalSleep = false;
+      }
+      m.distracted = false;
       if (mobilizePatrol) {
         m.patrolTarget = { x: nx, y: ny };
       }
@@ -17134,6 +17321,23 @@ export class GameController {
   private tickDungeonEcology(floor: DungeonFloor): void {
     const actedIds = new Set<string>();
 
+    // -1. Decay active floor ration bait bundles & monster stealth/distraction timers
+    if (floor.baitSpots && floor.baitSpots.length > 0) {
+      floor.baitSpots = floor.baitSpots
+        .map((b) => ({ ...b, turnsLeft: b.turnsLeft - 1 }))
+        .filter((b) => b.turnsLeft > 0);
+    }
+    for (const m of floor.monsters) {
+      if (!m.alive) continue;
+      if ((m.baitedTurns ?? 0) > 0) {
+        m.baitedTurns = Math.max(0, (m.baitedTurns ?? 0) - 1);
+        actedIds.add(m.id);
+      }
+      if ((m.suspiciousTurns ?? 0) > 0) {
+        m.suspiciousTurns = Math.max(0, (m.suspiciousTurns ?? 0) - 1);
+      }
+    }
+
     // 0. Out of combat, fleeing monsters keep running for exits (during combat, runMonsterPhase drives them at 3 steps/round)!
     if (!this.state.combat.active) {
       for (const m of floor.monsters) {
@@ -17188,14 +17392,33 @@ export class GameController {
         continue;
       }
 
-      // 3. Mobilized wandering/room patrols & alarmed reinforcements march through unlocked doors!
+      // 3. Mobilized wandering/room patrols, stone lures & ration-bait movement!
       if (a.patrolTarget && a.disposition !== 'truce' && a.disposition !== 'surrendered') {
         actedIds.add(a.id);
         const dist = Math.abs(a.patrolTarget.x - a.x) + Math.abs(a.patrolTarget.y - a.y);
-        if (dist <= 2 || this.visibility.visible.has(`${a.x},${a.y}`)) {
+        const baitHere = (floor.baitSpots ?? []).find(
+          (b) => b.x === a.patrolTarget!.x && b.y === a.patrolTarget!.y
+        );
+        const isDistractionWalk = Boolean(baitHere) || (a.suspiciousTurns ?? 0) > 0;
+        if (baitHere && dist <= 1) {
+          a.patrolTarget = undefined;
+          a.baitedTurns = 6;
+          a.suspiciousTurns = 0;
+          if (this.visibility.visible.has(`${a.x},${a.y}`)) {
+            this.spawnFloat(a.x, a.y, 'FEEDING!', '#f0b86e');
+          }
+        } else if (isDistractionWalk ? dist === 0 : dist <= 2 || this.visibility.visible.has(`${a.x},${a.y}`)) {
           a.patrolTarget = undefined;
         } else {
-          this.stepMonsterToward(floor, a, a.patrolTarget.x, a.patrolTarget.y, true);
+          this.stepMonsterToward(floor, a, a.patrolTarget.x, a.patrolTarget.y, true, isDistractionWalk);
+          if (baitHere && Math.abs(baitHere.x - a.x) + Math.abs(baitHere.y - a.y) <= 1 && a.alive) {
+            a.patrolTarget = undefined;
+            a.baitedTurns = 6;
+            a.suspiciousTurns = 0;
+            if (this.visibility.visible.has(`${a.x},${a.y}`)) {
+              this.spawnFloat(a.x, a.y, 'FEEDING!', '#f0b86e');
+            }
+          }
         }
       }
     }
@@ -17772,17 +17995,55 @@ export class GameController {
     if (!floor) return;
     const partyLeader = this.getLeader();
 
-    const stealthedThief = this.getLivingHeroes().find((h) => h.heroClass === 'thief' && h.stealthed);
+    const partyInvisible = this.isPartyInvisible();
+    const partyStealth = this.isPartyStealthActive();
     const spotted = floor.monsters.filter((m) => {
       if (!m.alive || m.fleeing) return false;
       if (m.id === forcedTarget?.id) return true;
       if (!this.visibility.visible.has(`${m.x},${m.y}`)) return false;
       if (!(this.hasWalkablePathToParty(floor, m, 12) || m.range > 1)) return false;
-      // Stealthed Thief scouting shrinks unaware monster detection range dramatically (2 tiles, or 3 for bosses/undead)!
-      if (stealthedThief && !m.alerted && partyLeader) {
-        const detectRange = m.boss || m.undead ? 3 : 2;
-        if (Math.hypot(m.x - partyLeader.x, m.y - partyLeader.y) > detectRange) {
-          return false;
+
+      if (!m.alerted && partyLeader) {
+        const detectRange = this.getMonsterDetectionRadius(m);
+        if (detectRange < 90) {
+          const dist = Math.hypot(m.x - partyLeader.x, m.y - partyLeader.y);
+          if (dist > detectRange) {
+            // Two-stage ? Suspicious grace rim when creeping near an awake, un-baited hostile!
+            if (
+              partyStealth &&
+              !partyInvisible &&
+              !m.asleep &&
+              (m.baitedTurns ?? 0) <= 0 &&
+              (m.suspiciousTurns ?? 0) <= 0 &&
+              m.disposition !== 'truce' &&
+              m.disposition !== 'surrendered' &&
+              m.disposition !== 'wary' &&
+              dist <= detectRange + 1.35
+            ) {
+              m.suspiciousTurns = 2;
+              m.distracted = false;
+              m.patrolTarget = { x: partyLeader.x, y: partyLeader.y };
+              this.spawnFloat(m.x, m.y, '? HUH?', '#ffd859');
+              this.addLog(
+                `${m.name} catches a faint movement and peers toward your shadow — step back, close a door, or toss a Stone [G]!`,
+                'warn'
+              );
+            }
+            return false;
+          }
+          // Stepped inside detection radius: wake natural sleepers!
+          if (m.asleep && m.naturalSleep) {
+            m.asleep = false;
+            m.naturalSleep = false;
+            this.spawnFloat(m.x, m.y, 'AWAKE!', '#ff9447');
+            this.addLog(`${m.name} jolts awake as you brush right beside it!`, 'danger');
+          } else if (m.asleep) {
+            // Magically Slept foe stays asleep unless explicitly forced/attacked
+            return false;
+          }
+          m.distracted = false;
+          m.baitedTurns = 0;
+          m.suspiciousTurns = 0;
         }
       }
       return true;
@@ -17959,6 +18220,13 @@ export class GameController {
 
       for (const g of group) {
         if (g.disposition === 'truce' || g.disposition === 'surrendered') continue;
+        if (g.asleep && g.naturalSleep) {
+          g.asleep = false;
+          g.naturalSleep = false;
+        }
+        g.distracted = false;
+        g.baitedTurns = 0;
+        g.suspiciousTurns = 0;
         g.disposition = 'hostile';
         g.reactionRolled = true;
         g.alerted = true;
@@ -17968,6 +18236,10 @@ export class GameController {
     const engaged = this.getEngagedMonsters(floor);
     if (engaged.length === 0) return;
 
+    this.peekedTiles.clear();
+    this.exploreDistractionAim = null;
+    this.exploreSpellAim = null;
+    this.state.partySneaking = false;
     this.state.combat.active = true;
     this.triggerOnboardingTip('first_combat');
     this.state.combat.round = 0;
@@ -19204,10 +19476,234 @@ export class GameController {
   }
 
   public cancelExploreSpellAim(): void {
-    if (!this.exploreSpellAim) return;
+    if (!this.exploreSpellAim && !this.exploreDistractionAim) return;
+    const wasDist = this.exploreDistractionAim;
     this.exploreSpellAim = null;
-    this.addLog('Cancelled spell targeting.', 'normal');
+    this.exploreDistractionAim = null;
+    this.addLog(wasDist ? 'Cancelled distraction aim.' : 'Cancelled spell targeting.', 'normal');
     this.emit();
+  }
+
+  public startExploreDistractionAim(kind: 'stone' | 'bait'): void {
+    if (this.state.combat.active) {
+      this.addLog('Too chaotic to toss distractions in the middle of combat!', 'warn');
+      this.emit();
+      return;
+    }
+    const floor = getCurrentFloor(this.state);
+    const leader = this.getLeader();
+    if (!floor || !leader || floor.isExteriorClearing) return;
+
+    if (this.exploreDistractionAim === kind) {
+      this.cancelExploreSpellAim();
+      return;
+    }
+    if (kind === 'bait' && (this.state.supplies.rations ?? 0) <= 0) {
+      this.addLog('No standard Iron Rations left to toss as monster bait!', 'warn');
+      this.emit();
+      return;
+    }
+
+    this.exploreSpellAim = null;
+    this.exploreDistractionAim = kind;
+    this.addLog(
+      kind === 'stone'
+        ? '🪨 Toss Stone: Click any highlighted tile (up to 6 tiles) to clatter a pebble and lure unaware guards ([Esc] to cancel).'
+        : '🍖 Toss Ration Bait (1 Ration): Click any highlighted tile (up to 5 tiles) to distract beasts & hungry foes ([Esc] to cancel).',
+      'magic'
+    );
+    this.emit();
+  }
+
+  public getDistractionTargetableTiles(): Set<string> {
+    const targets = new Set<string>();
+    if (this.state.combat.active || !this.exploreDistractionAim) return targets;
+    const floor = getCurrentFloor(this.state);
+    const leader = this.getLeader();
+    if (!floor || !leader) return targets;
+    const maxRange = this.exploreDistractionAim === 'stone' ? 6 : 5;
+    for (let y = 0; y < floor.height; y++) {
+      for (let x = 0; x < floor.width; x++) {
+        if (x === leader.x && y === leader.y) continue;
+        if (!isWalkableTile(floor.tiles[y][x])) continue;
+        if (Math.hypot(x - leader.x, y - leader.y) > maxRange) continue;
+        if (!this.visibility.visible.has(`${x},${y}`)) continue;
+        if (!hasLineOfSight(floor, leader.x, leader.y, x, y)) continue;
+        targets.add(`${x},${y}`);
+      }
+    }
+    return targets;
+  }
+
+  private performExploreDistraction(kind: 'stone' | 'bait', tx: number, ty: number): void {
+    const floor = getCurrentFloor(this.state);
+    const leader = this.getLeader();
+    if (!floor || !leader) return;
+
+    if (kind === 'bait') {
+      if ((this.state.supplies.rations ?? 0) <= 0) {
+        this.addLog('No Iron Rations left to toss as bait!', 'warn');
+        this.emit();
+        return;
+      }
+      this.state.supplies.rations -= 1;
+    }
+
+    this.spawnEffect(
+      'spell_arc',
+      leader.x,
+      leader.y,
+      tx,
+      ty,
+      kind === 'bait' ? '#f0b86e' : '#b8c4d8',
+      220
+    );
+    sfx.play('step');
+
+    const stationaryKinds = new Set([
+      'sirenflower',
+      'shrieker',
+      'archer_bush',
+      'vampire_rose',
+    ]);
+    const nonEatingKinds = new Set([
+      'gelatinous_cube',
+      'ochre_jelly',
+      'gray_ooze',
+      'black_pudding',
+      'green_slime',
+      'yellow_mold',
+      'iron_golem',
+      'bone_golem',
+      'living_statue',
+      'gargoyle',
+      'sirenflower',
+      'shrieker',
+      'archer_bush',
+      'vampire_rose',
+    ]);
+
+    if (kind === 'stone') {
+      this.spawnFloat(tx, ty, 'CLACK!', '#ffd859');
+      const listeners = floor.monsters
+        .filter((m) => {
+          if (!m.alive || m.fleeing || m.boss || m.bossId) return false;
+          if (m.disposition === 'truce' || m.disposition === 'surrendered') return false;
+          if (stationaryKinds.has(m.kind)) return false;
+          const d = Math.hypot(m.x - tx, m.y - ty);
+          if (m.asleep && !(m.naturalSleep && d <= 4.5)) return false;
+          return d <= 7.2;
+        })
+        .sort((a, b) => Math.hypot(a.x - tx, a.y - ty) - Math.hypot(b.x - tx, b.y - ty))
+        .slice(0, 3);
+
+      let lured = 0;
+      for (const m of listeners) {
+        if (m.asleep && m.naturalSleep) {
+          m.asleep = false;
+          m.naturalSleep = false;
+        }
+        m.distracted = false;
+        m.suspiciousTurns = Math.max(m.suspiciousTurns ?? 0, 3);
+        m.patrolTarget = { x: tx, y: ty };
+        if (Math.abs(m.x - tx) + Math.abs(m.y - ty) > 0) {
+          this.stepMonsterToward(floor, m, tx, ty, true, true);
+        }
+        lured += 1;
+      }
+      if (lured > 0) {
+        this.addLog(
+          `🪨 CLACK! The tossed pebble bounces off the flagstones — ${lured} nearby denizen(s) turn to investigate!`,
+          'gold'
+        );
+      } else {
+        this.addLog('🪨 CLACK! Your pebble skitters across the stone, but nothing nearby takes the bait.', 'normal');
+      }
+    } else {
+      this.spawnFloat(tx, ty, 'BAIT!', '#f0b86e');
+      if (!floor.baitSpots) floor.baitSpots = [];
+      floor.baitSpots.push({ x: tx, y: ty, turnsLeft: 8 });
+      const hungry = floor.monsters
+        .filter((m) => {
+          if (!m.alive || m.fleeing || m.boss || m.bossId) return false;
+          if (m.disposition === 'truce' || m.disposition === 'surrendered') return false;
+          if (nonEatingKinds.has(m.kind)) return false;
+          if (m.undead && m.kind !== 'ghoul') return false;
+          const d = Math.hypot(m.x - tx, m.y - ty);
+          if (m.asleep && !(m.naturalSleep && d <= 4.5)) return false;
+          return d <= 7.2;
+        })
+        .sort((a, b) => Math.hypot(a.x - tx, a.y - ty) - Math.hypot(b.x - tx, b.y - ty))
+        .slice(0, 3);
+
+      let lured = 0;
+      for (const m of hungry) {
+        if (m.asleep && m.naturalSleep) {
+          m.asleep = false;
+          m.naturalSleep = false;
+        }
+        m.distracted = false;
+        if (Math.abs(m.x - tx) + Math.abs(m.y - ty) <= 1) {
+          m.baitedTurns = 6;
+          m.patrolTarget = undefined;
+          if (this.visibility.visible.has(`${m.x},${m.y}`)) {
+            this.spawnFloat(m.x, m.y, 'FEEDING!', '#f0b86e');
+          }
+        } else {
+          m.patrolTarget = { x: tx, y: ty };
+          this.stepMonsterToward(floor, m, tx, ty, true, true);
+          if (Math.abs(m.x - tx) + Math.abs(m.y - ty) <= 1 && m.alive) {
+            m.baitedTurns = 6;
+            m.patrolTarget = undefined;
+            if (this.visibility.visible.has(`${m.x},${m.y}`)) {
+              this.spawnFloat(m.x, m.y, 'FEEDING!', '#f0b86e');
+            }
+          }
+        }
+        lured += 1;
+      }
+      if (lured > 0) {
+        this.addLog(
+          `🍖 You toss an Iron Ration onto the stone — ${lured} hungry creature(s) catch the scent and move in to feed!`,
+          'gold'
+        );
+      } else {
+        this.addLog(
+          '🍖 You drop an Iron Ration on the floor as bait (lasts 8 turns for any passing beasts or raiders).',
+          'normal'
+        );
+      }
+    }
+
+    this.advanceExplorationTurn(floor);
+    this.recomputeVisibility();
+    if (!this.isPartyWiped()) {
+      this.checkForCombatTrigger();
+    }
+    this.emit();
+  }
+
+  public toggleDouseTorch(): void {
+    const floor = getCurrentFloor(this.state);
+    if (!floor || this.isFloorSunlit(floor)) return;
+    if ((this.state.supplies.lightSpellTurns ?? 0) > 0) {
+      this.addLog('Magical Light is glowing — cannot shutter a Light spell!', 'warn');
+      this.emit();
+      return;
+    }
+    if (this.state.supplies.torchTurnsLeft > 0) {
+      this.state.supplies.torchTurnsLeft = 0;
+      const leader = this.getLeader();
+      if (leader) this.spawnFloat(leader.x, leader.y, 'DARKENED', '#7b8fb8');
+      this.addLog(
+        'You bank your torch into pitch darkness (-1.1 detection while Creeping! Dwarves & Elves rely on Infravision; press [T] to relight).',
+        'magic'
+      );
+      this.recomputeVisibility();
+      this.emit();
+    } else {
+      this.lightFreshTorch();
+    }
   }
 
   public beginExploreSpellCast(spellId: SpellId): void {
@@ -19312,6 +19808,8 @@ export class GameController {
       actor = this.getActiveCombatMember();
       if (!actor || actor.hasActed) return targets;
       mode = this.state.combat.actionMode;
+    } else if (this.exploreDistractionAim) {
+      return this.getDistractionTargetableTiles();
     } else if (this.exploreSpellAim) {
       actor = this.state.party.find((m) => m.id === this.exploreSpellAim!.casterId && m.alive) ?? null;
       if (!actor) return targets;
@@ -19510,6 +20008,23 @@ export class GameController {
     if (!this.state.combat.active) {
       const leader = this.getLeader();
       if (!leader) return;
+
+      // Out-of-combat Toss Stone / Ration Bait Distraction Aim!
+      if (this.exploreDistractionAim) {
+        const kind = this.exploreDistractionAim;
+        const targetables = this.getDistractionTargetableTiles();
+        if (!targetables.has(`${tx},${ty}`)) {
+          this.addLog(
+            `Cannot toss ${kind === 'bait' ? 'ration bait' : 'stone'} there — click a highlighted walkable tile in range & line of sight, or press [Esc] to cancel.`,
+            'warn'
+          );
+          this.emit();
+          return;
+        }
+        this.exploreDistractionAim = null;
+        this.performExploreDistraction(kind, tx, ty);
+        return;
+      }
 
       // Out-of-combat Fight-Opener Spell Targeting!
       if (this.exploreSpellAim) {

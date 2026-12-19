@@ -600,7 +600,7 @@ async function bootstrap(): Promise<void> {
     if (!controller.state.combat.active) {
       if (key === 'p') controller.probeTenFootPole();
       else if (key === 'f') controller.searchArea();
-      if (key === 'escape' && controller.exploreSpellAim) {
+      if (key === 'escape' && (controller.exploreSpellAim || controller.exploreDistractionAim)) {
         e.preventDefault();
         controller.cancelExploreSpellAim();
         return;
@@ -615,6 +615,8 @@ async function bootstrap(): Promise<void> {
       }
       else if (key === 't') controller.lightFreshTorch();
       else if (key === 'x') controller.toggleThiefStealth();
+      else if (key === 'g') controller.startExploreDistractionAim('stone');
+      else if (key === 'y') controller.startExploreDistractionAim('bait');
       else if (key === 'v') controller.attemptPickPocket();
       else if (key === 'q') {
         const leader = controller.getLeader();

@@ -143,10 +143,10 @@ All art is **16×16 procedural pixel art** rendered crisp (`imageSmoothingEnable
 | **Overworld** | `E` / `Enter` | Enter town, dungeon, or POI on current hex |
 | | `C` / `F` / `Esc` | Open Camp Dialog / Forage / Cancel auto-march |
 | **Dungeon (Explore)** | `E` / `Enter` | Talk to NPC → Interact with prop → Use Stairs / Portal / Cart |
-| | `P` / `F` / `L` / `R` | Probe 10' Pole / Search / Listen at door / Disarm adjacent trap |
+| | `P` / `F` / `L` / `R` | Probe 10' Pole / Search / Listen & Peek at door / Disarm adjacent trap |
 | | `O` / `K` / `T` | Close adjacent door / Spike adjacent door / Light fresh torch |
 | | `C` | Staging Clearing Camp (Depth 0) or Field Camp (Depth ≥ 1) |
-| | `X` / `V` | Toggle Thief Stealth / Pick Pocket |
+| | `X` / `G` / `Y` / `V` | Toggle Party Creep & Stealth / Toss Stone / Toss Ration Bait / Pick Pocket |
 | **Combat (Party Phase)** | `1` | Attack mode |
 | | `2` | 1st castable spell/scroll → else Cleric Turn Undead → else Fighter/Dwarf Spike Door |
 | | `3` | Cleric Turn Undead (if spell in slot 2) → else 2nd spell/scroll → else Throw Oil |

@@ -1234,8 +1234,98 @@ export class CanvasRenderer {
       }
     }
 
-    // 3. Tactical Combat Grid Overlays (and Out-of-Combat Fight-Opener Spell Targeting!)
+    // 2c. Active Floor Ration Bait Bundles
+    for (const bait of floor.baitSpots ?? []) {
+      if (!visible.has(`${bait.x},${bait.y}`) && !this.controller.peekedTiles.has(`${bait.x},${bait.y}`)) continue;
+      const sx = bait.x * TILE_PX - camX;
+      const sy = bait.y * TILE_PX - camY;
+      const pulse = 0.22 + 0.14 * Math.sin(now * 0.006 + bait.x);
+      ctx.save();
+      ctx.fillStyle = `rgba(240, 184, 110, ${pulse.toFixed(2)})`;
+      ctx.beginPath();
+      ctx.arc(sx + TILE_PX / 2, sy + TILE_PX / 2 + 4, 13, 0, Math.PI * 2);
+      ctx.fill();
+      // Tied leather ration parcel + scent wisps
+      ctx.fillStyle = '#8b572a';
+      ctx.fillRect(sx + 15, sy + 20, 18, 12);
+      ctx.fillStyle = '#c98842';
+      ctx.fillRect(sx + 17, sy + 22, 14, 8);
+      ctx.fillStyle = '#f5d28c';
+      ctx.fillRect(sx + 22, sy + 20, 4, 12);
+      ctx.fillRect(sx + 15, sy + 24, 18, 3);
+      ctx.restore();
+    }
+
+    // 2d. Stealth Detection Radius Rings (drawn while Creeping/Stealthed/Invisible or Peeking through a door!)
+    const peeked = this.controller.peekedTiles;
+    const showDetectionRings =
+      !this.controller.state.combat.active &&
+      (this.controller.isPartyStealthActive() || peeked.size > 0);
+    if (showDetectionRings) {
+      for (const m of floor.monsters) {
+        if (!m.alive || m.fleeing || m.disposition === 'truce' || m.disposition === 'surrendered') continue;
+        const mKey = `${m.x},${m.y}`;
+        if (!visible.has(mKey) && !peeked.has(mKey)) continue;
+        const detR = this.controller.getMonsterDetectionRadius(m);
+        if (detR <= 0 || detR >= 90) continue;
+        const cx = m.x * TILE_PX + TILE_PX / 2 - camX;
+        const cy = m.y * TILE_PX + TILE_PX / 2 - camY;
+        const radPx = detR * TILE_PX;
+        ctx.save();
+        ctx.setLineDash([5, 4]);
+        ctx.lineWidth = 1.6;
+        if (m.asleep) {
+          ctx.strokeStyle = 'rgba(115, 236, 255, 0.48)';
+          ctx.fillStyle = 'rgba(115, 236, 255, 0.06)';
+        } else if ((m.baitedTurns ?? 0) > 0) {
+          ctx.strokeStyle = 'rgba(240, 184, 110, 0.55)';
+          ctx.fillStyle = 'rgba(240, 184, 110, 0.07)';
+        } else if ((m.suspiciousTurns ?? 0) > 0) {
+          ctx.strokeStyle = 'rgba(255, 216, 89, 0.72)';
+          ctx.fillStyle = 'rgba(255, 216, 89, 0.08)';
+        } else {
+          ctx.strokeStyle = 'rgba(255, 110, 92, 0.46)';
+          ctx.fillStyle = 'rgba(255, 110, 92, 0.06)';
+        }
+        ctx.beginPath();
+        ctx.arc(cx, cy, radPx, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    // 3. Tactical Combat Grid Overlays (and Out-of-Combat Spell & Distraction Aiming!)
     const exploreAim = !this.controller.state.combat.active ? this.controller.exploreSpellAim : null;
+    const exploreDistAim = !this.controller.state.combat.active ? this.controller.exploreDistractionAim : null;
+    if (exploreDistAim) {
+      const distTargets = this.controller.getDistractionTargetableTiles();
+      const isBait = exploreDistAim === 'bait';
+      for (const key of distTargets) {
+        const [tx, ty] = key.split(',').map(Number);
+        const sx = tx * TILE_PX - camX;
+        const sy = ty * TILE_PX - camY;
+        ctx.fillStyle = isBait ? 'rgba(240, 184, 110, 0.22)' : 'rgba(130, 212, 255, 0.18)';
+        ctx.fillRect(sx + 3, sy + 3, TILE_PX - 6, TILE_PX - 6);
+        ctx.strokeStyle = isBait ? 'rgba(245, 206, 132, 0.78)' : 'rgba(165, 226, 255, 0.72)';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(sx + 3, sy + 3, TILE_PX - 6, TILE_PX - 6);
+      }
+      if (this.hoveredTile && distTargets.has(`${this.hoveredTile.x},${this.hoveredTile.y}`)) {
+        const hx = this.hoveredTile.x * TILE_PX + TILE_PX / 2 - camX;
+        const hy = this.hoveredTile.y * TILE_PX + TILE_PX / 2 - camY;
+        ctx.save();
+        ctx.setLineDash([6, 4]);
+        ctx.strokeStyle = isBait ? 'rgba(255, 206, 120, 0.85)' : 'rgba(255, 224, 125, 0.82)';
+        ctx.fillStyle = isBait ? 'rgba(240, 184, 110, 0.08)' : 'rgba(255, 224, 125, 0.06)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(hx, hy, 7.2 * TILE_PX, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
     if (
       (this.controller.state.combat.active && this.controller.state.combat.phase === 'party') ||
       exploreAim
@@ -1401,7 +1491,7 @@ export class CanvasRenderer {
     // 4. Monsters (with smooth tile glide, walk hop & lunge/recoil offsets!)
     for (const m of floor.monsters) {
       if (!m.alive) continue;
-      if (!visible.has(`${m.x},${m.y}`)) continue;
+      if (!visible.has(`${m.x},${m.y}`) && !peeked.has(`${m.x},${m.y}`)) continue;
       const off = this.controller.vfx.getEntityOffset(m.id, now);
       const mVis = this.controller.vfx.getVisualTilePos(m.id, m.x, m.y, now, 130);
       const mBob = mVis.moving
@@ -1461,6 +1551,18 @@ export class CanvasRenderer {
         ctx.font = 'bold 10px monospace';
         ctx.fillStyle = '#ffe98a';
         ctx.fillText('BLIND', sx + 6, sy + 11);
+      } else if ((m.baitedTurns ?? 0) > 0) {
+        ctx.font = 'bold 10px monospace';
+        ctx.fillStyle = '#f0b86e';
+        ctx.fillText('FEED', sx + 10, sy + 11);
+      } else if ((m.suspiciousTurns ?? 0) > 0) {
+        ctx.font = 'bold 11px monospace';
+        ctx.fillStyle = '#ffd859';
+        ctx.fillText('? SUS', sx + 5, sy + 11);
+      } else if (m.distracted) {
+        ctx.font = 'bold 10px monospace';
+        ctx.fillStyle = '#9ee6b8';
+        ctx.fillText('IDLE', sx + 10, sy + 11);
       } else if (m.disposition === 'wary') {
         ctx.font = 'bold 11px monospace';
         ctx.fillStyle = m.friendlyReaction ? '#62e5ff' : '#ffd859';
@@ -1583,6 +1685,10 @@ export class CanvasRenderer {
         ctx.font = 'bold 10px monospace';
         ctx.fillStyle = '#c89bff';
         ctx.fillText('HID', sx + 13, sy + 10);
+      } else if (!this.controller.state.combat.active && i === 0 && this.controller.state.partySneaking) {
+        ctx.font = 'bold 10px monospace';
+        ctx.fillStyle = '#8fb6ff';
+        ctx.fillText('SNEAK', sx + 7, sy + 10);
       } else if ((m.mirrorImages ?? 0) > 0) {
         ctx.font = 'bold 10px monospace';
         ctx.fillStyle = '#67dcff';
@@ -1914,8 +2020,13 @@ export class CanvasRenderer {
     for (let y = minTileY; y <= maxTileY; y++) {
       for (let x = minTileX; x <= maxTileX; x++) {
         if (!floor.explored[y][x]) continue;
-        if (!visible.has(`${x},${y}`)) {
-          lctx.fillStyle = inDark ? '#0b0f1c' : '#2d3548';
+        const tKey = `${x},${y}`;
+        if (!visible.has(tKey)) {
+          lctx.fillStyle = this.controller.peekedTiles.has(tKey)
+            ? '#8ca8cf'
+            : inDark
+              ? '#0b0f1c'
+              : '#2d3548';
           lctx.fillRect(x * TILE_PX - camX, y * TILE_PX - camY, TILE_PX, TILE_PX);
         }
       }

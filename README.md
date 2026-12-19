@@ -82,7 +82,7 @@ These core rules are enforced across the engine and UI—keep them intact when e
 | **Global** | `WASD` / `Arrows` Move · `I` Character Sheet & Pack · `?` Field Manual · Left-Click tile/hex to walk or interact |
 | **Town** | `E` / `Enter` Interact (doors, NPCs, stations) · `Esc` Exit building / close map |
 | **Overworld** | `E` / `Enter` Enter hex feature · `C` Campfire dialog · `F` Forage · `Esc` Cancel auto-march |
-| **Dungeon (Explore)** | `E` Talk/Prop/Stairs · `F` Search · `P` 10' Pole · `L` Listen · `R` Disarm · `O` Close Door · `K` Spike Door · `C` Camp · `T` Light Torch · `X` Stealth · `V` Pick Pocket |
+| **Dungeon (Explore)** | `E` Talk/Prop/Stairs · `F` Search · `P` 10' Pole · `L` Listen/Peek · `R` Disarm · `O` Close Door · `K` Spike Door · `C` Camp · `T` Light Torch · `X` Creep/Stealth · `G` Toss Stone · `Y` Bait · `V` Pick Pocket |
 | **Tactical Combat** | `1` Attack · `2`–`3` Spells / Turn Undead / Oil · `4` Guard · `5`/`Space` End Turn · `H` Charge · `T` Taunt · `X` Stealth · `Q` Swap Weapon · `U` Subdue · `O` Close Door · `Z` Undo Turn · `R` Retreat |
 
 See **[Architecture — Complete Controls & Hotkeys](docs/architecture.md#controls--hotkeys)** for the full table.

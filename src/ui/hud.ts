@@ -1759,6 +1759,7 @@ export class HudController {
           <div class="town-row" style="background:#121926;padding:7px 9px;"><div class="town-row-info"><span class="town-row-title" style="color:#ffae66;">${s.shrinesExamined}</span><span class="town-row-sub">Shrines Examined</span></div></div>
           <div class="town-row" style="background:#121926;padding:7px 9px;"><div class="town-row-info"><span class="town-row-title" style="color:#9ef2b4;">${s.odditiesExplored ?? 0}</span><span class="town-row-sub">Oddities Explored</span></div></div>
           <div class="town-row" style="background:#121926;padding:7px 9px;"><div class="town-row-info"><span class="town-row-title" style="color:#ffd859;">${s.hexesSurveyed ?? 0}</span><span class="town-row-sub">Hexes Surveyed</span></div></div>
+          <div class="town-row" style="background:#121926;padding:7px 9px;"><div class="town-row-info"><span class="town-row-title" style="color:#c89bff;">${s.ghostedEncounters ?? 0}</span><span class="town-row-sub">Ghosted Heists</span></div></div>
         </div>
         <div class="section-title">Cartographer’s Guild Milestones</div>
         <div style="display:flex;flex-direction:column;gap:5px;">
@@ -3841,6 +3842,7 @@ export class HudController {
         { id: 'striking', label: 'Striking', tip: 'Pre-cast Striking (+1d6 magical weapon damage, hits silver/magic-only foes) on point hero!' },
       ];
       const aimNow = this.controller.exploreSpellAim;
+      const distAimNow = this.controller.exploreDistractionAim;
       const openerBtnsHtml = exploreOpenerSpells
         .map((sp) => {
           const ch = countExploreCharges(sp.id);
@@ -3851,7 +3853,9 @@ export class HudController {
         .join('');
       const cancelAimBtn = aimNow
         ? `<button type="button" class="btn btn-danger" data-action="cancel-explore-aim">✕ Cancel ${esc(SPELLS[aimNow.spellId]?.name ?? 'Spell')} [Esc]</button>`
-        : '';
+        : distAimNow
+          ? `<button type="button" class="btn btn-danger" data-action="cancel-explore-aim">✕ Cancel ${distAimNow === 'bait' ? 'Bait' : 'Stone'} [Esc]</button>`
+          : '';
       const lowLight = this.controller.isPartyInDarkness() || state.supplies.torchTurnsLeft <= 15;
       const thief = this.controller.getLivingHeroes().find((m) => m.heroClass === 'thief');
       const nearbyTrap = this.controller.getNearbyDisarmableTrap();
@@ -3882,9 +3886,20 @@ export class HudController {
       const thiefSkills = thief
         ? getThiefSkills(thief, Boolean(state.supplies.hasThievesTools), leader?.id === thief.id)
         : null;
+      const isSneaking = this.controller.isPartyStealthActive();
       const stealthBtn =
         thief && thiefSkills
-          ? `<button type="button" class="btn ${thief.stealthed ? 'active btn-gold' : ''}" data-action="toggle-stealth" title="Thief Hide in Shadows (${thiefSkills.stealthPct}%): shrinks monster aggro to 2 tiles & sets up opening Backstab ×${thiefSkills.backstabMult}!">[X] ${thief.stealthed ? 'Stealthed ✓' : `Stealth (${thiefSkills.stealthPct}%)`}</button>`
+          ? `<button type="button" class="btn ${isSneaking ? 'active btn-gold' : ''}" data-action="toggle-stealth" title="Party Creep &amp; Thief Hide in Shadows (${thiefSkills.stealthPct}%): reveals enemy detection rings, shrinks aggro, enables Pick Pocket [V] &amp; Backstab ×${thiefSkills.backstabMult}!">[X] ${thief.stealthed ? 'Stealthed ✓' : state.partySneaking ? 'Creeping ✓' : `Stealth (${thiefSkills.stealthPct}%)`}</button>`
+          : `<button type="button" class="btn ${isSneaking ? 'active btn-gold' : ''}" data-action="toggle-stealth" title="Party Creep: reveals enemy detection rings &amp; lets any party slip past sleeping, distracted, or baited guards! Armor &amp; torchlight affect range.">[X] ${state.partySneaking ? 'Creeping ✓' : 'Creep'}</button>`;
+      const stoneBtn = `<button type="button" class="btn ${distAimNow === 'stone' ? 'active btn-gold' : ''}" data-action="toss-stone" title="Toss a pebble onto any visible tile (up to 6 tiles) to lure unaware guards away from chests/doors — or onto armed traps!">[G] ${distAimNow === 'stone' ? '🎯 Stone' : 'Stone'}</button>`;
+      const baitBtn = `<button type="button" class="btn ${distAimNow === 'bait' ? 'active btn-gold' : ''}" data-action="toss-bait" ${state.supplies.rations <= 0 ? 'disabled' : ''} title="Toss 1 Iron Ration onto a tile (up to 5 tiles) to lure &amp; occupy beasts or hungry raiders for 6 turns while you slip past!">[Y] ${distAimNow === 'bait' ? '🎯 Bait' : `Bait (${state.supplies.rations}r)`}</button>`;
+      const canDouseTorch =
+        Boolean(floor && !floor.isExteriorClearing && !this.controller.isFloorSunlit(floor)) &&
+        (state.supplies.lightSpellTurns ?? 0) <= 0 &&
+        state.supplies.torchTurnsLeft > 0;
+      const douseTorchBtn =
+        canDouseTorch && isSneaking
+          ? `<button type="button" class="btn" data-action="toggle-douse-torch" title="Bank your torch into pitch darkness (-1.1 detection radius while Creeping; Dwarves &amp; Elves see via Infravision; [T] to relight).">🌑 Dim Torch</button>`
           : '';
       const ppCand = thief ? this.controller.getPickPocketCandidate() : null;
       const pickPocketExploreBtn =
@@ -3931,7 +3946,7 @@ export class HudController {
       this.actionBarEl.innerHTML = `
         <button type="button" class="btn" data-action="probe-pole" ${!state.supplies.hasTenFootPole ? 'disabled' : ''} title="Probe flagstones ahead for hidden traps, or safely spring an adjacent detected floor trap from 1 tile away (noisy, 0 dmg).">[P] 10' Pole</button>
         <button type="button" class="btn" data-action="search-traps">[F] Search</button>
-        <button type="button" class="btn ${nearDoor ? 'btn-gold' : ''}" data-action="listen-door" ${!nearDoor ? 'disabled' : ''} title="Listen at an adjacent closed door or portcullis before opening it (Thief on Point = 4-in-6)!">[L] Listen</button>
+        <button type="button" class="btn ${nearDoor ? 'btn-gold' : ''}" data-action="listen-door" ${!nearDoor ? 'disabled' : ''} title="Listen &amp; crack open an adjacent closed door or portcullis to peek inside without alerting guards (Thief on Point = 4-in-6)!">[L] Listen / Peek</button>
         <button type="button" class="btn ${canCloseDoor ? 'btn-gold' : ''}" data-action="close-door" ${!canCloseDoor ? 'disabled' : ''} title="Shut an adjacent empty open doorway to block line of sight or prepare to spike it!">[O] Close Door</button>
         <button type="button" class="btn" data-action="spike-door" ${state.supplies.ironSpikes <= 0 ? 'disabled' : ''}>[K] Spike Door</button>
         ${pullableObj ? `<button type="button" class="btn btn-gold" data-action="pull-movable" title="Drag ${esc(pullableObj.label)} out behind you (or hold Shift + Arrow/WASD away)">Pull ${esc(pullableObj.label)}</button>` : ''}
@@ -3999,6 +4014,9 @@ export class HudController {
         ${disarmBtn}
         ${floor1Shortcuts}
         ${stealthBtn}
+        ${stoneBtn}
+        ${baitBtn}
+        ${douseTorchBtn}
         ${pickPocketExploreBtn}
         ${nearbyTruce?.dialogueNpcId ? `<button type="button" class="btn btn-gold" data-action="talk-npc" data-npc-id="${esc(nearbyTruce.dialogueNpcId)}" data-monster-id="${esc(nearbyTruce.id)}">Talk: ${esc(nearbyTruce.name)}</button>` : ''}
         ${nearbyTruce ? `<button type="button" class="btn btn-danger" data-action="break-truce" title="Intentionally break your truce and attack ${esc(nearbyTruce.name)}'s band!">Break Truce</button>` : ''}
@@ -9509,6 +9527,15 @@ export class HudController {
           break;
         case 'toggle-stealth':
           this.controller.toggleThiefStealth();
+          break;
+        case 'toss-stone':
+          this.controller.startExploreDistractionAim('stone');
+          break;
+        case 'toss-bait':
+          this.controller.startExploreDistractionAim('bait');
+          break;
+        case 'toggle-douse-torch':
+          this.controller.toggleDouseTorch();
           break;
         case 'pick-pocket':
           this.controller.attemptPickPocket();
