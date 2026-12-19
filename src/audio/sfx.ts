@@ -32,17 +32,50 @@ export type SfxId =
   | 'quest';
 
 const MUTE_KEY = 'torch_and_dice_sfx_muted';
+const VOL_KEY = 'torch_and_dice_sfx_volume';
 
 class SoundEngine {
   private ctx: AudioContext | null = null;
   public muted = false;
+  public volume = 0.7;
 
   constructor() {
     try {
       this.muted = localStorage.getItem(MUTE_KEY) === '1';
+      const savedVol = localStorage.getItem(VOL_KEY);
+      if (savedVol !== null) {
+        const parsed = Number(savedVol);
+        if (Number.isFinite(parsed)) this.volume = Math.max(0, Math.min(1, parsed));
+      }
     } catch {
       this.muted = false;
     }
+  }
+
+  public setVolume(v: number): number {
+    const clamped = Math.max(0, Math.min(1, Math.round(v * 100) / 100));
+    this.volume = clamped;
+    try {
+      localStorage.setItem(VOL_KEY, String(clamped));
+    } catch {
+      // ignore
+    }
+    if (clamped <= 0 && !this.muted) {
+      this.muted = true;
+      try {
+        localStorage.setItem(MUTE_KEY, '1');
+      } catch {
+        // ignore
+      }
+    } else if (clamped > 0 && this.muted) {
+      this.muted = false;
+      try {
+        localStorage.setItem(MUTE_KEY, '0');
+      } catch {
+        // ignore
+      }
+    }
+    return this.volume;
   }
 
   public toggleMute(): boolean {
@@ -88,8 +121,9 @@ class SoundEngine {
     if (endFreq !== freq) {
       osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), now + duration);
     }
+    const scaledPeak = Math.max(0.0001, gainPeak * this.volume);
     gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.linearRampToValueAtTime(gainPeak, now + 0.008);
+    gain.gain.linearRampToValueAtTime(scaledPeak, now + 0.008);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
     osc.connect(gain);
     gain.connect(ctx.destination);
@@ -116,7 +150,7 @@ class SoundEngine {
     filter.frequency.setValueAtTime(cutoff, now);
 
     const gain = ctx.createGain();
-    gain.gain.setValueAtTime(gainPeak, now);
+    gain.gain.setValueAtTime(Math.max(0.0001, gainPeak * this.volume), now);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
 
     src.connect(filter);

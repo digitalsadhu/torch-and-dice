@@ -231,6 +231,39 @@ export class HudController {
         delete this.lootEl.dataset.mode;
       }
     });
+    this.mobileMenuEl?.addEventListener('input', (ev) => {
+      const slider = (ev.target as HTMLElement | null)?.closest<HTMLInputElement>('[data-audio-slider]');
+      if (!slider) return;
+      const kind = slider.dataset.audioSlider;
+      const pct = Math.max(0, Math.min(100, Number(slider.value) || 0));
+      const vol = pct / 100;
+      if (kind === 'bgm') {
+        music.setVolume(vol);
+        if (!music.muted) {
+          music.syncToGameState(this.controller.state);
+        }
+      } else if (kind === 'sfx') {
+        sfx.setVolume(vol);
+      }
+      const pctEl = this.mobileMenuEl.querySelector<HTMLElement>(`[data-audio-pct="${kind}"]`);
+      if (pctEl) pctEl.textContent = `${pct}%`;
+      const toggleBtn = this.mobileMenuEl.querySelector<HTMLButtonElement>(
+        kind === 'bgm' ? '[data-action="toggle-bgm"]' : '[data-action="toggle-sfx"]'
+      );
+      if (toggleBtn) {
+        const isMuted = kind === 'bgm' ? music.muted : sfx.muted;
+        toggleBtn.classList.toggle('active', !isMuted);
+        toggleBtn.textContent =
+          kind === 'bgm' ? `🎵 Music: ${isMuted ? 'OFF' : 'ON'}` : `🔊 SFX: ${isMuted ? 'OFF' : 'ON'}`;
+      }
+      this.renderTopBar();
+    });
+    this.mobileMenuEl?.addEventListener('change', (ev) => {
+      const slider = (ev.target as HTMLElement | null)?.closest<HTMLInputElement>('[data-audio-slider="sfx"]');
+      if (slider && !sfx.muted && sfx.volume > 0) {
+        sfx.play('chest');
+      }
+    });
     this.bindDelegatedEvents();
   }
 
@@ -1529,11 +1562,34 @@ export class HudController {
     const state = this.controller.state;
     const saveWarn =
       state.world.day >= 10 && state.world.day - saveStore.getLastExportDay() >= 10 ? 'btn-gold' : '';
+    const bgmPct = music.muted ? 0 : Math.round(music.volume * 100);
+    const sfxPct = sfx.muted ? 0 : Math.round(sfx.volume * 100);
     this.mobileMenuEl.innerHTML = `
       <div class="dialog-shell">
         <div class="panel-header">
-          <span>☰ GAME MENU &amp; SETTINGS</span>
+          <span>🔊 AUDIO &amp; GAME SETTINGS</span>
           <button type="button" class="btn btn-sm" data-action="close-mobile-menu">✕</button>
+        </div>
+        <div class="audio-slider-block">
+          <div class="audio-slider-row">
+            <div class="audio-slider-head">
+              <span>🎵 Music Volume</span>
+              <span class="audio-slider-pct" data-audio-pct="bgm">${bgmPct}%</span>
+            </div>
+            <div class="audio-slider-controls">
+              <input type="range" class="audio-range" min="0" max="100" step="5" value="${bgmPct}" data-audio-slider="bgm" aria-label="Music volume" />
+            </div>
+          </div>
+          <div class="audio-slider-row">
+            <div class="audio-slider-head">
+              <span>🔊 SFX &amp; Ambience Volume</span>
+              <span class="audio-slider-pct" data-audio-pct="sfx">${sfxPct}%</span>
+            </div>
+            <div class="audio-slider-controls">
+              <input type="range" class="audio-range" min="0" max="100" step="5" value="${sfxPct}" data-audio-slider="sfx" aria-label="SFX and ambience volume" />
+              <button type="button" class="btn btn-sm" data-action="test-sfx" title="Play a test sound effect">Test</button>
+            </div>
+          </div>
         </div>
         <div class="mobile-menu-grid">
           <button type="button" class="btn ${!music.muted ? 'active' : ''}" data-action="toggle-bgm">🎵 Music: ${music.muted ? 'OFF' : 'ON'}</button>
@@ -2971,8 +3027,9 @@ export class HudController {
         ${opts?.hidePack ? '' : `<button type="button" class="btn btn-sm" data-action="open-sheet">Pack (${state.pack.length})</button>`}
         <button type="button" class="btn btn-sm mobile-only-btn ${readyLevels > 0 ? 'btn-gold' : ''}" data-action="toggle-mobile-drawer" title="Open side panel">${drawerLabel}</button>
         <button type="button" class="btn btn-sm mobile-only-btn" data-action="open-mobile-menu" title="Menu, Audio &amp; Save Settings">☰</button>
-        <button type="button" class="btn btn-sm top-util-btn ${!music.muted ? 'active' : ''}" data-action="toggle-bgm" title="Fantasy Soundtrack (${music.muted ? 'OFF' : 'ON'} · ${esc(music.getCurrentTrackLabel())})">BGM</button>
-        <button type="button" class="btn btn-sm top-util-btn ${!sfx.muted ? 'active' : ''}" data-action="toggle-sfx" title="Sound Effects (${sfx.muted ? 'OFF' : 'ON'})">SFX</button>
+        <button type="button" class="btn btn-sm top-util-btn ${!music.muted ? 'active' : ''}" data-action="toggle-bgm" title="Fantasy Soundtrack (${music.muted ? 'OFF' : `${Math.round(music.volume * 100)}%`} · ${esc(music.getCurrentTrackLabel())})">BGM</button>
+        <button type="button" class="btn btn-sm top-util-btn ${!sfx.muted ? 'active' : ''}" data-action="toggle-sfx" title="Sound Effects &amp; Ambience (${sfx.muted ? 'OFF' : `${Math.round(sfx.volume * 100)}%`})">SFX</button>
+        <button type="button" class="btn btn-sm top-util-btn" data-action="open-mobile-menu" title="Adjust Music &amp; SFX Volume Sliders and Display Settings">🔊</button>
         <button type="button" class="btn btn-sm top-util-btn ${this.isShaderFxEnabled?.() ? 'active' : ''}" data-action="toggle-glsl" title="Toggle WebGL2 GLSL Shaders (Mist, Heat Shimmer, Bloom, Bayer Dither)">GLSL</button>
         <button type="button" class="btn btn-sm top-util-btn ${this.isCrtEnabled?.() ? 'active' : ''}" data-action="toggle-crt">CRT</button>
         <button type="button" class="btn btn-sm top-util-btn" data-action="open-manual" title="Adventurer's Field Manual & Hotkeys [?]">?</button>
@@ -5798,19 +5855,27 @@ export class HudController {
     let gearRows = '';
     if (targetHero && targetHero.heroClass) {
       const cls = targetHero.heroClass;
+      const availGp = this.controller.getAvailableTownGp();
       const weaponRows = Object.values(WEAPONS)
         .filter((w) => w.allowedClasses.includes(cls) && w.costGp >= 2 && w.id !== 'club')
         .map((w) => {
-          const equipped = targetHero.weaponId === w.id;
+          const equipped =
+            targetHero.weaponId === w.id &&
+            (targetHero.weaponMagicBonus ?? 0) === 0 &&
+            !targetHero.weaponDisplayName;
           const cost = this.controller.getOutfitterPrice(w.costGp);
           const traitNote = w.trait ? ` · ${getItemTraitLabel(w.trait)}` : '';
+          const canAfford = availGp >= cost;
           return `
             <div class="town-row">
               <div class="town-row-info">
                 <span class="town-row-title">${w.name} (${w.damageDice}d${w.damageSides}${w.range > 1 ? `, Rng ${w.range}` : ''}, ${w.weightCn} cn)</span>
-                <span class="town-row-sub">${equipped ? 'Equipped' : w.twoHanded ? 'Two-handed' : 'One-handed'}${traitNote}</span>
+                <span class="town-row-sub">${equipped ? `Equipped on ${esc(targetHero.name)}` : w.twoHanded ? 'Two-handed' : 'One-handed'}${traitNote}</span>
               </div>
-              <button type="button" class="btn btn-sm" data-action="buy-gear" data-slot="weapon" data-item-id="${w.id}" data-member-id="${targetHero.id}" ${equipped || this.controller.getAvailableTownGp() < cost ? 'disabled' : ''}>${equipped ? 'Owned' : `${cost} GP`}</button>
+              <div class="outfitter-gear-actions">
+                <button type="button" class="btn btn-sm" data-action="buy-gear" data-dest="pack" data-slot="weapon" data-item-id="${w.id}" data-member-id="${targetHero.id}" ${!canAfford ? 'disabled' : ''} title="Buy ${w.name} (${cost} GP) straight into Expedition Pack without changing equipped gear">To Pack</button>
+                <button type="button" class="btn btn-sm ${!equipped && canAfford ? 'btn-gold' : ''}" data-action="buy-gear" data-dest="equip" data-slot="weapon" data-item-id="${w.id}" data-member-id="${targetHero.id}" ${equipped || !canAfford ? 'disabled' : ''} title="${equipped ? `${esc(targetHero.name)} already has this equipped` : `Buy & equip on ${esc(targetHero.name)} (old weapon moves safely to Backup / Pack)`}">${equipped ? 'Equipped' : `Equip ${cost}g`}</button>
+              </div>
             </div>
           `;
         })
@@ -5819,29 +5884,40 @@ export class HudController {
       const armorRows = Object.values(ARMORS)
         .filter((a) => a.allowedClasses.includes(cls) && a.costGp > 0)
         .map((a) => {
-          const equipped = targetHero.armorId === a.id;
+          const equipped =
+            targetHero.armorId === a.id &&
+            (targetHero.armorMagicBonus ?? 0) === 0 &&
+            !targetHero.armorDisplayName;
           const cost = this.controller.getOutfitterPrice(a.costGp);
+          const canAfford = availGp >= cost;
           return `
             <div class="town-row">
               <div class="town-row-info">
                 <span class="town-row-title">${a.name} (AC ${a.baseAc}, ${a.weightCn} cn)</span>
-                <span class="town-row-sub">${equipped ? 'Currently worn' : 'Classic B/X armor'}</span>
+                <span class="town-row-sub">${equipped ? `Currently worn by ${esc(targetHero.name)}` : 'Classic B/X armor'}</span>
               </div>
-              <button type="button" class="btn btn-sm" data-action="buy-gear" data-slot="armor" data-item-id="${a.id}" data-member-id="${targetHero.id}" ${equipped || this.controller.getAvailableTownGp() < cost ? 'disabled' : ''}>${equipped ? 'Owned' : `${cost} GP`}</button>
+              <div class="outfitter-gear-actions">
+                <button type="button" class="btn btn-sm" data-action="buy-gear" data-dest="pack" data-slot="armor" data-item-id="${a.id}" data-member-id="${targetHero.id}" ${!canAfford ? 'disabled' : ''} title="Buy ${a.name} (${cost} GP) straight into Expedition Pack without changing worn armor">To Pack</button>
+                <button type="button" class="btn btn-sm ${!equipped && canAfford ? 'btn-gold' : ''}" data-action="buy-gear" data-dest="equip" data-slot="armor" data-item-id="${a.id}" data-member-id="${targetHero.id}" ${equipped || !canAfford ? 'disabled' : ''} title="${equipped ? `${esc(targetHero.name)} is already wearing this` : `Buy & wear on ${esc(targetHero.name)} (previous armor moves safely to Pack)`}">${equipped ? 'Worn' : `Equip ${cost}g`}</button>
+              </div>
             </div>
           `;
         })
         .join('');
 
       const shieldCost = this.controller.getOutfitterPrice(10);
+      const canAffordShield = availGp >= shieldCost;
       const shieldRow = CLASS_META[cls].canUseShield
         ? `
           <div class="town-row">
             <div class="town-row-info">
               <span class="town-row-title">Shield (+1 AC, 60 cn)</span>
-              <span class="town-row-sub">${targetHero.hasShield ? 'Carried' : 'Works with one-handed weapons'}</span>
+              <span class="town-row-sub">${targetHero.hasShield ? `Carried by ${esc(targetHero.name)}` : 'Works with one-handed weapons'}</span>
             </div>
-            <button type="button" class="btn btn-sm" data-action="buy-gear" data-slot="shield" data-item-id="shield" data-member-id="${targetHero.id}" ${targetHero.hasShield || this.controller.getAvailableTownGp() < shieldCost ? 'disabled' : ''}>${targetHero.hasShield ? 'Owned' : `${shieldCost} GP`}</button>
+            <div class="outfitter-gear-actions">
+              <button type="button" class="btn btn-sm" data-action="buy-gear" data-dest="pack" data-slot="shield" data-item-id="shield" data-member-id="${targetHero.id}" ${!canAffordShield ? 'disabled' : ''} title="Buy a spare Shield (${shieldCost} GP) straight into Expedition Pack">To Pack</button>
+              <button type="button" class="btn btn-sm ${!targetHero.hasShield && canAffordShield ? 'btn-gold' : ''}" data-action="buy-gear" data-dest="equip" data-slot="shield" data-item-id="shield" data-member-id="${targetHero.id}" ${targetHero.hasShield || !canAffordShield ? 'disabled' : ''} title="${targetHero.hasShield ? `${esc(targetHero.name)} already carries a shield` : `Buy & equip Shield on ${esc(targetHero.name)}`}">${targetHero.hasShield ? 'Carried' : `Equip ${shieldCost}g`}</button>
+            </div>
           </div>
         `
         : '';
@@ -5978,6 +6054,11 @@ export class HudController {
       ? `
       <div class="section-title">Mundane Arms &amp; Armor</div>
       <div class="gear-hero-picker">${heroButtons || '<span class="town-row-sub">Recruit a hero in the Tavern first.</span>'}</div>
+      ${
+        targetHero
+          ? `<div class="outfitter-buy-hint">Outfitting <strong>${esc(targetHero.name)}</strong> — <strong>Equip</strong> moves replaced gear safely to Backup or Pack (never lost or auto-sold), or click <strong>To Pack</strong> to buy into inventory.</div>`
+          : ''
+      }
       ${gearRows}
     `
       : '';
@@ -7196,7 +7277,8 @@ export class HudController {
 
   private renderTownActionHints(): void {
     const state = this.controller.state;
-    const readyLevels = state.party.filter((m) => canLevelUp(m)).length;
+    const readyHeroes = state.party.filter((m) => canLevelUp(m));
+    const readyLevels = readyHeroes.length;
     const near = this.controller.getNearbyTownInteraction();
     const insideBid = this.controller.getCurrentBuildingId();
     const interactBtn = near
@@ -7205,14 +7287,16 @@ export class HudController {
     const exitBtn = insideBid
       ? `<button type="button" class="btn" data-action="exit-building">&larr; Exit Building [Esc]</button>`
       : '';
+    const rightActionBtn =
+      readyLevels > 0
+        ? `<button type="button" class="btn btn-gold" data-action="level-up" data-member-id="${readyHeroes[0].id}" title="Level up ${esc(readyHeroes[0].name)} now!">★ Level Up (${readyLevels})!</button>`
+        : `<button type="button" class="btn" data-action="town-view" data-view="overview">Town Square</button>`;
     this.actionBarEl.classList.remove('combat-grid');
     this.actionBarEl.innerHTML = `
       ${interactBtn}
       ${exitBtn}
       <button type="button" class="btn" data-action="open-sheet">Pack &amp; Spells (${state.pack.length})</button>
-      <button type="button" class="btn ${readyLevels > 0 ? 'btn-gold' : ''}" data-action="town-view" data-view="overview">
-        ${readyLevels > 0 ? `Level Up (${readyLevels})!` : 'Town Square'}
-      </button>
+      ${rightActionBtn}
     `;
   }
 
@@ -7543,6 +7627,11 @@ export class HudController {
         allowedHint = ' · Shield users';
       } else if (item.category === 'ring' || item.category === 'trinket') {
         canSelectedUse = member.kind === 'hero';
+        allowedHint = ' · Heroes only';
+      } else if (item.category === 'potion') {
+        if (member.kind === 'hireling') {
+          allowedHint = ' · Hirelings can drink';
+        }
       } else if (item.category === 'scroll' && item.spellId) {
         const spDef = SPELLS[item.spellId];
         if (spDef?.school === 'divine') {
@@ -7597,7 +7686,9 @@ export class HudController {
                         : 'Quest Relic'
                       : canSelectedUse
                         ? 'Equip'
-                        : 'Class Blocked';
+                        : member.kind === 'hireling'
+                          ? 'Hireling Fixed'
+                          : 'Class Blocked';
               const traitLabel = item.identified && item.trait ? getItemTraitLabel(item.trait) : '';
               const itemStatLine = this.describeItemCombatStats(item);
               const canSell =
@@ -7821,12 +7912,25 @@ export class HudController {
               ? `<span class="sheet-mini-tag">CARRIER</span>`
               : '';
 
+    const isHireling = member.kind === 'hireling';
+    const hirelingPromoHint =
+      isHireling && member.hirelingRole !== 'warhound'
+        ? ` Survive 3 delves (${member.delvesSurvived ?? 0}/3) to promote ${esc(member.name)} into a full Lv 1 Hero who can equip gear!`
+        : '';
+    const hirelingBannerHtml = isHireling
+      ? `<div class="sheet-hireling-banner">
+          <strong>Hireling Equipment Rules:</strong> ${esc(member.name)} carries fixed role gear (<strong>${esc(weaponLabel)}</strong> / <strong>${esc(armorLabel)}</strong>) and <strong>cannot equip</strong> weapons, armor, shields, rings, relics, or scrolls. Hirelings <strong>can drink Potions</strong> from the Pack.${hirelingPromoHint}
+        </div>`
+      : '';
+
     const equipmentGridHtml = `
+      ${hirelingBannerHtml}
       <div class="sheet-equip-grid">
         <div class="sheet-equip-slot">
           <div>
             <div class="sheet-equip-kicker">
               <span>Main Hand</span>
+              ${isHireling ? '<span class="sheet-mini-tag">FIXED</span>' : ''}
               ${(member.weaponMagicBonus ?? 0) > 0 ? `<span class="sheet-mini-tag magic">+${member.weaponMagicBonus}</span>` : ''}
               ${weapon.twoHanded ? '<span class="sheet-mini-tag">2H</span>' : ''}
             </div>
@@ -7834,19 +7938,24 @@ export class HudController {
             <div class="sheet-equip-sub">${weapon.damageDice}d${weapon.damageSides}${(member.weaponMagicBonus ?? 0) > 0 ? `+${member.weaponMagicBonus}` : ''}${weapon.range > 1 ? ` · Rng ${weapon.range}` : ' · Melee'} · ATK ${formatMod(getMemberAttackBonus(member, false, holdingTorch))}</div>
             ${mainWeaponTraitLabel ? `<div class="sheet-trait-line ${member.weaponCursed ? 'cursed' : ''}">✦ ${esc(mainWeaponTraitLabel)}</div>` : ''}
           </div>
-          <div class="sheet-equip-actions">
-            <button type="button" class="btn btn-sm" data-action="swap-weapon" data-member-id="${member.id}" ${!backup ? 'disabled' : ''}>Swap [Q]</button>
-            <button type="button" class="btn btn-sm" data-action="unequip-slot" data-slot="weapon" data-member-id="${member.id}" ${!backup ? 'disabled' : ''} title="Move main weapon to Pack &amp; draw backup">To Pack</button>
-          </div>
+          ${
+            !isHireling
+              ? `<div class="sheet-equip-actions">
+                  <button type="button" class="btn btn-sm" data-action="swap-weapon" data-member-id="${member.id}" ${!backup ? 'disabled' : ''}>Swap [Q]</button>
+                  <button type="button" class="btn btn-sm" data-action="unequip-slot" data-slot="weapon" data-member-id="${member.id}" ${!backup ? 'disabled' : ''} title="Move main weapon to Pack &amp; draw backup">To Pack</button>
+                </div>`
+              : ''
+          }
         </div>
 
-        <div class="sheet-equip-slot ${shieldStowedByTorch || shieldStowedBy2H ? 'warn' : shieldActive ? 'active-glow' : ''}">
+        <div class="sheet-equip-slot ${isHireling && !holdingTorch ? 'hireling-locked' : shieldStowedByTorch || shieldStowedBy2H ? 'warn' : shieldActive ? 'active-glow' : ''}">
           <div>
             <div class="sheet-equip-kicker">
               <span>Off Hand</span>
               ${shieldBadge}
+              ${isHireling && !holdingTorch ? '<span class="sheet-mini-tag">LOCKED</span>' : ''}
             </div>
-            <div class="sheet-equip-name ${!holdingTorch && !member.hasShield ? 'empty' : ''}">${holdingTorch && !member.hasShield ? 'Lit Torch' : member.hasShield ? esc(shieldLabel) : 'Empty'}</div>
+            <div class="sheet-equip-name ${!holdingTorch && !member.hasShield ? 'empty' : ''}">${holdingTorch && !member.hasShield ? 'Lit Torch' : member.hasShield ? esc(shieldLabel) : isHireling ? 'Unavailable' : 'Empty'}</div>
             <div class="sheet-equip-sub">${
               shieldActive
                 ? `Active (+${shieldBonusTotal} AC).`
@@ -7854,73 +7963,83 @@ export class HudController {
                   ? 'Shield stowed while holding torch!'
                   : holdingTorch
                     ? `Carrying party torch${weapon.twoHanded ? ' (-2 ATK on 2H!)' : ''}.`
-                    : shieldStowedBy2H
-                      ? 'Stowed while wielding 2H weapon.'
-                      : member.heroClass && !CLASS_META[member.heroClass].canUseShield
-                        ? `${CLASS_META[member.heroClass].label} cannot use shields.`
-                        : 'Equip a shield or carry the torch.'
+                    : isHireling
+                      ? 'Hirelings cannot equip shields.'
+                      : shieldStowedBy2H
+                        ? 'Stowed while wielding 2H weapon.'
+                        : member.heroClass && !CLASS_META[member.heroClass].canUseShield
+                          ? `${CLASS_META[member.heroClass].label} cannot use shields.`
+                          : 'Equip a shield or carry the torch.'
             }</div>
           </div>
-          <div class="sheet-equip-actions">
-            ${
-              member.kind === 'hero' && !this.controller.hasActiveTorchbearer() && !holdingTorch && !designatedTorchCarrier
-                ? `<button type="button" class="btn btn-sm ${hasAnyTorch ? 'btn-gold' : ''}" data-action="set-torch-carrier" data-member-id="${member.id}" ${hasAnyTorch ? '' : 'disabled'} title="${hasAnyTorch ? `Have ${esc(member.name)} carry the party torch in their off-hand` : 'No torches available'}">Hold Torch</button>`
-                : ''
-            }
-            ${member.hasShield ? `<button type="button" class="btn btn-sm" data-action="unequip-slot" data-slot="shield" data-member-id="${member.id}">Unequip</button>` : ''}
-          </div>
+          ${
+            !isHireling
+              ? `<div class="sheet-equip-actions">
+                  ${
+                    !this.controller.hasActiveTorchbearer() && !holdingTorch && !designatedTorchCarrier
+                      ? `<button type="button" class="btn btn-sm ${hasAnyTorch ? 'btn-gold' : ''}" data-action="set-torch-carrier" data-member-id="${member.id}" ${hasAnyTorch ? '' : 'disabled'} title="${hasAnyTorch ? `Have ${esc(member.name)} carry the party torch in their off-hand` : 'No torches available'}">Hold Torch</button>`
+                      : ''
+                  }
+                  ${member.hasShield ? `<button type="button" class="btn btn-sm" data-action="unequip-slot" data-slot="shield" data-member-id="${member.id}">Unequip</button>` : ''}
+                </div>`
+              : ''
+          }
         </div>
 
-        <div class="sheet-equip-slot">
+        <div class="sheet-equip-slot ${isHireling ? 'hireling-locked' : ''}">
           <div>
             <div class="sheet-equip-kicker">
               <span>Backup [Q]</span>
+              ${isHireling ? '<span class="sheet-mini-tag">LOCKED</span>' : ''}
               ${backup && (member.backupWeaponMagicBonus ?? 0) > 0 ? `<span class="sheet-mini-tag magic">+${member.backupWeaponMagicBonus}</span>` : ''}
             </div>
-            <div class="sheet-equip-name ${!backupLabel ? 'empty' : ''}">${backupLabel ? esc(backupLabel) : 'Empty'}</div>
-            <div class="sheet-equip-sub">${backup ? `${backup.damageDice}d${backup.damageSides}${(member.backupWeaponMagicBonus ?? 0) > 0 ? `+${member.backupWeaponMagicBonus}` : ''}${backup.range > 1 ? ` · Rng ${backup.range}` : ' · Melee'}${backup.twoHanded ? ' · 2H' : ''}` : 'Quick-swap weapon slot.'}</div>
+            <div class="sheet-equip-name ${!backupLabel ? 'empty' : ''}">${backupLabel ? esc(backupLabel) : isHireling ? 'Unavailable' : 'Empty'}</div>
+            <div class="sheet-equip-sub">${backup ? `${backup.damageDice}d${backup.damageSides}${(member.backupWeaponMagicBonus ?? 0) > 0 ? `+${member.backupWeaponMagicBonus}` : ''}${backup.range > 1 ? ` · Rng ${backup.range}` : ' · Melee'}${backup.twoHanded ? ' · 2H' : ''}` : isHireling ? 'Hirelings cannot equip backup weapons.' : 'Quick-swap weapon slot.'}</div>
             ${backup && backupWeaponTraitLabel ? `<div class="sheet-trait-line ${member.backupWeaponCursed ? 'cursed' : ''}">✦ ${esc(backupWeaponTraitLabel)}</div>` : ''}
           </div>
-          ${backup ? `<div class="sheet-equip-actions"><button type="button" class="btn btn-sm" data-action="unequip-slot" data-slot="backup" data-member-id="${member.id}">To Pack</button></div>` : ''}
+          ${!isHireling && backup ? `<div class="sheet-equip-actions"><button type="button" class="btn btn-sm" data-action="unequip-slot" data-slot="backup" data-member-id="${member.id}">To Pack</button></div>` : ''}
         </div>
 
         <div class="sheet-equip-slot ${member.armorId !== 'unarmored' ? 'active-glow' : ''}">
           <div>
             <div class="sheet-equip-kicker">
               <span>Armor</span>
+              ${isHireling ? '<span class="sheet-mini-tag">FIXED</span>' : ''}
               ${member.armorId !== 'unarmored' ? `<span class="sheet-mini-tag" style="color:var(--accent-green);border-color:var(--accent-green)">AC ${armor.baseAc + (member.armorMagicBonus ?? 0)}</span>` : ''}
             </div>
             <div class="sheet-equip-name">${esc(armorLabel)}</div>
-            <div class="sheet-equip-sub">${armor.weightCn} cn${member.armorId === 'plate' ? ' · Heavy (3 MV)' : ''}</div>
+            <div class="sheet-equip-sub">${armor.weightCn} cn${member.armorId === 'plate' ? ' · Heavy (3 MV)' : ''}${isHireling ? ' · Fixed role armor' : ''}</div>
             ${armorTraitLabel ? `<div class="sheet-trait-line">✦ ${esc(armorTraitLabel)}</div>` : ''}
           </div>
-          ${member.armorId !== 'unarmored' ? `<div class="sheet-equip-actions"><button type="button" class="btn btn-sm" data-action="unequip-slot" data-slot="armor" data-member-id="${member.id}">Unequip</button></div>` : ''}
+          ${!isHireling && member.armorId !== 'unarmored' ? `<div class="sheet-equip-actions"><button type="button" class="btn btn-sm" data-action="unequip-slot" data-slot="armor" data-member-id="${member.id}">Unequip</button></div>` : ''}
         </div>
 
-        <div class="sheet-equip-slot">
+        <div class="sheet-equip-slot ${isHireling ? 'hireling-locked' : ''}">
           <div>
             <div class="sheet-equip-kicker">
               <span>Ring</span>
+              ${isHireling ? '<span class="sheet-mini-tag">LOCKED</span>' : ''}
               ${ringLabel && (member.ringBonusAc ?? 0) > 0 ? `<span class="sheet-mini-tag magic">+${member.ringBonusAc} AC</span>` : ''}
             </div>
-            <div class="sheet-equip-name ${!ringLabel ? 'empty' : ''}">${ringLabel ? esc(ringLabel) : 'Empty'}</div>
-            <div class="sheet-equip-sub">${ringLabel ? ((member.ringBonusAc ?? 0) > 0 ? `Grants +${member.ringBonusAc} AC.` : 'Actively attuned.') : 'Equip magical rings from Pack.'}</div>
+            <div class="sheet-equip-name ${!ringLabel ? 'empty' : ''}">${ringLabel ? esc(ringLabel) : isHireling ? 'Unavailable' : 'Empty'}</div>
+            <div class="sheet-equip-sub">${ringLabel ? ((member.ringBonusAc ?? 0) > 0 ? `Grants +${member.ringBonusAc} AC.` : 'Actively attuned.') : isHireling ? 'Hirelings cannot wear rings.' : 'Equip magical rings from Pack.'}</div>
             ${ringLabel && ringTraitLabel ? `<div class="sheet-trait-line">✦ ${esc(ringTraitLabel)}</div>` : ''}
           </div>
-          ${ringLabel ? `<div class="sheet-equip-actions"><button type="button" class="btn btn-sm" data-action="unequip-slot" data-slot="ring" data-member-id="${member.id}">Unequip</button></div>` : ''}
+          ${!isHireling && ringLabel ? `<div class="sheet-equip-actions"><button type="button" class="btn btn-sm" data-action="unequip-slot" data-slot="ring" data-member-id="${member.id}">Unequip</button></div>` : ''}
         </div>
 
-        <div class="sheet-equip-slot">
+        <div class="sheet-equip-slot ${isHireling ? 'hireling-locked' : ''}">
           <div>
             <div class="sheet-equip-kicker">
               <span>Boots / Relic</span>
+              ${isHireling ? '<span class="sheet-mini-tag">LOCKED</span>' : ''}
               ${trinketLabel && (member.trinketBonusAc ?? 0) > 0 ? `<span class="sheet-mini-tag magic">+${member.trinketBonusAc} AC</span>` : ''}
             </div>
-            <div class="sheet-equip-name ${!trinketLabel ? 'empty' : ''}">${trinketLabel ? esc(trinketLabel) : 'Empty'}</div>
-            <div class="sheet-equip-sub">${trinketLabel ? ((member.trinketBonusAc ?? 0) > 0 ? `Grants +${member.trinketBonusAc} AC.` : 'Actively equipped.') : 'Utility relics &amp; boots.'}</div>
+            <div class="sheet-equip-name ${!trinketLabel ? 'empty' : ''}">${trinketLabel ? esc(trinketLabel) : isHireling ? 'Unavailable' : 'Empty'}</div>
+            <div class="sheet-equip-sub">${trinketLabel ? ((member.trinketBonusAc ?? 0) > 0 ? `Grants +${member.trinketBonusAc} AC.` : 'Actively equipped.') : isHireling ? 'Hirelings cannot equip relics or boots.' : 'Utility relics &amp; boots.'}</div>
             ${trinketLabel && trinketTraitLabel ? `<div class="sheet-trait-line">✦ ${esc(trinketTraitLabel)}</div>` : ''}
           </div>
-          ${trinketLabel ? `<div class="sheet-equip-actions"><button type="button" class="btn btn-sm" data-action="unequip-slot" data-slot="trinket" data-member-id="${member.id}">Unequip</button></div>` : ''}
+          ${!isHireling && trinketLabel ? `<div class="sheet-equip-actions"><button type="button" class="btn btn-sm" data-action="unequip-slot" data-slot="trinket" data-member-id="${member.id}">Unequip</button></div>` : ''}
         </div>
       </div>
       ${
@@ -8373,6 +8492,14 @@ export class HudController {
           this.render();
           if (this.mobileMenuEl.open) this.renderMobileMenuDialog();
           break;
+        case 'test-sfx':
+          if (sfx.muted || sfx.volume <= 0) {
+            sfx.setVolume(0.7);
+            this.render();
+            if (this.mobileMenuEl.open) this.renderMobileMenuDialog();
+          }
+          sfx.play('chest');
+          break;
         case 'toggle-crt':
           this.onToggleCrt?.();
           this.render();
@@ -8761,13 +8888,18 @@ export class HudController {
           const v = target.dataset.view as 'overview' | 'quests' | 'map' | undefined;
           if (v) {
             if (v === 'map') {
+              this.toggleMobileDrawer(false);
               this.controller.enterOverworld();
             } else if (v === 'quests') {
+              this.toggleMobileDrawer(false);
               this.openQuestJournal();
             } else if (v === 'overview' && this.controller.getCurrentBuildingId()) {
               this.controller.exitTownBuilding();
             } else {
               this.setTownView({ kind: v });
+              if (window.matchMedia('(max-width: 860px)').matches) {
+                this.toggleMobileDrawer(true);
+              }
             }
           }
           break;
@@ -9138,6 +9270,7 @@ export class HudController {
           if (target.dataset.memberId) {
             const report = this.controller.levelUpHero(target.dataset.memberId);
             if (report) {
+              this.toggleMobileDrawer(false);
               this.openLevelUpDialog(report);
             }
           }
@@ -9487,11 +9620,12 @@ export class HudController {
           break;
         }
         case 'buy-gear': {
-          const memberId = target.dataset.memberId;
+          const memberId = target.dataset.memberId ?? '';
           const slot = target.dataset.slot as 'weapon' | 'armor' | 'shield';
           const itemId = target.dataset.itemId;
-          if (memberId && slot && itemId) {
-            this.controller.buyEquipmentForMember(memberId, slot, itemId);
+          const dest = target.dataset.dest === 'pack' ? 'pack' : 'equip';
+          if (slot && itemId && (dest === 'pack' || memberId)) {
+            this.controller.buyEquipmentForMember(memberId, slot, itemId, dest);
           }
           break;
         }

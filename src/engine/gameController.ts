@@ -11210,7 +11210,7 @@ export class GameController {
 
     // Equip Weapons, Armor, Shields, Rings
     if (member.kind !== 'hero' || !member.heroClass) {
-      const msg = `${member.name} (Hireling) cannot attune to magic gear — pick a Hero tab above!`;
+      const msg = `${member.name} (Hireling) carries fixed role gear and cannot equip weapons, armor, shields, rings, or relics — only Potions!`;
       this.addLog(msg, 'warn');
       this.emit();
       return { ok: false, message: msg, tone: 'warn' };
@@ -11420,6 +11420,13 @@ export class GameController {
   ): { ok: boolean; message: string; tone: 'good' | 'warn' | 'magic' } {
     const member = this.state.party.find((m) => m.id === memberId && m.alive);
     if (!member) return { ok: false, message: 'Hero not found.', tone: 'warn' };
+    if (member.kind === 'hireling') {
+      return {
+        ok: false,
+        message: `${member.name} is a hireling with fixed role gear — it cannot be unequipped or swapped.`,
+        tone: 'warn',
+      };
+    }
 
     if (slot === 'shield') {
       if (!member.hasShield) return { ok: false, message: 'No shield equipped.', tone: 'warn' };
@@ -11862,8 +11869,83 @@ export class GameController {
   public buyEquipmentForMember(
     memberId: string,
     slot: 'weapon' | 'armor' | 'shield',
-    itemId: string
+    itemId: string,
+    dest: 'equip' | 'pack' = 'equip'
   ): void {
+    // Buy directly into Expedition Pack without touching any hero's equipped slots!
+    if (dest === 'pack') {
+      if (slot === 'shield') {
+        const cost = this.getOutfitterPrice(10);
+        if (!this.spendTownGold(cost)) {
+          this.addLog(`Need ${cost} GP for a Shield.`, 'warn');
+          this.emit();
+          return;
+        }
+        this.state.pack.push({
+          id: makeId('item'),
+          category: 'shield',
+          templateId: 'shield',
+          name: 'Shield',
+          identified: true,
+          weightCn: 60,
+          valueGp: 10,
+        });
+        sfx.play('chest');
+        this.addLog(`Bought Shield (${cost} GP) — stored in Expedition Pack.`, 'good');
+        this.emit();
+        return;
+      }
+      if (slot === 'weapon') {
+        const w = WEAPONS[itemId];
+        if (!w) return;
+        const cost = this.getOutfitterPrice(w.costGp);
+        if (!this.spendTownGold(cost)) {
+          this.addLog(`Need ${cost} GP for ${w.name}.`, 'warn');
+          this.emit();
+          return;
+        }
+        this.state.pack.push({
+          id: makeId('item'),
+          category: 'weapon',
+          templateId: w.id,
+          name: w.name,
+          identified: true,
+          magicBonus: 0,
+          trait: w.trait,
+          weightCn: w.weightCn,
+          valueGp: w.costGp,
+        });
+        sfx.play('chest');
+        this.addLog(`Bought ${w.name} (${cost} GP) — stored in Expedition Pack.`, 'good');
+        this.emit();
+        return;
+      }
+      if (slot === 'armor') {
+        const a = ARMORS[itemId];
+        if (!a) return;
+        const cost = this.getOutfitterPrice(a.costGp);
+        if (!this.spendTownGold(cost)) {
+          this.addLog(`Need ${cost} GP for ${a.name}.`, 'warn');
+          this.emit();
+          return;
+        }
+        this.state.pack.push({
+          id: makeId('item'),
+          category: 'armor',
+          templateId: a.id,
+          name: a.name,
+          identified: true,
+          magicBonus: 0,
+          weightCn: a.weightCn,
+          valueGp: a.costGp,
+        });
+        sfx.play('chest');
+        this.addLog(`Bought ${a.name} (${cost} GP) — stored in Expedition Pack.`, 'good');
+        this.emit();
+        return;
+      }
+    }
+
     const member = this.state.party.find((m) => m.id === memberId && m.alive && m.kind === 'hero');
     if (!member || !member.heroClass) return;
 
@@ -11881,6 +11963,9 @@ export class GameController {
         return;
       }
       member.hasShield = true;
+      member.shieldMagicBonus = 0;
+      member.shieldDisplayName = undefined;
+      sfx.play('chest');
       this.addLog(`${member.name} equips a Shield (${cost} GP, AC now ${getMemberAc(member)}).`, 'good');
       this.emit();
       return;
@@ -11893,13 +11978,7 @@ export class GameController {
         this.emit();
         return;
       }
-      if (member.weaponId === w.id) return;
-      const cost = this.getOutfitterPrice(w.costGp);
-      if (!this.spendTownGold(cost)) {
-        this.addLog(`Need ${cost} GP for ${w.name}.`, 'warn');
-        this.emit();
-        return;
-      }
+      if (member.weaponId === w.id && (member.weaponMagicBonus ?? 0) === 0 && !member.weaponDisplayName) return;
       if (member.weaponCursed) {
         this.addLog(
           `CURSED! ${member.name} cannot drop ${member.weaponDisplayName ?? 'their cursed weapon'} — visit the Chapel for Remove Curse!`,
@@ -11908,15 +11987,48 @@ export class GameController {
         this.emit();
         return;
       }
+      const cost = this.getOutfitterPrice(w.costGp);
+      if (!this.spendTownGold(cost)) {
+        this.addLog(`Need ${cost} GP for ${w.name}.`, 'warn');
+        this.emit();
+        return;
+      }
+      let displacedBackupName: string | null = null;
+      if (member.backupWeaponId && WEAPONS[member.backupWeaponId]) {
+        const oldB = WEAPONS[member.backupWeaponId];
+        const bBonus = member.backupWeaponMagicBonus ?? 0;
+        const bName =
+          member.backupWeaponDisplayName ??
+          (bBonus > 0 ? `${oldB.name} +${bBonus}` : oldB.name);
+        displacedBackupName = bName;
+        this.state.pack.push({
+          id: makeId('item'),
+          category: 'weapon',
+          templateId: oldB.id,
+          name: bName,
+          identified: true,
+          magicBonus: bBonus,
+          trait: member.backupWeaponTrait ?? oldB.trait,
+          cursed: member.backupWeaponCursed,
+          weightCn: oldB.weightCn,
+          valueGp: bBonus > 0 ? Math.max(oldB.costGp, bBonus * 1200) : oldB.costGp,
+        });
+      }
       member.backupWeaponId = member.weaponId;
       member.backupWeaponMagicBonus = member.weaponMagicBonus ?? 0;
       member.backupWeaponDisplayName = member.weaponDisplayName;
       member.backupWeaponTrait = member.weaponTrait;
+      member.backupWeaponCursed = member.weaponCursed;
       member.weaponId = w.id;
       member.weaponMagicBonus = 0;
       member.weaponDisplayName = undefined;
       member.weaponTrait = w.trait;
-      this.addLog(`${member.name} equips ${w.name} (${cost} GP, previous moved to backup).`, 'good');
+      member.weaponCursed = false;
+      sfx.play('chest');
+      const movedNote = displacedBackupName
+        ? `previous moved to Backup; ${displacedBackupName} stored safely in Pack`
+        : 'previous moved to Backup';
+      this.addLog(`${member.name} equips ${w.name} (${cost} GP — ${movedNote}).`, 'good');
       this.emit();
       return;
     }
@@ -11928,15 +12040,40 @@ export class GameController {
         this.emit();
         return;
       }
-      if (member.armorId === a.id) return;
+      if (member.armorId === a.id && (member.armorMagicBonus ?? 0) === 0 && !member.armorDisplayName) return;
       const cost = this.getOutfitterPrice(a.costGp);
       if (!this.spendTownGold(cost)) {
         this.addLog(`Need ${cost} GP for ${a.name}.`, 'warn');
         this.emit();
         return;
       }
+      let oldArmorName: string | null = null;
+      if (member.armorId && member.armorId !== 'unarmored' && ARMORS[member.armorId]) {
+        const oldA = ARMORS[member.armorId];
+        const aBonus = member.armorMagicBonus ?? 0;
+        const aName =
+          member.armorDisplayName ??
+          (aBonus > 0 ? `${oldA.name} +${aBonus}` : oldA.name);
+        oldArmorName = aName;
+        this.state.pack.push({
+          id: makeId('item'),
+          category: 'armor',
+          templateId: oldA.id,
+          name: aName,
+          identified: true,
+          magicBonus: aBonus,
+          trait: member.armorTrait,
+          weightCn: oldA.weightCn,
+          valueGp: aBonus > 0 ? Math.max(oldA.costGp, aBonus * 1400) : oldA.costGp,
+        });
+      }
       member.armorId = a.id;
-      this.addLog(`${member.name} dons ${a.name} (${cost} GP, AC now ${getMemberAc(member)}).`, 'good');
+      member.armorMagicBonus = 0;
+      member.armorDisplayName = undefined;
+      member.armorTrait = undefined;
+      sfx.play('chest');
+      const movedNote = oldArmorName ? `, ${oldArmorName} moved safely to Pack` : '';
+      this.addLog(`${member.name} dons ${a.name} (${cost} GP, AC now ${getMemberAc(member)}${movedNote}).`, 'good');
       this.emit();
     }
   }

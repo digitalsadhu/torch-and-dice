@@ -55,6 +55,7 @@ interface TrackDef {
 }
 
 const BGM_MUTE_KEY = 'torch_and_dice_bgm_muted';
+const BGM_VOL_KEY = 'torch_and_dice_bgm_volume';
 
 function midiToFreq(midi: number): number {
   return 440 * Math.pow(2, (midi - 69) / 12);
@@ -565,11 +566,17 @@ export class FantasyMusicEngine {
   private timerId: number | null = null;
   private unlocked = false;
   public muted = false;
+  public volume = 0.7;
 
   constructor() {
     try {
       const saved = localStorage.getItem(BGM_MUTE_KEY);
       if (saved === '1') this.muted = true;
+      const savedVol = localStorage.getItem(BGM_VOL_KEY);
+      if (savedVol !== null) {
+        const parsed = Number(savedVol);
+        if (Number.isFinite(parsed)) this.volume = Math.max(0, Math.min(1, parsed));
+      }
     } catch {
       // Ignore storage access errors
     }
@@ -599,6 +606,48 @@ export class FantasyMusicEngine {
     } else if (state) {
       this.syncToGameState(state);
     }
+  }
+
+  private getTargetGain(): number {
+    return this.muted || this.volume <= 0 ? 0.0001 : Math.max(0.0001, 0.92 * this.volume);
+  }
+
+  public setVolume(v: number): number {
+    const clamped = Math.max(0, Math.min(1, Math.round(v * 100) / 100));
+    this.volume = clamped;
+    try {
+      localStorage.setItem(BGM_VOL_KEY, String(clamped));
+    } catch {
+      // Ignore
+    }
+    if (clamped <= 0) {
+      if (!this.muted) {
+        this.muted = true;
+        try {
+          localStorage.setItem(BGM_MUTE_KEY, '1');
+        } catch {
+          // Ignore
+        }
+        this.stopScheduler();
+      }
+      if (this.masterGain && this.ctx) {
+        this.masterGain.gain.setTargetAtTime(0.0001, this.ctx.currentTime, 0.05);
+      }
+    } else {
+      if (this.muted) {
+        this.muted = false;
+        try {
+          localStorage.setItem(BGM_MUTE_KEY, '0');
+        } catch {
+          // Ignore
+        }
+        this.unlocked = true;
+        this.ensureStarted();
+      } else if (this.masterGain && this.ctx) {
+        this.masterGain.gain.setTargetAtTime(this.getTargetGain(), this.ctx.currentTime, 0.05);
+      }
+    }
+    return this.volume;
   }
 
   public toggleMute(): boolean {
@@ -710,7 +759,7 @@ export class FantasyMusicEngine {
       comp.release.setValueAtTime(0.18, this.ctx.currentTime);
 
       this.masterGain = this.ctx.createGain();
-      this.masterGain.gain.setValueAtTime(0.92, this.ctx.currentTime);
+      this.masterGain.gain.setValueAtTime(this.getTargetGain(), this.ctx.currentTime);
 
       this.dryBus = this.ctx.createGain();
       this.dryBus.gain.setValueAtTime(0.82, this.ctx.currentTime);
@@ -773,7 +822,7 @@ export class FantasyMusicEngine {
   private ensureStarted(): void {
     const ctx = this.getCtx();
     if (!ctx || !this.masterGain) return;
-    this.masterGain.gain.setTargetAtTime(0.92, ctx.currentTime, 0.12);
+    this.masterGain.gain.setTargetAtTime(this.getTargetGain(), ctx.currentTime, 0.12);
     if (this.currentTrack !== this.desiredTrack || this.timerId === null) {
       this.switchTrack(this.desiredTrack);
     }
@@ -787,8 +836,9 @@ export class FantasyMusicEngine {
     this.nextNoteTime = ctx.currentTime + 0.1;
     const track = TRACKS[trackId];
     this.reverbGain.gain.setTargetAtTime(track.reverbSend, ctx.currentTime, 0.25);
-    this.masterGain.gain.setTargetAtTime(0.22, ctx.currentTime, 0.06);
-    this.masterGain.gain.setTargetAtTime(0.92, ctx.currentTime + 0.14, 0.14);
+    const target = this.getTargetGain();
+    this.masterGain.gain.setTargetAtTime(Math.max(0.0001, target * 0.24), ctx.currentTime, 0.06);
+    this.masterGain.gain.setTargetAtTime(target, ctx.currentTime + 0.14, 0.14);
     if (this.timerId === null) {
       this.timerId = window.setInterval(() => this.schedulerTick(), 45);
     }

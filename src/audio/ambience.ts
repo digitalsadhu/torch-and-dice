@@ -88,7 +88,7 @@ class AmbientSoundscape {
   }
 
   private tick(): void {
-    if (sfx.muted || this.scene === 'quiet') return;
+    if (sfx.muted || sfx.volume <= 0 || this.scene === 'quiet') return;
     const ctx = this.getCtx();
     if (!ctx) return;
 
@@ -115,7 +115,7 @@ class AmbientSoundscape {
     osc.frequency.setValueAtTime(base, now);
     osc.frequency.exponentialRampToValueAtTime(base * 1.45, now + 0.08);
     gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.linearRampToValueAtTime(0.024, now + 0.01);
+    gain.gain.linearRampToValueAtTime(Math.max(0.0001, 0.024 * sfx.volume), now + 0.01);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
     osc.connect(gain);
     gain.connect(ctx.destination);
@@ -139,7 +139,7 @@ class AmbientSoundscape {
       filter.type = 'bandpass';
       filter.frequency.value = 1400 + Math.random() * 1200;
       const gain = ctx.createGain();
-      gain.gain.value = 0.022;
+      gain.gain.value = Math.max(0.0001, 0.022 * sfx.volume);
       src.connect(filter);
       filter.connect(gain);
       gain.connect(ctx.destination);
@@ -162,7 +162,7 @@ class AmbientSoundscape {
     filter.frequency.value = freq;
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.linearRampToValueAtTime(vol, now + dur * 0.4);
+    gain.gain.linearRampToValueAtTime(Math.max(0.0001, vol * sfx.volume), now + dur * 0.4);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
     src.connect(filter);
     filter.connect(gain);
@@ -178,7 +178,7 @@ class AmbientSoundscape {
     osc.frequency.setValueAtTime(1180, now);
     osc.frequency.exponentialRampToValueAtTime(840, now + 0.24);
     gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.linearRampToValueAtTime(0.015, now + 0.04);
+    gain.gain.linearRampToValueAtTime(Math.max(0.0001, 0.015 * sfx.volume), now + 0.04);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.26);
     osc.connect(gain);
     gain.connect(ctx.destination);

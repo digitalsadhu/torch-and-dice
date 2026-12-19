@@ -225,27 +225,27 @@ export class TitleScreenController {
 
           <div class="section-title">1. Choose Rules Mode</div>
           <div class="title-mode-row">
-            <button type="button" class="btn ${!this.setupForgiving ? 'btn-gold active' : ''}" data-ts-action="set-mode" data-forgiving="0" style="flex:1;text-align:left;padding:8px;">
+            <button type="button" class="btn title-mode-btn ${!this.setupForgiving ? 'btn-gold active' : ''}" data-ts-action="set-mode" data-forgiving="0">
               <strong>Classic 1981 B/X</strong><br/><span style="font-size:10px;opacity:0.85;">0 HP is permanent death (unless Shield Splinters).</span>
             </button>
-            <button type="button" class="btn ${this.setupForgiving ? 'btn-gold active' : ''}" data-ts-action="set-mode" data-forgiving="1" style="flex:1;text-align:left;padding:8px;">
+            <button type="button" class="btn title-mode-btn ${this.setupForgiving ? 'btn-gold active' : ''}" data-ts-action="set-mode" data-forgiving="1">
               <strong>Learning Mode (Death’s Door)</strong><br/><span style="font-size:10px;opacity:0.85;">0 HP heroes fall Unconscious &amp; recover in Town.</span>
             </button>
           </div>
 
-          <div class="section-title" style="display:flex;align-items:center;justify-content:space-between;">
+          <div class="section-title title-section-row">
             <span>2. Starting 4-Hero Band, Origins &amp; Ambitions (+ Tom)</span>
             <button type="button" class="btn btn-sm" data-ts-action="reroll-all-origins" title="Randomize Origins, Ambitions &amp; Bios for all 4 heroes">Reroll All Origins</button>
           </div>
           <div class="title-party-editor">${partyRows}</div>
 
           <div class="section-title">3. Save Slot &amp; Optional Seed</div>
-          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;justify-content:space-between;">
-            <div style="display:flex;gap:5px;flex-wrap:wrap;">${slotBtns}</div>
-            <input type="text" class="title-input" style="max-inline-size:150px;" data-seed-input="1" value="${esc(this.setupSeedText)}" placeholder="Random Seed" />
+          <div class="title-slot-row">
+            <div style="display:flex;gap:5px;flex-wrap:wrap;min-inline-size:0;">${slotBtns}</div>
+            <input type="text" class="title-input title-seed-input" data-seed-input="1" value="${esc(this.setupSeedText)}" placeholder="Random Seed" />
           </div>
 
-          <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px;">
+          <div class="title-cta-row">
             <button type="button" class="btn" data-ts-action="back-main">Cancel</button>
             <button type="button" class="btn btn-gold" data-ts-action="launch-new">Begin Expedition (Slot ${this.setupSlot})</button>
           </div>
@@ -309,7 +309,7 @@ export class TitleScreenController {
           </div>
           <div class="section-title">Or Paste Compressed Save Code (TD1:...)</div>
           <textarea id="title-save-code-input" class="title-textarea" rows="4" placeholder="Paste TD1:... save code or raw campaign JSON here..."></textarea>
-          <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:6px;">
+          <div class="title-cta-row">
             <button type="button" class="btn btn-gold" data-ts-action="apply-save-code">Import &amp; Play (Slot ${this.setupSlot})</button>
           </div>
         </div>
