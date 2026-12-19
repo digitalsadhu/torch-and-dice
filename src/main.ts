@@ -4,6 +4,7 @@ import { saveStore } from './engine/saveStore';
 import { CanvasRenderer } from './render/canvasRenderer';
 import { HudController } from './ui/hud';
 import { TitleScreenController } from './ui/titleScreen';
+import { FeedbackReporter, installGlobalErrorBuffer } from './ui/feedbackReporter';
 import { music } from './audio/music';
 import { ambience } from './audio/ambience';
 import { CombatActionMode, SpellId } from './engine/types';
@@ -60,6 +61,7 @@ function spellToMode(spell: SpellId): CombatActionMode | null {
 }
 
 async function bootstrap(): Promise<void> {
+  installGlobalErrorBuffer();
   const canvas = document.getElementById('game-canvas') as HTMLCanvasElement | null;
   if (!canvas) throw new Error('Missing #game-canvas');
 
@@ -75,6 +77,7 @@ async function bootstrap(): Promise<void> {
 
   let hudRef: HudController | null = null;
   let titleScreenRef: TitleScreenController | null = null;
+  let feedbackRef: FeedbackReporter | null = null;
   const renderer = new CanvasRenderer(canvas, controller, (action) => {
     if (action.kind === 'building') {
       hudRef?.setTownView({ kind: 'building', buildingId: action.buildingId });
@@ -108,6 +111,9 @@ async function bootstrap(): Promise<void> {
     () => renderer.shaderFxEnabled,
     () => {
       void titleScreenRef?.show('main');
+    },
+    () => {
+      void feedbackRef?.open();
     }
   );
   hudRef = hud;
@@ -115,9 +121,19 @@ async function bootstrap(): Promise<void> {
   const titleScreen = new TitleScreenController(
     controller,
     () => hud.openFieldManual('controls'),
-    () => hud.render()
+    () => hud.render(),
+    () => {
+      void feedbackRef?.open();
+    }
   );
   titleScreenRef = titleScreen;
+
+  const feedback = new FeedbackReporter(
+    controller,
+    () => renderer.captureSnapshotDataUrl(),
+    () => titleScreen.isOpen()
+  );
+  feedbackRef = feedback;
 
   controller.onTownPanelAction = (action) => {
     if (action.kind === 'building') {
@@ -289,6 +305,7 @@ async function bootstrap(): Promise<void> {
     if (
       heldDirStack.length > 0 &&
       !titleScreen.isOpen() &&
+      !feedback.isOpen() &&
       !dialog?.open &&
       !serviceDialog?.open &&
       !chronicleDialog?.open &&
@@ -337,7 +354,7 @@ async function bootstrap(): Promise<void> {
       return;
     }
 
-    if (titleScreen.isOpen()) return;
+    if (titleScreen.isOpen() || feedback.isOpen()) return;
 
     const chronicleDialog = document.getElementById('chronicle-dialog') as HTMLDialogElement | null;
     if (chronicleDialog?.open) {

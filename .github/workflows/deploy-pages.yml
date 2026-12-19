@@ -31,6 +31,9 @@ jobs:
         run: npm ci --registry=https://registry.npmjs.org/
 
       - name: Build
+        env:
+          VITE_GIT_SHA: ${{ github.sha }}
+          VITE_FEEDBACK_ENDPOINT: ${{ vars.VITE_FEEDBACK_ENDPOINT }}
         run: npm run build
 
       - name: Setup Pages

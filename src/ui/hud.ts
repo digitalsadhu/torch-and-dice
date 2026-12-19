@@ -206,7 +206,8 @@ export class HudController {
     private isCrtEnabled?: () => boolean,
     private onToggleShaderFx?: () => boolean,
     private isShaderFxEnabled?: () => boolean,
-    private onOpenTitleScreen?: () => void
+    private onOpenTitleScreen?: () => void,
+    private onOpenFeedback?: () => void
   ) {
     this.controller.onSleepTransition = (info) => this.playSleepTransition(info);
     this.controller.onBossDefeated = (info) => this.playBossDefeatBanner(info);
@@ -1598,6 +1599,7 @@ export class HudController {
           <button type="button" class="btn ${this.isCrtEnabled?.() ? 'active' : ''}" data-action="toggle-crt">📺 CRT: ${this.isCrtEnabled?.() ? 'ON' : 'OFF'}</button>
           <button type="button" class="btn ${saveWarn}" data-action="open-save-manager">💾 Save Slot S${saveStore.getActiveSlot()}</button>
           <button type="button" class="btn" data-action="open-manual">❓ Field Manual</button>
+          <button type="button" class="btn full-span" data-action="open-feedback">🐞 Report Bug / Feedback</button>
           <button type="button" class="btn full-span" data-action="open-title">🏠 Return to Title Screen</button>
         </div>
       </div>
@@ -3030,6 +3032,7 @@ export class HudController {
         <button type="button" class="btn btn-sm top-util-btn ${!music.muted ? 'active' : ''}" data-action="toggle-bgm" title="Fantasy Soundtrack (${music.muted ? 'OFF' : `${Math.round(music.volume * 100)}%`} · ${esc(music.getCurrentTrackLabel())})">BGM</button>
         <button type="button" class="btn btn-sm top-util-btn ${!sfx.muted ? 'active' : ''}" data-action="toggle-sfx" title="Sound Effects &amp; Ambience (${sfx.muted ? 'OFF' : `${Math.round(sfx.volume * 100)}%`})">SFX</button>
         <button type="button" class="btn btn-sm top-util-btn" data-action="open-mobile-menu" title="Adjust Music &amp; SFX Volume Sliders and Display Settings">🔊</button>
+        <button type="button" class="btn btn-sm top-util-btn" data-action="open-feedback" title="Report a Bug or Send Playtest Feedback (with Screenshot &amp; Diagnostics)">🐞</button>
         <button type="button" class="btn btn-sm top-util-btn ${this.isShaderFxEnabled?.() ? 'active' : ''}" data-action="toggle-glsl" title="Toggle WebGL2 GLSL Shaders (Mist, Heat Shimmer, Bloom, Bayer Dither)">GLSL</button>
         <button type="button" class="btn btn-sm top-util-btn ${this.isCrtEnabled?.() ? 'active' : ''}" data-action="toggle-crt">CRT</button>
         <button type="button" class="btn btn-sm top-util-btn" data-action="open-manual" title="Adventurer's Field Manual & Hotkeys [?]">?</button>
@@ -3243,7 +3246,15 @@ export class HudController {
     const mom = getDelveMomentum(state.delveStreak ?? 0);
     const momClass = mom.tier >= 4 ? 'val-orange' : mom.tier >= 2 ? 'val-gold' : 'val-cyan';
     const keyCount = state.keys?.length ?? 0;
-    const keyNames = (state.keys ?? []).map((k) => k.name).join(', ');
+    const keyNames = (state.keys ?? [])
+      .map((k) => {
+        if (k.dungeonName && k.scope === 'floor' && k.floorDepth) {
+          return `${k.name} (${k.dungeonName} Fl ${k.floorDepth})`;
+        }
+        if (k.dungeonName) return `${k.name} (${k.dungeonName})`;
+        return k.name;
+      })
+      .join(', ');
 
     const heroTorchCarrier = this.controller.getHeroTorchCarrier();
     const hasRevealing = this.controller.hasPartyTrait('revealing');
@@ -3946,8 +3957,8 @@ export class HudController {
       const isSneaking = this.controller.isPartyStealthActive();
       const stealthBtn =
         thief && thiefSkills
-          ? `<button type="button" class="btn ${isSneaking ? 'active btn-gold' : ''}" data-action="toggle-stealth" title="Party Creep &amp; Thief Hide in Shadows (${thiefSkills.stealthPct}%): reveals enemy detection rings, shrinks aggro, enables Pick Pocket [V] &amp; Backstab ×${thiefSkills.backstabMult}!">[X] ${thief.stealthed ? 'Stealthed ✓' : state.partySneaking ? 'Creeping ✓' : `Stealth (${thiefSkills.stealthPct}%)`}</button>`
-          : `<button type="button" class="btn ${isSneaking ? 'active btn-gold' : ''}" data-action="toggle-stealth" title="Party Creep: reveals enemy detection rings &amp; lets any party slip past sleeping, distracted, or baited guards! Armor &amp; torchlight affect range.">[X] ${state.partySneaking ? 'Creeping ✓' : 'Creep'}</button>`;
+          ? `<button type="button" class="btn ${isSneaking ? 'active btn-gold' : ''}" data-action="toggle-stealth" title="Party-Wide Stealth (${thief.name} ${thiefSkills.stealthPct}% shadow-meld): whole party ducks into stealth, revealing crimson enemy sight outlines (stay outside to avoid combat!), plus Pick Pocket [V] &amp; Backstab ×${thiefSkills.backstabMult}!">[X] ${thief.stealthed ? 'Party Stealth ✓' : state.partySneaking ? 'Party Creep ✓' : `Party Stealth (${thiefSkills.stealthPct}%)`}</button>`
+          : `<button type="button" class="btn ${isSneaking ? 'active btn-gold' : ''}" data-action="toggle-stealth" title="Party-Wide Stealth (Creep): whole party creeps quietly, revealing crimson enemy sight outlines so you can stay outside enemy vision! Armor &amp; torchlight affect range.">[X] ${state.partySneaking ? 'Party Creep ✓' : 'Party Creep'}</button>`;
       const stoneBtn = `<button type="button" class="btn ${distAimNow === 'stone' ? 'active btn-gold' : ''}" data-action="toss-stone" title="Toss a pebble onto any visible tile (up to 6 tiles) to lure unaware guards away from chests/doors — or onto armed traps!">[G] ${distAimNow === 'stone' ? '🎯 Stone' : 'Stone'}</button>`;
       const baitBtn = `<button type="button" class="btn ${distAimNow === 'bait' ? 'active btn-gold' : ''}" data-action="toss-bait" ${state.supplies.rations <= 0 ? 'disabled' : ''} title="Toss 1 Iron Ration onto a tile (up to 5 tiles) to lure &amp; occupy beasts or hungry raiders for 6 turns while you slip past!">[Y] ${distAimNow === 'bait' ? '🎯 Bait' : `Bait (${state.supplies.rations}r)`}</button>`;
       const canDouseTorch =
@@ -8513,6 +8524,10 @@ export class HudController {
         case 'open-save-manager':
           if (this.mobileMenuEl.open) this.mobileMenuEl.close();
           void this.openSaveManagerDialog();
+          break;
+        case 'open-feedback':
+          if (this.mobileMenuEl.open) this.mobileMenuEl.close();
+          this.onOpenFeedback?.();
           break;
         case 'open-title':
           if (this.mobileMenuEl.open) this.mobileMenuEl.close();

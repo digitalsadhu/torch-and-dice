@@ -3445,6 +3445,164 @@ body {
   grid-column: 1 / -1;
 }
 
+.feedback-dialog.retro-dialog {
+  inline-size: min(560px, 94dvw);
+  max-block-size: min(90dvb, 760px);
+}
+
+.fb-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  overflow-y: auto;
+}
+
+.fb-status {
+  padding: 8px 10px;
+  font-size: 12px;
+  line-height: 1.4;
+  border: 1px solid #355075;
+  background: #141e30;
+  color: #dbe8fa;
+}
+
+.fb-status.ok {
+  border-color: var(--accent-green);
+  background: rgba(65, 191, 114, 0.14);
+  color: #aef2c4;
+}
+
+.fb-status.err {
+  border-color: var(--accent-red);
+  background: rgba(235, 86, 98, 0.14);
+  color: #ffb2b8;
+}
+
+.fb-issue-link {
+  color: var(--accent-gold);
+  font-weight: 700;
+  text-decoration: underline;
+}
+
+.fb-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-inline-size: 0;
+}
+
+.fb-label {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #9cb4d4;
+}
+
+.fb-cat-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.fb-textarea {
+  inline-size: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  min-block-size: 82px;
+  padding: 8px 10px;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.4;
+  color: #edf4ff;
+  background: #0e1420;
+  border: 1px solid #334866;
+}
+
+.fb-textarea:focus {
+  outline: 1px solid var(--accent-gold);
+  border-color: var(--accent-gold);
+}
+
+.fb-shot-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.fb-shot-btns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.fb-shot-preview-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  background: #0f1623;
+  border: 1px solid #2d3f5c;
+}
+
+.fb-shot-preview {
+  display: block;
+  max-inline-size: 100%;
+  max-block-size: 200px;
+  object-fit: contain;
+  margin-inline: auto;
+  border: 1px solid #26354d;
+  background: #070b12;
+}
+
+.fb-shot-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: #9db4d4;
+}
+
+.fb-shot-empty {
+  padding: 10px;
+  font-size: 11.5px;
+  color: #889ebc;
+  background: #101724;
+  border: 1px dashed #2e405e;
+}
+
+.fb-row-split {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.fb-checkbox-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: #bed2ec;
+  cursor: pointer;
+}
+
+.fb-checkbox-row input {
+  margin-top: 2px;
+  accent-color: var(--accent-gold);
+}
+
+.fb-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 4px;
+  border-top: 1px solid #25344c;
+}
+
 @media (max-width: 860px) {
   .game-shell,
   .game-shell.mode-town {

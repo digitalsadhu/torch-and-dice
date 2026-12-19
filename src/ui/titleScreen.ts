@@ -98,7 +98,8 @@ export class TitleScreenController {
   constructor(
     private controller: GameController,
     private onOpenManual: () => void,
-    private onEnterGame: () => void
+    private onEnterGame: () => void,
+    private onOpenFeedback?: () => void
   ) {
     this.el = document.getElementById('title-screen')!;
     this.setupParty = this.buildInitialSetupParty();
@@ -172,6 +173,7 @@ export class TitleScreenController {
           <button type="button" class="btn" data-ts-action="open-slots">Save Slots &amp; Backups (${SAVE_SLOT_IDS.filter((s) => Boolean(this.slots[s])).length}/3)</button>
           <button type="button" class="btn" data-ts-action="open-import-code">Import Save / Code</button>
           <button type="button" class="btn" data-ts-action="open-manual">How to Play (1981 B/X)</button>
+          <button type="button" class="btn" style="grid-column:1/-1;" data-ts-action="open-feedback">🐞 Report Bug / Playtest Feedback</button>
         </div>
       `;
     } else if (this.mode === 'new_game') {
@@ -531,6 +533,8 @@ export class TitleScreenController {
         }
       } else if (act === 'open-manual') {
         this.onOpenManual();
+      } else if (act === 'open-feedback') {
+        this.onOpenFeedback?.();
       }
     });
   }

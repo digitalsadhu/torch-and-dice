@@ -1,7 +1,7 @@
 import { GameController } from '../engine/gameController';
 import { getCurrentDungeon, getCurrentFloor, getCurrentTown } from '../engine/world';
 import { CLASS_META, getFactionLabel, getMemberAc, getRoleShortLabel } from '../engine/bxRules';
-import { isWalkableTile } from '../engine/fov';
+import { hasLineOfSight, isWalkableTile } from '../engine/fov';
 import { DungeonFloor, FacingDir, MonsterEntity, PartyMember } from '../engine/types';
 import { AmbientParticleKind, getFloorEnvironment } from '../data/biomes';
 import { DUNGEON_ODDITIES_BY_ID } from '../data/dungeonOddities';
@@ -187,6 +187,23 @@ export class CanvasRenderer {
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
+    }
+  }
+
+  public captureSnapshotDataUrl(): string | null {
+    try {
+      this.resizeIfNeeded();
+      this.render(performance.now());
+      const primary = this.canvas.toDataURL('image/webp', 0.85);
+      if (primary && primary.length > 200) return primary;
+    } catch {
+      // Fallback below
+    }
+    try {
+      const fallback = this.sceneCanvas.toDataURL('image/png');
+      return fallback && fallback.length > 200 ? fallback : null;
+    } catch {
+      return null;
     }
   }
 
@@ -1256,44 +1273,7 @@ export class CanvasRenderer {
       ctx.restore();
     }
 
-    // 2d. Stealth Detection Radius Rings (drawn while Creeping/Stealthed/Invisible or Peeking through a door!)
     const peeked = this.controller.peekedTiles;
-    const showDetectionRings =
-      !this.controller.state.combat.active &&
-      (this.controller.isPartyStealthActive() || peeked.size > 0);
-    if (showDetectionRings) {
-      for (const m of floor.monsters) {
-        if (!m.alive || m.fleeing || m.disposition === 'truce' || m.disposition === 'surrendered') continue;
-        const mKey = `${m.x},${m.y}`;
-        if (!visible.has(mKey) && !peeked.has(mKey)) continue;
-        const detR = this.controller.getMonsterDetectionRadius(m);
-        if (detR <= 0 || detR >= 90) continue;
-        const cx = m.x * TILE_PX + TILE_PX / 2 - camX;
-        const cy = m.y * TILE_PX + TILE_PX / 2 - camY;
-        const radPx = detR * TILE_PX;
-        ctx.save();
-        ctx.setLineDash([5, 4]);
-        ctx.lineWidth = 1.6;
-        if (m.asleep) {
-          ctx.strokeStyle = 'rgba(115, 236, 255, 0.48)';
-          ctx.fillStyle = 'rgba(115, 236, 255, 0.06)';
-        } else if ((m.baitedTurns ?? 0) > 0) {
-          ctx.strokeStyle = 'rgba(240, 184, 110, 0.55)';
-          ctx.fillStyle = 'rgba(240, 184, 110, 0.07)';
-        } else if ((m.suspiciousTurns ?? 0) > 0) {
-          ctx.strokeStyle = 'rgba(255, 216, 89, 0.72)';
-          ctx.fillStyle = 'rgba(255, 216, 89, 0.08)';
-        } else {
-          ctx.strokeStyle = 'rgba(255, 110, 92, 0.46)';
-          ctx.fillStyle = 'rgba(255, 110, 92, 0.06)';
-        }
-        ctx.beginPath();
-        ctx.arc(cx, cy, radPx, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-        ctx.restore();
-      }
-    }
 
     // 3. Tactical Combat Grid Overlays (and Out-of-Combat Spell & Distraction Aiming!)
     const exploreAim = !this.controller.state.combat.active ? this.controller.exploreSpellAim : null;
@@ -1616,12 +1596,13 @@ export class CanvasRenderer {
         ctx.drawImage(atlas.canvases[sp], 0, 0, 16, 16, sx + echoShift, sy + pBob, TILE_PX, TILE_PX);
         ctx.restore();
       }
-      if (m.invisible || m.stealthed) {
+      const partyCreeping = !this.controller.state.combat.active && this.controller.isPartyStealthActive();
+      if (m.invisible || m.stealthed || partyCreeping) {
         ctx.save();
-        ctx.globalAlpha = m.invisible ? 0.42 : 0.58;
+        ctx.globalAlpha = m.invisible ? 0.38 : m.stealthed ? 0.54 : 0.62;
         ctx.drawImage(atlas.canvases[sp], 0, 0, 16, 16, sx, sy + pBob, TILE_PX, TILE_PX);
-        if (m.stealthed && !m.invisible) {
-          ctx.strokeStyle = 'rgba(183, 132, 255, 0.72)';
+        if (!m.invisible) {
+          ctx.strokeStyle = m.stealthed ? 'rgba(183, 132, 255, 0.78)' : 'rgba(143, 182, 255, 0.52)';
           ctx.lineWidth = 1.5;
           ctx.setLineDash([4, 3]);
           ctx.beginPath();
@@ -1722,6 +1703,11 @@ export class CanvasRenderer {
 
     // 6. Smooth Dynamic Colored Lightmap Compositing (Supports Open-Sky Day/Night Sunlight + Underground Torchlight!)
     this.renderDynamicLightmap(floor, camX, camY, viewW, viewH, flicker, now, env.torchTintRgb, env.openSky);
+
+    // 6b. Crisp LOS-Clipped Enemy Sight Area Outlines (drawn post-lightmap so stealth zones stay clear even in dim light!)
+    if (!this.controller.state.combat.active) {
+      this.renderEnemySightOutlines(floor, camX, camY, visible, peeked);
+    }
 
     // 7. Ambient Biome & Seasonal Weather Particles (Snow, Autumn Leaves, Petals, Sand, Spores, Embers, Rain!)
     this.renderBiomeParticles(now, camX, camY, viewW, viewH, env.ambientParticle, env.openSky, cal.season);
@@ -1877,6 +1863,125 @@ export class CanvasRenderer {
    * Respects line-of-sight visibility while creating rich warm-vs-cool shadows —
    * and switches to authentic 1981 B/X Thermal Infravision (cold blue-gray stone + crimson heat signatures) in Pitch Darkness!
    */
+  private renderEnemySightOutlines(
+    floor: DungeonFloor,
+    camX: number,
+    camY: number,
+    visible: Set<string>,
+    peeked: Set<string>
+  ): void {
+    const ctx = this.ctx;
+    const partyStealth = this.controller.isPartyStealthActive();
+    const partyInvisible = this.controller.isPartyInvisible();
+
+    const drawTileZone = (
+      tiles: Set<string>,
+      fillColor: string,
+      strokeColor: string,
+      dashed: boolean,
+      excludeNeighbors?: Set<string>
+    ) => {
+      if (tiles.size === 0) return;
+      ctx.save();
+      ctx.fillStyle = fillColor;
+      for (const key of tiles) {
+        const [tx, ty] = key.split(',').map(Number);
+        ctx.fillRect(tx * TILE_PX - camX, ty * TILE_PX - camY, TILE_PX, TILE_PX);
+      }
+      ctx.strokeStyle = strokeColor;
+      ctx.lineWidth = dashed ? 1.5 : 2;
+      if (dashed) ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      for (const key of tiles) {
+        const [tx, ty] = key.split(',').map(Number);
+        const sx = tx * TILE_PX - camX;
+        const sy = ty * TILE_PX - camY;
+        const hasTile = (nx: number, ny: number) => {
+          const nk = `${nx},${ny}`;
+          return tiles.has(nk) || Boolean(excludeNeighbors?.has(nk));
+        };
+        if (!hasTile(tx, ty - 1)) {
+          ctx.moveTo(sx + 1, sy + 1);
+          ctx.lineTo(sx + TILE_PX - 1, sy + 1);
+        }
+        if (!hasTile(tx, ty + 1)) {
+          ctx.moveTo(sx + 1, sy + TILE_PX - 1);
+          ctx.lineTo(sx + TILE_PX - 1, sy + TILE_PX - 1);
+        }
+        if (!hasTile(tx - 1, ty)) {
+          ctx.moveTo(sx + 1, sy + 1);
+          ctx.lineTo(sx + 1, sy + TILE_PX - 1);
+        }
+        if (!hasTile(tx + 1, ty)) {
+          ctx.moveTo(sx + TILE_PX - 1, sy + 1);
+          ctx.lineTo(sx + TILE_PX - 1, sy + TILE_PX - 1);
+        }
+      }
+      ctx.stroke();
+      ctx.restore();
+    };
+
+    for (const m of floor.monsters) {
+      if (!m.alive || m.fleeing || m.disposition === 'truce' || m.disposition === 'surrendered') continue;
+      const mKey = `${m.x},${m.y}`;
+      if (!visible.has(mKey) && !peeked.has(mKey)) continue;
+
+      const specialState =
+        m.asleep || (m.baitedTurns ?? 0) > 0 || (m.suspiciousTurns ?? 0) > 0 || Boolean(m.distracted);
+      if (!partyStealth && peeked.size === 0 && !specialState) continue;
+
+      const detR = this.controller.getMonsterDetectionRadius(m);
+      if (detR <= 0 || detR >= 90) continue;
+
+      const showWarnRim =
+        partyStealth &&
+        !partyInvisible &&
+        !m.asleep &&
+        (m.baitedTurns ?? 0) <= 0 &&
+        (m.suspiciousTurns ?? 0) <= 0 &&
+        m.disposition !== 'wary';
+      const maxR = showWarnRim ? detR + 1.35 : detR;
+      const rCeil = Math.ceil(maxR);
+
+      const spotTiles = new Set<string>();
+      const warnTiles = new Set<string>();
+
+      for (let dy = -rCeil; dy <= rCeil; dy++) {
+        for (let dx = -rCeil; dx <= rCeil; dx++) {
+          const tx = m.x + dx;
+          const ty = m.y + dy;
+          if (tx < 0 || ty < 0 || tx >= floor.width || ty >= floor.height) continue;
+          const tile = floor.tiles[ty]?.[tx];
+          if (!tile || !isWalkableTile(tile)) continue;
+          const dist = Math.hypot(dx, dy);
+          if (dist > maxR) continue;
+          if (!hasLineOfSight(floor, m.x, m.y, tx, ty)) continue;
+          const key = `${tx},${ty}`;
+          if (!visible.has(key) && !peeked.has(key) && !floor.explored[ty]?.[tx]) continue;
+          if (dist <= detR) {
+            spotTiles.add(key);
+          } else if (showWarnRim) {
+            warnTiles.add(key);
+          }
+        }
+      }
+
+      if (warnTiles.size > 0) {
+        drawTileZone(warnTiles, 'rgba(255, 216, 89, 0.08)', 'rgba(255, 216, 89, 0.62)', true, spotTiles);
+      }
+
+      if (m.asleep) {
+        drawTileZone(spotTiles, 'rgba(115, 236, 255, 0.11)', 'rgba(115, 236, 255, 0.72)', true);
+      } else if ((m.baitedTurns ?? 0) > 0) {
+        drawTileZone(spotTiles, 'rgba(240, 184, 110, 0.12)', 'rgba(240, 184, 110, 0.78)', true);
+      } else if ((m.suspiciousTurns ?? 0) > 0) {
+        drawTileZone(spotTiles, 'rgba(255, 196, 64, 0.16)', 'rgba(255, 216, 89, 0.92)', false);
+      } else {
+        drawTileZone(spotTiles, 'rgba(255, 76, 68, 0.14)', 'rgba(255, 98, 88, 0.85)', false);
+      }
+    }
+  }
+
   private renderDynamicLightmap(
     floor: DungeonFloor,
     camX: number,
