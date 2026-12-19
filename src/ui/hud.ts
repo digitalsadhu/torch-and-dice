@@ -145,6 +145,47 @@ function spellToCombatMode(spell: SpellId): CombatActionMode | null {
   }
 }
 
+const MOBILE_SHORTCUT_RE =
+  /\s*\[(?:[A-Z0-9?]|Esc|Space|Enter|5\/Space|E\s*\/\s*Enter|R\s*\/\s*Enter)\]\s*/g;
+
+function isMobileTouchUi(): boolean {
+  if (typeof window === 'undefined' || !window.matchMedia) return false;
+  return (
+    window.matchMedia('(max-width: 860px)').matches ||
+    window.matchMedia('(hover: none) and (pointer: coarse)').matches
+  );
+}
+
+function stripShortcutTokensFromNode(el: HTMLElement): void {
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  const textNodes: Text[] = [];
+  let node = walker.nextNode();
+  while (node) {
+    textNodes.push(node as Text);
+    node = walker.nextNode();
+  }
+  for (const tn of textNodes) {
+    const raw = tn.nodeValue ?? '';
+    if (!raw.includes('[')) continue;
+    const cleaned = raw.replace(MOBILE_SHORTCUT_RE, ' ').replace(/\s{2,}/g, ' ');
+    if (cleaned !== raw) {
+      tn.nodeValue = cleaned;
+    }
+  }
+  const trimmed = (el.textContent ?? '').trim();
+  if (trimmed === '' && el.tagName === 'BUTTON') {
+    el.textContent = '✕';
+  }
+}
+
+function stripMobileShortcutsIn(root: ParentNode | null | undefined): void {
+  if (!root || !isMobileTouchUi()) return;
+  const buttons = root.querySelectorAll<HTMLElement>('button, .panel-header > span');
+  for (const btn of buttons) {
+    stripShortcutTokensFromNode(btn);
+  }
+}
+
 export class HudController {
   private shellEl = document.getElementById('app')!;
   private topBarEl = document.getElementById('top-bar')!;
@@ -266,6 +307,34 @@ export class HudController {
       }
     });
     this.bindDelegatedEvents();
+
+    // Automatically strip keyboard shortcut tags ([E], [J], [Esc], [1], etc.) from modal buttons on mobile/touch
+    const observedDialogs = [
+      this.dialogEl,
+      this.dialogueEl,
+      this.serviceEl,
+      this.levelUpEl,
+      this.lootEl,
+      this.chronicleEl,
+      this.questsEl,
+      this.codexEl,
+      this.mobileMenuEl,
+    ];
+    if (typeof MutationObserver !== 'undefined') {
+      const dialogObs = new MutationObserver((mutations) => {
+        if (!isMobileTouchUi()) return;
+        for (const m of mutations) {
+          stripMobileShortcutsIn(m.target as ParentNode);
+        }
+      });
+      for (const dlg of observedDialogs) {
+        if (dlg) dialogObs.observe(dlg, { childList: true });
+      }
+    }
+    if (typeof window !== 'undefined' && window.matchMedia) {
+      const mq = window.matchMedia('(max-width: 860px)');
+      mq.addEventListener?.('change', () => this.render());
+    }
   }
 
   public dismissDmBanner(): void {
@@ -818,6 +887,13 @@ export class HudController {
     }
     this.renderDialogueDialog();
     this.renderServiceDialog();
+
+    if (isMobileTouchUi()) {
+      stripMobileShortcutsIn(this.topBarEl);
+      stripMobileShortcutsIn(this.actionBarEl);
+      stripMobileShortcutsIn(this.sidePanelEl);
+      stripMobileShortcutsIn(this.overlayEl);
+    }
   }
 
   private openLevelUpDialog(report: LevelUpReport): void {
@@ -2300,7 +2376,7 @@ export class HudController {
           </div>
         </div>
         <div class="lu-footer" style="justify-content:space-between;align-items:center;">
-          <span style="font-size:11px;color:#8ea3c7;">Press [1]–[${Math.max(1, hotkeyNum)}] to act or [Esc] to step back</span>
+          <span style="font-size:11px;color:#8ea3c7;">${isMobileTouchUi() ? 'Tap an option above or Leave' : `Press [1]–[${Math.max(1, hotkeyNum)}] to act or [Esc] to step back`}</span>
           <button type="button" class="btn" data-action="loot-close">[Esc] Leave It</button>
         </div>
       </div>
@@ -2406,7 +2482,7 @@ export class HudController {
           </div>
         </div>
         <div class="lu-footer" style="justify-content:space-between;align-items:center;">
-          <span style="font-size:11px;color:#8ea3c7;">Press [1]–[${Math.max(1, hotkeyNum)}] to act or [Esc] to step back</span>
+          <span style="font-size:11px;color:#8ea3c7;">${isMobileTouchUi() ? 'Tap an option above or Leave' : `Press [1]–[${Math.max(1, hotkeyNum)}] to act or [Esc] to step back`}</span>
           <button type="button" class="btn" data-action="loot-close">[Esc] Leave It Alone</button>
         </div>
       </div>
@@ -3028,11 +3104,11 @@ export class HudController {
         ${this.renderTopBarCodexBtn()}
         ${opts?.hidePack ? '' : `<button type="button" class="btn btn-sm" data-action="open-sheet">Pack (${state.pack.length})</button>`}
         <button type="button" class="btn btn-sm mobile-only-btn ${readyLevels > 0 ? 'btn-gold' : ''}" data-action="toggle-mobile-drawer" title="Open side panel">${drawerLabel}</button>
+        <button type="button" class="btn btn-sm" data-action="open-feedback" title="Report a Bug or Send Playtest Feedback (with Screenshot &amp; Diagnostics)">🐞</button>
         <button type="button" class="btn btn-sm mobile-only-btn" data-action="open-mobile-menu" title="Menu, Audio &amp; Save Settings">☰</button>
         <button type="button" class="btn btn-sm top-util-btn ${!music.muted ? 'active' : ''}" data-action="toggle-bgm" title="Fantasy Soundtrack (${music.muted ? 'OFF' : `${Math.round(music.volume * 100)}%`} · ${esc(music.getCurrentTrackLabel())})">BGM</button>
         <button type="button" class="btn btn-sm top-util-btn ${!sfx.muted ? 'active' : ''}" data-action="toggle-sfx" title="Sound Effects &amp; Ambience (${sfx.muted ? 'OFF' : `${Math.round(sfx.volume * 100)}%`})">SFX</button>
         <button type="button" class="btn btn-sm top-util-btn" data-action="open-mobile-menu" title="Adjust Music &amp; SFX Volume Sliders and Display Settings">🔊</button>
-        <button type="button" class="btn btn-sm top-util-btn" data-action="open-feedback" title="Report a Bug or Send Playtest Feedback (with Screenshot &amp; Diagnostics)">🐞</button>
         <button type="button" class="btn btn-sm top-util-btn ${this.isShaderFxEnabled?.() ? 'active' : ''}" data-action="toggle-glsl" title="Toggle WebGL2 GLSL Shaders (Mist, Heat Shimmer, Bloom, Bayer Dither)">GLSL</button>
         <button type="button" class="btn btn-sm top-util-btn ${this.isCrtEnabled?.() ? 'active' : ''}" data-action="toggle-crt">CRT</button>
         <button type="button" class="btn btn-sm top-util-btn" data-action="open-manual" title="Adventurer's Field Manual & Hotkeys [?]">?</button>
@@ -4300,7 +4376,7 @@ export class HudController {
           ? `<button type="button" class="btn btn-gold btn-primary-span" data-action="ow-roamer" data-roamer-id="${roamerHere.id}">[E] ${roamerHere.kind === 'tinker_wagon' ? 'Trade with' : roamerHere.kind === 'rival_party' ? 'Parley with' : 'Engage'} ${esc(roamerHere.name)}</button>`
           : poi && !ow.visitedPois.includes(poi.id)
             ? `<button type="button" class="btn btn-gold btn-primary-span" data-action="ow-poi">[E] Investigate ${esc(poi.name)}</button>`
-            : `<button type="button" class="btn btn-primary-span" disabled>[E] March with WASD or Click Any Hex</button>`;
+            : `<button type="button" class="btn btn-primary-span" disabled>${isMobileTouchUi() ? 'Tap Any Hex to March' : '[E] March with WASD or Click Any Hex'}</button>`;
 
     const rs = this.controller.getOverworldRationStatus();
     const forageBtnClass = !rs.canForageHere

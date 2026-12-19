@@ -621,7 +621,7 @@ export class TownRenderer {
     this.renderTownMinimap(ctx, layout, town, controller, viewW);
 
     // 12. Bottom-left Contextual Prompt / Hover Tooltip
-    this.renderTownTooltip(ctx, layout, town, controller, hoverTile, viewH);
+    this.renderTownTooltip(ctx, layout, town, controller, hoverTile, viewW, viewH);
   }
 
   private drawWoodPlanks(ctx: CanvasRenderingContext2D, sx: number, sy: number, isBridge: boolean): void {
@@ -1414,12 +1414,17 @@ export class TownRenderer {
     town: TownState,
     controller: GameController,
     hoverTile: { x: number; y: number } | null,
+    viewW: number,
     viewH: number
   ): void {
+    const isTouch =
+      viewW <= 640 ||
+      (typeof window !== 'undefined' &&
+        window.matchMedia?.('(hover: none) and (pointer: coarse)').matches);
     let text = '';
     const near = controller.getNearbyTownInteraction();
     if (near) {
-      text = `[E] ${near.label}`;
+      text = isTouch ? `Tap: ${near.label}` : `[E] ${near.label}`;
     }
 
     if (hoverTile) {
@@ -1459,13 +1464,16 @@ export class TownRenderer {
     }
 
     if (!text) {
-      text = `${town.name} · WASD / Click to Walk · Step into doorways (W/↑) or press [E] at doorsteps`;
+      text = isTouch
+        ? `${town.name} · Tap to walk · Tap doorways to enter`
+        : `${town.name} · WASD / Click to Walk · Step into doorways (W/↑) or press [E] at doorsteps`;
     }
 
-    ctx.font = 'bold 12px monospace';
-    const w = Math.min(620, ctx.measureText(text).width + 24);
-    const x = 14;
-    const y = viewH - 38;
+    ctx.font = isTouch ? 'bold 11px monospace' : 'bold 12px monospace';
+    const maxW = Math.max(120, viewW - 20);
+    const w = Math.min(620, maxW, ctx.measureText(text).width + 20);
+    const x = 10;
+    const y = viewH - 36;
     ctx.fillStyle = 'rgba(10, 14, 22, 0.86)';
     ctx.fillRect(x, y, w, 26);
     ctx.strokeStyle = near ? '#ffd859' : 'rgba(162, 184, 214, 0.45)';
@@ -1473,7 +1481,7 @@ export class TownRenderer {
     ctx.strokeRect(x, y, w, 26);
     ctx.fillStyle = near ? '#ffe794' : '#d8e3f2';
     ctx.textAlign = 'left';
-    ctx.fillText(text, x + 12, y + 17);
+    ctx.fillText(text, x + 10, y + 17, w - 20);
   }
 
   private drawLabelPill(
@@ -2030,7 +2038,7 @@ export class TownRenderer {
     ctx.fillText(title, 26, 32);
 
     // 10. Bottom-Left Contextual Interior Prompt
-    this.renderInteriorTooltip(ctx, layout, town, controller, hoverTile, viewH);
+    this.renderInteriorTooltip(ctx, layout, town, controller, hoverTile, viewW, viewH);
   }
 
   private drawInteriorProp(
@@ -2310,37 +2318,45 @@ export class TownRenderer {
     town: TownState,
     controller: GameController,
     hoverTile: { x: number; y: number } | null,
+    viewW: number,
     viewH: number
   ): void {
+    const isTouch =
+      viewW <= 640 ||
+      (typeof window !== 'undefined' &&
+        window.matchMedia?.('(hover: none) and (pointer: coarse)').matches);
     let text = '';
     const near = controller.getNearbyTownInteraction();
     if (near) {
-      text = `[E] ${near.label}`;
+      text = isTouch ? `Tap: ${near.label}` : `[E] ${near.label}`;
     }
 
     if (hoverTile) {
       const placed = controller.getPlacedInteriorNpcs(layout.buildingId);
       const npc = placed.find((pn) => pn.x === hoverTile.x && pn.y === hoverTile.y);
       if (npc) {
-        text = `Click to Talk: ${npc.npc.name} — ${npc.npc.title}`;
+        text = `${isTouch ? 'Tap' : 'Click'} to Talk: ${npc.npc.name} — ${npc.npc.title}`;
       } else if (isInteriorExitTile(layout, hoverTile.x, hoverTile.y)) {
-        text = `Exit to ${town.name} Streets [Esc]`;
+        text = isTouch ? `Exit to ${town.name} Streets` : `Exit to ${town.name} Streets [Esc]`;
       } else {
         const st = findInteriorStationAt(layout, hoverTile.x, hoverTile.y);
         if (st) {
-          text = `Click to Use: ${st.label}`;
+          text = `${isTouch ? 'Tap' : 'Click'} to Use: ${st.label}`;
         }
       }
     }
 
     if (!text) {
-      text = `Walk to counters, tables & seated NPCs · Walk south or press [Esc] to exit to ${town.name}`;
+      text = isTouch
+        ? `Tap counters or NPCs · Walk south to exit to ${town.name}`
+        : `Walk to counters, tables & seated NPCs · Walk south or press [Esc] to exit to ${town.name}`;
     }
 
-    ctx.font = 'bold 12px monospace';
-    const w = Math.min(640, ctx.measureText(text).width + 24);
-    const x = 14;
-    const y = viewH - 38;
+    ctx.font = isTouch ? 'bold 11px monospace' : 'bold 12px monospace';
+    const maxW = Math.max(120, viewW - 20);
+    const w = Math.min(640, maxW, ctx.measureText(text).width + 20);
+    const x = 10;
+    const y = viewH - 36;
     ctx.fillStyle = 'rgba(10, 14, 22, 0.88)';
     ctx.fillRect(x, y, w, 26);
     ctx.strokeStyle = near ? '#ffd859' : 'rgba(162, 184, 214, 0.45)';
@@ -2348,6 +2364,6 @@ export class TownRenderer {
     ctx.strokeRect(x, y, w, 26);
     ctx.fillStyle = near ? '#ffe794' : '#d8e3f2';
     ctx.textAlign = 'left';
-    ctx.fillText(text, x + 12, y + 17);
+    ctx.fillText(text, x + 10, y + 17, w - 20);
   }
 }

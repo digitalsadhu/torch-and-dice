@@ -2611,11 +2611,26 @@ export class CanvasRenderer {
     if (!text) return;
 
     const ctx = this.ctx;
-    ctx.font = 'bold 12px monospace';
-    const w = ctx.measureText(text).width + 20;
+    const viewW = this.canvas.clientWidth || 640;
+    const isTouch =
+      viewW <= 640 ||
+      (typeof window !== 'undefined' &&
+        window.matchMedia?.('(hover: none) and (pointer: coarse)').matches);
+    if (isTouch) {
+      text = text
+        .replace(/\s*\(\[[A-Z]\]\)/g, '')
+        .replace(/\s*\[[A-Z]\]\s*/g, ' ')
+        .replace(/Click or Press/gi, 'Tap')
+        .replace(/Click or Bump/gi, 'Tap')
+        .replace(/\s{2,}/g, ' ')
+        .trim();
+    }
+    ctx.font = isTouch ? 'bold 11px monospace' : 'bold 12px monospace';
+    const maxW = Math.max(120, viewW - 20);
+    const w = Math.min(maxW, ctx.measureText(text).width + 20);
     const h = 26;
-    const tx = 12;
-    const ty = viewH - h - 12;
+    const tx = 10;
+    const ty = viewH - h - 10;
 
     ctx.fillStyle = 'rgba(13, 18, 29, 0.92)';
     ctx.fillRect(tx, ty, w, h);
@@ -2623,7 +2638,7 @@ export class CanvasRenderer {
     ctx.lineWidth = 2;
     ctx.strokeRect(tx, ty, w, h);
     ctx.fillStyle = '#ffd859';
-    ctx.fillText(text, tx + 10, ty + 17);
+    ctx.fillText(text, tx + 10, ty + 17, w - 20);
   }
 
   private handleRegionMapClick(clientX: number, clientY: number): void {

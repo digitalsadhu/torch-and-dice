@@ -859,9 +859,15 @@ export class OverworldRenderer {
     const dId = findDungeonAtHex(inspectHex.q, inspectHex.r);
     const poi = findPoiAtHex(inspectHex.q, inspectHex.r);
 
+    const isTouch =
+      viewW <= 640 ||
+      (typeof window !== 'undefined' &&
+        window.matchMedia?.('(hover: none) and (pointer: coarse)').matches);
     let stripText = '';
     if (!isExp && t !== 'deep_sea') {
-      stripText = `Uncharted Frontier (${inspectHex.q},${inspectHex.r}) — Click or march with WASD to scout!`;
+      stripText = isTouch
+        ? `Uncharted Frontier (${inspectHex.q},${inspectHex.r}) — Tap to scout!`
+        : `Uncharted Frontier (${inspectHex.q},${inspectHex.r}) — Click or march with WASD to scout!`;
     } else {
       const surveyedLm = (ow.surveyedLandmarks ?? []).find((l) => l.q === inspectHex.q && l.r === inspectHex.r);
       const customPin = (ow.mapPins ?? []).find((p) => p.q === inspectHex.q && p.r === inspectHex.r);
@@ -892,7 +898,7 @@ export class OverworldRenderer {
     ctx.fillStyle = '#d7e3f5';
     ctx.font = '11px monospace';
     ctx.textAlign = 'center';
-    ctx.fillText(stripText, viewW / 2, viewH - 9);
+    ctx.fillText(stripText, viewW / 2, viewH - 9, Math.max(120, viewW - 16));
   }
 
   private drawPill(ctx: CanvasRenderingContext2D, cx: number, cy: number, text: string, color: string): void {
