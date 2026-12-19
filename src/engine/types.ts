@@ -1867,8 +1867,17 @@ export interface CampaignState {
   cart?: ExpeditionCartState | null;
   /** Optional preferred hero ID to hold the offhand torch when no Torchbearer hireling is present */
   torchCarrierId?: string;
-  /** Named dungeon keys carried on the party's keyring (0 cn, unlocks matching/locked doors silently) */
-  keys?: Array<{ id: string; name: string }>;
+  /** Named dungeon keys carried on the party's keyring (0 cn, scoped to their floor/dungeon locks) */
+  keys?: Array<{
+    id: string;
+    name: string;
+    dungeonId?: string;
+    dungeonName?: string;
+    floorDepth?: number;
+    blueprintId?: string;
+    scope?: 'floor' | 'dungeon';
+    doorsOnly?: boolean;
+  }>;
   /** Active dungeon faction disguise (e.g. 'chaos_cult' from Shrine Area 54 robes & amulets!) */
   partyDisguise?: string | null;
   /** Party-wide Stealth / Creep exploration posture (usable by any party to slip past foes). */

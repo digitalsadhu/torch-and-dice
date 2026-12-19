@@ -3441,7 +3441,19 @@ export class GameController {
       case 'give_key':
         if (!this.state.keys) this.state.keys = [];
         if (!this.state.keys.some((k) => k.id === eff.id)) {
-          this.state.keys.push({ id: eff.id, name: eff.name });
+          const curDungeon = getCurrentDungeon(this.state);
+          const isBpFloorKey = eff.id.startsWith('bp_key_');
+          const isMasterKey = /\bmaster\b/i.test(eff.name);
+          this.state.keys.push({
+            id: eff.id,
+            name: eff.name,
+            dungeonId: curDungeon?.id,
+            dungeonName: curDungeon?.name,
+            floorDepth: floor?.depth,
+            blueprintId: isBpFloorKey ? eff.id.slice('bp_key_'.length) : floor?.blueprintId,
+            scope: isBpFloorKey ? 'floor' : 'dungeon',
+            doorsOnly: !isMasterKey,
+          });
           sfx.play('chest');
         }
         break;
@@ -13975,6 +13987,68 @@ export class GameController {
     }
   }
 
+  public getMatchingKeyForLock(
+    floor: DungeonFloor,
+    targetKind: 'door' | 'chest'
+  ): { id: string; name: string } | null {
+    const keys = this.state.keys ?? [];
+    if (keys.length === 0) return null;
+    const dungeon = getCurrentDungeon(this.state);
+    const currentDungeonId = dungeon?.id;
+    const floorSeedKeyId = `floor_key_${floor.seed}`;
+    const bpFloorKeyId = floor.blueprintId ? `bp_key_${floor.blueprintId}` : null;
+
+    for (const k of keys) {
+      // Portal talismans (e.g. Golden Cultist Talisman) open portals via requiredKeyId, not generic iron locks
+      if (k.id.includes('talisman')) continue;
+
+      const isMaster = /\bmaster\b/i.test(k.name);
+      const doorsOnly = k.doorsOnly ?? !isMaster;
+      if (targetKind === 'chest' && doorsOnly) continue;
+
+      // 1. Exact procedural floor key match (works for both new and existing saves!)
+      if (k.id.startsWith('floor_key_')) {
+        if (k.id === floorSeedKeyId) return k;
+        continue;
+      }
+      // 2. Exact handcrafted blueprint floor key match
+      if (k.id.startsWith('bp_key_')) {
+        if (bpFloorKeyId && k.id === bpFloorKeyId) return k;
+        continue;
+      }
+      // 3. Explicit floor-scoped key
+      if (k.scope === 'floor') {
+        if (
+          k.dungeonId &&
+          k.dungeonId === currentDungeonId &&
+          k.floorDepth === floor.depth &&
+          (!k.blueprintId || k.blueprintId === floor.blueprintId)
+        ) {
+          return k;
+        }
+        continue;
+      }
+      // 4. Explicit dungeon-scoped key (e.g. NPC-gifted mine/temple key)
+      if (k.scope === 'dungeon') {
+        if (k.dungeonId && k.dungeonId === currentDungeonId) return k;
+        continue;
+      }
+      // 5. Legacy save compatibility for named keys without scope metadata:
+      //    only match if this floor itself placed that key_cache OR shares the exact module prefix (e.g. b3_ / b7_)
+      if (floor.props?.some((p) => p.kind === 'key_cache' && p.keyId === k.id)) {
+        return k;
+      }
+      if (floor.blueprintId) {
+        const keyPrefix = k.id.split('_')[0];
+        const bpPrefix = floor.blueprintId.split('_')[0];
+        if (keyPrefix && keyPrefix === bpPrefix && keyPrefix !== 'key') {
+          return k;
+        }
+      }
+    }
+    return null;
+  }
+
   public buildLockInteractionInfo(
     floor: DungeonFloor,
     target: { kind: 'door'; x: number; y: number } | { kind: 'chest'; chest: ChestEntity }
@@ -13992,7 +14066,8 @@ export class GameController {
     const knockCaster = living.find(
       (h) => h.spellsRemaining.includes('knock') || h.scrolls.includes('knock')
     );
-    const key = this.state.keys?.[0];
+    const key = this.getMatchingKeyForLock(floor, target.kind);
+    const hasOtherKeys = !key && (this.state.keys?.length ?? 0) > 0;
     const warnings: string[] = [];
     const options: LockActionOption[] = [];
 
@@ -14002,9 +14077,12 @@ export class GameController {
       if (jammed) {
         warnings.push('⚠ Lock tumbler is JAMMED — cannot be picked again (use Key, Knock, or Pry/Bash).');
       } else if (!thief) {
-        warnings.push('No living Thief in the band — unlock via Key, Knock, or loud Brute Force.');
+        warnings.push('No living Thief in the band — unlock via matching Floor Key, Knock, or loud Brute Force.');
       } else if (!hasTools) {
         warnings.push("Thief has no Thieves' Tools (-15% Open Locks — buy a replacement kit in Town).");
+      }
+      if (hasOtherKeys) {
+        warnings.push('None of your carried keys fit this floor’s iron door lock.');
       }
 
       if (key) {
@@ -14097,6 +14175,9 @@ export class GameController {
       warnings.push('⚠ Padlock is JAMMED — cannot be picked again (use Key, Knock, or Pry/Smash).');
     } else if (chest.locked && thief && !hasTools) {
       warnings.push("Thief has no Thieves' Tools (-15% Open Locks — buy a replacement kit in Town).");
+    }
+    if (chest.locked && hasOtherKeys) {
+      warnings.push('Your carried door keys do not fit this chest padlock — use Pick Lock, Knock, or Pry/Smash.');
     }
 
     if (detectedTrap && thief) {
@@ -14229,8 +14310,12 @@ export class GameController {
     }
 
     if (method === 'key') {
-      if (!this.state.keys || this.state.keys.length === 0) return;
-      const key = this.state.keys[0];
+      const key = this.getMatchingKeyForLock(floor, 'chest');
+      if (!key) {
+        this.addLog('None of your carried keys fit this chest padlock.', 'warn');
+        this.emit();
+        return;
+      }
       chest.locked = false;
       chest.jammed = false;
       sfx.play('lockpick');
@@ -14397,12 +14482,9 @@ export class GameController {
       return;
     }
 
-    if (
-      (explicitMethod === 'key' || (!explicitMethod && (!thief || isJammed))) &&
-      this.state.keys &&
-      this.state.keys.length > 0
-    ) {
-      const key = this.state.keys[0];
+    const matchingDoorKey = this.getMatchingKeyForLock(floor, 'door');
+    if ((explicitMethod === 'key' || (!explicitMethod && (!thief || isJammed))) && matchingDoorKey) {
+      const key = matchingDoorKey;
       floor.tiles[ny][nx] = 'door_open';
       if (floor.jammedDoors) floor.jammedDoors = floor.jammedDoors.filter((k) => k !== doorKey);
       sfx.play('lockpick');
@@ -15252,8 +15334,8 @@ export class GameController {
     if (this.state.partySneaking || thief?.stealthed) {
       this.state.partySneaking = false;
       for (const h of this.getLivingHeroes()) h.stealthed = false;
-      this.spawnFloat(leader.x, leader.y, 'STANDING', '#9aa7b8');
-      this.addLog('Your party rises from stealth and resumes normal marching pace.', 'normal');
+      this.spawnFloat(leader.x, leader.y, 'VISIBLE', '#9aa7b8');
+      this.addLog('PARTY STEALTH OFF: Your whole band rises from stealth and resumes normal marching pace.', 'normal');
       this.emit();
       return;
     }
@@ -15267,26 +15349,26 @@ export class GameController {
       if (roll <= skills.stealthPct) {
         thief.stealthed = true;
         sfx.play('step');
-        this.vfx.spawnBurst(thief.x, thief.y, 10, ['#7f89b5', '#b784ff', '#2a2f45'], 55, 260);
-        this.spawnFloat(thief.x, thief.y, `STEALTH (${skills.stealthPct}%)!`, '#b784ff');
+        this.vfx.spawnBurst(leader.x, leader.y, 10, ['#7f89b5', '#b784ff', '#2a2f45'], 55, 260);
+        this.spawnFloat(leader.x, leader.y, `PARTY STEALTH (${skills.stealthPct}%)!`, '#b784ff');
         this.addLog(
-          `${thief.name} slips into deep Stealth (${roll} vs ${skills.stealthPct}%) — detection rings shrink, enabling Pick Pocket [V], bypassing guards, & opening Backstab ×${skills.backstabMult}!`,
+          `PARTY STEALTH: ${thief.name} leads the whole band into deep shadows (${roll} vs ${skills.stealthPct}%) — stay outside the crimson enemy sight outlines! (Enables Pick Pocket [V] & Thief Backstab ×${skills.backstabMult})`,
           'magic'
         );
       } else {
         sfx.play('step');
-        this.spawnFloat(leader.x, leader.y, 'CREEPING', '#8fb6ff');
+        this.spawnFloat(leader.x, leader.y, 'PARTY CREEP', '#8fb6ff');
         this.addLog(
-          `${thief.name} misses pure shadow-meld (${roll} vs ${skills.stealthPct}%), but the party drops into a quiet Creep — watch enemy detection rings & use [G] Stone / [Y] Bait!`,
+          `PARTY STEALTH (Creep): ${thief.name} missed pure shadow-meld (${roll} vs ${skills.stealthPct}%), so the whole band creeps quietly — stay outside the crimson enemy sight outlines!`,
           'normal'
         );
       }
     } else {
       sfx.play('step');
       this.vfx.spawnBurst(leader.x, leader.y, 8, ['#6b7fa8', '#8fb6ff', '#2a2f45'], 45, 220);
-      this.spawnFloat(leader.x, leader.y, 'CREEPING', '#8fb6ff');
+      this.spawnFloat(leader.x, leader.y, 'PARTY CREEP', '#8fb6ff');
       this.addLog(
-        `${leader.name} signals the band into a quiet Creep — enemy detection rings appear! Use [L] Listen/Peek, [G] Toss Stone, or [Y] Bait to slip past guards.`,
+        `PARTY STEALTH (Creep): ${leader.name} signals the whole band into a quiet crouch — stay outside the crimson enemy sight outlines! Use [L] Listen/Peek, [G] Stone, or [Y] Bait to slip past.`,
         'magic'
       );
     }
@@ -15708,15 +15790,35 @@ export class GameController {
     if (prop.kind === 'key_cache') {
       prop.used = true;
       if (!this.state.keys) this.state.keys = [];
-      const keyId = prop.keyId ?? `key_${prop.id}`;
+      const dungeon = getCurrentDungeon(this.state);
+      const keyId = prop.keyId ?? `floor_key_${floor.seed}`;
       const keyName = prop.keyName ?? 'Rusted Iron Key';
+      const isFloorKey = keyId.startsWith('floor_key_') || keyId.startsWith('bp_key_');
+      const isMasterKey = /\bmaster\b/i.test(keyName);
       if (!this.state.keys.some((k) => k.id === keyId)) {
-        this.state.keys.push({ id: keyId, name: keyName });
+        this.state.keys.push({
+          id: keyId,
+          name: keyName,
+          dungeonId: dungeon?.id,
+          dungeonName: dungeon?.name,
+          floorDepth: floor.depth,
+          blueprintId: floor.blueprintId,
+          scope: isFloorKey ? 'floor' : 'dungeon',
+          doorsOnly: !isMasterKey,
+        });
       }
       sfx.play('chest');
       this.vfx.spawnGoldSparkle(prop.x, prop.y);
       this.spawnFloat(prop.x, prop.y, 'KEY FOUND!', '#ffd859');
-      this.addLog(`Recovered ${keyName}! Locked doors on this floor now open silently with 0 noise.`, 'gold');
+      const locTag = dungeon ? `${dungeon.name} · Fl ${floor.depth}` : `Floor ${floor.depth}`;
+      this.addLog(
+        isMasterKey
+          ? `Recovered ${keyName} (${dungeon?.name ?? 'Dungeon'})! Silently unlocks doors & chests in this dungeon.`
+          : isFloorKey
+            ? `Recovered ${keyName} (${locTag})! Fits locked iron doors on this floor only (0 noise).`
+            : `Recovered ${keyName} (${dungeon?.name ?? locTag})! Fits locked doors in this dungeon.`,
+        'gold'
+      );
       this.emit();
       return;
     }
