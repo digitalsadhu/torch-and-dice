@@ -23,6 +23,7 @@ import {
   FieldCodexState,
   FloatingText,
   HeroClass,
+  HexTerrain,
   HirelingRole,
   InteriorStationId,
   InventoryItem,
@@ -31,8 +32,11 @@ import {
   MonsterEntity,
   MonsterKind,
   NpcDefinition,
+  OverworldEncounterState,
   OverworldState,
   PartyMember,
+  TownMapLayout,
+  TownState,
   PortalEntity,
   PropEntity,
   QuestState,
@@ -57,10 +61,9 @@ import {
   getRangerForageBonus,
   getRangerLostReduction,
   getSylvanTownMultiplier,
-  WORLD_FACTIONS,
-} from '../data/factions';
-import { TROPHY_DROP_RULES, TROPHY_RECIPES } from '../data/trophyCrafting';
-import { generateCampfireBanter, pickBossEpithet, rollBattleScar } from '../data/personality';
+} from '../core/factionHelpers';
+import { TROPHY_DROP_RULES, TROPHY_RECIPES } from '../core/trophyCrafting';
+import { generateCampfireBanter, pickBossEpithet, rollBattleScar } from '../core/personality';
 import {
   BackstoryPerkId,
   DelveBondDef,
@@ -70,49 +73,61 @@ import {
   pickDefaultBondForClass,
   rollBioForBackstory,
 } from './backstoryRegistry';
-import { runDungeonEcologyOnEntry } from '../data/dungeonEcology';
-import { DUNGEON_ODDITIES_BY_ID } from '../data/dungeonOddities';
+import { runDungeonEcologyOnEntry } from '../core/dungeonEcology';
+import { DUNGEON_ODDITIES_BY_ID } from '../core/dungeonOddities';
 import {
   CARTOGRAPHY_MILESTONES,
   CartographyMilestoneDef,
   MAP_PIN_META,
   rollHexSurveyDiscovery,
-} from '../data/overworldSurveys';
-import { OVERWORLD_TREASURE_MAPS } from '../data/treasureMaps';
-import { getCelestialAlignment, getSentientBladeWhisper } from '../data/livingMagic';
-import { ONBOARDING_TIPS, OnboardingTipDef, OnboardingTipId } from '../data/onboardingTips';
-import { getFloorEnvironment } from '../data/biomes';
-import { getQuestRecommendedLevel, getSettlementTierInfo, getTownEconomy, getTownMageArchive } from '../data/worldPack';
+} from '../core/overworldSurveys';
+import { getCelestialAlignment, getSentientBladeWhisper } from '../core/livingMagic';
+import { ONBOARDING_TIPS, OnboardingTipDef, OnboardingTipId } from '../core/onboardingTips';
+import { getFloorEnvironment } from '../core/biomes';
+import { getSettlementTierInfo } from '../core/settlementHelpers';
 import {
   buildInitialOverworldState,
   buildWildernessSkirmishFloor,
-  DUNGEON_HEXES,
   findDungeonAtHex,
   findOverworldPath,
   findPoiAtHex,
   findTownAtHex,
+  getActiveAllNpcs,
+  getActiveBossSpellbookDrops,
+  getActiveCampaign,
+  getActiveFactions,
+  getActiveNamedItems,
+  getActiveNpcs,
+  getActiveTreasureMaps,
   getAvailableCaravanContracts,
+  getDungeonHexes,
   getHexesInRadius,
   getHexNeighbors,
   getHexTerrain,
+  getOverworldHeight,
+  getOverworldPois,
+  getOverworldWidth,
+  getQuestRecommendedLevel,
+  getRoomIndexAt,
+  getRoomNarration,
+  getTownEconomy,
+  getTownHexes,
+  getTownMageArchive,
+  getTownMapLayout,
   hexDistance,
   hexKey,
+  instantiateNamedItem,
   isHexPassable,
-  OVERWORLD_HEIGHT,
-  OVERWORLD_POIS,
-  OVERWORLD_WIDTH,
+  rollInitialWanderingPool,
+  rollSingleWanderingGroup,
   rollWildernessEncounter,
+  RoomNarration,
+  spawnNamedBoss,
   TERRAIN_META,
-  TOWN_HEXES,
-} from '../data/overworldMap';
-import { rollInitialWanderingPool, rollSingleWanderingGroup } from '../data/wanderingTables';
-import { getCalendarDate, SEASON_META } from '../data/calendar';
-import { getRoomIndexAt, getRoomNarration, RoomNarration } from '../data/roomNarrations';
-import { rollWeatherForDay, WEATHER_META } from '../data/weather';
-import { tickOverworldRoamers } from '../data/livingWorld';
-import { spawnNamedBoss } from '../data/bosses';
-import { BOSS_SPELLBOOK_DROPS, instantiateNamedItem, NAMED_ITEMS } from '../data/items';
-import { ALL_NPCS, NPCS } from '../data/npcs';
+  tickOverworldRoamers,
+} from './campaignPack';
+import { getCalendarDate, SEASON_META } from '../core/calendar';
+import { rollWeatherForDay, WEATHER_META } from '../core/weather';
 import {
   findBuildingDoorAt,
   findBuildingDoorwayAt,
@@ -122,10 +137,10 @@ import {
   findScenicBuildingDoorwayAt,
   findTownPath,
   getActiveTownStreetNpcs,
-  getTownMapLayout,
+  getTownDistrictAt,
   isTownGateTile,
   isTownTileWalkable,
-} from '../data/townMaps';
+} from '../core/townMapHelpers';
 import {
   findInteriorPath,
   findInteriorStationAt,
@@ -135,7 +150,7 @@ import {
   isProprietorNpc,
   PlacedInteriorNpc,
   placeInteriorNpcs,
-} from '../data/buildingInteriors';
+} from '../core/buildingInteriors';
 import { BossDeathTheme, VfxSystem } from '../render/vfx';
 import { getSpriteAtlas } from '../render/sprites';
 import { sfx } from '../audio/sfx';
@@ -658,6 +673,7 @@ export class GameController {
   public exploreDistractionAim: 'stone' | 'bait' | null = null;
   public peekedTiles: Set<string> = new Set();
   public townAutoPath: Array<{ x: number; y: number }> = [];
+  private alleyEncounterCooldown = 0;
   public dungeonAutoPath: Array<{ x: number; y: number }> = [];
   public overworldAutoPath: Array<{ q: number; r: number }> = [];
   public townPendingAction: TownPanelAction | null = null;
@@ -897,6 +913,7 @@ export class GameController {
     this.emit();
     this.snapshotSafeTownBackup();
   }
+
 
   // ---------------------------------------------------------------------------
   // Party & Saving Throw Helpers
@@ -1486,7 +1503,7 @@ export class GameController {
   public getCodexAtlasSummary(): CodexAtlasSummary {
     const codex = this.getCodex();
     const ow = this.state.world.overworld;
-    const totalHexes = OVERWORLD_WIDTH * OVERWORLD_HEIGHT;
+    const totalHexes = getOverworldWidth() * getOverworldHeight();
     const revealedHexes = ow ? ow.exploredHexes.length : 0;
     const mappedPct = Math.min(100, Math.round((revealedHexes / Math.max(1, totalHexes)) * 100));
     const allDungeons = Object.values(this.state.world.dungeons);
@@ -1503,7 +1520,7 @@ export class GameController {
       dungeonsPacified,
       totalDungeons: allDungeons.length,
       poisVisited: ow ? ow.visitedPois.length : 0,
-      totalPois: OVERWORLD_POIS.length,
+      totalPois: getOverworldPois().length,
       bestiaryDiscovered: entries.length,
       bestiaryMastered: entries.filter((e) => e.tier >= 3).length,
       totalMonsters: Object.keys(MONSTER_TEMPLATES).length,
@@ -2653,7 +2670,7 @@ export class GameController {
     const next = Math.max(-50, Math.min(100, prev + delta));
     this.state.world.reputation[factionId] = next;
     const nextTier = getFactionStanding(next).tier;
-    const f = WORLD_FACTIONS[factionId];
+    const f = getActiveFactions()[factionId];
     if (prevTier !== nextTier && delta > 0) {
       sfx.play('quest');
       this.addLog(
@@ -2794,7 +2811,7 @@ export class GameController {
     }
 
     const countMatchingItem = (itemId: string): number => {
-      const tplName = NAMED_ITEMS[itemId]?.name;
+      const tplName = getActiveNamedItems()[itemId]?.name;
       let count = 0;
       for (const i of state.pack) {
         if (i.namedId === itemId || i.templateId === itemId || i.id === itemId || (tplName && i.name === tplName)) {
@@ -2875,7 +2892,8 @@ export class GameController {
   }
 
   private resolveNpcDef(npcId: string): NpcDefinition | null {
-    if (NPCS[npcId]) return NPCS[npcId];
+    const npcs = getActiveNpcs();
+    if (npcs[npcId]) return npcs[npcId];
     if (npcId.startsWith('__proprietor__:')) {
       const parts = npcId.split(':');
       if (parts.length === 3) {
@@ -2888,7 +2906,7 @@ export class GameController {
   public getNpcsForBuilding(townId: string, buildingId: BuildingId): NpcDefinition[] {
     const town = this.state.world.towns[townId];
     if (!town) return [];
-    const list = ALL_NPCS.filter((npc) => {
+    const list = getActiveAllNpcs().filter((npc) => {
       if (npc.townId !== townId) return false;
       if (!this.evaluateDialogueCondition(npc.appearCondition)) return false;
       const primaryBuilt = npc.buildingId
@@ -3060,7 +3078,7 @@ export class GameController {
   public isQuestUnlockedForParty(q: { id: string; status: string; recommendedLevel?: number; rewardGp?: number }): boolean {
     if (q.status !== 'available') return true;
     if (!this.isQuestLevelUnlocked(q)) return false;
-    const giver = ALL_NPCS.find((n) => n.questIds?.includes(q.id));
+    const giver = getActiveAllNpcs().find((n) => n.questIds?.includes(q.id));
     if (giver && (giver.questIds?.length ?? 0) > 1) {
       return this.getNpcOfferableQuestIds(giver).includes(q.id);
     }
@@ -3134,7 +3152,7 @@ export class GameController {
   public getQuestGiverLocation(questId: string): QuestGiverLocationInfo | null {
     const q = this.state.world.quests[questId];
     if (!q) return null;
-    const npc = ALL_NPCS.find((n) => n.questIds?.includes(questId));
+    const npc = getActiveAllNpcs().find((n) => n.questIds?.includes(questId));
     const townId = npc?.townId ?? q.townId;
     const town = this.state.world.towns[townId];
     const townName = town?.name ?? townId;
@@ -3544,7 +3562,7 @@ export class GameController {
       }
       case 'reveal_dungeon': {
         const ow = this.state.world.overworld;
-        const dh = DUNGEON_HEXES[eff.dungeonId];
+        const dh = getDungeonHexes()[eff.dungeonId];
         if (ow && dh) {
           if (!ow.discoveredDungeons.includes(eff.dungeonId)) {
             ow.discoveredDungeons.push(eff.dungeonId);
@@ -4218,6 +4236,49 @@ export class GameController {
           }
         }
         break;
+      case 'start_urban_alley_ambush': {
+        this.activeDialogue = null;
+        const alleyTown = getCurrentTown(this.state);
+        const alleyLeader = this.getLeader();
+        if (alleyTown && alleyLeader) {
+          const ow = this.getOverworldState();
+          const alleyLayout = getTownMapLayout(alleyTown.id);
+          const skirmishTerrain: HexTerrain = alleyLayout.theme === 'mesopotamian' ? 'desert' : 'road';
+          const enc: OverworldEncounterState = {
+            id: makeId('alley_enc'),
+            title: eff.title,
+            description: 'Hostile cutthroats corner your band inside a narrow backstreet alley!',
+            terrain: skirmishTerrain,
+            friendly: false,
+            monsters: [{ kind: eff.enemyKind, count: Math.max(1, eff.count) }],
+            rewardGp: eff.rewardGp ?? 40,
+          };
+          const alleyFloor = buildWildernessSkirmishFloor(
+            enc,
+            hashSeed(this.state.world.seed, `alley:${alleyTown.id}:${this.state.world.day}:${alleyLeader.x}:${alleyLeader.y}:${Date.now()}`)
+          );
+          ow.activeSkirmish = {
+            returnQ: ow.partyHex.q,
+            returnR: ow.partyHex.r,
+            returnTown: { townId: alleyTown.id, x: alleyLeader.x, y: alleyLeader.y },
+            title: eff.title,
+            terrain: skirmishTerrain,
+            rewardGp: eff.rewardGp ?? 40,
+            floor: alleyFloor,
+          };
+          this.townAutoPath = [];
+          this.townPendingAction = null;
+          this.state.world.currentLocation = { kind: 'dungeon', dungeonId: '__wilderness__', depth: 1 };
+          this.deployPartyNear(alleyFloor, alleyFloor.stairsUp.x, alleyFloor.stairsUp.y);
+          this.recomputeVisibility();
+          const firstFoe = alleyFloor.monsters.find((m) => m.alive);
+          if (firstFoe) {
+            this.engageMonster(firstFoe);
+          }
+          this.addLog(`DARK ALLEY AMBUSH: ${eff.title}! Draw steel!`, 'danger');
+        }
+        break;
+      }
       case 'pacify_speaker':
         if (floor && dlg.monsterId) {
           const mon = floor.monsters.find((m) => m.id === dlg.monsterId && m.alive);
@@ -4560,8 +4621,9 @@ export class GameController {
     this.state.world.timeOfDay = 'dusk';
     this.state.world.currentLocation = { kind: 'town', townId: destTown.id };
     const owWay = this.getOverworldState();
-    if (TOWN_HEXES[destTown.id]) {
-      owWay.partyHex = { q: TOWN_HEXES[destTown.id].q, r: TOWN_HEXES[destTown.id].r };
+    const destHexWay = getTownHexes()[destTown.id];
+    if (destHexWay) {
+      owWay.partyHex = { q: destHexWay.q, r: destHexWay.r };
     }
     this.state.lastReturnSummary = null;
     this.ensureTownPartyPositions(true);
@@ -4728,8 +4790,9 @@ export class GameController {
       (this.state.world.currentLocation.kind === 'town'
         ? this.state.world.currentLocation.townId
         : undefined);
-    if (currTownId && TOWN_HEXES[currTownId]) {
-      ow.partyHex = { q: TOWN_HEXES[currTownId].q, r: TOWN_HEXES[currTownId].r };
+    const currTownHex = currTownId ? getTownHexes()[currTownId] : undefined;
+    if (currTownHex) {
+      ow.partyHex = { q: currTownHex.q, r: currTownHex.r };
     }
     this.state.world.currentLocation = {
       kind: 'overworld',
@@ -4746,7 +4809,8 @@ export class GameController {
     const ow = this.getOverworldState();
     const tid = explicitTownId ?? findTownAtHex(ow.partyHex.q, ow.partyHex.r);
     if (!tid || !this.state.world.towns[tid]) return;
-    ow.partyHex = { q: TOWN_HEXES[tid].q, r: TOWN_HEXES[tid].r };
+    const tidHex = getTownHexes()[tid];
+    if (tidHex) ow.partyHex = { q: tidHex.q, r: tidHex.r };
     ow.pendingEncounter = null;
     ow.starvationDays = 0;
     this.state.world.currentLocation = { kind: 'town', townId: tid };
@@ -4893,9 +4957,10 @@ export class GameController {
     this.snapshotSafeTownBackup();
   }
 
+
   /** Exit an overland dungeon onto its exact Overworld Hex (haul & XP stay carried until you march safely into Town!). */
   public exitDungeonToOverworld(dungeonId: string): void {
-    const hex = DUNGEON_HEXES[dungeonId];
+    const hex = getDungeonHexes()[dungeonId];
     if (!hex) {
       this.returnToTown(false);
       return;
@@ -5150,21 +5215,24 @@ export class GameController {
     ow.partyHex = { q: destQ, r: destR };
     this.state.world.currentLocation = { kind: 'overworld', q: destQ, r: destR };
 
-    // Expedition Cart water parking & auto-hitching on land return
+    // Expedition Cart open-water parking & auto-hitching on land return
+    // (Inland river fords/bridges & coastal port towns keep your cart rolling right alongside you!)
     const cart = this.state.cart;
-    const isWaterHex = finalTerrain === 'river' || finalTerrain === 'coast' || finalTerrain === 'deep_sea';
-    if (cart && cart.attached && isWaterHex) {
+    const isOpenWaterVoyage =
+      finalTerrain === 'deep_sea' ||
+      (finalTerrain === 'coast' && !findTownAtHex(destQ, destR));
+    if (cart && cart.attached && isOpenWaterVoyage) {
       cart.attached = false;
       cart.parkedHex = prevHex;
       cart.parkedTownId = findTownAtHex(prevHex.q, prevHex.r) ?? null;
       this.addLog(
-        `Parked your ${CART_TIER_META[cart.tier].shortName} safely on shore at (${prevHex.q},${prevHex.r}) before taking to the water.`,
+        `Parked your ${CART_TIER_META[cart.tier].shortName} safely on shore at (${prevHex.q},${prevHex.r}) before sailing out to sea.`,
         'warn'
       );
     } else if (
       cart &&
       !cart.attached &&
-      !isWaterHex &&
+      !isOpenWaterVoyage &&
       cart.parkedHex &&
       cart.parkedHex.q === destQ &&
       cart.parkedHex.r === destR
@@ -5549,7 +5617,7 @@ export class GameController {
       }
       if (sk.poiId && !ow.visitedPois.includes(sk.poiId)) {
         ow.visitedPois.push(sk.poiId);
-        const poi = OVERWORLD_POIS.find((p) => p.id === sk.poiId);
+        const poi = getOverworldPois().find((p) => p.id === sk.poiId);
         if (poi?.relatedDungeonId && this.state.world.dungeons[poi.relatedDungeonId]) {
           const d = this.state.world.dungeons[poi.relatedDungeonId];
           d.threat = Math.max(0, (d.threat ?? 0) - 15);
@@ -5596,9 +5664,10 @@ export class GameController {
         if (rm && !rm.resolved) {
           rm.resolved = true;
           const rawPay = rm.rewardGp ?? sk.rewardGp ?? 150;
+          const guidoHex = getTownHexes().guidos_fort;
           const guidoBonus =
             rm.targetTownId === 'guidos_fort' ||
-            hexDistance(rm.q, rm.r, TOWN_HEXES.guidos_fort.q, TOWN_HEXES.guidos_fort.r) <= 5
+            (guidoHex && hexDistance(rm.q, rm.r, guidoHex.q, guidoHex.r) <= 5)
               ? getTownEconomy('guidos_fort').bountyMult ?? 1.0
               : 1.0;
           const pay = Math.round(rawPay * getCrownRewardMultiplier(this.getReputation('crown')) * guidoBonus);
@@ -5632,7 +5701,26 @@ export class GameController {
         }
       }
     } else {
-      this.addLog('Broke off from the wilderness skirmish back onto the Borderlands trail.', 'warn');
+      this.addLog(
+        sk.returnTown
+          ? 'Broke away through the narrow backstreets back onto the city avenue.'
+          : 'Broke off from the wilderness skirmish back onto the road.',
+        'warn'
+      );
+    }
+
+    if (sk.returnTown) {
+      const rt = sk.returnTown;
+      if (foesLeft === 0 && sk.rewardGp > 0) {
+        this.state.treasuryGp += sk.rewardGp;
+        this.addLog(`Looted +${sk.rewardGp} GP from the defeated alley ambushers!`, 'gold');
+      }
+      ow.activeSkirmish = null;
+      this.state.world.currentLocation = { kind: 'town', townId: rt.townId };
+      this.state.townPos = { townId: rt.townId, x: rt.x, y: rt.y };
+      this.ensureTownPartyPositions(false);
+      this.emit();
+      return;
     }
 
     ow.partyHex = { q: sk.returnQ, r: sk.returnR };
@@ -5701,11 +5789,12 @@ export class GameController {
       this.state.supplies.torches += 2;
       this.state.supplies.rations += 2;
       // Reveal an undiscovered outdoor dungeon hex on the Overworld Atlas!
-      const hiddenId = Object.keys(DUNGEON_HEXES).find((did) => !ow.discoveredDungeons.includes(did));
+      const dHexes = getDungeonHexes();
+      const hiddenId = Object.keys(dHexes).find((did) => !ow.discoveredDungeons.includes(did));
       let revealMsg = '';
-      if (hiddenId && DUNGEON_HEXES[hiddenId]) {
+      if (hiddenId && dHexes[hiddenId]) {
         ow.discoveredDungeons.push(hiddenId);
-        const dh = DUNGEON_HEXES[hiddenId];
+        const dh = dHexes[hiddenId];
         if (!ow.exploredHexes.includes(hexKey(dh.q, dh.r))) {
           ow.exploredHexes.push(hexKey(dh.q, dh.r));
         }
@@ -5870,7 +5959,7 @@ export class GameController {
       const found = this.revealAroundHex(poi.q, poi.r, 3);
       if (poi.relatedDungeonId && !ow.discoveredDungeons.includes(poi.relatedDungeonId)) {
         ow.discoveredDungeons.push(poi.relatedDungeonId);
-        const pos = DUNGEON_HEXES[poi.relatedDungeonId];
+        const pos = getDungeonHexes()[poi.relatedDungeonId];
         if (pos) this.revealAroundHex(pos.q, pos.r, 0);
         found.push(poi.relatedDungeonId);
       }
@@ -5980,7 +6069,7 @@ export class GameController {
       let revealedName = '';
       if (poi.relatedDungeonId && !ow.discoveredDungeons.includes(poi.relatedDungeonId)) {
         ow.discoveredDungeons.push(poi.relatedDungeonId);
-        const pos = DUNGEON_HEXES[poi.relatedDungeonId];
+        const pos = getDungeonHexes()[poi.relatedDungeonId];
         if (pos) this.revealAroundHex(pos.q, pos.r, 0);
         revealedName = this.state.world.dungeons[poi.relatedDungeonId]?.name ?? poi.relatedDungeonId;
       }
@@ -6337,7 +6426,7 @@ export class GameController {
     };
 
     const revealOneUnchartedDungeon = (): string | null => {
-      const uncharted = Object.entries(DUNGEON_HEXES).filter(
+      const uncharted = Object.entries(getDungeonHexes()).filter(
         ([did]) => !ow.discoveredDungeons.includes(did) && Boolean(this.state.world.dungeons[did])
       );
       if (uncharted.length === 0) return null;
@@ -6388,7 +6477,7 @@ export class GameController {
       }
       case 'map_milestone': {
         const dun = revealOneUnchartedDungeon();
-        const unfoundMaps = OVERWORLD_TREASURE_MAPS.filter(
+        const unfoundMaps = getActiveTreasureMaps().filter(
           (tm) => !(ow.foundTreasureMaps ?? []).includes(tm.id) && !(ow.dugTreasureMaps ?? []).includes(tm.id)
         );
         if (unfoundMaps.length > 0 && rng.next() < 0.45) {
@@ -7107,7 +7196,7 @@ export class GameController {
     const layout = getTownMapLayout(town.id);
     const sc = (layout.scenicBuildings ?? []).find((s) => s.id === scenicId);
     if (!sc) return;
-    if (sc.dialogueNpcId && NPCS[sc.dialogueNpcId]) {
+    if (sc.dialogueNpcId && getActiveNpcs()[sc.dialogueNpcId]) {
       this.startNpcDialogue(sc.dialogueNpcId);
       return;
     }
@@ -7116,12 +7205,13 @@ export class GameController {
       (sc.abandoned
         ? 'Weathered boards are nailed across the shutters; weeds choke the yard.'
         : 'A quiet village homestead with latched shutters.');
+    const displayLabel = sc.shortLabel || (layout.theme === 'mesopotamian' ? 'Mudbrick Dwelling' : 'Town Dwelling');
     sfx.play('door');
-    this.addLog(`${sc.shortLabel}: ${desc}`, sc.abandoned ? 'warn' : 'normal');
+    this.addLog(`${displayLabel}: ${desc}`, sc.abandoned ? 'warn' : 'normal');
     this.onDiscoveryModal?.({
       icon: sc.abandoned ? '🏚️' : '🏡',
-      eyebrow: sc.abandoned ? 'ABANDONED SITE' : `${town.name.toUpperCase()} · VILLAGE SITE`,
-      title: sc.shortLabel,
+      eyebrow: sc.abandoned ? 'ABANDONED SITE' : `${town.name.toUpperCase()} · CITY QUARTER`,
+      title: displayLabel,
       body: desc,
       effects: sc.abandoned
         ? ['Nothing of immediate use remains outside, though the silence feels unnatural.']
@@ -7236,6 +7326,11 @@ export class GameController {
         dungeonId: portal.dungeonId,
         depth: portal.depth ?? 1,
       });
+      return;
+    }
+
+    // 7. Dark Alley Encounters in shady/cutthroat city districts!
+    if (this.maybeTriggerDarkAlleyEncounter(layout, town, nx, ny)) {
       return;
     }
 
@@ -7525,6 +7620,15 @@ export class GameController {
     const next = this.townAutoPath.shift()!;
     this.stepTownLeaderTo(next.x, next.y);
 
+    // Check dark alley encounters while auto-walking through shady/cutthroat districts!
+    const curTown = getCurrentTown(this.state);
+    if (curTown && !this.getCurrentBuildingId()) {
+      const curLayout = getTownMapLayout(curTown.id);
+      if (this.maybeTriggerDarkAlleyEncounter(curLayout, curTown, next.x, next.y)) {
+        return;
+      }
+    }
+
     if (this.townAutoPath.length === 0) {
       const pending = this.townPendingAction;
       this.townPendingAction = null;
@@ -7566,6 +7670,83 @@ export class GameController {
     }
     this.emit();
     this.onTownPanelAction?.({ kind: 'building', buildingId, stationId: null });
+  }
+
+  /** Fast-walk or stride to a named city district landmark waypoint. */
+  public walkToTownLandmark(x: number, y: number, label?: string): void {
+    const town = getCurrentTown(this.state);
+    if (!town) return;
+    if (this.getCurrentBuildingId()) {
+      this.state.world.currentLocation = { kind: 'town', townId: town.id };
+      this.activeInteriorStationId = null;
+      this.state.townInteriorPos = undefined;
+    }
+    const layout = getTownMapLayout(town.id);
+    const leader = this.getLeader();
+    this.townAutoPath = [];
+    this.townPendingAction = null;
+
+    if (leader) {
+      const dist = Math.abs(leader.x - x) + Math.abs(leader.y - y);
+      if (dist > 0 && dist <= 36) {
+        const path = findTownPath(layout, town, this.state.world.flags, leader.x, leader.y, x, y, false);
+        if (path && path.length > 0 && path.length <= 48) {
+          this.townAutoPath = path;
+          this.emit();
+          return;
+        }
+      }
+    }
+
+    if (isTownTileWalkable(layout, town, this.state.world.flags, x, y)) {
+      this.state.townPos = { townId: town.id, x, y };
+      this.ensureTownPartyPositions(false);
+      sfx.play('step');
+      if (label) {
+        this.addLog(`Made your way through the streets of ${town.name} to ${label}.`, 'normal');
+      }
+    }
+    this.emit();
+  }
+
+  private maybeTriggerDarkAlleyEncounter(
+    layout: TownMapLayout,
+    town: TownState,
+    x: number,
+    y: number
+  ): boolean {
+    if (!layout.alleyEncounterNpcIds || this.activeDialogue || this.activeServiceDialog) return false;
+    if (this.alleyEncounterCooldown > 0) {
+      this.alleyEncounterCooldown -= 1;
+      return false;
+    }
+    const dist = getTownDistrictAt(layout, x, y);
+    if (!dist || dist.dangerLevel === 'safe') return false;
+
+    const tod = this.state.world.timeOfDay ?? 'day';
+    const baseOdds = dist.dangerLevel === 'cutthroat' ? 0.032 : 0.015;
+    const todMult = tod === 'night' ? 2.4 : tod === 'dusk' ? 1.6 : 1.0;
+    const coinMult = this.state.treasuryGp >= 100 ? 1.35 : 1.0;
+    if (Math.random() >= baseOdds * todMult * coinMult) return false;
+
+    const npcs = getActiveNpcs();
+    const ambushId = layout.alleyEncounterNpcIds.ambush;
+    const peddlerId = layout.alleyEncounterNpcIds.peddler;
+    const pickPeddler = Boolean(peddlerId && npcs[peddlerId] && Math.random() < 0.28);
+    const chosenId = pickPeddler ? peddlerId : ambushId && npcs[ambushId] ? ambushId : peddlerId;
+    if (!chosenId || !npcs[chosenId]) return false;
+
+    this.alleyEncounterCooldown = 22;
+    this.townAutoPath = [];
+    this.townPendingAction = null;
+    this.addLog(
+      pickPeddler
+        ? `DARK ALLEY (${dist.name}): A hooded figure whistles softly from a mudbrick doorway...`
+        : `DARK ALLEY (${dist.name}): Armed shadows step out across the narrow lane in ${town.name}!`,
+      pickPeddler ? 'normal' : 'danger'
+    );
+    this.startNpcDialogue(chosenId);
+    return true;
   }
 
   public getNearbyTownInteraction(): {
@@ -7624,7 +7805,7 @@ export class GameController {
     const npcs = getActiveTownStreetNpcs(layout, town, this.state.world.flags);
     for (const n of npcs) {
       if (Math.abs(n.x - leader.x) + Math.abs(n.y - leader.y) <= 1) {
-        const def = NPCS[n.npcId];
+        const def = getActiveNpcs()[n.npcId];
         return {
           label: `Talk to ${def?.name ?? n.npcId}`,
           action: { kind: 'npc', npcId: n.npcId },
@@ -8611,9 +8792,10 @@ export class GameController {
     const town = getCurrentTown(this.state);
     const cart = this.state.cart;
     if (!town || !cart || cart.attached) return;
-    const fee = this.getEffectivePrice(25);
-    if (!this.spendTownGold(fee)) {
-      this.addLog(`Need ${fee} GP for Stables teamsters to haul your parked cart back to ${town.name}.`, 'warn');
+    const alreadyHere = cart.parkedTownId === town.id;
+    const fee = alreadyHere ? 0 : this.getEffectivePrice(25);
+    if (fee > 0 && !this.spendTownGold(fee)) {
+      this.addLog(`Need ${fee} GP for local teamsters to haul your parked cart to ${town.name}.`, 'warn');
       this.emit();
       return;
     }
@@ -8622,7 +8804,9 @@ export class GameController {
     cart.parkedTownId = null;
     sfx.play('quest');
     this.addLog(
-      `Stables teamsters fetched your ${CART_TIER_META[cart.tier].shortName} back to ${town.name} (${fee} GP)!`,
+      alreadyHere
+        ? `Re-hitched your ${CART_TIER_META[cart.tier].shortName} in ${town.name}!`
+        : `Local teamsters hauled your ${CART_TIER_META[cart.tier].shortName} to ${town.name} (${fee} GP)!`,
       'good'
     );
     this.emit();
@@ -8658,7 +8842,8 @@ export class GameController {
       if (cart.attached) {
         cart.attached = false;
         cart.parkedTownId = loc.townId;
-        cart.parkedHex = TOWN_HEXES[loc.townId] ? { ...TOWN_HEXES[loc.townId] } : null;
+        const parkHex = getTownHexes()[loc.townId];
+        cart.parkedHex = parkHex ? { ...parkHex } : null;
         this.addLog(
           `Left your ${CART_TIER_META[cart.tier].shortName} safely stabled in ${this.state.world.towns[loc.townId]?.name ?? 'Town'}.`,
           'normal'
@@ -8933,8 +9118,9 @@ export class GameController {
       }
       this.state.world.currentLocation = { kind: 'town', townId: destTown.id };
       const owCoach = this.getOverworldState();
-      if (TOWN_HEXES[destTown.id]) {
-        owCoach.partyHex = { q: TOWN_HEXES[destTown.id].q, r: TOWN_HEXES[destTown.id].r };
+      const coachDestHex = getTownHexes()[destTown.id];
+      if (coachDestHex) {
+        owCoach.partyHex = { q: coachDestHex.q, r: coachDestHex.r };
       }
       if (this.getLivingHeroes().some((h) => canLevelUp(h))) {
         this.triggerOnboardingTip('first_level_ready');
@@ -8966,8 +9152,9 @@ export class GameController {
     }
     this.state.world.currentLocation = { kind: 'town', townId: destTown.id };
     const owWay = this.getOverworldState();
-    if (TOWN_HEXES[destTown.id]) {
-      owWay.partyHex = { q: TOWN_HEXES[destTown.id].q, r: TOWN_HEXES[destTown.id].r };
+    const destHexWay = getTownHexes()[destTown.id];
+    if (destHexWay) {
+      owWay.partyHex = { q: destHexWay.q, r: destHexWay.r };
     }
     this.state.lastReturnSummary = null;
     this.ensureTownPartyPositions(true);
@@ -9455,7 +9642,7 @@ export class GameController {
       this.emit();
       return;
     }
-    const tpl = NAMED_ITEMS[slot.itemId];
+    const tpl = getActiveNamedItems()[slot.itemId];
     if (!tpl) return;
     const cost = this.getEffectivePrice(tpl.valueGp);
     if (!this.spendTownGold(cost)) {
@@ -9634,8 +9821,8 @@ export class GameController {
     q.status = 'active';
     // Reveal the quest's target dungeon on the Overworld Hex Map when a quest giver sends you there!
     const ow = this.state.world.overworld;
-    if (ow && q.dungeonId && DUNGEON_HEXES[q.dungeonId]) {
-      const dh = DUNGEON_HEXES[q.dungeonId];
+    if (ow && q.dungeonId && getDungeonHexes()[q.dungeonId]) {
+      const dh = getDungeonHexes()[q.dungeonId];
       if (!ow.discoveredDungeons.includes(q.dungeonId)) {
         ow.discoveredDungeons.push(q.dungeonId);
       }
@@ -9837,6 +10024,7 @@ export class GameController {
     this.snapshotSafeTownBackup();
   }
 
+
   public trainWeaponMastery(memberId: string, weaponId: string): void {
     const member = this.state.party.find((m) => m.id === memberId && m.alive && m.kind === 'hero');
     if (!member || !member.heroClass) return;
@@ -9944,10 +10132,11 @@ export class GameController {
       eventNote = 'Your tales attract seasoned adventurers to the Tavern roster!';
     } else if (eventRoll === 6) {
       const ow = this.getOverworldState();
-      const hidden = Object.keys(DUNGEON_HEXES).find((did) => !ow.discoveredDungeons.includes(did));
-      if (hidden && DUNGEON_HEXES[hidden]) {
+      const hiddenHexes = getDungeonHexes();
+      const hidden = Object.keys(hiddenHexes).find((did) => !ow.discoveredDungeons.includes(did));
+      if (hidden && hiddenHexes[hidden]) {
         ow.discoveredDungeons.push(hidden);
-        const pos = DUNGEON_HEXES[hidden];
+        const pos = hiddenHexes[hidden];
         if (!ow.exploredHexes.includes(hexKey(pos.q, pos.r))) ow.exploredHexes.push(hexKey(pos.q, pos.r));
         const dName = this.state.world.dungeons[hidden]?.name ?? hidden;
         eventNote = `A tipsy cartographer sketches ${dName} (${pos.q},${pos.r}) onto your Overworld Atlas!`;
@@ -10610,34 +10799,98 @@ export class GameController {
     return (town?.buildings.temple.level ?? 1) >= 2 ? 100 : 150;
   }
 
+  private purifyCursedItemName(name: string): string {
+    return name
+      .replace(/\[CURSED\]/gi, '[Purified]')
+      .replace(/\(\s*Cursed\s*·\s*/gi, '(Purified · ')
+      .replace(/\s*·\s*Cursed\s*\)/gi, ' · Purified)')
+      .replace(/\(\s*Cursed\s*\)/gi, '(Purified)')
+      .replace(/\bCursed\b/gi, 'Purified');
+  }
+
+  public isMemberCursed(member: PartyMember): boolean {
+    return Boolean(
+      member.weaponCursed ||
+        member.backupWeaponCursed ||
+        member.armorCursed ||
+        (member.armorDisplayName && /\bcursed\b/i.test(member.armorDisplayName)) ||
+        (member.weaponDisplayName && /\bcursed\b/i.test(member.weaponDisplayName)) ||
+        (member.backupWeaponDisplayName && /\bcursed\b/i.test(member.backupWeaponDisplayName)) ||
+        member.pitCursed
+    );
+  }
+
+  public isPackItemCursed(item: InventoryItem): boolean {
+    return Boolean(item.cursed || (item.identified && /\bcursed\b/i.test(item.name)));
+  }
+
+  private purifyMemberCurses(member: PartyMember): void {
+    if (member.weaponCursed || (member.weaponDisplayName && /\bcursed\b/i.test(member.weaponDisplayName))) {
+      member.weaponCursed = false;
+      if (member.weaponDisplayName) {
+        member.weaponDisplayName = this.purifyCursedItemName(member.weaponDisplayName);
+      }
+    }
+    if (
+      member.backupWeaponCursed ||
+      (member.backupWeaponDisplayName && /\bcursed\b/i.test(member.backupWeaponDisplayName))
+    ) {
+      member.backupWeaponCursed = false;
+      if (member.backupWeaponDisplayName) {
+        member.backupWeaponDisplayName = this.purifyCursedItemName(member.backupWeaponDisplayName);
+      }
+    }
+    if (member.armorCursed || (member.armorDisplayName && /\bcursed\b/i.test(member.armorDisplayName))) {
+      member.armorCursed = false;
+      if (member.armorDisplayName) {
+        member.armorDisplayName = this.purifyCursedItemName(member.armorDisplayName);
+      }
+    }
+    member.pitCursed = false;
+    member.petrified = false;
+    member.paralyzedRounds = 0;
+  }
+
+  private purifyPackItem(item: InventoryItem): void {
+    item.cursed = false;
+    item.identified = true;
+    item.name = this.purifyCursedItemName(item.name);
+  }
+
   public removeCurseInTown(memberId: string): void {
     if (this.state.world.currentLocation.kind !== 'town') return;
     const member = this.state.party.find((m) => m.id === memberId && m.alive);
-    if (!member || (!member.weaponCursed && !member.backupWeaponCursed && !member.pitCursed)) return;
+    if (!member || !this.isMemberCursed(member)) return;
     const cost = this.getRemoveCurseCost();
     if (!this.spendTownGold(cost)) {
       this.addLog(`Need ${cost} GP for the Chapel's Remove Curse rite!`, 'warn');
       this.emit();
       return;
     }
-    if (member.weaponCursed) {
-      member.weaponCursed = false;
-      if (member.weaponDisplayName) {
-        member.weaponDisplayName = member.weaponDisplayName.replace('[CURSED]', '[Purified]');
-      }
-    }
-    if (member.backupWeaponCursed) {
-      member.backupWeaponCursed = false;
-      if (member.backupWeaponDisplayName) {
-        member.backupWeaponDisplayName = member.backupWeaponDisplayName.replace('[CURSED]', '[Purified]');
-      }
-    }
-    if (member.pitCursed) {
-      member.pitCursed = false;
-    }
+    this.purifyMemberCurses(member);
     sfx.play('heal');
     this.addLog(
-      `The Chapel performs REMOVE CURSE (${cost} GP) — all dark hexes & curses on ${member.name} are lifted!`,
+      `The Chapel performs REMOVE CURSE (${cost} GP) — all dark hexes & cursed gear on ${member.name} are purified!`,
+      'magic'
+    );
+    this.emit();
+  }
+
+  public removePackItemCurseInTown(itemId: string): void {
+    if (this.state.world.currentLocation.kind !== 'town') return;
+    const item = this.state.pack.find((i) => i.id === itemId);
+    if (!item || !this.isPackItemCursed(item)) return;
+    const cost = this.getRemoveCurseCost();
+    if (!this.spendTownGold(cost)) {
+      this.addLog(`Need ${cost} GP for the Chapel's Remove Curse rite!`, 'warn');
+      this.emit();
+      return;
+    }
+    const oldName = item.name;
+    this.purifyPackItem(item);
+    sfx.play('heal');
+    this.addLog(
+      `The Chapel performs REMOVE CURSE (${cost} GP) on ${oldName} — it is now ${item.name}!`,
       'magic'
     );
     this.emit();
@@ -10652,7 +10905,7 @@ export class GameController {
     const ow = this.getOverworldState();
     if (!ow.foundTreasureMaps) ow.foundTreasureMaps = [];
     if (!ow.dugTreasureMaps) ow.dugTreasureMaps = [];
-    const next = OVERWORLD_TREASURE_MAPS.find(
+    const next = getActiveTreasureMaps().find(
       (m) => !ow.foundTreasureMaps!.includes(m.id) && !ow.dugTreasureMaps!.includes(m.id)
     );
     if (!next) return false;
@@ -10669,7 +10922,7 @@ export class GameController {
     const ow = this.getOverworldState();
     const foundIds = ow.foundTreasureMaps ?? [];
     const dugIds = ow.dugTreasureMaps ?? [];
-    const mapHere = OVERWORLD_TREASURE_MAPS.find(
+    const mapHere = getActiveTreasureMaps().find(
       (m) =>
         foundIds.includes(m.id) &&
         !dugIds.includes(m.id) &&
@@ -11221,6 +11474,13 @@ export class GameController {
     }
     if (item.trait === 'healing_staff') {
       item.identified = true;
+      const needsHeal = member.hp < member.maxHp || Boolean(member.poisoned) || (member.paralyzedRounds ?? 0) > 0;
+      if (!needsHeal) {
+        const msg = `${member.name} is already at full HP and unharmed — no Staff of Healing charge spent.`;
+        this.addLog(msg, 'warn');
+        this.emit();
+        return { ok: false, message: msg, tone: 'warn' };
+      }
       item.charges = Math.max(0, (item.charges ?? 10) - 1);
       const heal = rollDie(6) + 2;
       const before = member.hp;
@@ -11230,7 +11490,7 @@ export class GameController {
       sfx.play('heal');
       this.vfx.spawnHealCrosses(member.x, member.y);
       this.spawnFloat(member.x, member.y, `+${member.hp - before} HP`, '#58c96b');
-      const msg = `${member.name} taps the Staff of Healing (+${member.hp - before} HP, ${item.charges} charges left)!`;
+      const msg = `${member.name} is touched by the Staff of Healing (+${member.hp - before} HP, ${item.charges} charge${item.charges === 1 ? '' : 's'} left)!`;
       if (item.charges <= 0) this.state.pack.splice(idx, 1);
       this.addLog(msg, 'good');
       if (this.state.combat.active && this.state.combat.activeMemberId === member.id) {
@@ -11356,12 +11616,23 @@ export class GameController {
           return { ok: true, message: msg, tone: 'magic' };
         }
         if (item.spellId === 'remove-curse') {
-          member.pitCursed = false;
-          member.weaponCursed = false;
-          member.backupWeaponCursed = false;
+          let msg = '';
+          if (this.isMemberCursed(member) || member.petrified) {
+            this.purifyMemberCurses(member);
+            msg = `${cleric.name} reads Scroll of Remove Curse on ${member.name} — dark curses & cursed gear purified!`;
+          } else {
+            const cursedPack = this.state.pack.find((pi) => this.isPackItemCursed(pi));
+            if (cursedPack) {
+              const oldName = cursedPack.name;
+              this.purifyPackItem(cursedPack);
+              msg = `${cleric.name} reads Scroll of Remove Curse on ${oldName} — purified into ${cursedPack.name}!`;
+            } else {
+              this.purifyMemberCurses(member);
+              msg = `${cleric.name} reads Scroll of Remove Curse on ${member.name} — holy light sweeps away any lingering hex!`;
+            }
+          }
           sfx.play('heal');
           this.vfx.spawnHealCrosses(member.x, member.y);
-          const msg = `${cleric.name} reads Scroll of Remove Curse on ${member.name} — dark curses broken!`;
           this.addLog(msg, 'magic');
           this.emit();
           return { ok: true, message: msg, tone: 'magic' };
@@ -11498,9 +11769,15 @@ export class GameController {
     }
 
     if (item.category === 'armor') {
+      if (member.armorCursed || (member.armorDisplayName && /\bcursed\b/i.test(member.armorDisplayName))) {
+        const msg = `CURSED! ${member.armorDisplayName ?? 'The cursed armor'} clings tightly to ${member.name} — cast Remove Curse or visit the Chapel first!`;
+        this.addLog(msg, 'danger');
+        this.emit();
+        return { ok: false, message: msg, tone: 'warn' };
+      }
       const baseId = ARMORS[item.templateId]
         ? item.templateId
-        : (NAMED_ITEMS[item.templateId]?.baseTemplateId ?? item.templateId);
+        : (getActiveNamedItems()[item.templateId]?.baseTemplateId ?? item.templateId);
       const def = ARMORS[baseId];
       if (!def || !def.allowedClasses.includes(member.heroClass)) {
         const allowed = def ? def.allowedClasses.map((c) => CLASS_META[c].shortLabel).join('/') : '';
@@ -11523,6 +11800,7 @@ export class GameController {
             identified: true,
             magicBonus: member.armorMagicBonus ?? 0,
             trait: member.armorTrait,
+            cursed: member.armorCursed,
             weightCn: oldDef.weightCn,
             valueGp: (member.armorMagicBonus ?? 0) >= 2 ? 8000 : (member.armorMagicBonus ?? 0) > 0 ? 3500 : oldDef.costGp,
           });
@@ -11532,18 +11810,21 @@ export class GameController {
       member.armorMagicBonus = item.magicBonus ?? 0;
       member.armorDisplayName = item.name;
       member.armorTrait = item.trait ?? def.trait;
+      member.armorCursed = Boolean(item.cursed);
       this.state.pack.splice(idx, 1);
-      sfx.play('quest');
-      const msg = `${member.name} dons ${item.name} (AC now ${getMemberAc(member)})!`;
-      this.addLog(msg, 'magic');
+      sfx.play(item.cursed ? 'trap' : 'quest');
+      const msg = item.cursed
+        ? `CURSED ARMOR! ${item.name} clamps onto ${member.name} (AC ${getMemberAc(member)}) — cast Remove Curse or visit the Chapel to purify it!`
+        : `${member.name} dons ${item.name} (AC now ${getMemberAc(member)})!`;
+      this.addLog(msg, item.cursed ? 'danger' : 'magic');
       this.emit();
-      return { ok: true, message: msg, tone: 'magic' };
+      return { ok: true, message: msg, tone: item.cursed ? 'warn' : 'magic' };
     }
 
     if (item.category === 'weapon') {
       const baseId = WEAPONS[item.templateId]
         ? item.templateId
-        : (NAMED_ITEMS[item.templateId]?.baseTemplateId ?? item.templateId);
+        : (getActiveNamedItems()[item.templateId]?.baseTemplateId ?? item.templateId);
       const def = WEAPONS[baseId];
       if (!def || !def.allowedClasses.includes(member.heroClass)) {
         const allowed = def ? def.allowedClasses.map((c) => CLASS_META[c].shortLabel).join('/') : '';
@@ -11645,6 +11926,12 @@ export class GameController {
       if (member.armorId === 'unarmored') {
         return { ok: false, message: 'No armor worn.', tone: 'warn' };
       }
+      if (member.armorCursed || (member.armorDisplayName && /\bcursed\b/i.test(member.armorDisplayName))) {
+        const msg = `CURSED! ${member.armorDisplayName ?? 'The cursed armor'} cannot be removed — cast Remove Curse or visit the Chapel first!`;
+        this.addLog(msg, 'danger');
+        this.emit();
+        return { ok: false, message: msg, tone: 'warn' };
+      }
       const def = ARMORS[member.armorId];
       const bonus = member.armorMagicBonus ?? 0;
       const name =
@@ -11658,6 +11945,7 @@ export class GameController {
           name,
           identified: true,
           magicBonus: bonus,
+          trait: member.armorTrait,
           weightCn: def.weightCn,
           valueGp: bonus >= 2 ? 8000 : bonus > 0 ? 3500 : def.costGp,
         });
@@ -11666,6 +11954,7 @@ export class GameController {
       member.armorMagicBonus = 0;
       member.armorDisplayName = undefined;
       member.armorTrait = undefined;
+      member.armorCursed = false;
       const msg = `${member.name} removes ${name} into the Pack (AC now ${getMemberAc(member)}).`;
       this.addLog(msg, 'normal');
       this.emit();
@@ -12313,7 +12602,7 @@ export class GameController {
       }
     }
 
-    const minDepth = DUNGEON_HEXES[dungeonId] ? 0 : 1;
+    const minDepth = getDungeonHexes()[dungeonId] ? 0 : 1;
     const clampedDepth = Math.max(minDepth, Math.min(dungeon.maxDepth, targetDepth));
     this.state.lastReturnSummary = null;
     this.state.delveStreak = 0;
@@ -12400,7 +12689,7 @@ export class GameController {
         : caveExitPortal
           ? 'the Ravine outside'
           : floor.depth <= 1
-            ? DUNGEON_HEXES[dungeon.id]
+            ? getDungeonHexes()[dungeon.id]
               ? `${dungeon.name} Staging Clearing`
               : this.state.world.towns[dungeon.connectedTownId]?.name ?? 'Town'
             : `${dungeon.name} — Floor ${floor.depth - 1}`;
@@ -12547,7 +12836,7 @@ export class GameController {
         this.exitDungeonToOverworld(dungeon.id);
         notifyStairCasualties(false);
       } else if (floor.depth === 1 || floor.scriptState?.collapseActive || isB6SurfaceExit) {
-        if (DUNGEON_HEXES[dungeon.id]) {
+        if (getDungeonHexes()[dungeon.id]) {
           this.emergeToStagingClearing(dungeon, true);
           notifyStairCasualties(false);
         } else {
@@ -12609,7 +12898,7 @@ export class GameController {
       if (floor.depth === 0) {
         this.exitDungeonToOverworld(dungeon.id);
       } else if (!forcePrevFloor && (floor.depth === 1 || floor.scriptState?.collapseActive || isB6DirectTownExit)) {
-        if (DUNGEON_HEXES[dungeon.id]) {
+        if (getDungeonHexes()[dungeon.id]) {
           this.emergeToStagingClearing(dungeon, false);
         } else {
           this.returnToTown();
@@ -12845,13 +13134,18 @@ export class GameController {
     const prevLoc = this.state.world.currentLocation;
     const exitDepth = prevLoc.kind === 'dungeon' ? prevLoc.depth : undefined;
     const dungeon = getCurrentDungeon(this.state);
-    const townId = dungeon?.connectedTownId ?? 'oakhaven';
-    this.state.world.currentLocation = { kind: 'town', townId };
     const owRet = this.getOverworldState();
+    const townId =
+      dungeon?.connectedTownId ??
+      owRet.activeSkirmish?.returnTown?.townId ??
+      getActiveCampaign().startingTownId ??
+      'oakhaven';
+    this.state.world.currentLocation = { kind: 'town', townId };
     owRet.activeSkirmish = null;
     owRet.pendingEncounter = null;
-    if (TOWN_HEXES[townId]) {
-      owRet.partyHex = { q: TOWN_HEXES[townId].q, r: TOWN_HEXES[townId].r };
+    const retHex = getTownHexes()[townId];
+    if (retHex) {
+      owRet.partyHex = { q: retHex.q, r: retHex.r };
     }
     this.activeDialogue = null;
     this.activeServiceDialog = null;
@@ -12953,7 +13247,8 @@ export class GameController {
       this.state.carriedGp = 0;
       this.state.delveMonsterXp = 0;
       const wipeCart = this.state.cart;
-      if (wipeCart?.attached && dungeon && DUNGEON_HEXES[dungeon.id]) {
+      const wipeHex = dungeon ? getDungeonHexes()[dungeon.id] : undefined;
+      if (wipeCart?.attached && dungeon && wipeHex) {
         const guard = this.getCartGuard();
         if (guard) {
           this.addLog(
@@ -12963,7 +13258,7 @@ export class GameController {
           wipeCart.unguardedTurns = 0;
         } else {
           wipeCart.attached = false;
-          wipeCart.parkedHex = { ...DUNGEON_HEXES[dungeon.id] };
+          wipeCart.parkedHex = { ...wipeHex };
           wipeCart.parkedTownId = null;
           this.addLog(
             `Your ${CART_TIER_META[wipeCart.tier].shortName} remains parked outside ${dungeon.name} — reclaim it on the Overworld or summon it at the Stables (25 GP)!`,
@@ -13730,7 +14025,7 @@ export class GameController {
 
     if (tile === 'stairs_up') {
       const currDun = getCurrentDungeon(this.state);
-      const isOverland = Boolean(currDun && DUNGEON_HEXES[currDun.id]);
+      const isOverland = Boolean(currDun && getDungeonHexes()[currDun.id]);
       this.addLog(
         floor.isExteriorClearing
           ? 'At the wilderness trailhead back to the World Map. Press [E] to leave.'
@@ -16921,30 +17216,41 @@ export class GameController {
     }
 
     if (spellId === 'remove-curse') {
-      const cursed =
-        (targetMemberId ? this.getLivingParty().find((m) => m.id === targetMemberId) : undefined) ??
-        this.getLivingParty().find(
-          (m) => m.weaponCursed || m.backupWeaponCursed || m.pitCursed || m.petrified
-        );
-      if (!cursed || (!cursed.weaponCursed && !cursed.backupWeaponCursed && !cursed.pitCursed && !cursed.petrified)) {
-        this.addLog('No party member bears a curse or cursed item.', 'normal');
+      const targetHero = targetMemberId
+        ? this.getLivingParty().find((m) => m.id === targetMemberId)
+        : undefined;
+      const cursedHero =
+        (targetHero && (this.isMemberCursed(targetHero) || targetHero.petrified) ? targetHero : undefined) ??
+        this.getLivingParty().find((m) => this.isMemberCursed(m) || m.petrified);
+      const cursedPackItem = this.state.pack.find((i) => this.isPackItemCursed(i));
+
+      if (!cursedHero && !cursedPackItem) {
+        this.addLog('No party member or pack item bears a curse.', 'normal');
         this.emit();
         return;
       }
       const src = this.consumeSpellOrScroll(caster, 'remove-curse', true);
       if (!src) return;
-      cursed.weaponCursed = false;
-      cursed.backupWeaponCursed = false;
-      cursed.pitCursed = false;
-      cursed.petrified = false;
-      cursed.paralyzedRounds = 0;
-      sfx.play('turn');
-      this.vfx.spawnHolyWave(cursed.x, cursed.y);
-      this.spawnFloat(cursed.x, cursed.y, 'UNCURSED!', '#ffe98a');
-      this.addLog(
-        `${caster.name} casts REMOVE CURSE${src === 'scroll' ? ' (Scroll)' : ''} on ${cursed.name} — dark curses & cursed gear bonds shatter cleanly!`,
-        'gold'
-      );
+      if (cursedHero) {
+        this.purifyMemberCurses(cursedHero);
+        sfx.play('turn');
+        this.vfx.spawnHolyWave(cursedHero.x, cursedHero.y);
+        this.spawnFloat(cursedHero.x, cursedHero.y, 'UNCURSED!', '#ffe98a');
+        this.addLog(
+          `${caster.name} casts REMOVE CURSE${src === 'scroll' ? ' (Scroll)' : ''} on ${cursedHero.name} — dark curses & cursed gear bonds shatter cleanly!`,
+          'gold'
+        );
+      } else if (cursedPackItem) {
+        const oldName = cursedPackItem.name;
+        this.purifyPackItem(cursedPackItem);
+        sfx.play('turn');
+        this.vfx.spawnHolyWave(caster.x, caster.y);
+        this.spawnFloat(caster.x, caster.y, 'PURIFIED!', '#ffe98a');
+        this.addLog(
+          `${caster.name} casts REMOVE CURSE${src === 'scroll' ? ' (Scroll)' : ''} on ${oldName} in the Pack — purified into ${cursedPackItem.name}!`,
+          'gold'
+        );
+      }
       this.emit();
       return;
     }
@@ -17598,7 +17904,7 @@ export class GameController {
   private tickParkedCartWatch(floor: DungeonFloor): void {
     const dungeon = getCurrentDungeon(this.state);
     const cart = this.state.cart;
-    if (!dungeon || !DUNGEON_HEXES[dungeon.id] || !cart || !cart.attached || floor.depth < 1) return;
+    if (!dungeon || !getDungeonHexes()[dungeon.id] || !cart || !cart.attached || floor.depth < 1) return;
     const totalGp = cart.haulGp + cart.goldGp;
     const hasLoot = totalGp > 0 || cart.items.length > 0;
     if (!hasLoot) return;
@@ -22331,11 +22637,7 @@ export class GameController {
     this.markMemberActed(actor);
     this.state.combat.actionMode = 'move_or_attack';
 
-    ally.weaponCursed = false;
-    ally.backupWeaponCursed = false;
-    ally.pitCursed = false;
-    ally.petrified = false;
-    ally.paralyzedRounds = 0;
+    this.purifyMemberCurses(ally);
     sfx.play('turn');
     this.vfx.spawnHolyWave(ally.x, ally.y);
     this.spawnFloat(ally.x, ally.y, 'UNCURSED!', '#ffe98a');
@@ -22731,7 +23033,7 @@ export class GameController {
 
     // Captured Enemy Spellbook Trophy Drop from Named Arcane Bosses!
     let droppedBook: InventoryItem | undefined;
-    const bookId = monster.bossId ? BOSS_SPELLBOOK_DROPS[monster.bossId] : undefined;
+    const bookId = monster.bossId ? getActiveBossSpellbookDrops()[monster.bossId] : undefined;
     if (bookId && !this.getWorldFlag(`spellbook_drop_${monster.bossId}`)) {
       this.setWorldFlag(`spellbook_drop_${monster.bossId}`, true);
       const bookItem = instantiateNamedItem(bookId);
@@ -23445,7 +23747,7 @@ export class GameController {
     // Ring of Fire Resistance (fire_ward) halves fire/oil/flame/lava/breath damage!
     if (
       dmg > 1 &&
-      (member.ringTrait === 'fire_ward' || member.armorTrait === 'fire_ward') &&
+      (member.ringTrait === 'fire_ward' || member.trinketTrait === 'fire_ward' || member.armorTrait === 'fire_ward') &&
       /fire|flame|oil|lava|breath|burn/i.test(sourceName)
     ) {
       dmg = Math.max(1, Math.floor(dmg / 2));
@@ -26554,7 +26856,7 @@ export class GameController {
       );
     } else {
       // Disintegrate the Ruby Sword of Arik from pack or hero hand
-      const rubyTplName = NAMED_ITEMS.b3_ruby_sword_arik.name;
+      const rubyTplName = getActiveNamedItems().b3_ruby_sword_arik?.name ?? 'Ruby Sword of Arik';
       const packIdx = this.state.pack.findIndex(
         (i) => i.namedId === 'b3_ruby_sword_arik' || i.name === rubyTplName
       );

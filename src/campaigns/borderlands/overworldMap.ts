@@ -8,9 +8,9 @@ import {
   OverworldState,
   TileKind,
   WorldState,
-} from '../engine/types';
-import { makeId, spawnMonster } from '../engine/bxRules';
-import { hashSeed, SeededRng } from '../engine/rng';
+} from '../../engine/types';
+import { makeId, spawnMonster } from '../../engine/bxRules';
+import { hashSeed, SeededRng } from '../../engine/rng';
 
 export const OVERWORLD_WIDTH = 22;
 export const OVERWORLD_HEIGHT = 16;

@@ -1,0 +1,96 @@
+import type { NamedItemTemplate } from '../../engine/campaignPack';
+
+export const SHIFTING_SANDS_ITEMS: Record<string, NamedItemTemplate> = {
+  ss_golden_sun_seal: {
+    templateId: 'ss_golden_sun_seal',
+    baseTemplateId: 'quest_relic',
+    category: 'relic',
+    name: 'Golden Sun-Seal of Al-Qasr',
+    identifiedByDefault: true,
+    weightCn: 10,
+    valueGp: 250,
+    questId: 'ss_quest_jackal_toll',
+  },
+  ss_sandstone_tablet: {
+    templateId: 'ss_sandstone_tablet',
+    baseTemplateId: 'quest_relic',
+    category: 'relic',
+    name: 'Carved Mirage Star-Tablet',
+    identifiedByDefault: true,
+    weightCn: 15,
+    valueGp: 180,
+    questId: 'ss_quest_sunken_chronicle',
+  },
+  ss_sun_forged_khopesh_1: {
+    templateId: 'ss_sun_forged_khopesh_1',
+    baseTemplateId: 'longsword',
+    category: 'weapon',
+    name: 'Sun-Forged Khopesh +1',
+    unidentifiedName: 'Gilded Curved Blade',
+    magicBonus: 1,
+    trait: 'undead_bane',
+    weightCn: 55,
+    valueGp: 650,
+  },
+  ss_scimitar_dunes_1: {
+    templateId: 'ss_scimitar_dunes_1',
+    baseTemplateId: 'shortsword',
+    category: 'weapon',
+    name: 'Scimitar of the Shifting Wind +1',
+    unidentifiedName: 'Crescent Steel Blade',
+    magicBonus: 1,
+    weightCn: 30,
+    valueGp: 480,
+  },
+  ss_mirror_shield_1: {
+    templateId: 'ss_mirror_shield_1',
+    baseTemplateId: 'shield',
+    category: 'shield',
+    name: 'Polished Sun-Mirror Shield +1',
+    unidentifiedName: 'Bronze Mirror Buckler',
+    magicBonus: 1,
+    weightCn: 90,
+    valueGp: 550,
+  },
+  ss_ring_mirage_1: {
+    templateId: 'ss_ring_mirage_1',
+    baseTemplateId: 'ring_prot',
+    category: 'ring',
+    name: 'Signet of the Mirage +1',
+    unidentifiedName: 'Lapis Desert Ring',
+    magicBonus: 1,
+    weightCn: 1,
+    valueGp: 700,
+  },
+  ss_sandstep_boots: {
+    templateId: 'ss_sandstep_boots',
+    baseTemplateId: 'boots_silence',
+    category: 'trinket',
+    name: 'Sandstep Boots of Silence',
+    unidentifiedName: 'Soft Gazelle-Hide Boots',
+    magicBonus: 1,
+    trait: 'silent_step',
+    weightCn: 15,
+    valueGp: 620,
+  },
+  ss_sun_priest_grimoire: {
+    templateId: 'ss_sun_priest_grimoire',
+    baseTemplateId: 'spellbook',
+    category: 'relic',
+    name: 'Khamet’s Papyrus Grimoire',
+    identifiedByDefault: true,
+    weightCn: 20,
+    valueGp: 420,
+    spellbookSpells: ['light', 'floating-disc', 'web', 'fireball'],
+  },
+};
+
+export const SHIFTING_SANDS_BOSS_SPELLBOOKS: Record<string, string> = {
+  ss_sovereign_khamet: 'ss_sun_priest_grimoire',
+};
+
+export const SHIFTING_SANDS_EMPORIUM_POOLS: Record<1 | 2 | 3, string[]> = {
+  1: ['ss_scimitar_dunes_1', 'ss_sandstep_boots'],
+  2: ['ss_sun_forged_khopesh_1', 'ss_mirror_shield_1'],
+  3: ['ss_ring_mirage_1', 'ss_sun_forged_khopesh_1'],
+};

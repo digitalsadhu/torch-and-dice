@@ -5,7 +5,7 @@ import {
   TownState,
   TownStreetNpc,
   TownTileKind,
-} from '../engine/types';
+} from '../../engine/types';
 
 function parseTownGrid(rows: string[]): TownTileKind[][] {
   const mapChar = (ch: string): TownTileKind => {

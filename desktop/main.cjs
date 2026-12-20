@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { app, BrowserWindow, ipcMain, shell } = require('electron');
 
-const VALID_SAVE_KEY = /^(slot|backup)_[1-3]$/;
+const VALID_SAVE_KEY = /^([a-z0-9_-]+__)?(slot|backup)_[1-3]$/;
 
 function getSavesDir() {
   const dir = path.join(app.getPath('userData'), 'saves');

@@ -21,27 +21,26 @@ This roadmap tracks our 3-stage plan to decouple the **Torch & Dice** B/X RPG en
 
 ---
 
-## Stage 2 — In-Repo `CampaignPack` Extraction & Validator
+## Stage 2 — In-Repo `CampaignPack` Extraction & Validator *(In Progress — Phase 1 Complete)*
 
-**Goal**: Draw a clean engine/campaign boundary *inside* this repo so Borderlands becomes `src/campaigns/borderlands/` (acting as a full integration test suite) and a second curated world can be built alongside it with zero two-repo drift.
+**Goal**: Draw a clean engine/campaign boundary *inside* this repo so Borderlands becomes `src/campaigns/borderlands/` (acting as a full integration test suite) and a second curated world (`src/campaigns/shifting-sands/`) can be built alongside it with zero two-repo drift.
 
-### Key Deliverables
-1. **`src/engine/campaignPack.ts` (`CampaignPack` + `CampaignHooks`)**:
-   - `meta`: `id`, `title`, `subtitle`, `saveDbPrefix`, `startingTownId`, `chronicleTitle`, `strongholdDefaultName`, `strongholdDiscountDungeonId?`, `starterPartySpecs`
-   - World data registries: `overworld`, `towns`, `townMaps`, `dungeons`, `blueprints`, `npcs`, `bosses`, `items`, `quests`, `factions`, `calendar`, `wanderingTables`, `roomNarrations`, `treasureMaps`, `roamers`, `namedAdventurers`, `backstories` (`BackstoryRegistry` — already decoupled in [`src/engine/backstoryRegistry.ts`](../src/engine/backstoryRegistry.ts)!)
-   - `hooks`: `onCustomDialogueEffect(ctx, id, params)`, `resolveMusicTrack(state)`, `onBossDefeated(ctx, boss, dungeon)`, `onDungeonTurn(ctx, floor)`
-2. **Decouple Core Modules**:
-   - Move ~208 TSR module setpiece handlers out of `src/engine/gameController.ts` into `src/campaigns/borderlands/hooks.ts` behind `{ type: 'custom', id, params }`.
-   - Replace ~154 hardcoded town/dungeon IDs across `gameController.ts`, `world.ts`, `hud.ts`, `music.ts`, `ambience.ts`, and `titleScreen.ts` with `pack.meta.*` and data properties.
-   - Namespace IndexedDB & `localStorage` keys in `saveStore.ts` with `pack.meta.saveDbPrefix`.
-   - Separate generic reusable defaults (`src/core/`: biomes, weather, 21 building interiors, trophy crafting, onboarding tips, dungeon ecology) from campaign data (`src/campaigns/<id>/`).
-3. **Automated Campaign Validator (`scripts/validate-campaign.ts` → `npm run validate`)**:
+### Completed in Phase 1
+- [x] Separated reusable engine data into `src/core/` (`biomes`, `buildingInteriors`, `calendar`, `dungeonEcology`, `dungeonOddities`, `livingMagic`, `onboardingTips`, `overworldSurveys`, `personality`, `trophyCrafting`, `weather`, plus `townMapHelpers`, `settlementHelpers`, `factionHelpers`, `overworldHelpers`).
+- [x] Moved Borderlands campaign content into `src/campaigns/borderlands/` (`BORDERLANDS_CAMPAIGN`).
+- [x] Created `src/engine/campaignPack.ts` (`CampaignPack`, `registerCampaignPack`, `getActiveCampaign`, `setActiveCampaign`, and dynamic runtime facades for overworld, towns, NPCs, items, bosses, blueprints, wandering tables, room narrations, treasure maps, factions, and street barks).
+- [x] Added campaign-namespaced saves in `src/engine/saveStore.ts` & `desktop/main.cjs` (Borderlands keeps its exact legacy save namespace; custom campaigns get isolated IndexedDB + disk files).
+- [x] Created playable starter vertical slice for **The Shifting Sands** (`src/campaigns/shifting-sands/`: *Al-Qasr, the Mirage Well*, `14×10` desert hex atlas, 2-floor *Tomb of the Sun-Jackal*, desert NPCs/quests/factions/origins/items) and wired the Title Screen campaign switcher.
+
+### Remaining in Stage 2 (Phase 2)
+1. **Evict remaining legacy Borderlands setpiece handlers**:
+   - Move Borderlands module setpiece handlers out of `src/engine/gameController.ts` into `src/campaigns/borderlands/hooks.ts` behind `{ type: 'custom', id, params }`.
+   - Replace remaining hardcoded Borderlands ID branches in `gameController.ts`, `world.ts`, `music.ts`, and `ambience.ts` with `pack.meta.*` and data properties.
+2. **Automated Campaign Validator (`scripts/validate-campaign.ts` → `npm run validate`)**:
    - Overworld hex bounds & passability for towns, dungeons, POIs, treasure maps
    - Town map spawn tiles, doors, and valid `BuildingId`s
    - Blueprint compilation + BFS reachability check (no sealed rooms/bosses/chests)
-   - Cross-reference integrity for `bossId`, `npcId`, `itemId`, `questId`, `sprite`, `weaponId`, `armorId`, `spellId`, and NPC dialogue `next` node IDs
-4. **Stress-Test with World #2**:
-   - Build the first region, starter town, and 1–2 dungeons of the new curated campaign right on top of `CampaignPack` to verify the API ergonomics.
+   - Cross-reference integrity for `bossId`, `npcId`, `itemId`, `questId`, `sprite`, `weaponId`, `armorId`, `spellId`, and NPC dialogue `nextNodeId`s
 
 ---
 

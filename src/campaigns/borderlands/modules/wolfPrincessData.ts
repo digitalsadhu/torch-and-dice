@@ -1,4 +1,4 @@
-import type { NpcDefinition, WanderingGroupEntry } from '../../engine/types';
+import type { NpcDefinition, WanderingGroupEntry } from '../../../engine/types';
 import type { BossDef } from '../bosses';
 import type { NamedItemTemplate } from '../items';
 

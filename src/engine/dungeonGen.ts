@@ -14,9 +14,8 @@ import {
 } from './types';
 import { hashSeed, SeededRng } from './rng';
 import { createLootItem, makeId, spawnMonster } from './bxRules';
-import { spawnNamedBoss } from '../data/bosses';
-import { getOdditiesForBiome } from '../data/dungeonOddities';
-import { instantiateNamedItem } from '../data/items';
+import { instantiateNamedItem, spawnNamedBoss } from './campaignPack';
+import { getOdditiesForBiome } from '../core/dungeonOddities';
 
 const FLOOR_WIDTH = 34;
 const FLOOR_HEIGHT = 24;

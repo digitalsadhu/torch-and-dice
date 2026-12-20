@@ -2,7 +2,7 @@ import type {
   BackstoryDef,
   BackstoryRegistry,
   DelveBondDef,
-} from '../engine/backstoryRegistry';
+} from '../../engine/backstoryRegistry';
 
 export const BORDERLANDS_BACKSTORIES: Record<string, BackstoryDef> = {
   grave_digger: {

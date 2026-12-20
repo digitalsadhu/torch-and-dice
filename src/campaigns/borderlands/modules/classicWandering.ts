@@ -1,4 +1,4 @@
-import type { WanderingGroupEntry } from '../../engine/types';
+import type { WanderingGroupEntry } from '../../../engine/types';
 
 /**
  * Per-floor classic OSR wandering monster tables for all 20 floors across:

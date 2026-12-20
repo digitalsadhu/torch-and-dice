@@ -1,4 +1,4 @@
-import type { HeroClass } from '../engine/types';
+import type { HeroClass } from '../../engine/types';
 
 export interface NamedAdventurerDef {
   id: string;

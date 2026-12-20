@@ -1,4 +1,4 @@
-import { NpcDefinition } from '../engine/types';
+import { NpcDefinition } from '../../engine/types';
 import { CLASSIC_6_NPCS } from './modules/classicNpcs';
 import { WOLF_PRINCESS_NPCS } from './modules/wolfPrincessData';
 

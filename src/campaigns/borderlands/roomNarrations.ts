@@ -1,5 +1,5 @@
-import { BiomeId, DungeonFloor, DungeonState } from '../engine/types';
-import { hashSeed } from '../engine/rng';
+import { BiomeId, DungeonFloor, DungeonState } from '../../engine/types';
+import { hashSeed } from '../../engine/rng';
 
 export interface RoomNarration {
   roomIdx: number;
@@ -11,7 +11,7 @@ export interface RoomNarration {
   major?: boolean;
 }
 
-interface FloorNarrationScript {
+export interface FloorNarrationScript {
   moduleTag: string;
   entry?: { title: string; text: string; major?: boolean; icon?: string };
   boss?: { title: string; text: string; icon?: string };
@@ -949,7 +949,8 @@ export function getRoomIndexAt(floor: DungeonFloor, x: number, y: number): numbe
 export function getRoomNarration(
   dungeon: DungeonState,
   floor: DungeonFloor,
-  roomIdx: number
+  roomIdx: number,
+  customScripts?: Record<string, FloorNarrationScript>
 ): RoomNarration | null {
   if (floor.isExteriorClearing) return null;
   const room = floor.rooms[roomIdx];
@@ -960,7 +961,9 @@ export function getRoomNarration(
   const inRoom = (px: number, py: number): boolean =>
     px >= room.x && px < room.x + room.w && py >= room.y && py < room.y + room.h;
 
-  const script = floor.blueprintId ? MODULE_FLOOR_NARRATIONS[floor.blueprintId] : undefined;
+  const script = floor.blueprintId
+    ? (customScripts?.[floor.blueprintId] ?? MODULE_FLOOR_NARRATIONS[floor.blueprintId])
+    : undefined;
   const moduleTag = script?.moduleTag ?? `${dungeon.name.toUpperCase()} · FL ${floor.depth}`;
 
   const hasBoss = floor.monsters.some((m) => m.alive && Boolean(m.bossId) && inRoom(m.x, m.y));

@@ -1,4 +1,4 @@
-import type { SpellId } from '../engine/types';
+import type { SpellId } from '../../engine/types';
 
 export interface TreasureMapDef {
   id: string;

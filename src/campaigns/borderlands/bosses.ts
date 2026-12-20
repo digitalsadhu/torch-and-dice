@@ -1,5 +1,5 @@
-import { MonsterDisposition, MonsterEntity, MonsterKind, MonsterSpecial } from '../engine/types';
-import { getDefaultFactionForKind, makeId } from '../engine/bxRules';
+import { MonsterDisposition, MonsterEntity, MonsterKind, MonsterSpecial } from '../../engine/types';
+import { getDefaultFactionForKind, makeId } from '../../engine/bxRules';
 import { CLASSIC_6_BOSSES } from './modules/classicBosses';
 import { WOLF_PRINCESS_BOSSES } from './modules/wolfPrincessData';
 
@@ -1261,8 +1261,13 @@ export const NAMED_BOSSES: Record<string, BossDef> = {
   ...WOLF_PRINCESS_BOSSES,
 };
 
-export function spawnNamedBoss(bossId: string, x: number, y: number): MonsterEntity | null {
-  const b = NAMED_BOSSES[bossId];
+export function spawnNamedBossFromRecord(
+  bosses: Record<string, BossDef>,
+  bossId: string,
+  x: number,
+  y: number
+): MonsterEntity | null {
+  const b = bosses[bossId];
   if (!b) return null;
   return {
     id: makeId('boss'),
@@ -1303,4 +1308,8 @@ export function spawnNamedBoss(bossId: string, x: number, y: number): MonsterEnt
     fleeing: false,
     alerted: false,
   };
+}
+
+export function spawnNamedBoss(bossId: string, x: number, y: number): MonsterEntity | null {
+  return spawnNamedBossFromRecord(NAMED_BOSSES, bossId, x, y);
 }

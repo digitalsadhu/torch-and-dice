@@ -1,5 +1,5 @@
-import { InventoryItem, ItemTrait, SpellId } from '../engine/types';
-import { makeId } from '../engine/bxRules';
+import { InventoryItem, ItemTrait, SpellId } from '../../engine/types';
+import { makeId } from '../../engine/bxRules';
 import { CLASSIC_6_ITEMS } from './modules/classicItems';
 import { WOLF_PRINCESS_ITEMS } from './modules/wolfPrincessData';
 
@@ -1957,8 +1957,11 @@ export const EMPORIUM_TIER_POOLS: Record<1 | 2 | 3, string[]> = {
   ],
 };
 
-export function instantiateNamedItem(id: string): InventoryItem | undefined {
-  const tpl = NAMED_ITEMS[id];
+export function instantiateNamedItemFromRecord(
+  items: Record<string, NamedItemTemplate>,
+  id: string
+): InventoryItem | undefined {
+  const tpl = items[id];
   if (!tpl) return undefined;
   return {
     id: makeId('item'),
@@ -1979,4 +1982,8 @@ export function instantiateNamedItem(id: string): InventoryItem | undefined {
     spellId: tpl.spellId,
     spellbookSpells: tpl.spellbookSpells ? [...tpl.spellbookSpells] : undefined,
   };
+}
+
+export function instantiateNamedItem(id: string): InventoryItem | undefined {
+  return instantiateNamedItemFromRecord(NAMED_ITEMS, id);
 }

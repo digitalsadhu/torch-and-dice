@@ -1,4 +1,4 @@
-import type { NpcDefinition } from '../../engine/types';
+import type { NpcDefinition } from '../../../engine/types';
 
 /**
  * Town Quest Givers, Prisoners, Parley Leaders, and Iconic Allies for Six Classic TSR Modules:

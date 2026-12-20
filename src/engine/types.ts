@@ -193,6 +193,7 @@ export interface PartyMember {
   armorMagicBonus?: number;
   armorDisplayName?: string;
   armorTrait?: ItemTrait;
+  armorCursed?: boolean;
   hasShield: boolean;
   shieldMagicBonus?: number;
   shieldDisplayName?: string;
@@ -1144,9 +1145,64 @@ export interface TownScenicBuilding {
   abandoned?: boolean;
 }
 
+export type TownArchTheme = 'default' | 'mesopotamian';
+
+export interface TownDistrictZone {
+  id: string;
+  name: string;
+  subtitle: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  dangerLevel?: 'safe' | 'shady' | 'cutthroat';
+  minimapColor?: string;
+}
+
+export interface TownMonument {
+  id: string;
+  kind: 'ziggurat' | 'palace_citadel' | 'battle_hall' | 'sun_obelisk' | 'bridge_arch';
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  label: string;
+  subtitle?: string;
+  /** Optional collision inset inside the monument footprint (allows walking onto stairs/plazas). */
+  solidRect?: { x: number; y: number; w: number; h: number };
+}
+
+export interface TownBazaarTent {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  color: string;
+  stripeColor: string;
+  solid?: boolean;
+}
+
+export interface TownFieldZone {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  orientation: 'h' | 'v';
+}
+
+export interface TownLandmarkWaypoint {
+  id: string;
+  label: string;
+  icon: string;
+  x: number;
+  y: number;
+}
+
 export interface TownMapLayout {
   townId: string;
   style: TownStyle;
+  /** Optional architectural & palette theme (e.g. 'mesopotamian' desert metropolis). */
+  theme?: TownArchTheme;
   width: number;
   height: number;
   spawnX: number;
@@ -1155,11 +1211,30 @@ export interface TownMapLayout {
   gateLabel: string;
   tiles: TownTileKind[][];
   buildings: TownBuildingPlot[];
-  /** Named village cottages, farms, and boarded-up ruins that complete a module's full map. */
+  /** Named village cottages, farms, tenements, and structures. */
   scenicBuildings?: TownScenicBuilding[];
   props: TownProp[];
   streetNpcs: TownStreetNpc[];
   portals?: TownDungeonPortal[];
+  /** Named city districts (with optional shady/cutthroat dark-alley encounter zones). */
+  districts?: TownDistrictZone[];
+  /** Grand multi-tile architectural monuments (Ziggurats, Palaces, Battle Halls, Obelisks). */
+  monuments?: TownMonument[];
+  /** Decorative & solid colorful market tents/awnings. */
+  bazaarTents?: TownBazaarTent[];
+  /** Irrigated agricultural plots drawn across riverbanks. */
+  fieldZones?: TownFieldZone[];
+  /** Fortified city wall watchtower bastions. */
+  wallTowers?: Array<{ x: number; y: number }>;
+  /** Named street-guide waypoints for fast-walking across huge cities. */
+  landmarks?: TownLandmarkWaypoint[];
+  /** Optional target crowd count for bustling metropolises. */
+  ambientCrowdCount?: number;
+  /** Optional campaign NPC IDs for dynamic Dark Alley encounters in shady/cutthroat districts. */
+  alleyEncounterNpcIds?: {
+    ambush?: string;
+    peddler?: string;
+  };
 }
 
 export type InteriorTileKind =
@@ -1306,6 +1381,8 @@ export interface TownState {
   lastRumorDay?: number;
   /** Last calendar day weekly residential/civic tax income was collected in this town. */
   lastTaxDay?: number;
+  /** True for fully established ancient cities where players cannot construct or upgrade buildings. */
+  noConstruction?: boolean;
 }
 
 export type HexTerrain =
@@ -1404,6 +1481,8 @@ export interface OverworldRoamer {
 export interface WildernessSkirmishContext {
   returnQ: number;
   returnR: number;
+  /** When set, returning from this skirmish places the party directly back onto this town street tile (e.g. Dark Alley ambushes). */
+  returnTown?: { townId: string; x: number; y: number };
   title: string;
   terrain: HexTerrain;
   rewardGp: number;
@@ -1611,6 +1690,7 @@ export type DialogueEffect =
   | { type: 'curse_party' }
   | { type: 'damage_party'; amount: number; source: string }
   | { type: 'start_combat_with_speaker' }
+  | { type: 'start_urban_alley_ambush'; enemyKind: MonsterKind; count: number; title: string; rewardGp?: number }
   | { type: 'pacify_speaker'; markBossDefeated?: boolean; xpBonus?: number; label?: string }
   | { type: 'descend_dungeon'; dungeonId: string; depth?: number }
   | { type: 'heal_party'; amount: number }

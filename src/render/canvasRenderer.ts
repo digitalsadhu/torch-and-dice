@@ -1,17 +1,17 @@
 import { GameController } from '../engine/gameController';
 import { getCurrentDungeon, getCurrentFloor, getCurrentTown } from '../engine/world';
-import { CLASS_META, getFactionLabel, getMemberAc, getRoleShortLabel } from '../engine/bxRules';
+import { CLASS_META, getFactionLabel, getMemberAc, getRoleShortLabel, MONSTER_TEMPLATES } from '../engine/bxRules';
 import { hasLineOfSight, isWalkableTile } from '../engine/fov';
 import { DungeonFloor, FacingDir, MonsterEntity, PartyMember } from '../engine/types';
-import { AmbientParticleKind, getFloorEnvironment } from '../data/biomes';
-import { DUNGEON_ODDITIES_BY_ID } from '../data/dungeonOddities';
-import { getCalendarDate, SEASON_META } from '../data/calendar';
-import { drawWeatherOverlay } from '../data/weather';
+import { AmbientParticleKind, getFloorEnvironment } from '../core/biomes';
+import { DUNGEON_ODDITIES_BY_ID } from '../core/dungeonOddities';
+import { getCalendarDate, SEASON_META } from '../core/calendar';
+import { drawWeatherOverlay } from '../core/weather';
 import { getBiomeTilesetSprites } from './biomeTilesets';
 import { getSpriteAtlas, SpriteKey } from './sprites';
 import { WebGLPostProcessor } from './webglPost';
 import { drawQuestIndicatorBadges, TownHotspotKind, TownRenderer } from './townRenderer';
-import { NPCS } from '../data/npcs';
+import { getActiveNpcs } from '../engine/campaignPack';
 import { OverworldRenderer } from './overworldRenderer';
 
 const TILE_PX = 48;
@@ -128,6 +128,10 @@ export class CanvasRenderer {
 
   public centerOverworldOnParty(): void {
     this.overworldRenderer.centerOnParty();
+  }
+
+  public toggleOverworldAtlasView(): void {
+    this.overworldRenderer.toggleAtlasView();
   }
 
   private attachPointerListeners(): void {
@@ -642,7 +646,6 @@ export class CanvasRenderer {
         if (tile === 'rubble_wall') {
           spriteKey = 'rubble_wall';
         } else if (isWallTile) {
-          // Auto-tile: biome front face if walkable space is directly south, else biome roof/canopy cap!
           const southTile = floor.tiles[y + 1]?.[x];
           const hasFloorSouth =
             southTile !== undefined &&
@@ -662,39 +665,23 @@ export class CanvasRenderer {
           spriteKey = variant === 0 ? 'floor_1' : variant === 3 ? 'floor_2' : 'floor_0';
           customTileCanvas =
             variant === 0 ? tilesetSprites.floors[1] : variant === 3 ? tilesetSprites.floors[2] : tilesetSprites.floors[0];
-        } else if (tile === 'chasm') {
-          spriteKey = 'chasm';
-        } else if (tile === 'bridge_closed') {
-          spriteKey = 'bridge_closed';
-        } else if (tile === 'bridge_open') {
-          spriteKey = 'bridge_open';
-        } else if (tile === 'acid') {
-          spriteKey = 'acid';
-        } else if (tile === 'quickcrete') {
-          spriteKey = 'quickcrete';
-        } else if (tile === 'water_shallow') {
-          spriteKey = 'water_shallow';
-        } else if (tile === 'crystal_floor') {
-          spriteKey = 'crystal_floor';
-        } else if (tile === 'maze_white') {
-          spriteKey = 'maze_white';
-        } else if (tile === 'maze_black') {
-          spriteKey = 'maze_black';
-        } else if (tile === 'door_closed' || tile === 'door_false') {
-          spriteKey = 'door_closed';
-        } else if (tile === 'door_locked') {
-          spriteKey = 'door_locked';
-        } else if (tile === 'door_open') {
-          spriteKey = 'door_open';
-        } else if (tile === 'door_secret_open') {
-          spriteKey = 'door_secret_open';
-        } else if (tile === 'door_spiked') {
-          spriteKey = 'door_spiked';
-        } else if (tile === 'gate_closed') {
-          spriteKey = 'gate_closed';
-        } else if (tile === 'gate_open') {
-          spriteKey = 'gate_open';
-        } else if (tile === 'stairs_up') {
+        } else if (tile === 'chasm') spriteKey = 'chasm';
+        else if (tile === 'bridge_closed') spriteKey = 'bridge_closed';
+        else if (tile === 'bridge_open') spriteKey = 'bridge_open';
+        else if (tile === 'acid') spriteKey = 'acid';
+        else if (tile === 'quickcrete') spriteKey = 'quickcrete';
+        else if (tile === 'water_shallow') spriteKey = 'water_shallow';
+        else if (tile === 'crystal_floor') spriteKey = 'crystal_floor';
+        else if (tile === 'maze_white') spriteKey = 'maze_white';
+        else if (tile === 'maze_black') spriteKey = 'maze_black';
+        else if (tile === 'door_closed' || tile === 'door_false') spriteKey = 'door_closed';
+        else if (tile === 'door_locked') spriteKey = 'door_locked';
+        else if (tile === 'door_open') spriteKey = 'door_open';
+        else if (tile === 'door_secret_open') spriteKey = 'door_secret_open';
+        else if (tile === 'door_spiked') spriteKey = 'door_spiked';
+        else if (tile === 'gate_closed') spriteKey = 'gate_closed';
+        else if (tile === 'gate_open') spriteKey = 'gate_open';
+        else if (tile === 'stairs_up') {
           if (floor.blueprintId?.startsWith('wilderness_skirmish_')) {
             spriteKey = 'floor_0';
             customTileCanvas = tilesetSprites.floors[0];
@@ -707,7 +694,6 @@ export class CanvasRenderer {
 
         ctx.drawImage(customTileCanvas ?? atlas.canvases[spriteKey], 0, 0, 16, 16, sx, sy, TILE_PX, TILE_PX);
 
-        // Subtle biome atmosphere wash + seasonal foliage/snow tint on open-sky outdoor floors!
         if (env.tileTint) {
           ctx.fillStyle = env.tileTint;
           ctx.fillRect(sx, sy, TILE_PX, TILE_PX);
@@ -717,7 +703,6 @@ export class CanvasRenderer {
           ctx.fillRect(sx, sy, TILE_PX, TILE_PX);
         }
 
-        // Subtle cyan glow on revealed secret passages so they never blend into normal doors
         if (tile === 'stairs_up' && floor.blueprintId?.startsWith('wilderness_skirmish_')) {
           const glow = 0.25 + 0.15 * Math.sin(now * 0.005);
           ctx.fillStyle = `rgba(255, 216, 89, ${glow.toFixed(2)})`;
@@ -736,8 +721,6 @@ export class CanvasRenderer {
           ctx.lineWidth = 2;
           ctx.strokeRect(sx + 2, sy + 2, TILE_PX - 4, TILE_PX - 4);
         }
-
-        // Highlight already-traced white tiles in The Looping Maze (Area 1-19)!
         if (tile === 'maze_white' && floor.mazeVisited?.includes(`${x},${y}`)) {
           ctx.fillStyle = floor.mazeSolved ? 'rgba(98, 229, 255, 0.34)' : 'rgba(255, 224, 125, 0.36)';
           ctx.fillRect(sx + 3, sy + 3, TILE_PX - 6, TILE_PX - 6);
@@ -746,7 +729,6 @@ export class CanvasRenderer {
           ctx.strokeRect(sx + 3, sy + 3, TILE_PX - 6, TILE_PX - 6);
         }
 
-        // Crisp bevel highlights on roof-cap walls bordering walkable tiles
         if (spriteKey === 'wall_top') {
           ctx.fillStyle = tilesetSprites.bevelHighlight;
           if (!this.isSolidWallLike(floor, x, y - 1)) ctx.fillRect(sx, sy, TILE_PX, 3);
@@ -754,7 +736,6 @@ export class CanvasRenderer {
           if (!this.isSolidWallLike(floor, x + 1, y)) ctx.fillRect(sx + TILE_PX - 3, sy, 3, TILE_PX);
         }
 
-        // 2.5D Wall-to-Floor Contact Drop Shadows (Heroes of Hammerwatch depth!)
         if (!isWallTile) {
           const wallNorth = this.isSolidWallLike(floor, x, y - 1);
           const wallWest = this.isSolidWallLike(floor, x - 1, y);
@@ -770,8 +751,6 @@ export class CanvasRenderer {
             ctx.fillStyle = 'rgba(5, 7, 12, 0.28)';
             ctx.fillRect(sx, sy, 7, TILE_PX);
           }
-
-          // Biome-authentic corner details (cobwebs in crypts, ferns in forests, stalagmites in caves, gold trim in palaces!)
           if (tile === 'floor' && wallNorth && wallWest && (x + y) % 3 === 0 && tilesetSprites.cornerNw) {
             ctx.globalAlpha = env.tileset === 'stone_crypt' ? 0.42 : 0.72;
             ctx.drawImage(tilesetSprites.cornerNw, 0, 0, 16, 16, sx, sy, TILE_PX, TILE_PX);
@@ -808,7 +787,6 @@ export class CanvasRenderer {
           ctx.fillRect(sx + 20, sy + 22, 3, 3);
         }
       } else if (clue.kind === 'bones') {
-        // Pale bone shards + snapped steel blade glint
         ctx.fillStyle = '#d4ccb8';
         ctx.fillRect(sx + 12, sy + 26, 10, 3);
         ctx.fillRect(sx + 24, sy + 16, 3, 10);
@@ -1334,7 +1312,6 @@ export class CanvasRenderer {
       }
     }
 
-    // Lingering Oil Fire & Toxic Gas Hazard Tiles
     for (const h of floor.hazards ?? []) {
       if (!visible.has(`${h.x},${h.y}`)) continue;
       const sx = h.x * TILE_PX - camX;
@@ -1589,7 +1566,7 @@ export class CanvasRenderer {
       ctx.font = 'bold 10px monospace';
       ctx.fillStyle = isEscort ? '#67dcff' : '#ffe066';
       ctx.fillText(isEscort ? 'ESCORT' : 'TALK', sx + (isEscort ? 6 : 10), sy + 10);
-      const npcDef = NPCS[npc.npcId];
+      const npcDef = getActiveNpcs()[npc.npcId];
       if (npcDef) {
         const qInd = this.controller.getNpcQuestIndicator(npcDef);
         if (qInd.hasAvailable || qInd.hasClaimable) {
@@ -1598,10 +1575,12 @@ export class CanvasRenderer {
       }
     }
 
-    // 4. Monsters (with smooth tile glide, walk hop & lunge/recoil offsets!)
-    for (const m of floor.monsters) {
-      if (!m.alive) continue;
-      if (!visible.has(`${m.x},${m.y}`) && !peeked.has(`${m.x},${m.y}`)) continue;
+    // 4. Monsters (Y-sorted so tall Large creatures & Bosses cleanly overlap behind-tiles!)
+    const visibleMonsters = floor.monsters
+      .filter((m) => m.alive && (visible.has(`${m.x},${m.y}`) || peeked.has(`${m.x},${m.y}`)))
+      .sort((a, b) => a.y - b.y || (a.boss ? 1 : 0) - (b.boss ? 1 : 0));
+
+    for (const m of visibleMonsters) {
       const off = this.controller.vfx.getEntityOffset(m.id, now);
       const mVis = this.controller.vfx.getVisualTilePos(m.id, m.x, m.y, now, 130);
       const mBob = mVis.moving
@@ -1614,77 +1593,183 @@ export class CanvasRenderer {
       const sx = Math.round(mVis.x * TILE_PX - camX) + off.dx;
       const sy = Math.round(mVis.y * TILE_PX - camY) + off.dy;
 
-      ctx.fillStyle = 'rgba(0,0,0,0.45)';
-      ctx.fillRect(sx + 10, sy + TILE_PX - 8, TILE_PX - 20, 5);
+      const isLarge = Boolean(m.large || MONSTER_TEMPLATES[m.kind]?.large);
+      const isBoss = Boolean(m.boss);
+      const isMiniBoss = !isBoss && Boolean(m.bossId);
+      const scale =
+        isBoss && isLarge
+          ? 1.42
+          : isMiniBoss && isLarge
+            ? 1.34
+            : isLarge
+              ? 1.28
+              : isBoss
+                ? 1.18
+                : isMiniBoss
+                  ? 1.10
+                  : 1.0;
 
-      const sprite = atlas.canvases[m.kind] ?? atlas.canvases.goblin;
-      ctx.drawImage(sprite, 0, 0, 16, 16, sx, sy + mBob, TILE_PX, TILE_PX);
+      const drawW = Math.round(TILE_PX * scale);
+      const drawH = Math.round(TILE_PX * scale);
+      const drawX = Math.round(sx + (TILE_PX - drawW) / 2);
+      const drawY = Math.round(sy + TILE_PX - drawH + (scale > 1 ? 3 : 0));
+      const footCx = sx + TILE_PX / 2;
+      const footCy = sy + TILE_PX - 6;
 
-      if (m.boss) {
-        // Iridescent opal/gold boss shimmer aura!
-        const hue = (now * 0.09) % 360;
-        ctx.strokeStyle = `hsl(${hue.toFixed(0)}, 85%, 65%)`;
+      // Ground aura beneath Bosses & Named Champions (drawn under feet for depth!)
+      if (isBoss) {
+        const pulse = 0.55 + 0.35 * Math.sin(now * 0.006 + m.x);
+        const auraR = Math.round((TILE_PX * 0.54) * Math.max(1, scale * 0.88));
+        ctx.save();
+        const grad = ctx.createRadialGradient(footCx, footCy - 2, 4, footCx, footCy - 2, auraR + 6);
+        grad.addColorStop(0, `rgba(255, 68, 56, ${(0.34 * pulse).toFixed(2)})`);
+        grad.addColorStop(0.65, `rgba(255, 198, 72, ${(0.24 * pulse).toFixed(2)})`);
+        grad.addColorStop(1, 'rgba(255, 68, 56, 0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.ellipse(footCx, footCy - 2, auraR + 6, Math.round((auraR + 6) * 0.56), 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = `rgba(255, 214, 92, ${(0.65 + 0.3 * pulse).toFixed(2)})`;
         ctx.lineWidth = 2;
-        ctx.strokeRect(sx + 2, sy + 2, TILE_PX - 4, TILE_PX - 4);
+        ctx.beginPath();
+        ctx.ellipse(footCx, footCy - 2, auraR, Math.round(auraR * 0.48), 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.strokeStyle = `rgba(255, 76, 76, ${(0.75 * pulse).toFixed(2)})`;
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.ellipse(footCx, footCy - 2, auraR - 4, Math.round((auraR - 4) * 0.46), 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      } else if (isMiniBoss) {
+        const pulse = 0.5 + 0.3 * Math.sin(now * 0.005 + m.x);
+        const auraR = Math.round(TILE_PX * 0.44 * Math.max(1, scale * 0.86));
+        ctx.save();
+        ctx.strokeStyle = `rgba(255, 198, 86, ${(0.55 + 0.25 * pulse).toFixed(2)})`;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.ellipse(footCx, footCy - 2, auraR, Math.round(auraR * 0.45), 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
       }
 
-      if (m.hp < m.maxHp) {
-        const ratio = Math.max(0, m.hp / m.maxHp);
-        ctx.fillStyle = '#141923';
-        ctx.fillRect(sx + 6, sy + 2, TILE_PX - 12, 5);
-        ctx.fillStyle = '#e04f4f';
-        ctx.fillRect(sx + 7, sy + 3, Math.round((TILE_PX - 14) * ratio), 3);
+      ctx.fillStyle = isLarge || isBoss ? 'rgba(0,0,0,0.56)' : 'rgba(0,0,0,0.45)';
+      ctx.beginPath();
+      ctx.ellipse(footCx, footCy, Math.round((TILE_PX * 0.32) * scale), Math.round(3.5 * Math.max(1, scale * 0.9)), 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      const sprite = atlas.canvases[m.kind] ?? atlas.canvases.goblin;
+      ctx.drawImage(sprite, 0, 0, 16, 16, drawX, drawY + mBob, drawW, drawH);
+
+      const topAnchorY = drawY + mBob;
+
+      if (isBoss) {
+        const ratio = Math.max(0, m.hp / Math.max(1, m.maxHp));
+        const barW = Math.max(TILE_PX - 4, Math.round(drawW * 0.86));
+        const barX = Math.round(footCx - barW / 2);
+        const barY = topAnchorY - 7;
+        ctx.save();
+        ctx.fillStyle = '#111520';
+        ctx.fillRect(barX - 1, barY - 1, barW + 2, 7);
+        ctx.strokeStyle = '#ffd859';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(barX - 1, barY - 1, barW + 2, 7);
+        ctx.fillStyle = '#e53e3e';
+        ctx.fillRect(barX, barY, Math.round(barW * ratio), 5);
+        ctx.fillStyle = 'rgba(255, 196, 120, 0.45)';
+        ctx.fillRect(barX, barY, Math.round(barW * ratio), 1.5);
+        const label = `♛ ${m.name}`;
+        ctx.font = 'bold 10px monospace';
+        const pillW = Math.min(180, ctx.measureText(label).width + 12);
+        const pillX = Math.round(footCx - pillW / 2);
+        const pillY = barY - 16;
+        ctx.fillStyle = 'rgba(14, 10, 18, 0.90)';
+        ctx.fillRect(pillX, pillY, pillW, 14);
+        ctx.strokeStyle = '#ffd859';
+        ctx.lineWidth = 1.2;
+        ctx.strokeRect(pillX, pillY, pillW, 14);
+        ctx.fillStyle = '#ffd859';
+        ctx.textAlign = 'center';
+        ctx.fillText(label, footCx, pillY + 10.5, pillW - 6);
+        ctx.restore();
+      } else {
+        if (isMiniBoss) {
+          ctx.save();
+          const badgeY = topAnchorY - 7;
+          ctx.fillStyle = 'rgba(14, 16, 24, 0.9)';
+          ctx.beginPath();
+          ctx.arc(footCx, badgeY, 6.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = '#ffd859';
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
+          ctx.fillStyle = '#ffd859';
+          ctx.font = 'bold 9.5px monospace';
+          ctx.textAlign = 'center';
+          ctx.fillText('★', footCx, badgeY + 3.2);
+          ctx.restore();
+        }
+        if (m.hp < m.maxHp) {
+          const ratio = Math.max(0, m.hp / m.maxHp);
+          const barW = Math.round(TILE_PX - 12);
+          const barX = Math.round(footCx - barW / 2);
+          const barY = Math.min(sy + 2, topAnchorY + 1);
+          ctx.fillStyle = '#141923';
+          ctx.fillRect(barX, barY, barW, 5);
+          ctx.fillStyle = '#e04f4f';
+          ctx.fillRect(barX + 1, barY + 1, Math.round((barW - 2) * ratio), 3);
+        }
       }
 
       if (this.controller.state.combat.active && m.facing && m.disposition !== 'truce' && m.disposition !== 'surrendered') {
         this.drawFacingChevron(ctx, sx, sy, m.facing, 'rgba(255, 118, 92, 0.88)');
       }
 
+      const tagY = isBoss ? topAnchorY + 10 : Math.min(sy + 11, topAnchorY + 10);
       if (m.asleep) {
         ctx.font = 'bold 12px monospace';
         ctx.fillStyle = '#73ecff';
-        ctx.fillText('ZzZ', sx + TILE_PX - 24, sy + 12);
+        ctx.fillText('ZzZ', sx + TILE_PX - 24, tagY + 1);
       } else if ((m.heldRounds ?? 0) > 0) {
         ctx.font = 'bold 11px monospace';
         ctx.fillStyle = '#ffe98a';
-        ctx.fillText('HELD', sx + 8, sy + 12);
+        ctx.fillText('HELD', sx + 8, tagY + 1);
       } else if (m.fleeing) {
         ctx.font = 'bold 11px monospace';
         ctx.fillStyle = '#ffd859';
         const isTurned = (m.turnedRounds ?? 0) > 0;
-        ctx.fillText(isTurned ? `TURN ${m.turnedRounds}` : 'FLEE', sx + (isTurned ? 2 : 8), sy + 11);
+        ctx.fillText(isTurned ? `TURN ${m.turnedRounds}` : 'FLEE', sx + (isTurned ? 2 : 8), tagY);
       } else if ((m.tauntedRounds ?? 0) > 0) {
         ctx.font = 'bold 10px monospace';
         ctx.fillStyle = '#ff6e52';
-        ctx.fillText('TAUNT', sx + 6, sy + 11);
+        ctx.fillText('TAUNT', sx + 6, tagY);
       } else if ((m.blindedRounds ?? 0) > 0) {
         ctx.font = 'bold 10px monospace';
         ctx.fillStyle = '#ffe98a';
-        ctx.fillText('BLIND', sx + 6, sy + 11);
+        ctx.fillText('BLIND', sx + 6, tagY);
       } else if ((m.baitedTurns ?? 0) > 0) {
         ctx.font = 'bold 10px monospace';
         ctx.fillStyle = '#f0b86e';
-        ctx.fillText('FEED', sx + 10, sy + 11);
+        ctx.fillText('FEED', sx + 10, tagY);
       } else if ((m.suspiciousTurns ?? 0) > 0) {
         ctx.font = 'bold 11px monospace';
         ctx.fillStyle = '#ffd859';
-        ctx.fillText('? SUS', sx + 5, sy + 11);
+        ctx.fillText('? SUS', sx + 5, tagY);
       } else if (m.distracted) {
         ctx.font = 'bold 10px monospace';
         ctx.fillStyle = '#9ee6b8';
-        ctx.fillText('IDLE', sx + 10, sy + 11);
+        ctx.fillText('IDLE', sx + 10, tagY);
       } else if (m.disposition === 'wary') {
         ctx.font = 'bold 11px monospace';
         ctx.fillStyle = m.friendlyReaction ? '#62e5ff' : '#ffd859';
-        ctx.fillText('? WARY', sx + 2, sy + 11);
+        ctx.fillText('? WARY', sx + 2, tagY);
       } else if (m.disposition === 'truce') {
         ctx.font = 'bold 10px monospace';
         ctx.fillStyle = '#7dffb2';
-        ctx.fillText('TRUCE', sx + 6, sy + 11);
+        ctx.fillText('TRUCE', sx + 6, tagY);
       } else if (m.disposition === 'surrendered') {
         ctx.font = 'bold 10px monospace';
         ctx.fillStyle = '#ffe98a';
-        ctx.fillText('YIELD', sx + 6, sy + 11);
+        ctx.fillText('YIELD', sx + 6, tagY);
       }
     }
 
@@ -1717,7 +1802,6 @@ export class CanvasRenderer {
       ctx.fillRect(sx + 10, sy + TILE_PX - 8, TILE_PX - 20, 5);
 
       const sp = this.memberSpriteKey(m);
-      // Mirror Image phantom decoys shimmer slightly offset beside the caster
       if ((m.mirrorImages ?? 0) > 0) {
         const echoShift = Math.round(Math.sin(now * 0.008) * 5) + 6;
         ctx.save();
@@ -2144,7 +2228,6 @@ export class CanvasRenderer {
       this.ctx.restore();
     }
 
-    // Open-sky floors bathe in natural Dawn/Day/Dusk sunlight (0 torch burn!), while underground uses biome ambient shadow!
     lctx.globalCompositeOperation = 'source-over';
     lctx.fillStyle = isSunlitOutdoor
       ? tod === 'dawn'
@@ -2518,12 +2601,7 @@ export class CanvasRenderer {
 
     for (const portal of floor.portals ?? []) {
       if (!floor.explored[portal.y]?.[portal.x]) continue;
-      ctx.fillStyle =
-        portal.kind === 'cave_mouth'
-          ? '#ffae38'
-          : portal.kind === 'elevator'
-            ? '#ff85d0'
-            : '#62e5ff';
+      ctx.fillStyle = portal.kind === 'cave_mouth' ? '#ffae38' : portal.kind === 'elevator' ? '#ff85d0' : '#62e5ff';
       ctx.fillRect(ox + portal.x * cell, oy + portal.y * cell, cell, cell);
     }
 
@@ -2535,8 +2613,15 @@ export class CanvasRenderer {
 
     for (const m of floor.monsters) {
       if (!m.alive || !visible.has(`${m.x},${m.y}`)) continue;
-      ctx.fillStyle = m.boss ? '#ff3b3b' : '#ff6b6b';
-      ctx.fillRect(ox + m.x * cell, oy + m.y * cell, cell, cell);
+      if (m.boss) {
+        ctx.fillStyle = '#ffd859';
+        ctx.fillRect(ox + m.x * cell - 1, oy + m.y * cell - 1, cell + 2, cell + 2);
+        ctx.fillStyle = '#ff2e2e';
+        ctx.fillRect(ox + m.x * cell, oy + m.y * cell, cell, cell);
+      } else {
+        ctx.fillStyle = m.bossId ? '#ff9d47' : '#ff6b6b';
+        ctx.fillRect(ox + m.x * cell, oy + m.y * cell, cell, cell);
+      }
     }
 
     for (const p of this.controller.getLivingParty()) {
@@ -2556,7 +2641,9 @@ export class CanvasRenderer {
     const mon = floor.monsters.find((m) => m.alive && m.x === x && m.y === y);
     if (mon && visible.has(`${x},${y}`)) {
       const traits: string[] = [getFactionLabel(mon.faction)];
-      if (mon.boss) traits.push('BOSS');
+      if (mon.boss) traits.push('♛ BOSS');
+      else if (mon.bossId) traits.push('★ NAMED');
+      if (mon.large || MONSTER_TEMPLATES[mon.kind]?.large) traits.push('LARGE');
       if (mon.disposition === 'wary') traits.push('WARY (Parley!)');
       else if (mon.disposition === 'truce') traits.push('TRUCE (Pass through freely)');
       else if (mon.disposition === 'surrendered') traits.push('SURRENDERED (Pass through freely)');

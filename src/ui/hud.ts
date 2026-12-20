@@ -13,6 +13,7 @@ import {
   getClassTitle,
   getDefaultFactionForKind,
   getDelveMomentum,
+  getEffectiveStr,
   getFactionLabel,
   getItemTraitLabel,
   getMasteryBonuses,
@@ -38,36 +39,38 @@ import {
 } from '../engine/bxRules';
 import { getCurrentDungeon, getCurrentFloor, getCurrentTown } from '../engine/world';
 import { ArtisanId, BuildingId, BuildingState, CartTier, CodexBestiaryEntry, CombatActionMode, InteriorStationId, InventoryItem, MapPinIcon, PartyMember, SpellId } from '../engine/types';
-import { getBuildingInterior, isProprietorNpc } from '../data/buildingInteriors';
-import { NAMED_ITEMS } from '../data/items';
-import { BIOMES, getFloorEnvironment } from '../data/biomes';
-import { getCalendarDate, SEASON_META } from '../data/calendar';
-import { WEATHER_META } from '../data/weather';
-import { getCompassBearing, OVERWORLD_TREASURE_MAPS } from '../data/treasureMaps';
-import { CARTOGRAPHY_MILESTONES, MAP_PIN_META } from '../data/overworldSurveys';
-import { getCelestialAlignment } from '../data/livingMagic';
-import { OnboardingTipDef } from '../data/onboardingTips';
-import { RoomNarration } from '../data/roomNarrations';
-import { getBackstoryDef, getDelveBondDef } from '../engine/backstoryRegistry';
+import { getBuildingInterior, isProprietorNpc } from '../core/buildingInteriors';
 import {
-  getActiveFactionPerkText,
-  getFactionStanding,
-  WORLD_FACTION_ORDER,
-  WORLD_FACTIONS,
-} from '../data/factions';
-import { TROPHY_RECIPES } from '../data/trophyCrafting';
-import { getQuestRecommendedLevel, getSettlementTierInfo, getTownEconomy, getTownMageArchive, RESIDENTIAL_BUILDING_IDS } from '../data/worldPack';
-import { getTownMapLayout } from '../data/townMaps';
-import {
-  DUNGEON_HEXES,
   findDungeonAtHex,
   findPoiAtHex,
   findTownAtHex,
+  getActiveFactionOrder,
+  getActiveFactionPerkText,
+  getActiveFactions,
+  getActiveNamedItems,
+  getActiveTreasureMaps,
+  getCompassBearing,
+  getDungeonHexes,
   getHexTerrain,
+  getQuestRecommendedLevel,
+  getTownEconomy,
+  getTownHexes,
+  getTownMageArchive,
+  getTownMapLayout,
   hexDistance,
+  RoomNarration,
   TERRAIN_META,
-  TOWN_HEXES,
-} from '../data/overworldMap';
+} from '../engine/campaignPack';
+import { BIOMES, getFloorEnvironment } from '../core/biomes';
+import { getCalendarDate, SEASON_META } from '../core/calendar';
+import { WEATHER_META } from '../core/weather';
+import { CARTOGRAPHY_MILESTONES, MAP_PIN_META } from '../core/overworldSurveys';
+import { getCelestialAlignment } from '../core/livingMagic';
+import { OnboardingTipDef } from '../core/onboardingTips';
+import { getBackstoryDef, getDelveBondDef } from '../engine/backstoryRegistry';
+import { getFactionStanding } from '../core/factionHelpers';
+import { TROPHY_RECIPES } from '../core/trophyCrafting';
+import { getSettlementTierInfo, RESIDENTIAL_BUILDING_IDS } from '../core/settlementHelpers';
 import { getSpriteAtlas } from '../render/sprites';
 import { sfx } from '../audio/sfx';
 import { music } from '../audio/music';
@@ -301,7 +304,8 @@ export class HudController {
     private onToggleMinimap?: () => boolean,
     private isMinimapEnabled?: () => boolean,
     private onZoomOverworld?: (factor: number) => void,
-    private onCenterOverworld?: () => void
+    private onCenterOverworld?: () => void,
+    private onToggleOverworldAtlas?: () => void
   ) {
     this.controller.onSleepTransition = (info) => this.playSleepTransition(info);
     this.controller.onBossDefeated = (info) => this.playBossDefeatBanner(info);
@@ -1593,8 +1597,8 @@ export class HudController {
           sub = `✓ Hand in to ${giverLoc?.npcName ?? q.giverName} (${giverLoc?.townName ?? 'Town'})`;
           if (currentTown && giverLoc?.isInCurrentTown && giverLoc.npcId) {
             marchBtn = `<button type="button" class="btn btn-sm btn-quest" data-action="quest-walk-npc" data-quest-id="${q.id}" title="Walk straight to ${esc(giverLoc.npcName)} to hand in">Walk</button>`;
-          } else if (ow && TOWN_HEXES[q.townId]) {
-            const tPos = TOWN_HEXES[q.townId];
+          } else if (ow && getTownHexes()[q.townId]) {
+            const tPos = getTownHexes()[q.townId];
             const dist = hexDistance(ow.partyHex.q, ow.partyHex.r, tPos.q, tPos.r);
             marchBtn =
               dist === 0
@@ -1604,8 +1608,8 @@ export class HudController {
         } else {
           sub = `${q.progress}/${q.targetCount}${dun ? ` · ${dun.name}` : ''}`;
           if (ow) {
-            const dPos = q.dungeonId ? DUNGEON_HEXES[q.dungeonId] : null;
-            const tPos = !dPos ? TOWN_HEXES[q.townId] : null;
+            const dPos = q.dungeonId ? getDungeonHexes()[q.dungeonId] : null;
+            const tPos = !dPos ? getTownHexes()[q.townId] : null;
             const targetPos = dPos ?? tPos;
             if (targetPos) {
               const dist = hexDistance(ow.partyHex.q, ow.partyHex.r, targetPos.q, targetPos.r);
@@ -2881,7 +2885,7 @@ export class HudController {
     for (const itemId of mentionedItemIds) {
       const packItem = state.pack.find((i) => i.templateId === itemId || i.id === itemId);
       const keyItem = (state.keys ?? []).find((k) => k.id === itemId);
-      const label = packItem?.name ?? keyItem?.name ?? NAMED_ITEMS[itemId]?.name ?? itemId;
+      const label = packItem?.name ?? keyItem?.name ?? getActiveNamedItems()[itemId]?.name ?? itemId;
       const owned = Boolean(packItem || keyItem);
       resourceChips.push(
         `<span class="dialogue-resource-chip ${owned ? 'quest' : ''}">${esc(label)}: ${owned ? 'Carried ✓' : 'None'}</span>`
@@ -3622,7 +3626,7 @@ export class HudController {
         const townName =
           state.world.towns[getCurrentDungeon(state)?.connectedTownId ?? 'oakhaven']?.name ?? 'Town';
         const dun = getCurrentDungeon(state);
-        const isOverlandDungeon = Boolean(dun && DUNGEON_HEXES[dun.id]);
+        const isOverlandDungeon = Boolean(dun && getDungeonHexes()[dun.id]);
         const escapeLabel = isWildernessSkirmish
           ? 'Flee to Overworld Map'
           : heroOnCaveExit
@@ -3713,7 +3717,7 @@ export class HudController {
         floor.blueprintId === 'caves_of_chaos_f3' ||
         floor.blueprintId === 'caves_of_chaos_f4';
       const currDun = getCurrentDungeon(state);
-      const isOverlandExit = Boolean(currDun && DUNGEON_HEXES[currDun.id]);
+      const isOverlandExit = Boolean(currDun && getDungeonHexes()[currDun.id]);
       const label = floor.isExteriorClearing
         ? `Exit to World Map${state.carriedGp > 0 ? ` (Haul: ${state.carriedGp} GP)` : ''}`
         : floor.depth === 1 || floor.scriptState?.collapseActive || isB6Streets || isB6Chambers
@@ -4101,9 +4105,11 @@ export class HudController {
       const cureDisCharges = countExploreCharges('cure-disease');
       const remCurseCharges = countExploreCharges('remove-curse');
       const hasAfflicted = this.controller.getLivingParty().some((m) => m.diseased || m.poisoned);
-      const hasCursed = this.controller
-        .getLivingParty()
-        .some((m) => m.weaponCursed || m.backupWeaponCursed || m.pitCursed || m.petrified);
+      const hasCursed =
+        this.controller
+          .getLivingParty()
+          .some((m) => this.controller.isMemberCursed(m) || m.petrified) ||
+        state.pack.some((i) => this.controller.isPackItemCursed(i));
       const exploreOpenerSpells: Array<{ id: SpellId; label: string; tip: string }> = [
         { id: 'sleep', label: 'Sleep', tip: 'Aim Sleep out of combat (6-tile range, LOS) to open a fight by putting up to 2d8 HD of foes to sleep!' },
         { id: 'magic-missile', label: 'M.Missile', tip: 'Aim Magic Missile out of combat (auto-hit 1d6+1 force bolts) to open a fight or detonate an oil cask!' },
@@ -4642,7 +4648,7 @@ export class HudController {
 
     let caravanBanner = '';
     if (ow.activeCaravan) {
-      const destPos = TOWN_HEXES[ow.activeCaravan.toTownId];
+      const destPos = getTownHexes()[ow.activeCaravan.toTownId];
       const destName = state.world.towns[ow.activeCaravan.toTownId]?.name ?? ow.activeCaravan.toTownId;
       const dist = destPos ? hexDistance(q, r, destPos.q, destPos.r) : 0;
       caravanBanner = `
@@ -4659,7 +4665,7 @@ export class HudController {
     // Port Boat Purchase & Caravan Contracts when standing at a Settlement Hex!
     let townServicesHtml = '';
     if (townHere && townId) {
-      const isPort = Boolean(TOWN_HEXES[townId]?.isPort);
+      const isPort = Boolean(getTownHexes()[townId]?.isPort);
       const boatCost = this.controller.getEffectivePrice(180);
       const availGp = this.controller.getAvailableTownGp();
       const boatRow =
@@ -4777,7 +4783,7 @@ export class HudController {
         : '';
 
     const allOwQuests = Object.values(state.world.quests);
-    const townRouteRows = Object.entries(TOWN_HEXES)
+    const townRouteRows = Object.entries(getTownHexes())
       .map(([tid, pos]) => {
         const t = state.world.towns[tid];
         if (!t) return '';
@@ -4785,7 +4791,7 @@ export class HudController {
         const tier = getSettlementTierInfo(t);
         const turnInsHere = allOwQuests.filter((qu) => qu.townId === tid && qu.status === 'completed').length;
         const activeLocalHere = allOwQuests.filter(
-          (qu) => qu.townId === tid && qu.status === 'active' && (!qu.dungeonId || !DUNGEON_HEXES[qu.dungeonId])
+          (qu) => qu.townId === tid && qu.status === 'active' && (!qu.dungeonId || !getDungeonHexes()[qu.dungeonId])
         ).length;
         const qBadge =
           turnInsHere > 0
@@ -4809,7 +4815,7 @@ export class HudController {
     const dungeonRouteRows = ow.discoveredDungeons
       .map((did) => {
         const d = state.world.dungeons[did];
-        const pos = DUNGEON_HEXES[did];
+        const pos = getDungeonHexes()[did];
         if (!d || !pos) return '';
         const dist = hexDistance(q, r, pos.q, pos.r);
         const recLv = Math.max(1, d.difficulty);
@@ -4877,7 +4883,7 @@ export class HudController {
 
     const foundMapIds = ow.foundTreasureMaps ?? [];
     const dugMapIds = ow.dugTreasureMaps ?? [];
-    const activeMaps = OVERWORLD_TREASURE_MAPS.filter(
+    const activeMaps = getActiveTreasureMaps().filter(
       (m) => foundMapIds.includes(m.id) && !dugMapIds.includes(m.id)
     );
     const treasureMapsHtml =
@@ -4981,7 +4987,7 @@ export class HudController {
           <div class="town-row-info">
             <span class="town-row-title" style="color:var(--accent-gold);">${esc(terrain.label)} (${q}, ${r})</span>
             <span class="town-row-sub">${esc(terrain.flavor)}</span>
-            <span class="town-row-sub">Hexes Charted: ${ow.exploredHexes.length} · Surveyed: ${(ow.surveyedHexes ?? []).length} · Ruins: ${ow.discoveredDungeons.filter((did) => Boolean(DUNGEON_HEXES[did])).length}/${Object.keys(DUNGEON_HEXES).length}</span>
+            <span class="town-row-sub">Hexes Charted: ${ow.exploredHexes.length} · Surveyed: ${(ow.surveyedHexes ?? []).length} · Ruins: ${ow.discoveredDungeons.filter((did) => Boolean(getDungeonHexes()[did])).length}/${Object.keys(getDungeonHexes()).length}</span>
           </div>
         </div>
         ${caravanBanner}
@@ -5117,6 +5123,8 @@ export class HudController {
 
   private renderBuildingUpgradeCard(b: BuildingState): string {
     const state = this.controller.state;
+    const currentTown = getCurrentTown(state);
+    if (currentTown?.noConstruction) return '';
     const currDay = state.world.day;
     const isUnbuilt = b.level === 0;
     const proj = b.construction;
@@ -5286,10 +5294,17 @@ export class HudController {
       .map(({ id, label }) => {
         const b = town.buildings[id];
         if (!b || b.level === 0) return '';
+        if (town.noConstruction && !plottedIds.has(id)) return '';
         const badge = b.maxLevel > 1 ? ` L${b.level}` : '';
         return `<button type="button" class="btn btn-sm btn-gold" data-action="open-building" data-building-id="${id}">${label}${badge}</button>`;
       })
       .filter(Boolean)
+      .join('');
+    const landmarkButtons = (layout.landmarks ?? [])
+      .map(
+        (lm) =>
+          `<button type="button" class="btn btn-sm" data-action="town-walk-landmark" data-x="${lm.x}" data-y="${lm.y}" data-label="${esc(lm.label)}">${lm.icon} ${esc(lm.label)}</button>`
+      )
       .join('');
     const unbuiltFastWalkButtons = fastWalkOrder
       .map(({ id, label }) => {
@@ -5447,7 +5462,7 @@ export class HudController {
       </div>`
       : '';
 
-    const knownFactionsCount = WORLD_FACTION_ORDER.filter((fid) => this.controller.getReputation(fid) >= 25).length;
+    const knownFactionsCount = getActiveFactionOrder().filter((fid) => this.controller.getReputation(fid) >= 25).length;
 
     return `
       ${onboardingCardHtml}
@@ -5472,6 +5487,50 @@ export class HudController {
              </div>`
           : partyCards
       }
+      ${
+        state.cart
+          ? (() => {
+              const c = state.cart;
+              const cargo = computeCartCargoCn(c);
+              const meta = CART_TIER_META[c.tier];
+              const parkedHere = !c.attached && c.parkedTownId === town.id;
+              const canOpenHere = c.attached || parkedHere;
+              const summonCost = this.controller.getEffectivePrice(25);
+              const availTownGp = this.controller.getAvailableTownGp();
+              const parkedWhere = c.parkedTownId
+                ? (state.world.towns[c.parkedTownId]?.name ?? c.parkedTownId)
+                : c.parkedHex
+                  ? `(${c.parkedHex.q},${c.parkedHex.r})`
+                  : 'elsewhere';
+              return `
+                <div class="town-row" style="border-color:${c.attached ? '#ffd859' : '#ff8e3c'};background:#1a1912;margin-bottom:8px;">
+                  <div class="town-row-info">
+                    <span class="town-row-title" style="color:#ffd859;">🛒 ${esc(meta.shortName)} ${c.attached ? '<span class="pill-badge">HITCHED</span>' : `<span class="pill-badge danger">PARKED · ${esc(parkedWhere)}</span>`}</span>
+                    <span class="town-row-sub">${cargo.loadCn.toLocaleString()}/${meta.capacityCn.toLocaleString()} cn · ${c.items.length} items · ${(c.haulGp + c.goldGp).toLocaleString()} GP · Travels with your band across all towns!</span>
+                  </div>
+                  <div style="display:flex;gap:5px;flex-wrap:wrap;">
+                    ${canOpenHere ? `<button type="button" class="btn btn-sm btn-gold" data-action="open-cart">Cargo</button>` : ''}
+                    ${
+                      c.attached
+                        ? `<button type="button" class="btn btn-sm" data-action="cart-toggle-park">Stable Here</button>`
+                        : parkedHere
+                          ? `<button type="button" class="btn btn-sm btn-gold" data-action="cart-toggle-park">Hitch</button>`
+                          : `<button type="button" class="btn btn-sm btn-gold" data-action="stables-summon-cart" ${availTownGp < summonCost ? 'disabled' : ''}>Summon (${summonCost} GP)</button>`
+                    }
+                  </div>
+                </div>
+              `;
+            })()
+          : ''
+      }
+      ${
+        landmarkButtons
+          ? `<div class="section-title">City Districts &amp; Landmarks</div>
+             <div style="display:flex;flex-wrap:wrap;gap:5px;margin-bottom:8px;">
+               ${landmarkButtons}
+             </div>`
+          : ''
+      }
       <div class="section-title">Open Buildings (Fast-Walk)</div>
       <div style="display:flex;flex-wrap:wrap;gap:5px;margin-bottom:8px;">
         ${builtFastWalkButtons}
@@ -5481,15 +5540,15 @@ export class HudController {
         <div style="margin-top:6px;">
           ${settlementCard}
           ${
-            unbuiltFastWalkButtons || residentialButtons
+            !town.noConstruction && (unbuiltFastWalkButtons || residentialButtons)
               ? `<div class="section-title" style="margin-top:6px;">Expansion Plots &amp; Residential Quarter</div>
                  ${unbuiltFastWalkButtons ? `<div style="display:flex;flex-wrap:wrap;gap:5px;margin:4px 0 6px;">${unbuiltFastWalkButtons}</div>` : ''}
                  ${residentialButtons ? `<div style="display:flex;flex-wrap:wrap;gap:5px;margin:4px 0 6px;">${residentialButtons}</div>` : ''}`
               : ''
           }
-          <div class="section-title" style="margin-top:6px;">Borderland Factions &amp; Renown</div>
-          ${WORLD_FACTION_ORDER.map((fid) => {
-            const def = WORLD_FACTIONS[fid];
+          <div class="section-title" style="margin-top:6px;">Regional Factions &amp; Renown</div>
+          ${getActiveFactionOrder().map((fid) => {
+            const def = getActiveFactions()[fid];
             const score = this.controller.getReputation(fid);
             const st = getFactionStanding(score);
             const pct = Math.max(0, Math.min(100, score));
@@ -5807,7 +5866,7 @@ export class HudController {
 
     const renderCard = (q: (typeof allQuests)[number], isLocked = false) => {
       const reqLv = getQuestRecommendedLevel(q);
-      const rewardItem = q.rewardItemId ? NAMED_ITEMS[q.rewardItemId]?.name : null;
+      const rewardItem = q.rewardItemId ? getActiveNamedItems()[q.rewardItemId]?.name : null;
       const supRewards: string[] = [];
       if (q.rewardSupplies?.holyWaterVials) supRewards.push(`+${q.rewardSupplies.holyWaterVials} Holy Water`);
       if (q.rewardSupplies?.healPotions) supRewards.push(`+${q.rewardSupplies.healPotions} Healing Potion${q.rewardSupplies.healPotions === 1 ? '' : 's'}`);
@@ -6397,20 +6456,39 @@ export class HudController {
       ${(() => {
         const cursedHeroes = this.controller
           .getLivingHeroes()
-          .filter((h) => h.weaponCursed || h.backupWeaponCursed || h.pitCursed);
-        if (cursedHeroes.length === 0) return '';
+          .filter((h) => this.controller.isMemberCursed(h));
+        const cursedPackItems = state.pack.filter((i) => this.controller.isPackItemCursed(i));
+        if (cursedHeroes.length === 0 && cursedPackItems.length === 0) return '';
         const curseCost = this.controller.getRemoveCurseCost();
         return `
           <div class="section-title">Remove Curse (${curseCost} GP)</div>
           ${cursedHeroes
-            .map(
-              (h) => `
+            .map((h) => {
+              const curseLabel = h.pitCursed
+                ? 'Doom of Palimdybis (-1 ATK/Saves)'
+                : h.armorCursed || (h.armorDisplayName && /\bcursed\b/i.test(h.armorDisplayName))
+                  ? (h.armorDisplayName ?? 'Cursed Armor')
+                  : (h.weaponDisplayName ?? h.backupWeaponDisplayName ?? 'Cursed Gear');
+              return `
                 <div class="town-row">
                   <div class="town-row-info">
-                    <span class="town-row-title">${esc(h.name)} — ${esc(h.pitCursed ? 'Doom of Palimdybis (-1 ATK/Saves)' : (h.weaponDisplayName ?? 'Cursed Blade'))} <span class="pill-badge danger">CURSED</span></span>
+                    <span class="town-row-title">${esc(h.name)} — ${esc(curseLabel)} <span class="pill-badge danger">CURSED</span></span>
                     <span class="town-row-sub">Purify all dark bindings and abyssal hexes afflicting this hero.</span>
                   </div>
                   <button type="button" class="btn btn-sm btn-gold" data-action="remove-curse" data-member-id="${h.id}" ${this.controller.getAvailableTownGp() < curseCost ? 'disabled' : ''}>Purify (${curseCost} GP)</button>
+                </div>
+              `;
+            })
+            .join('')}
+          ${cursedPackItems
+            .map(
+              (item) => `
+                <div class="town-row">
+                  <div class="town-row-info">
+                    <span class="town-row-title">${esc(item.name)} (in Pack) <span class="pill-badge danger">CURSED</span></span>
+                    <span class="town-row-sub">Cleanse the curse from this item so any hero can equip and remove it safely.</span>
+                  </div>
+                  <button type="button" class="btn btn-sm btn-gold" data-action="remove-pack-curse" data-item-id="${item.id}" ${this.controller.getAvailableTownGp() < curseCost ? 'disabled' : ''}>Purify (${curseCost} GP)</button>
                 </div>
               `
             )
@@ -6585,7 +6663,7 @@ export class HudController {
       const stockSlots = (town.emporiumStock ?? []).filter((s) => s.tier <= empLv);
       const curioRows = stockSlots
         .map((slot) => {
-          const tpl = NAMED_ITEMS[slot.itemId];
+          const tpl = getActiveNamedItems()[slot.itemId];
           if (!tpl) return '';
           const cost = this.controller.getEffectivePrice(tpl.valueGp);
           let allowText = 'Any Hero';
@@ -7219,8 +7297,33 @@ export class HudController {
     const town = getCurrentTown(state)!;
     const stables = town.buildings.stables;
     if (!stables || stables.level < 1) {
+      const existingCart = state.cart;
+      const availGpUnbuilt = this.controller.getAvailableTownGp();
+      const summonCostUnbuilt = this.controller.getEffectivePrice(25);
+      const ownedCartBanner = existingCart
+        ? `
+          <div class="section-title">Your Campaign Expedition Cart (Owned Party-Wide)</div>
+          <div class="town-row" style="border-color:#ffd859;background:#1a1912;">
+            <div class="town-row-info">
+              <span class="town-row-title" style="color:#ffd859;">🛒 ${esc(CART_TIER_META[existingCart.tier].name)} <span class="pill-badge">${existingCart.attached ? 'HITCHED' : 'PARKED'}</span></span>
+              <span class="town-row-sub">Your cart travels with your band across all settlements (never needs rebuying). ${computeCartCargoCn(existingCart).loadCn.toLocaleString()}/${CART_TIER_META[existingCart.tier].capacityCn.toLocaleString()} cn · ${existingCart.items.length} items.</span>
+            </div>
+            <div style="display:flex;gap:5px;flex-wrap:wrap;">
+              ${existingCart.attached || existingCart.parkedTownId === town.id ? `<button type="button" class="btn btn-sm btn-gold" data-action="open-cart">Cargo</button>` : ''}
+              ${
+                existingCart.attached
+                  ? `<button type="button" class="btn btn-sm" data-action="cart-toggle-park">Stable Here</button>`
+                  : existingCart.parkedTownId === town.id
+                    ? `<button type="button" class="btn btn-sm btn-gold" data-action="cart-toggle-park">Hitch</button>`
+                    : `<button type="button" class="btn btn-sm btn-gold" data-action="stables-summon-cart" ${availGpUnbuilt < summonCostUnbuilt ? 'disabled' : ''}>Summon (${summonCostUnbuilt} GP)</button>`
+              }
+            </div>
+          </div>
+        `
+        : '';
       return `
         ${this.renderBuildingHeader(stables)}
+        ${ownedCartBanner}
         ${this.renderBuildingUpgradeCard(stables)}
       `;
     }
@@ -7950,7 +8053,7 @@ export class HudController {
       if (item.category === 'weapon') {
         const baseId = WEAPONS[item.templateId]
           ? item.templateId
-          : (NAMED_ITEMS[item.templateId]?.baseTemplateId ?? item.templateId);
+          : (getActiveNamedItems()[item.templateId]?.baseTemplateId ?? item.templateId);
         const def = WEAPONS[baseId];
         if (def) {
           allowedHint = ` · ${def.allowedClasses.map((c) => CLASS_META[c].shortLabel).join('/')}`;
@@ -7959,7 +8062,7 @@ export class HudController {
       } else if (item.category === 'armor') {
         const baseId = ARMORS[item.templateId]
           ? item.templateId
-          : (NAMED_ITEMS[item.templateId]?.baseTemplateId ?? item.templateId);
+          : (getActiveNamedItems()[item.templateId]?.baseTemplateId ?? item.templateId);
         const def = ARMORS[baseId];
         if (def) {
           allowedHint = ` · ${def.allowedClasses.map((c) => CLASS_META[c].shortLabel).join('/')}`;
@@ -7969,8 +8072,24 @@ export class HudController {
         canSelectedUse = Boolean(member.heroClass && CLASS_META[member.heroClass].canUseShield);
         allowedHint = ' · Shield users';
       } else if (item.category === 'ring' || item.category === 'trinket') {
-        canSelectedUse = member.kind === 'hero';
-        allowedHint = ' · Heroes only';
+        const isActivatableTrinket =
+          item.category === 'trinket' &&
+          (typeof item.charges === 'number' ||
+            item.trait === 'healing_staff' ||
+            item.trait === 'paralyze_wand' ||
+            item.trait === 'enemy_detect' ||
+            item.trait === 'rahasia_ward' ||
+            item.trait === 'fire_gland');
+        if (isActivatableTrinket && item.trait === 'healing_staff') {
+          canSelectedUse = true;
+          allowedHint = ' · Activated from Pack (uses 1 charge)';
+        } else if (isActivatableTrinket) {
+          canSelectedUse = member.kind === 'hero';
+          allowedHint = ' · Activated from Pack (uses 1 charge)';
+        } else {
+          canSelectedUse = member.kind === 'hero';
+          allowedHint = ' · Heroes only';
+        }
       } else if (item.category === 'potion') {
         if (member.kind === 'hireling') {
           allowedHint = ' · Hirelings can drink';
@@ -8010,6 +8129,26 @@ export class HudController {
             .map(({ item, displayName, allowedHint, canSelectedUse, isHealPotion, isCapturedBook }) => {
               const scrollDef = item.category === 'scroll' && item.spellId ? SPELLS[item.spellId] : undefined;
               const partyCleric = this.controller.getLivingHeroes().find((h) => h.heroClass === 'cleric');
+              const isActivatableTrinket =
+                item.category === 'trinket' &&
+                (typeof item.charges === 'number' ||
+                  item.trait === 'healing_staff' ||
+                  item.trait === 'paralyze_wand' ||
+                  item.trait === 'enemy_detect' ||
+                  item.trait === 'rahasia_ward' ||
+                  item.trait === 'fire_gland');
+              const activatableLabel =
+                item.trait === 'healing_staff'
+                  ? `✨ Heal ${member.name}`
+                  : item.trait === 'paralyze_wand'
+                    ? '⚡ Zap Foes'
+                    : item.trait === 'enemy_detect'
+                      ? '👁 Pulse Scan'
+                      : item.trait === 'rahasia_ward'
+                        ? '🛡️ Invoke Ward'
+                        : item.trait === 'fire_gland'
+                          ? '🔥 Crack Light'
+                          : '✨ Use Charge';
               const actionLabel =
                 item.category === 'potion'
                   ? 'Drink'
@@ -8027,11 +8166,15 @@ export class HudController {
                       ? item.trait === 'heavy_idol'
                         ? 'Heavy Relic'
                         : 'Quest Relic'
-                      : canSelectedUse
-                        ? 'Equip'
-                        : member.kind === 'hireling'
-                          ? 'Hireling Fixed'
-                          : 'Class Blocked';
+                      : isActivatableTrinket
+                        ? canSelectedUse
+                          ? activatableLabel
+                          : 'Heroes Only'
+                        : canSelectedUse
+                          ? 'Equip'
+                          : member.kind === 'hireling'
+                            ? 'Hireling Fixed'
+                            : 'Class Blocked';
               const traitLabel = item.identified && item.trait ? getItemTraitLabel(item.trait) : '';
               const itemStatLine = this.describeItemCombatStats(item);
               const canSell =
@@ -8150,10 +8293,19 @@ export class HudController {
                 .filter(Boolean)
                 .join(' ');
 
+              const cleanDisplayName =
+                item.identified && typeof item.charges === 'number'
+                  ? displayName.replace(/\s*\(\d+\s+Charges?\)/i, '')
+                  : displayName;
+              const chargeBadge =
+                item.identified && typeof item.charges === 'number'
+                  ? `<span class="pill-badge magic">${item.charges} CHG</span>`
+                  : '';
+
               return `
                 <div class="${rowClasses}">
                   <div class="town-row-info">
-                    <span class="town-row-title">${memberWounded && isHealPotion ? '🧪 ' : ''}${esc(displayName)} ${isQuestItem ? '<span class="pill-badge quest">QUEST ITEM</span>' : !item.identified ? '<span class="pill-badge magic">?</span>' : item.cursed ? '<span class="pill-badge danger">CURSED</span>' : ''}</span>
+                    <span class="town-row-title">${memberWounded && isHealPotion ? '🧪 ' : ''}${esc(cleanDisplayName)} ${chargeBadge} ${isQuestItem ? '<span class="pill-badge quest">QUEST ITEM</span>' : !item.identified ? '<span class="pill-badge magic">?</span>' : item.cursed ? '<span class="pill-badge danger">CURSED</span>' : ''}</span>
                     <span class="town-row-sub">${item.category.toUpperCase()}${itemStatLine ? ` · ${esc(itemStatLine)}` : ''} · ${item.weightCn} cn · ${item.identified ? `Val ${item.valueGp.toLocaleString()} GP` : 'Unappraised (ID at Chapel)'}${allowedHint}</span>
                     ${traitLabel ? `<div class="sheet-trait-line ${item.cursed ? 'cursed' : ''}">✦ ${esc(traitLabel)}</div>` : ''}
                   </div>
@@ -8380,10 +8532,11 @@ export class HudController {
               <span>Armor</span>
               ${isHireling ? '<span class="sheet-mini-tag">FIXED</span>' : ''}
               ${member.armorId !== 'unarmored' ? `<span class="sheet-mini-tag" style="color:var(--accent-green);border-color:var(--accent-green)">AC ${armor.baseAc + (member.armorMagicBonus ?? 0)}</span>` : ''}
+              ${member.armorCursed || (member.armorDisplayName && /\bcursed\b/i.test(member.armorDisplayName)) ? '<span class="pill-badge danger">CURSED</span>' : ''}
             </div>
             <div class="sheet-equip-name">${esc(armorLabel)}</div>
             <div class="sheet-equip-sub">${armor.weightCn} cn${member.armorId === 'plate' ? ' · Heavy (3 MV)' : ''}${isHireling ? ' · Fixed role armor' : ''}</div>
-            ${armorTraitLabel ? `<div class="sheet-trait-line">✦ ${esc(armorTraitLabel)}</div>` : ''}
+            ${armorTraitLabel ? `<div class="sheet-trait-line ${member.armorCursed ? 'cursed' : ''}">✦ ${esc(armorTraitLabel)}</div>` : ''}
           </div>
           ${!isHireling && member.armorId !== 'unarmored' ? `<div class="sheet-equip-actions"><button type="button" class="btn btn-sm" data-action="unequip-slot" data-slot="armor" data-member-id="${member.id}">Unequip</button></div>` : ''}
         </div>
@@ -8450,7 +8603,11 @@ export class HudController {
     const statsTabHtml = `
       <div class="section-title">1981 B/X Ability Scores</div>
       <div class="stat-grid">
-        <div class="stat-box"><div class="k">STR</div><div class="v">${member.abilities.str} (${formatMod(abilityMod(member.abilities.str))})</div></div>
+        ${(() => {
+          const effStr = getEffectiveStr(member);
+          const strBoosted = effStr > member.abilities.str;
+          return `<div class="stat-box" ${strBoosted ? `title="Base STR ${member.abilities.str} boosted to ${effStr} by equipped magic gear"` : ''}><div class="k">STR${strBoosted ? ' ★' : ''}</div><div class="v"${strBoosted ? ' style="color:var(--accent-gold);"' : ''}>${effStr} (${formatMod(abilityMod(effStr))})</div></div>`;
+        })()}
         <div class="stat-box"><div class="k">INT</div><div class="v">${member.abilities.int} (${formatMod(abilityMod(member.abilities.int))})</div></div>
         <div class="stat-box"><div class="k">WIS</div><div class="v">${member.abilities.wis} (${formatMod(abilityMod(member.abilities.wis))})</div></div>
         <div class="stat-box"><div class="k">CON</div><div class="v">${member.abilities.con} (${formatMod(abilityMod(member.abilities.con))})</div></div>
@@ -9061,6 +9218,9 @@ export class HudController {
         case 'ow-center-party':
           this.onCenterOverworld?.();
           break;
+        case 'ow-toggle-atlas':
+          this.onToggleOverworldAtlas?.();
+          break;
         case 'mobile-sheet-pane': {
           const p = target.dataset.pane as 'hero' | 'pack' | undefined;
           if (p) {
@@ -9441,6 +9601,16 @@ export class HudController {
           }
           break;
         }
+        case 'town-walk-landmark': {
+          const lx = Number(target.dataset.x);
+          const ly = Number(target.dataset.y);
+          const lbl = target.dataset.label;
+          if (Number.isFinite(lx) && Number.isFinite(ly)) {
+            this.toggleMobileDrawer(false);
+            this.controller.walkToTownLandmark(lx, ly, lbl);
+          }
+          break;
+        }
         case 'town-interact':
           this.controller.interactAdjacentInTown();
           break;
@@ -9621,6 +9791,11 @@ export class HudController {
         case 'remove-curse':
           if (target.dataset.memberId) {
             this.controller.removeCurseInTown(target.dataset.memberId);
+          }
+          break;
+        case 'remove-pack-curse':
+          if (target.dataset.itemId) {
+            this.controller.removePackItemCurseInTown(target.dataset.itemId);
           }
           break;
         case 'carouse': {

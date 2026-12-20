@@ -1,5 +1,5 @@
 import { GameController, NpcQuestIndicator } from '../engine/gameController';
-import { getTownStreetBarks } from '../data/townLife';
+import { getActiveNpcs, getTownMapLayout, getTownStreetBarks } from '../engine/campaignPack';
 import { getCurrentTown } from '../engine/world';
 import {
   BuildingId,
@@ -7,8 +7,10 @@ import {
   InteriorProp,
   PartyMember,
   TimeOfDay,
+  TownBazaarTent,
   TownBuildingPlot,
   TownMapLayout,
+  TownMonument,
   TownProp,
   TownState,
 } from '../engine/types';
@@ -18,17 +20,16 @@ import {
   findScenicBuildingAt,
   findScenicBuildingDoorAt,
   getActiveTownStreetNpcs,
-  getTownMapLayout,
+  getTownDistrictAt,
   isTownGateTile,
-} from '../data/townMaps';
+} from '../core/townMapHelpers';
 import {
   findInteriorStationAt,
   getBuildingInterior,
   isInteriorExitTile,
-} from '../data/buildingInteriors';
-import { NPCS } from '../data/npcs';
-import { FESTIVAL_DECOR_META, FestivalDecorMeta, getCalendarDate, SEASON_META } from '../data/calendar';
-import { computeTownPopulation } from '../data/worldPack';
+} from '../core/buildingInteriors';
+import { FESTIVAL_DECOR_META, FestivalDecorMeta, getCalendarDate, SEASON_META } from '../core/calendar';
+import { computeTownPopulation } from '../core/settlementHelpers';
 import { getSpriteAtlas, SpriteKey } from './sprites';
 import { getTownSprites } from './townSprites';
 
@@ -101,6 +102,8 @@ export class TownRenderer {
   private lastViewW = 800;
   private lastViewH = 600;
   private promenadeCache = new Map<string, Array<{ x1: number; y1: number; x2: number; y2: number }>>();
+  private minimapCacheCanvas: HTMLCanvasElement | null = null;
+  private minimapCacheKey = '';
 
   constructor() {
     this.lightCanvas = document.createElement('canvas');
@@ -280,13 +283,20 @@ export class TownRenderer {
     const cal = getCalendarDate(controller.state.world.day);
     const seasonMeta = SEASON_META[cal.season];
 
-    // 1. Ground & Terrain Tiles (with Seasonal Foliage / Autumn Amber / Winter Snow!)
+    const isMeso = layout.theme === 'mesopotamian';
+
+    // 1. Ground & Terrain Tiles (with Seasonal Foliage OR Mesopotamian Desert City palette!)
     for (let y = minY; y <= maxY; y++) {
       for (let x = minX; x <= maxX; x++) {
         const tile = layout.tiles[y][x];
         const sx = x * TILE_PX - camX;
         const sy = y * TILE_PX - camY;
         const hash = (x * 17 + y * 31) % 11;
+
+        if (isMeso) {
+          this.drawMesopotamianTile(ctx, tile, sx, sy, x, y, hash, now);
+          continue;
+        }
 
         if (tile === 'grass' || tile === 'tree' || tile === 'fence' || tile === 'garden') {
           const sp = hash === 0 || (town.style === 'elven' && hash % 3 === 0) ? ts.grass_flower : hash % 2 === 0 ? ts.grass_0 : ts.grass_1;
@@ -355,29 +365,47 @@ export class TownRenderer {
       }
     }
 
-    // 2. Town Gate Arch Highlight
+    // 1b. Irrigated Riverbank Farm-Fields (hatched Mesopotamian agricultural plots)
+    if (layout.fieldZones && layout.fieldZones.length > 0) {
+      this.drawFieldZones(ctx, layout, camX, camY, viewW, viewH);
+    }
+
+    // 2. Town Gate Arch Highlights (clustered per distinct city gate so multi-gate cities shine!)
     if (layout.gateTiles.length > 0) {
-      const gxMin = Math.min(...layout.gateTiles.map((g) => g.x));
-      const gxMax = Math.max(...layout.gateTiles.map((g) => g.x));
-      const gyMin = Math.min(...layout.gateTiles.map((g) => g.y));
-      const gyMax = Math.max(...layout.gateTiles.map((g) => g.y));
-      const gsx = gxMin * TILE_PX - camX;
-      const gsy = gyMin * TILE_PX - camY;
-      const gw = (gxMax - gxMin + 1) * TILE_PX;
-      const gh = (gyMax - gyMin + 1) * TILE_PX;
+      const clusters: Array<Array<{ x: number; y: number }>> = [];
+      for (const g of layout.gateTiles) {
+        const existing = clusters.find((cl) =>
+          cl.some((p) => Math.abs(p.x - g.x) + Math.abs(p.y - g.y) <= 2)
+        );
+        if (existing) existing.push(g);
+        else clusters.push([g]);
+      }
+      for (const cl of clusters) {
+        const gxMin = Math.min(...cl.map((g) => g.x));
+        const gxMax = Math.max(...cl.map((g) => g.x));
+        const gyMin = Math.min(...cl.map((g) => g.y));
+        const gyMax = Math.max(...cl.map((g) => g.y));
+        const gsx = gxMin * TILE_PX - camX;
+        const gsy = gyMin * TILE_PX - camY;
+        const gw = (gxMax - gxMin + 1) * TILE_PX;
+        const gh = (gyMax - gyMin + 1) * TILE_PX;
+        if (gsx + gw < -64 || gsx > viewW + 64 || gsy + gh < -64 || gsy > viewH + 64) continue;
 
-      const gateHovered = hoverTile ? isTownGateTile(layout, hoverTile.x, hoverTile.y) : false;
-      ctx.fillStyle = gateHovered ? 'rgba(255, 212, 102, 0.22)' : 'rgba(255, 200, 96, 0.10)';
-      ctx.fillRect(gsx + 2, gsy + 2, gw - 4, gh - 4);
-      ctx.strokeStyle = gateHovered ? '#ffd859' : 'rgba(255, 214, 118, 0.45)';
-      ctx.lineWidth = gateHovered ? 2 : 1;
-      ctx.strokeRect(gsx + 2, gsy + 2, gw - 4, gh - 4);
+        const gateHovered = hoverTile
+          ? cl.some((g) => g.x === hoverTile.x && g.y === hoverTile.y)
+          : false;
+        ctx.fillStyle = gateHovered ? 'rgba(255, 212, 102, 0.24)' : 'rgba(255, 200, 96, 0.12)';
+        ctx.fillRect(gsx + 2, gsy + 2, gw - 4, gh - 4);
+        ctx.strokeStyle = gateHovered ? '#ffd859' : 'rgba(255, 214, 118, 0.48)';
+        ctx.lineWidth = gateHovered ? 2 : 1;
+        ctx.strokeRect(gsx + 2, gsy + 2, gw - 4, gh - 4);
 
-      this.drawLabelPill(ctx, gsx + gw / 2, gsy + 14, '▲ WORLD MAP GATE', gateHovered);
-      lightPoints.push(
-        { x: gsx + 10, y: gsy + gh / 2, r: 90 * flicker, rgb: '255, 190, 92' },
-        { x: gsx + gw - 10, y: gsy + gh / 2, r: 90 * flicker, rgb: '255, 190, 92' }
-      );
+        this.drawLabelPill(ctx, gsx + gw / 2, gsy + 14, '▲ WORLD MAP GATE', gateHovered);
+        lightPoints.push(
+          { x: gsx + 10, y: gsy + gh / 2, r: 95 * flicker, rgb: '255, 190, 92' },
+          { x: gsx + gw - 10, y: gsy + gh / 2, r: 95 * flicker, rgb: '255, 190, 92' }
+        );
+      }
     }
 
     // 3. Urban Dungeon Portals (e.g. Specularum Cellar / Vinter's Lane / Mead Hall)
@@ -412,6 +440,23 @@ export class TownRenderer {
         ? FESTIVAL_DECOR_META.revels
         : null;
 
+    // 3b. City Wall Watchtower Bastions & Grand Architectural Monuments
+    for (const tw of layout.wallTowers ?? []) {
+      const tsx = tw.x * TILE_PX - camX;
+      const tsy = tw.y * TILE_PX - camY;
+      if (tsx < -TILE_PX * 3 || tsx > viewW + TILE_PX * 2 || tsy < -TILE_PX * 3 || tsy > viewH + TILE_PX * 2) continue;
+      this.drawWallTower(ctx, tsx, tsy, tod, now, lightPoints, flicker);
+    }
+
+    for (const mon of layout.monuments ?? []) {
+      const msx = mon.x * TILE_PX - camX;
+      const msy = mon.y * TILE_PX - camY;
+      const mw = mon.w * TILE_PX;
+      const mh = mon.h * TILE_PX;
+      if (msx + mw < -96 || msx > viewW + 96 || msy + mh < -96 || msy > viewH + 96) continue;
+      this.drawTownMonument(ctx, mon, msx, msy, mw, mh, tod, now, lightPoints, flicker);
+    }
+
     // 4. Buildings & Buildable Plots
     const hoveredBuilding = hoverTile
       ? findBuildingPlotAt(layout, hoverTile.x, hoverTile.y) ??
@@ -419,6 +464,11 @@ export class TownRenderer {
       : null;
 
     for (const plot of layout.buildings) {
+      const bsx = plot.x * TILE_PX - camX;
+      const bsy = plot.y * TILE_PX - camY;
+      const bpw = plot.w * TILE_PX;
+      const bph = plot.h * TILE_PX;
+      if (bsx + bpw < -64 || bsx > viewW + 64 || bsy + bph < -64 || bsy > viewH + 64) continue;
       const bState = town.buildings[plot.buildingId];
       if (!bState) continue;
       const isHovered = hoveredBuilding?.buildingId === plot.buildingId;
@@ -438,7 +488,8 @@ export class TownRenderer {
         lightPoints,
         flicker,
         cal.season === 'winter',
-        festivalDecor
+        festivalDecor,
+        isMeso
       );
       if (bState.level > 0) {
         const bQuest = controller.getBuildingQuestIndicator(town.id, plot.buildingId);
@@ -456,6 +507,11 @@ export class TownRenderer {
       : null;
 
     for (const scenic of layout.scenicBuildings ?? []) {
+      const ssx = scenic.x * TILE_PX - camX;
+      const ssy = scenic.y * TILE_PX - camY;
+      const spw = scenic.w * TILE_PX;
+      const sph = scenic.h * TILE_PX;
+      if (ssx + spw < -64 || ssx > viewW + 64 || ssy + sph < -64 || ssy > viewH + 64) continue;
       const syntheticPlot: TownBuildingPlot = {
         buildingId: 'cottage_1',
         x: scenic.x,
@@ -491,10 +547,11 @@ export class TownRenderer {
         scenic.abandoned ? [] : lightPoints,
         flicker,
         cal.season === 'winter',
-        scenic.abandoned ? null : festivalDecor
+        scenic.abandoned ? null : festivalDecor,
+        isMeso,
+        true
       );
       if (scenic.abandoned) {
-        // Draw nailed wooden planks over boarded-up ruin doorway!
         const dx = scenic.doorX * TILE_PX - camX;
         const dy = (scenic.y + scenic.h - 1) * TILE_PX - camY;
         ctx.save();
@@ -510,12 +567,25 @@ export class TownRenderer {
       }
     }
 
-    // 5. Props & Streetlamps
+    // 4b. Colorful Bazaar Tents & Market Canopies
+    for (const tent of layout.bazaarTents ?? []) {
+      const tsx = tent.x * TILE_PX - camX;
+      const tsy = tent.y * TILE_PX - camY;
+      const tw = tent.w * TILE_PX;
+      const th = tent.h * TILE_PX;
+      if (tsx + tw < -48 || tsx > viewW + 48 || tsy + th < -48 || tsy > viewH + 48) continue;
+      this.drawBazaarTent(ctx, tent, tsx, tsy, tw, th, tod, now, lightPoints, flicker);
+    }
+
+    // 5. Props & Streetlamps (viewport-culled for large cities!)
     const actionableQuests = Object.values(controller.state.world.quests).filter(
       (q) => q.townId === town.id && (q.status === 'available' || q.status === 'completed')
     ).length;
 
     for (const prop of layout.props) {
+      const psx = prop.x * TILE_PX - camX;
+      const psy = prop.y * TILE_PX - camY;
+      if (psx < -TILE_PX * 2 || psx > viewW + TILE_PX * 2 || psy < -TILE_PX * 2 || psy > viewH + TILE_PX * 2) continue;
       this.drawTownProp(ctx, prop, camX, camY, now, hoverTile, actionableQuests, lightPoints, flicker, festivalDecor);
     }
 
@@ -548,7 +618,7 @@ export class TownRenderer {
     // 8. Street NPCs
     const streetNpcs = getActiveTownStreetNpcs(layout, town, controller.state.world.flags);
     for (const sn of streetNpcs) {
-      const def = NPCS[sn.npcId];
+      const def = getActiveNpcs()[sn.npcId];
       if (!def) continue;
       const sx = sn.x * TILE_PX - camX;
       const sy = sn.y * TILE_PX - camY;
@@ -630,9 +700,31 @@ export class TownRenderer {
       this.drawStreetFestivalCanopy(ctx, layout, town, camX, camY, viewW, viewH, now, tod, lightPoints, flicker, festivalDecor);
     }
 
-    // 10. Day/Night Atmospheric Lighting, Warm Streetlamps, Seasonal Weather & Festival Pennants!
+    // 10. Day/Night Atmospheric Lighting, Warm Streetlamps, Desert Dust & Festival FX!
     this.renderTownLighting(ctx, viewW, viewH, tod, lightPoints);
-    this.renderTownSeasonAndFestivalFx(ctx, viewW, viewH, now, cal.season, tod, festivalDecor);
+    if (isMeso) {
+      // Drifting sunlit golden desert dust motes & bazaar incense wisps
+      ctx.save();
+      const dustAlpha = tod === 'night' ? 0.14 : 0.34;
+      for (let i = 0; i < 24; i++) {
+        const dx = (((i * 139 + now * 0.032) % (viewW + 40)) + viewW + 40) % (viewW + 40) - 20;
+        const dy = (((i * 83 + Math.sin(now * 0.0014 + i) * 20) % viewH) + viewH) % viewH;
+        ctx.fillStyle = `rgba(248, 220, 152, ${dustAlpha})`;
+        ctx.fillRect(Math.round(dx), Math.round(dy), i % 3 === 0 ? 4 : 2, 2);
+      }
+      ctx.restore();
+    } else {
+      this.renderTownSeasonAndFestivalFx(ctx, viewW, viewH, now, cal.season, tod, festivalDecor);
+    }
+
+    // 10b. District Atmosphere Banner (for large multi-district cities!)
+    const leaderForDist = controller.getLeader();
+    if (leaderForDist && layout.districts && layout.districts.length > 0) {
+      const dist = getTownDistrictAt(layout, leaderForDist.x, leaderForDist.y);
+      if (dist) {
+        this.drawDistrictBanner(ctx, dist, tod, viewW);
+      }
+    }
 
     // 11. Town Minimap (top-right, togglable — hidden by default on mobile!)
     if (showMinimap) {
@@ -1045,9 +1137,17 @@ export class TownRenderer {
     if (segs.length === 0) return;
 
     const pop = computeTownPopulation(town);
-    // Schedules: Dawn (early risers), Day (full market), Dusk (tavern-bound), Night (2 lantern watch patrols!)
-    const count =
-      tod === 'night'
+    // Schedules: Dawn (early risers), Day (full market), Dusk (tavern-bound), Night (lantern watch patrols!)
+    const customMax = layout.ambientCrowdCount;
+    const count = customMax
+      ? tod === 'night'
+        ? Math.max(8, Math.round(customMax * 0.22))
+        : tod === 'dawn'
+          ? Math.round(customMax * 0.55)
+          : tod === 'dusk'
+            ? Math.round(customMax * 0.72)
+            : customMax
+      : tod === 'night'
         ? 2
         : tod === 'dawn'
           ? Math.min(6, Math.max(2, Math.floor(pop / 32)))
@@ -1114,7 +1214,11 @@ export class TownRenderer {
         });
       }
 
-      if (i === activeSpeakerIdx && barks.length > 0 && barkPhase < 0.78) {
+      if (
+        (i === activeSpeakerIdx || (customMax && !speakerScreenPos && (i + barkSlot) % 5 === 0)) &&
+        barks.length > 0 &&
+        barkPhase < 0.78
+      ) {
         speakerScreenPos = {
           x: sx + TILE_PX / 2,
           y: sy - 2,
@@ -1198,8 +1302,27 @@ export class TownRenderer {
     lightPoints: Array<{ x: number; y: number; r: number; rgb: string }>,
     flicker: number,
     isWinter = false,
-    festivalDecor: FestivalDecorMeta | null = null
+    festivalDecor: FestivalDecorMeta | null = null,
+    isMesopotamian = false,
+    isScenic = false
   ): void {
+    if (isMesopotamian) {
+      this.drawMesopotamianBuilding(
+        ctx,
+        plot,
+        bState,
+        camX,
+        camY,
+        now,
+        tod,
+        isHovered,
+        isSelected,
+        lightPoints,
+        flicker,
+        isScenic
+      );
+      return;
+    }
     const ts = getTownSprites();
     const sx = plot.x * TILE_PX - camX;
     const sy = plot.y * TILE_PX - camY;
@@ -1736,60 +1859,689 @@ export class TownRenderer {
     controller: GameController,
     viewW: number
   ): void {
-    const scale = viewW <= 640 ? 3 : 5;
-    const mmW = layout.width * scale;
-    const mmH = layout.height * scale;
+    const maxW = viewW <= 640 ? 124 : 210;
+    const maxH = viewW <= 640 ? 96 : 162;
+    const scale = Math.max(1, Math.min(viewW <= 640 ? 3 : 5, Math.min(maxW / layout.width, maxH / layout.height)));
+    const mmW = Math.round(layout.width * scale);
+    const mmH = Math.round(layout.height * scale);
     const ox = viewW - mmW - 14;
     const oy = 42;
+    const isMeso = layout.theme === 'mesopotamian';
 
-    ctx.fillStyle = 'rgba(8, 12, 20, 0.82)';
+    const cacheKey = `${town.id}:${mmW}x${mmH}:${Object.values(town.buildings).map((b) => b.level).join('')}`;
+    if (!this.minimapCacheCanvas || this.minimapCacheKey !== cacheKey) {
+      const c = document.createElement('canvas');
+      c.width = mmW;
+      c.height = mmH;
+      const mctx = c.getContext('2d')!;
+      for (let y = 0; y < layout.height; y++) {
+        for (let x = 0; x < layout.width; x++) {
+          const t = layout.tiles[y][x];
+          if (isMeso) {
+            mctx.fillStyle =
+              t === 'water'
+                ? '#1f5f8c'
+                : t === 'wall_stone' || t === 'fence'
+                  ? '#5c4228'
+                  : t === 'tree' || t === 'garden'
+                    ? '#43733e'
+                    : t === 'cobble' || t === 'bridge'
+                      ? '#cbb07c'
+                      : t === 'planks'
+                        ? '#7a5230'
+                        : t === 'dirt_road'
+                          ? '#a8814d'
+                          : '#b8945c';
+          } else {
+            mctx.fillStyle =
+              t === 'water'
+                ? '#245d8c'
+                : t === 'wall_stone' || t === 'fence' || t === 'tree'
+                  ? '#242b38'
+                  : t === 'cobble' || t === 'planks' || t === 'bridge'
+                    ? '#566278'
+                    : t === 'dirt_road'
+                      ? '#735b43'
+                      : '#27453a';
+          }
+          mctx.fillRect(x * scale, y * scale, Math.ceil(scale), Math.ceil(scale));
+        }
+      }
+      for (const f of layout.fieldZones ?? []) {
+        mctx.fillStyle = '#6c8544';
+        mctx.fillRect(f.x * scale, f.y * scale, Math.max(1, f.w * scale), Math.max(1, f.h * scale));
+      }
+      for (const b of layout.scenicBuildings ?? []) {
+        mctx.fillStyle = b.abandoned ? 'rgba(122, 114, 106, 0.72)' : b.roofColor;
+        mctx.fillRect(b.x * scale, b.y * scale, Math.max(1.5, b.w * scale), Math.max(1.5, b.h * scale));
+      }
+      for (const mon of layout.monuments ?? []) {
+        mctx.fillStyle =
+          mon.kind === 'ziggurat'
+            ? '#337ab7'
+            : mon.kind === 'palace_citadel'
+              ? '#e0b85c'
+              : mon.kind === 'battle_hall'
+                ? '#b85335'
+                : '#ffd859';
+        mctx.fillRect(mon.x * scale, mon.y * scale, Math.max(2, mon.w * scale), Math.max(2, mon.h * scale));
+      }
+      for (const t of layout.bazaarTents ?? []) {
+        mctx.fillStyle = t.color;
+        mctx.fillRect(t.x * scale, t.y * scale, Math.max(1.5, t.w * scale), Math.max(1.5, t.h * scale));
+      }
+      for (const b of layout.buildings) {
+        const bs = town.buildings[b.buildingId];
+        mctx.fillStyle = bs && bs.level > 0 ? '#ffd859' : 'rgba(180, 152, 92, 0.45)';
+        mctx.fillRect(b.x * scale, b.y * scale, Math.max(2, b.w * scale), Math.max(2, b.h * scale));
+      }
+      for (const g of layout.gateTiles) {
+        mctx.fillStyle = '#ffd859';
+        mctx.fillRect(g.x * scale, g.y * scale, Math.max(2, scale), Math.max(2, scale));
+      }
+      this.minimapCacheCanvas = c;
+      this.minimapCacheKey = cacheKey;
+    }
+
+    ctx.fillStyle = 'rgba(8, 12, 20, 0.84)';
     ctx.fillRect(ox - 4, oy - 4, mmW + 8, mmH + 8);
-    ctx.strokeStyle = 'rgba(218, 180, 96, 0.55)';
+    ctx.strokeStyle = 'rgba(218, 180, 96, 0.65)';
     ctx.lineWidth = 1.5;
     ctx.strokeRect(ox - 4, oy - 4, mmW + 8, mmH + 8);
-
-    for (let y = 0; y < layout.height; y++) {
-      for (let x = 0; x < layout.width; x++) {
-        const t = layout.tiles[y][x];
-        ctx.fillStyle =
-          t === 'water'
-            ? '#245d8c'
-            : t === 'wall_stone' || t === 'fence' || t === 'tree'
-              ? '#242b38'
-              : t === 'cobble' || t === 'planks' || t === 'bridge'
-                ? '#566278'
-                : t === 'dirt_road'
-                  ? '#735b43'
-                  : '#27453a';
-        ctx.fillRect(ox + x * scale, oy + y * scale, scale, scale);
-      }
-    }
-
-    for (const b of layout.buildings) {
-      const bs = town.buildings[b.buildingId];
-      ctx.fillStyle = bs && bs.level > 0 ? b.roofHighlight : 'rgba(180, 152, 92, 0.45)';
-      ctx.fillRect(ox + b.x * scale, oy + b.y * scale, b.w * scale, b.h * scale);
-    }
-    for (const b of layout.scenicBuildings ?? []) {
-      ctx.fillStyle = b.abandoned ? 'rgba(122, 114, 106, 0.72)' : b.roofHighlight;
-      ctx.fillRect(ox + b.x * scale, oy + b.y * scale, b.w * scale, b.h * scale);
-    }
-
-    for (const g of layout.gateTiles) {
-      ctx.fillStyle = '#ffd859';
-      ctx.fillRect(ox + g.x * scale, oy + g.y * scale, scale, scale);
-    }
+    ctx.drawImage(this.minimapCacheCanvas, ox, oy);
 
     for (const sn of getActiveTownStreetNpcs(layout, town, controller.state.world.flags)) {
       ctx.fillStyle = '#62e5ff';
-      ctx.fillRect(ox + sn.x * scale, oy + sn.y * scale, scale, scale);
+      ctx.fillRect(ox + sn.x * scale, oy + sn.y * scale, Math.max(2, scale), Math.max(2, scale));
     }
 
     const leader = controller.getLeader();
     if (leader) {
       ctx.fillStyle = '#ffffff';
-      ctx.fillRect(ox + leader.x * scale - 1, oy + leader.y * scale - 1, scale + 2, scale + 2);
+      ctx.fillRect(ox + leader.x * scale - 2, oy + leader.y * scale - 2, Math.max(4, scale + 2), Math.max(4, scale + 2));
+      ctx.strokeStyle = '#ff5b5b';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(ox + leader.x * scale - 2, oy + leader.y * scale - 2, Math.max(4, scale + 2), Math.max(4, scale + 2));
     }
+  }
+
+  private drawMesopotamianTile(
+    ctx: CanvasRenderingContext2D,
+    tile: TownMapLayout['tiles'][number][number],
+    sx: number,
+    sy: number,
+    gx: number,
+    gy: number,
+    hash: number,
+    now: number
+  ): void {
+    if (tile === 'water') {
+      ctx.fillStyle = '#184b6e';
+      ctx.fillRect(sx, sy, TILE_PX, TILE_PX);
+      const wave = Math.sin(now * 0.0028 + gx * 0.7 + gy * 0.55);
+      ctx.fillStyle = wave > 0.15 ? '#266d99' : '#1e5b82';
+      ctx.fillRect(sx + 4, sy + 10 + Math.round(wave * 3), 20, 4);
+      ctx.fillRect(sx + 22, sy + 30 - Math.round(wave * 3), 18, 4);
+      ctx.fillStyle = 'rgba(245, 224, 166, 0.22)';
+      ctx.fillRect(sx + 9, sy + 11 + Math.round(wave * 3), 8, 2);
+      return;
+    }
+
+    if (tile === 'bridge') {
+      ctx.fillStyle = '#cbb082';
+      ctx.fillRect(sx, sy, TILE_PX, TILE_PX);
+      ctx.fillStyle = '#dec699';
+      ctx.fillRect(sx + 2, sy + 2, TILE_PX - 4, TILE_PX - 4);
+      ctx.strokeStyle = 'rgba(92, 66, 38, 0.42)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(sx + 1, sy + 1, TILE_PX - 2, TILE_PX / 2 - 1);
+      ctx.strokeRect(sx + 1, sy + TILE_PX / 2, TILE_PX - 2, TILE_PX / 2 - 1);
+      return;
+    }
+
+    if (tile === 'planks') {
+      ctx.fillStyle = '#184b6e';
+      ctx.fillRect(sx, sy, TILE_PX, TILE_PX);
+      ctx.fillStyle = '#6e4929';
+      ctx.fillRect(sx + 1, sy + 1, TILE_PX - 2, TILE_PX - 2);
+      ctx.fillStyle = '#8a5d36';
+      for (let r = 0; r < 4; r++) {
+        ctx.fillRect(sx + 2, sy + r * 12 + 2, TILE_PX - 4, 8);
+      }
+      ctx.fillStyle = '#382210';
+      ctx.fillRect(sx + 3, sy + 3, 5, 5);
+      ctx.fillRect(sx + TILE_PX - 8, sy + TILE_PX - 8, 5, 5);
+      return;
+    }
+
+    if (tile === 'wall_stone' || tile === 'fence') {
+      ctx.fillStyle = '#c49d64';
+      ctx.fillRect(sx, sy, TILE_PX, TILE_PX);
+      ctx.fillStyle = 'rgba(34, 20, 8, 0.36)';
+      ctx.fillRect(sx + 8, sy + 10, TILE_PX, TILE_PX);
+      ctx.fillStyle = '#8c663a';
+      ctx.fillRect(sx, sy, TILE_PX, TILE_PX);
+      ctx.fillStyle = '#b58c56';
+      ctx.fillRect(sx, sy, TILE_PX, TILE_PX - 12);
+      ctx.fillStyle = '#d4ae74';
+      ctx.fillRect(sx + 2, sy + 2, 12, 8);
+      ctx.fillRect(sx + 18, sy + 2, 12, 8);
+      ctx.fillRect(sx + 34, sy + 2, 12, 8);
+      ctx.fillStyle = '#5c3f20';
+      ctx.fillRect(sx, sy + TILE_PX - 12, TILE_PX, 3);
+      return;
+    }
+
+    if (tile === 'cobble') {
+      ctx.fillStyle = hash % 3 === 0 ? '#d9bf8e' : '#cfb380';
+      ctx.fillRect(sx, sy, TILE_PX, TILE_PX);
+      ctx.strokeStyle = 'rgba(116, 84, 48, 0.28)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(sx + 0.5, sy + 0.5, TILE_PX / 2 - 1, TILE_PX / 2 - 1);
+      ctx.strokeRect(sx + TILE_PX / 2 + 0.5, sy + 0.5, TILE_PX / 2 - 1, TILE_PX / 2 - 1);
+      ctx.strokeRect(sx + 0.5, sy + TILE_PX / 2 + 0.5, TILE_PX / 2 - 1, TILE_PX / 2 - 1);
+      ctx.strokeRect(sx + TILE_PX / 2 + 0.5, sy + TILE_PX / 2 + 0.5, TILE_PX / 2 - 1, TILE_PX / 2 - 1);
+      return;
+    }
+
+    if (tile === 'dirt_road') {
+      ctx.fillStyle = hash % 2 === 0 ? '#bd945b' : '#b58b52';
+      ctx.fillRect(sx, sy, TILE_PX, TILE_PX);
+      ctx.fillStyle = 'rgba(242, 212, 152, 0.24)';
+      ctx.fillRect(sx + ((hash * 5) % 28), sy + ((hash * 7) % 30), 12, 3);
+      ctx.fillStyle = 'rgba(112, 74, 34, 0.16)';
+      ctx.fillRect(sx + ((hash * 9) % 30), sy + ((hash * 3) % 32), 9, 2);
+      return;
+    }
+
+    ctx.fillStyle = hash % 2 === 0 ? '#cca76e' : '#c49d64';
+    ctx.fillRect(sx, sy, TILE_PX, TILE_PX);
+    ctx.fillStyle = 'rgba(245, 220, 166, 0.25)';
+    ctx.fillRect(sx + ((hash * 7) % 30), sy + ((hash * 5) % 34), 10, 2);
+
+    if (tile === 'garden') {
+      ctx.fillStyle = '#3f7339';
+      ctx.fillRect(sx + 3, sy + 3, TILE_PX - 6, TILE_PX - 6);
+      ctx.fillStyle = '#5b964c';
+      ctx.fillRect(sx + 7, sy + 7, TILE_PX - 14, TILE_PX - 14);
+      ctx.fillStyle = '#2d8ba6';
+      ctx.fillRect(sx + TILE_PX / 2 - 2, sy + 3, 4, TILE_PX - 6);
+      ctx.strokeStyle = '#d4b783';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(sx + 3, sy + 3, TILE_PX - 6, TILE_PX - 6);
+    } else if (tile === 'tree') {
+      const sway = Math.sin(now * 0.002 + gx * 0.9 + gy * 0.7) * 2;
+      ctx.fillStyle = 'rgba(42, 26, 10, 0.34)';
+      ctx.beginPath();
+      ctx.ellipse(sx + TILE_PX / 2 + 8, sy + TILE_PX - 8, 16, 7, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#6e4926';
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.moveTo(sx + TILE_PX / 2 - 1, sy + TILE_PX - 6);
+      ctx.quadraticCurveTo(sx + TILE_PX / 2 - 4, sy + TILE_PX / 2, sx + TILE_PX / 2 + sway, sy + 14);
+      ctx.stroke();
+      ctx.fillStyle = '#d98f2b';
+      ctx.fillRect(sx + TILE_PX / 2 - 3 + sway, sy + 16, 6, 5);
+      const fronds = [[-18, -6], [-14, 7], [0, -13], [15, -7], [18, 6], [4, 11]];
+      for (const [fx, fy] of fronds) {
+        ctx.strokeStyle = '#2f6e33';
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.moveTo(sx + TILE_PX / 2 + sway, sy + 14);
+        ctx.quadraticCurveTo(sx + TILE_PX / 2 + sway + fx * 0.6, sy + 10 + fy * 0.4, sx + TILE_PX / 2 + sway + fx, sy + 15 + fy);
+        ctx.stroke();
+        ctx.strokeStyle = '#5da34c';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+    }
+  }
+
+  private drawFieldZones(
+    ctx: CanvasRenderingContext2D,
+    layout: TownMapLayout,
+    camX: number,
+    camY: number,
+    viewW: number,
+    viewH: number
+  ): void {
+    ctx.save();
+    for (const f of layout.fieldZones ?? []) {
+      const fx = f.x * TILE_PX - camX;
+      const fy = f.y * TILE_PX - camY;
+      const fw = f.w * TILE_PX;
+      const fh = f.h * TILE_PX;
+      if (fx + fw < -16 || fx > viewW + 16 || fy + fh < -16 || fy > viewH + 16) continue;
+      ctx.fillStyle = '#8b9948';
+      ctx.fillRect(fx + 2, fy + 2, fw - 4, fh - 4);
+      ctx.strokeStyle = '#5e6b2c';
+      ctx.lineWidth = 2;
+      const step = 10;
+      ctx.beginPath();
+      if (f.orientation === 'h') {
+        for (let y = fy + 6; y < fy + fh - 4; y += step) {
+          ctx.moveTo(fx + 4, y);
+          ctx.lineTo(fx + fw - 4, y);
+        }
+      } else {
+        for (let x = fx + 6; x < fx + fw - 4; x += step) {
+          ctx.moveTo(x, fy + 4);
+          ctx.lineTo(x, fy + fh - 4);
+        }
+      }
+      ctx.stroke();
+      // Narrow canal border around each plot
+      ctx.strokeStyle = '#5c4628';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(fx + 2, fy + 2, fw - 4, fh - 4);
+    }
+    ctx.restore();
+  }
+
+  private drawWallTower(
+    ctx: CanvasRenderingContext2D,
+    sx: number,
+    sy: number,
+    tod: TimeOfDay,
+    now: number,
+    lightPoints: Array<{ x: number; y: number; r: number; rgb: string }>,
+    flicker: number
+  ): void {
+    const sz = TILE_PX * 2;
+    ctx.save();
+    // Heavy cast shadow
+    ctx.fillStyle = 'rgba(26, 14, 6, 0.42)';
+    ctx.fillRect(sx + 10, sy + 12, sz, sz);
+    // Mudbrick bastion body
+    ctx.fillStyle = '#855f34';
+    ctx.fillRect(sx - 4, sy - 4, sz + 8, sz + 8);
+    ctx.fillStyle = '#ba925c';
+    ctx.fillRect(sx, sy, sz, sz - 10);
+    // Inner watch deck
+    ctx.fillStyle = '#997343';
+    ctx.fillRect(sx + 10, sy + 10, sz - 20, sz - 26);
+    // Corner crenellations
+    ctx.fillStyle = '#dec087';
+    for (const [bx, by] of [
+      [0, 0],
+      [sz - 12, 0],
+      [0, sz - 18],
+      [sz - 12, sz - 18],
+    ]) {
+      ctx.fillRect(sx + bx, sy + by, 12, 10);
+    }
+    // Blazing bronze tower brazier
+    const cx = sx + sz / 2;
+    const cy = sy + sz / 2 - 4;
+    ctx.fillStyle = '#4a3018';
+    ctx.beginPath();
+    ctx.arc(cx, cy, 8, 0, Math.PI * 2);
+    ctx.fill();
+    const flame = 5 + Math.sin(now * 0.015 + sx) * 1.5;
+    ctx.fillStyle = '#ff9d2e';
+    ctx.beginPath();
+    ctx.arc(cx, cy - 1, flame, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#fff0a8';
+    ctx.beginPath();
+    ctx.arc(cx, cy - 2, flame * 0.48, 0, Math.PI * 2);
+    ctx.fill();
+    if (tod === 'dusk' || tod === 'night' || tod === 'dawn') {
+      lightPoints.push({ x: cx, y: cy, r: 150 * flicker, rgb: '255, 186, 84' });
+    }
+    ctx.restore();
+  }
+
+  private drawMesopotamianBuilding(
+    ctx: CanvasRenderingContext2D,
+    plot: TownBuildingPlot,
+    bState: TownState['buildings'][BuildingId],
+    camX: number,
+    camY: number,
+    _now: number,
+    tod: TimeOfDay,
+    isHovered: boolean,
+    isSelected: boolean,
+    lightPoints: Array<{ x: number; y: number; r: number; rgb: string }>,
+    flicker: number,
+    isScenic: boolean
+  ): void {
+    const sx = plot.x * TILE_PX - camX;
+    const sy = plot.y * TILE_PX - camY;
+    const pw = plot.w * TILE_PX;
+    const ph = plot.h * TILE_PX;
+    const dSx = plot.doorX * TILE_PX - camX;
+    const dSy = plot.doorY * TILE_PX - camY;
+    const hash = Math.abs((plot.x * 37 + plot.y * 53) % 17);
+
+    if (!isScenic) {
+      ctx.fillStyle = isHovered || isSelected ? 'rgba(255, 218, 108, 0.36)' : 'rgba(255, 206, 118, 0.16)';
+      ctx.fillRect(dSx + 6, dSy + 4, TILE_PX - 12, TILE_PX - 10);
+      ctx.strokeStyle = isHovered || isSelected ? '#ffd859' : 'rgba(255, 214, 128, 0.5)';
+      ctx.lineWidth = isHovered || isSelected ? 2 : 1;
+      ctx.strokeRect(dSx + 6, dSy + 4, TILE_PX - 12, TILE_PX - 10);
+    }
+
+    ctx.save();
+    const shadowOffX = isScenic ? 10 : 13;
+    const shadowOffY = isScenic ? 12 : 15;
+    ctx.fillStyle = 'rgba(24, 14, 6, 0.38)';
+    ctx.beginPath();
+    ctx.moveTo(sx + pw, sy + 4);
+    ctx.lineTo(sx + pw + shadowOffX, sy + shadowOffY);
+    ctx.lineTo(sx + pw + shadowOffX, sy + ph + shadowOffY);
+    ctx.lineTo(sx + shadowOffX, sy + ph + shadowOffY);
+    ctx.lineTo(sx + 4, sy + ph);
+    ctx.closePath();
+    ctx.fill();
+
+    const wallH = Math.max(22, Math.min(34, Math.round(ph * 0.34)));
+    const wallY = sy + ph - wallH;
+    ctx.fillStyle = plot.roofColor;
+    ctx.fillRect(sx, sy, pw, ph);
+    ctx.fillStyle = 'rgba(42, 24, 10, 0.28)';
+    ctx.fillRect(sx, wallY, pw, wallH);
+    ctx.fillStyle = 'rgba(30, 16, 6, 0.16)';
+    for (let cy = wallY + 7; cy < sy + ph - 3; cy += 7) {
+      ctx.fillRect(sx + 2, cy, pw - 4, 1);
+    }
+
+    const roofH = ph - wallH;
+    ctx.fillStyle = plot.roofHighlight;
+    ctx.fillRect(sx, sy, pw, roofH);
+    const pad = Math.min(10, Math.round(Math.min(pw, roofH) * 0.18));
+    if (pw - pad * 2 > 16 && roofH - pad * 2 > 10) {
+      ctx.fillStyle = plot.roofColor;
+      ctx.fillRect(sx + pad, sy + pad, pw - pad * 2, roofH - pad * 2);
+      ctx.strokeStyle = 'rgba(36, 20, 8, 0.32)';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(sx + pad, sy + pad, pw - pad * 2, roofH - pad * 2);
+      if (!isScenic || hash % 3 === 0) {
+        ctx.fillStyle = hash % 2 === 0 ? '#a83828' : '#2c6d82';
+        ctx.fillRect(sx + pad + 4, sy + pad + 3, Math.min(28, pw - pad * 2 - 8), Math.min(14, roofH - pad * 2 - 6));
+        ctx.fillStyle = 'rgba(255, 232, 180, 0.45)';
+        ctx.fillRect(sx + pad + 4, sy + pad + 7, Math.min(28, pw - pad * 2 - 8), 3);
+      } else if (hash % 3 === 1) {
+        ctx.fillStyle = '#c46c3b';
+        ctx.beginPath();
+        ctx.arc(sx + pad + 8, sy + pad + 8, 4, 0, Math.PI * 2);
+        ctx.arc(sx + pad + 17, sy + pad + 9, 3.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    if (!isScenic) {
+      ctx.fillStyle = plot.wallStyle === 'shrine' ? '#2c7ba8' : '#d9a441';
+      ctx.fillRect(sx, wallY - 3, pw, 4);
+    }
+
+    const doorCx = Math.max(sx + 14, Math.min(sx + pw - 14, dSx + TILE_PX / 2));
+    const isLit = tod === 'dusk' || tod === 'night' || tod === 'dawn';
+    ctx.fillStyle = isLit && !isScenic ? '#f5b349' : '#291a0d';
+    ctx.beginPath();
+    ctx.arc(doorCx, sy + ph - 12, 8, Math.PI, 0);
+    ctx.lineTo(doorCx + 8, sy + ph - 1);
+    ctx.lineTo(doorCx - 8, sy + ph - 1);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#e0c084';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    for (let wx = sx + 16; wx <= sx + pw - 18; wx += 34) {
+      if (Math.abs(wx - doorCx) < 18) continue;
+      ctx.fillStyle = isLit && (hash % 2 === 0 || !isScenic) ? '#ffbe55' : '#332214';
+      ctx.fillRect(wx - 4, wallY + 7, 8, 9);
+      ctx.strokeStyle = '#5c3c1e';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(wx - 4, wallY + 7, 8, 9);
+    }
+
+    if (isLit && (!isScenic || hash % 4 === 0)) {
+      lightPoints.push({ x: doorCx, y: sy + ph - 4, r: (isScenic ? 68 : 112) * flicker, rgb: '255, 192, 96' });
+    }
+
+    ctx.strokeStyle = isHovered || isSelected ? '#ffd859' : 'rgba(54, 34, 16, 0.65)';
+    ctx.lineWidth = isHovered || isSelected ? 2.5 : 1.2;
+    ctx.strokeRect(sx + 0.5, sy + 0.5, pw - 1, ph - 1);
+    ctx.restore();
+
+    if (!isScenic || (isHovered && plot.shortLabel)) {
+      this.drawLabelPill(ctx, sx + pw / 2, sy + 14, bState.name || plot.shortLabel, isHovered || isSelected);
+    }
+  }
+
+  private drawTownMonument(
+    ctx: CanvasRenderingContext2D,
+    mon: TownMonument,
+    sx: number,
+    sy: number,
+    mw: number,
+    mh: number,
+    tod: TimeOfDay,
+    now: number,
+    lightPoints: Array<{ x: number; y: number; r: number; rgb: string }>,
+    flicker: number
+  ): void {
+    ctx.save();
+    const isLit = tod === 'dusk' || tod === 'night' || tod === 'dawn';
+
+    if (mon.kind === 'ziggurat') {
+      ctx.fillStyle = 'rgba(20, 12, 4, 0.45)';
+      ctx.fillRect(sx + 18, sy + 20, mw, mh);
+      const tiers = [
+        { inset: 0, fill: '#b88f54', rim: '#dec085', trim: '#25608a' },
+        { inset: Math.round(TILE_PX * 1.3), fill: '#c79f62', rim: '#ead099', trim: '#2b73a6' },
+        { inset: Math.round(TILE_PX * 2.5), fill: '#d6b072', rim: '#f5dfaa', trim: '#3288c4' },
+        { inset: Math.round(TILE_PX * 3.6), fill: '#225e8c', rim: '#ffd859', trim: '#ffd859' },
+      ];
+      for (const tier of tiers) {
+        const tx = sx + tier.inset;
+        const ty = sy + tier.inset;
+        const tw = mw - tier.inset * 2;
+        const th = mh - tier.inset * 2;
+        if (tw <= 16 || th <= 16) continue;
+        ctx.fillStyle = 'rgba(22, 12, 4, 0.34)';
+        ctx.fillRect(tx + 10, ty + 12, tw, th);
+        ctx.fillStyle = tier.fill;
+        ctx.fillRect(tx, ty, tw, th);
+        ctx.strokeStyle = tier.trim;
+        ctx.lineWidth = 4;
+        ctx.strokeRect(tx + 2, ty + 2, tw - 4, th - 4);
+        ctx.strokeStyle = tier.rim;
+        ctx.lineWidth = 2;
+        ctx.strokeRect(tx + 6, ty + 6, tw - 12, th - 12);
+      }
+      const stairW = Math.round(TILE_PX * 2.4);
+      const cx = sx + mw / 2;
+      const cy = sy + mh / 2;
+      const drawStairs = (x: number, y: number, w: number, h: number, vertical: boolean) => {
+        ctx.fillStyle = '#e2c994';
+        ctx.fillRect(x, y, w, h);
+        ctx.strokeStyle = '#25608a';
+        ctx.lineWidth = 3;
+        ctx.strokeRect(x, y, w, h);
+        ctx.fillStyle = 'rgba(84, 58, 28, 0.45)';
+        if (vertical) {
+          for (let ry = y + 8; ry < y + h - 4; ry += 10) ctx.fillRect(x + 4, ry, w - 8, 3);
+        } else {
+          for (let rx = x + 8; rx < x + w - 4; rx += 10) ctx.fillRect(rx, y + 4, 3, h - 8);
+        }
+      };
+      const stairLen = Math.round(TILE_PX * 3.8);
+      drawStairs(cx - stairW / 2, sy - TILE_PX * 0.7, stairW, stairLen, true);
+      drawStairs(cx - stairW / 2, sy + mh - stairLen + TILE_PX * 0.7, stairW, stairLen, true);
+      drawStairs(sx - TILE_PX * 0.7, cy - stairW / 2, stairLen, stairW, false);
+      drawStairs(sx + mw - stairLen + TILE_PX * 0.7, cy - stairW / 2, stairLen, stairW, false);
+
+      const sunPulse = 0.85 + 0.15 * Math.sin(now * 0.004);
+      ctx.fillStyle = '#ffd859';
+      ctx.beginPath();
+      ctx.arc(cx, cy, Math.round(TILE_PX * 0.85 * sunPulse), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#fff3b8';
+      ctx.lineWidth = 3;
+      for (let i = 0; i < 8; i++) {
+        const a = (i * Math.PI) / 4 + now * 0.0004;
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(a) * TILE_PX * 0.95, cy + Math.sin(a) * TILE_PX * 0.95);
+        ctx.lineTo(cx + Math.cos(a) * TILE_PX * 1.45, cy + Math.sin(a) * TILE_PX * 1.45);
+        ctx.stroke();
+      }
+      for (const [bx, by] of [[cx - TILE_PX * 2.2, cy - TILE_PX * 2.2], [cx + TILE_PX * 2.2, cy - TILE_PX * 2.2], [cx - TILE_PX * 2.2, cy + TILE_PX * 2.2], [cx + TILE_PX * 2.2, cy + TILE_PX * 2.2]]) {
+        ctx.fillStyle = '#ff9d2e';
+        ctx.beginPath();
+        ctx.arc(bx, by, 9, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#fff6c2';
+        ctx.beginPath();
+        ctx.arc(bx, by, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+        if (isLit) lightPoints.push({ x: bx, y: by, r: 190 * flicker, rgb: '255, 206, 98' });
+      }
+      this.drawLabelPill(ctx, cx, sy + 20, `☀ ${mon.label}`, false, '#ffd859');
+    } else if (mon.kind === 'palace_citadel') {
+      ctx.fillStyle = 'rgba(20, 12, 4, 0.42)';
+      ctx.fillRect(sx + 16, sy + 18, mw, mh);
+      ctx.fillStyle = '#d1ae73';
+      ctx.fillRect(sx, sy, mw, mh);
+      ctx.fillStyle = '#e4c995';
+      ctx.fillRect(sx + 24, sy + 24, mw - 48, mh - 48);
+      for (const [dx, dy] of [[sx + mw * 0.3, sy + mh * 0.35], [sx + mw * 0.7, sy + mh * 0.35], [sx + mw * 0.5, sy + mh * 0.62]]) {
+        ctx.fillStyle = 'rgba(20, 12, 4, 0.32)';
+        ctx.beginPath();
+        ctx.arc(dx + 8, dy + 8, TILE_PX * 1.15, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#257985';
+        ctx.beginPath();
+        ctx.arc(dx, dy, TILE_PX * 1.15, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#ffd859';
+        ctx.lineWidth = 3;
+        ctx.stroke();
+        ctx.fillStyle = '#ffd859';
+        ctx.beginPath();
+        ctx.arc(dx, dy, 8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.strokeStyle = '#8c663a';
+      ctx.lineWidth = 6;
+      ctx.strokeRect(sx + 3, sy + 3, mw - 6, mh - 6);
+      if (isLit) lightPoints.push({ x: sx + mw * 0.5, y: sy + 20, r: 210 * flicker, rgb: '255, 204, 112' });
+      this.drawLabelPill(ctx, sx + mw / 2, sy + 22, `👑 ${mon.label}`, false, '#ffd859');
+    } else if (mon.kind === 'battle_hall') {
+      ctx.fillStyle = 'rgba(20, 12, 4, 0.42)';
+      ctx.fillRect(sx + 14, sy + 16, mw, mh);
+      ctx.fillStyle = '#9e6b43';
+      ctx.fillRect(sx, sy, mw, mh);
+      const pad = TILE_PX * 1.1;
+      ctx.fillStyle = '#dfc185';
+      ctx.fillRect(sx + pad, sy + pad, mw - pad * 2, mh - pad * 2);
+      ctx.strokeStyle = '#6e4524';
+      ctx.lineWidth = 4;
+      ctx.strokeRect(sx + pad, sy + pad, mw - pad * 2, mh - pad * 2);
+      for (let bx = sx + 24; bx < sx + mw - 24; bx += TILE_PX * 1.8) {
+        ctx.fillStyle = '#b52b2b';
+        ctx.fillRect(bx, sy + mh - 14, 14, 22);
+        ctx.fillStyle = '#ffd859';
+        ctx.fillRect(bx + 4, sy + mh - 8, 6, 8);
+      }
+      if (isLit) {
+        lightPoints.push({ x: sx + TILE_PX, y: sy + mh, r: 160 * flicker, rgb: '255, 168, 72' }, { x: sx + mw - TILE_PX, y: sy + mh, r: 160 * flicker, rgb: '255, 168, 72' });
+      }
+      this.drawLabelPill(ctx, sx + mw / 2, sy + 20, `⚔ ${mon.label}`, false, '#ffb370');
+    } else if (mon.kind === 'sun_obelisk') {
+      const cx = sx + mw / 2;
+      const cy = sy + mh / 2;
+      ctx.fillStyle = '#257985';
+      ctx.beginPath();
+      ctx.arc(cx, cy, Math.min(mw, mh) * 0.44, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#e2c994';
+      ctx.lineWidth = 4;
+      ctx.stroke();
+      ctx.fillStyle = '#ffd859';
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - 26);
+      ctx.lineTo(cx + 12, cy + 6);
+      ctx.lineTo(cx - 12, cy + 6);
+      ctx.closePath();
+      ctx.fill();
+      if (isLit) lightPoints.push({ x: cx, y: cy, r: 170 * flicker, rgb: '255, 206, 108' });
+      this.drawLabelPill(ctx, cx, sy - 4, mon.label, false, '#ffd859');
+    }
+    ctx.restore();
+  }
+
+  private drawBazaarTent(
+    ctx: CanvasRenderingContext2D,
+    tent: TownBazaarTent,
+    sx: number,
+    sy: number,
+    tw: number,
+    th: number,
+    tod: TimeOfDay,
+    now: number,
+    lightPoints: Array<{ x: number; y: number; r: number; rgb: string }>,
+    flicker: number
+  ): void {
+    ctx.save();
+    const sway = Math.sin(now * 0.003 + tent.x * 0.7 + tent.y * 0.5) * 1.2;
+    ctx.fillStyle = 'rgba(24, 14, 6, 0.36)';
+    ctx.fillRect(sx + 7, sy + 9, tw - 4, th - 4);
+    ctx.fillStyle = tent.color;
+    ctx.fillRect(sx + 2, sy + 2 + sway * 0.4, tw - 4, th - 6);
+    ctx.fillStyle = tent.stripeColor;
+    for (let x = sx + 6; x < sx + tw - 8; x += 14) {
+      ctx.fillRect(x, sy + 2 + sway * 0.4, 5, th - 6);
+    }
+    ctx.strokeStyle = 'rgba(30, 16, 6, 0.45)';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(sx + 2, sy + 2 + sway * 0.4, tw - 4, th - 6);
+    ctx.fillStyle = '#ffd859';
+    ctx.beginPath();
+    ctx.arc(sx + tw / 2, sy + th / 2 - 1, 3.5, 0, Math.PI * 2);
+    ctx.fill();
+    if ((tod === 'dusk' || tod === 'night') && (tent.x + tent.y) % 3 === 0) {
+      lightPoints.push({ x: sx + tw / 2, y: sy + th - 2, r: 85 * flicker, rgb: '255, 188, 92' });
+    }
+    ctx.restore();
+  }
+
+  private drawDistrictBanner(
+    ctx: CanvasRenderingContext2D,
+    dist: NonNullable<TownMapLayout['districts']>[number],
+    tod: TimeOfDay,
+    viewW: number
+  ): void {
+    const isRisky =
+      dist.dangerLevel === 'cutthroat' ||
+      (dist.dangerLevel === 'shady' && (tod === 'dusk' || tod === 'night'));
+    const badge = isRisky ? ' · ⚠ WATCH YOUR PURSE' : '';
+    const title = `${dist.name.toUpperCase()}${badge}`;
+    const sub = dist.subtitle;
+    ctx.save();
+    ctx.font = 'bold 11.5px monospace';
+    const w1 = ctx.measureText(title).width;
+    ctx.font = '10px monospace';
+    const w2 = ctx.measureText(sub).width;
+    const boxW = Math.min(viewW - 24, Math.max(w1, w2) + 26);
+    const bx = Math.round((viewW - boxW) / 2);
+    const by = 8;
+    ctx.fillStyle = isRisky ? 'rgba(34, 14, 18, 0.86)' : 'rgba(14, 16, 24, 0.82)';
+    ctx.fillRect(bx, by, boxW, 32);
+    ctx.strokeStyle = isRisky ? '#ff6b57' : 'rgba(232, 190, 96, 0.72)';
+    ctx.lineWidth = 1.4;
+    ctx.strokeRect(bx, by, boxW, 32);
+    ctx.fillStyle = isRisky ? '#ff9d8f' : '#ffd859';
+    ctx.font = 'bold 11.5px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(title, viewW / 2, by + 13.5, boxW - 12);
+    ctx.fillStyle = '#d4c8ae';
+    ctx.font = '10px monospace';
+    ctx.fillText(sub, viewW / 2, by + 26, boxW - 12);
+    ctx.restore();
   }
 
   private renderTownTooltip(
@@ -1819,7 +2571,7 @@ export class TownRenderer {
         (n) => n.x === hoverTile.x && n.y === hoverTile.y
       );
       if (npc) {
-        const def = NPCS[npc.npcId];
+        const def = getActiveNpcs()[npc.npcId];
         text = `Click to Talk: ${def?.name ?? npc.npcId} — ${def?.title ?? ''}`;
       } else {
         const plot =
@@ -1833,7 +2585,8 @@ export class TownRenderer {
           const sc =
             findScenicBuildingAt(layout, hoverTile.x, hoverTile.y) ??
             findScenicBuildingDoorAt(layout, hoverTile.x, hoverTile.y)!;
-          text = `${sc.shortLabel} — Step into doorway or Click to ${sc.abandoned ? 'Inspect Ruin' : 'Knock & Talk'}`;
+          const scLabel = sc.shortLabel || (layout.theme === 'mesopotamian' ? 'Mudbrick Dwelling' : 'Town Dwelling');
+          text = `${scLabel} — Step into doorway or Click to ${sc.abandoned ? 'Inspect Ruin' : 'Knock & Talk'}`;
         } else if (isTownGateTile(layout, hoverTile.x, hoverTile.y)) {
           text = `${layout.gateLabel} — Click to Depart`;
         } else {
@@ -1845,6 +2598,25 @@ export class TownRenderer {
           );
           if (portal) {
             text = `${portal.label} — ${portal.sublabel}`;
+          } else {
+            const mon = (layout.monuments ?? []).find(
+              (m) =>
+                hoverTile.x >= m.x &&
+                hoverTile.x < m.x + m.w &&
+                hoverTile.y >= m.y &&
+                hoverTile.y < m.y + m.h
+            );
+            if (mon) {
+              text = mon.subtitle ? `${mon.label} — ${mon.subtitle}` : mon.label;
+            } else {
+              const dist = getTownDistrictAt(layout, hoverTile.x, hoverTile.y);
+              if (dist && dist.dangerLevel !== 'safe') {
+                text =
+                  dist.dangerLevel === 'cutthroat'
+                    ? `⚠ ${dist.name} — Cutthroat Alleys (Watch your purse & steel!)`
+                    : `⚠ ${dist.name} — Rough Quarter`;
+              }
+            }
           }
         }
       }

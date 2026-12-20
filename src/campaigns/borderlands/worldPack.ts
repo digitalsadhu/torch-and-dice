@@ -8,10 +8,10 @@ import {
   SpellId,
   TownState,
   WorldState,
-} from '../engine/types';
-import { hashSeed, SeededRng } from '../engine/rng';
-import { rollTavernRecruits } from '../engine/world';
-import { setCampaignBackstoryRegistry } from '../engine/backstoryRegistry';
+} from '../../engine/types';
+import { hashSeed, SeededRng } from '../../engine/rng';
+import { rollTavernRecruits } from '../../engine/world';
+import { setCampaignBackstoryRegistry } from '../../engine/backstoryRegistry';
 import { BORDERLANDS_BACKSTORY_REGISTRY } from './backstories';
 import { EMPORIUM_TIER_POOLS } from './items';
 

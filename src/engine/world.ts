@@ -20,11 +20,17 @@ import {
   SPELLS,
 } from './bxRules';
 import { generateDungeonFloor, generateExteriorClearingFloor } from './dungeonGen';
-import { compileBlueprintFloor } from '../data/blueprints';
-import { rollInitialWanderingPool } from '../data/wanderingTables';
-import { buildBorderlandsWorld } from '../data/worldPack';
-import { buildInitialOverworldState, DUNGEON_HEXES, hexKey, STARTER_REVEALED_DUNGEONS } from '../data/overworldMap';
-import { NAMED_BORDERLAND_ADVENTURERS } from '../data/namedAdventurers';
+import {
+  buildActiveCampaignWorld,
+  buildInitialOverworldState,
+  compileBlueprintFloor,
+  getActiveCampaign,
+  getActiveNamedAdventurers,
+  getDungeonHexes,
+  getStarterRevealedDungeons,
+  hexKey,
+  rollInitialWanderingPool,
+} from './campaignPack';
 import {
   BackstoryRegistry,
   getBackstoryDef,
@@ -51,7 +57,7 @@ export function rollTavernRecruits(
   }
   const recruits: RecruitCandidate[] = [];
   // Include 1–2 hand-crafted Named Borderland Adventurers with distinct bios & epithets!
-  const namedPool = [...NAMED_BORDERLAND_ADVENTURERS];
+  const namedPool = [...getActiveNamedAdventurers()];
   const namedSlots = Math.min(tavernLevel >= 2 ? 2 : 1, namedPool.length);
   const usedRecOrigins: string[] = [];
   const usedRecBonds: string[] = [];
@@ -120,7 +126,8 @@ export function createNewCampaign(customSeed?: number, options?: NewCampaignOpti
   }
   const seed = customSeed ?? ((Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) >>> 0);
   const rng = new SeededRng(hashSeed(seed, 'starter_party'));
-  const world = buildBorderlandsWorld(seed);
+  const activePack = getActiveCampaign();
+  const world = buildActiveCampaignWorld(seed);
   world.overworld = buildInitialOverworldState(world);
   if (world.currentLocation.kind === 'town') {
     world.visitedTownIds = [world.currentLocation.townId];
@@ -140,12 +147,7 @@ export function createNewCampaign(customSeed?: number, options?: NewCampaignOpti
   }> =
     options?.partySpecs && options.partySpecs.length > 0
       ? options.partySpecs.slice(0, 4)
-      : [
-          { heroClass: 'fighter' as HeroClass, name: 'Garen' },
-          { heroClass: 'cleric' as HeroClass, name: 'Elara' },
-          { heroClass: 'thief' as HeroClass, name: 'Fen' },
-          { heroClass: 'magic-user' as HeroClass, name: 'Aldric' },
-        ];
+      : activePack.defaultPartySpecs;
 
   let bonusGold = 0;
   let bonusTorches = 0;
@@ -191,7 +193,7 @@ export function createNewCampaign(customSeed?: number, options?: NewCampaignOpti
     return hero;
   });
 
-  const party = [...heroes, createHireling('torchbearer', rng, 'Tom')];
+  const party = [...heroes, createHireling('torchbearer', rng, activePack.starterHirelingName)];
 
   const starterPack: CampaignState['pack'] = [
     {
@@ -413,8 +415,8 @@ export function migrateCampaignState(parsed: CampaignState): CampaignState | nul
     if (typeof parsed.bankedGp !== 'number') parsed.bankedGp = 0;
     if (typeof parsed.lastBankInterestDay !== 'number') parsed.lastBankInterestDay = parsed.world.day ?? 1;
 
-    // Smoothly upgrade v1 saves to v2 Borderlands World-Builder schema
-    const freshWorld = buildBorderlandsWorld(parsed.world.seed ?? 12345);
+    // Smoothly upgrade saves to the active campaign's latest world schema
+    const freshWorld = buildActiveCampaignWorld(parsed.world.seed ?? 12345);
     if (!parsed.world.regionName) parsed.world.regionName = freshWorld.regionName;
     if (!parsed.world.timeOfDay) parsed.world.timeOfDay = 'dawn';
     if (!parsed.world.quests) {
@@ -444,15 +446,16 @@ export function migrateCampaignState(parsed: CampaignState): CampaignState | nul
       // Ensure any dungeons already mapped in existing saves are marked discovered on the hex map!
       const disc = new Set(parsed.world.overworld.discoveredDungeons ?? []);
       const exp = new Set(parsed.world.overworld.exploredHexes ?? []);
-      for (const sid of STARTER_REVEALED_DUNGEONS) {
+      const dungeonHexes = getDungeonHexes();
+      for (const sid of getStarterRevealedDungeons()) {
         disc.add(sid);
-        const pos = DUNGEON_HEXES[sid];
+        const pos = dungeonHexes[sid];
         if (pos) exp.add(hexKey(pos.q, pos.r));
       }
       for (const [did, d] of Object.entries(parsed.world.dungeons ?? {})) {
-        if (DUNGEON_HEXES[did] && (Object.keys(d.floors ?? {}).length > 0 || d.bossDefeated)) disc.add(did);
+        if (dungeonHexes[did] && (Object.keys(d.floors ?? {}).length > 0 || d.bossDefeated)) disc.add(did);
       }
-      parsed.world.overworld.discoveredDungeons = [...disc].filter((did) => Boolean(DUNGEON_HEXES[did]));
+      parsed.world.overworld.discoveredDungeons = [...disc].filter((did) => Boolean(dungeonHexes[did]));
       parsed.world.overworld.exploredHexes = [...exp];
       parsed.world.overworld.visitedPois ??= [];
       if (typeof parsed.world.overworld.dayProgress !== 'number') parsed.world.overworld.dayProgress = 0;

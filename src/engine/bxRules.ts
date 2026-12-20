@@ -911,7 +911,9 @@ export function computePartyEncumbrance(state: CampaignState): EncumbranceSummar
       capacityCn += m.hirelingRole === 'porter' ? 800 : m.hirelingRole === 'warhound' ? 100 : 350;
     } else {
       const effStr = getEffectiveStr(m);
-      capacityCn += 420 + Math.max(0, abilityMod(effStr) * 60) + (m.trinketTrait === 'ogre_strength' ? 300 : 0);
+      const ogreCarryBonus =
+        m.trinketTrait === 'ogre_strength' || m.ringTrait === 'ogre_strength' ? 300 : 0;
+      capacityCn += 420 + Math.max(0, abilityMod(effStr) * 60) + ogreCarryBonus;
     }
     const w = WEAPONS[m.weaponId];
     const bw = m.backupWeaponId ? WEAPONS[m.backupWeaponId] : undefined;
@@ -1067,7 +1069,7 @@ export function getMasteryBonuses(member: PartyMember, weaponId = member.weaponI
 }
 
 export function getEffectiveStr(member: PartyMember): number {
-  return member.trinketTrait === 'ogre_strength'
+  return member.trinketTrait === 'ogre_strength' || member.ringTrait === 'ogre_strength'
     ? Math.max(18, member.abilities.str)
     : member.abilities.str;
 }

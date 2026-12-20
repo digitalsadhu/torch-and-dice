@@ -1,4 +1,4 @@
-import type { WorldFactionId } from '../engine/types';
+import type { WorldFactionId } from '../../engine/types';
 
 export interface FactionDef {
   id: WorldFactionId;

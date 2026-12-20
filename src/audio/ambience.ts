@@ -8,7 +8,7 @@
  * Respects the SFX mute toggle and starts cleanly after first user interaction.
  */
 import type { CampaignState, WeatherId } from '../engine/types';
-import { getHexTerrain } from '../data/overworldMap';
+import { getHexTerrain } from '../engine/campaignPack';
 import { sfx } from './sfx';
 
 export type AmbienceScene = 'quiet' | 'rain' | 'blizzard' | 'cavern' | 'hearth' | 'sea';

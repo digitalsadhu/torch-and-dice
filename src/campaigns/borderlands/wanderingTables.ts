@@ -8,8 +8,8 @@
  * real unalerted room inhabitants (if any remain).
  */
 
-import { BiomeId, DungeonFloor, WanderingGroupEntry } from '../engine/types';
-import { hashSeed, SeededRng } from '../engine/rng';
+import { BiomeId, DungeonFloor, WanderingGroupEntry } from '../../engine/types';
+import { hashSeed, SeededRng } from '../../engine/rng';
 import { CLASSIC_6_WANDERING_TABLES } from './modules/classicWandering';
 import { WOLF_PRINCESS_WANDERING_TABLES } from './modules/wolfPrincessData';
 
@@ -406,8 +406,12 @@ const BIOME_FALLBACK_TABLES: Record<BiomeId, WanderingGroupEntry[]> = {
 
 export function getWanderingTableForFloor(
   floor: Pick<DungeonFloor, 'blueprintId' | 'depth'>,
-  theme: BiomeId
+  theme: BiomeId,
+  customTables?: Record<string, WanderingGroupEntry[]>
 ): WanderingGroupEntry[] {
+  if (floor.blueprintId && customTables?.[floor.blueprintId]) {
+    return customTables[floor.blueprintId];
+  }
   if (floor.blueprintId && BLUEPRINT_WANDERING_TABLES[floor.blueprintId]) {
     return BLUEPRINT_WANDERING_TABLES[floor.blueprintId];
   }
@@ -421,9 +425,10 @@ export function getWanderingTableForFloor(
 export function rollInitialWanderingPool(
   floor: Pick<DungeonFloor, 'blueprintId' | 'depth' | 'width' | 'height' | 'seed'>,
   theme: BiomeId,
-  dungeonSeed: number
+  dungeonSeed: number,
+  customTables?: Record<string, WanderingGroupEntry[]>
 ): { pool: WanderingGroupEntry[]; max: number } {
-  const table = getWanderingTableForFloor(floor, theme);
+  const table = getWanderingTableForFloor(floor, theme, customTables);
   const area = floor.width * floor.height;
   const max = area >= 1500 ? 5 : area >= 900 ? 4 : 3;
   const rng = new SeededRng(hashSeed(dungeonSeed, `wandering_pool:${floor.depth}:${floor.blueprintId ?? 'proc'}:${floor.seed}`));
@@ -441,9 +446,10 @@ export function rollInitialWanderingPool(
 export function rollSingleWanderingGroup(
   floor: Pick<DungeonFloor, 'blueprintId' | 'depth'>,
   theme: BiomeId,
-  seed: number
+  seed: number,
+  customTables?: Record<string, WanderingGroupEntry[]>
 ): WanderingGroupEntry {
-  const table = getWanderingTableForFloor(floor, theme);
+  const table = getWanderingTableForFloor(floor, theme, customTables);
   const rng = new SeededRng(seed);
   const picked = rng.pick(table);
   return {

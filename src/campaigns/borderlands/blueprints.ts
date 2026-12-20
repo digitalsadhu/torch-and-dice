@@ -4,6 +4,7 @@ import {
   DungeonFloor,
   DungeonNpcEntity,
   HazardTile,
+  InventoryItem,
   MonsterEntity,
   MonsterKind,
   PortalDestination,
@@ -14,9 +15,9 @@ import {
   TileKind,
   TrapEntity,
   TriggerEntity,
-} from '../engine/types';
-import { createLootItem, makeId, spawnMonster } from '../engine/bxRules';
-import { hashSeed, SeededRng } from '../engine/rng';
+} from '../../engine/types';
+import { createLootItem, makeId, spawnMonster } from '../../engine/bxRules';
+import { hashSeed, SeededRng } from '../../engine/rng';
 import { instantiateNamedItem } from './items';
 import { spawnNamedBoss } from './bosses';
 import { B10_B11_B12_BLUEPRINTS } from './modules/b10_b11_b12_blueprints';
@@ -4321,10 +4322,17 @@ export function compileBlueprintFloor(
   dungeonSeed: number,
   depth: number,
   overrideBossId?: string,
-  overrideRelicId?: string
+  overrideRelicId?: string,
+  opts?: {
+    blueprint?: FloorBlueprint;
+    instantiateItem?: (id: string) => InventoryItem | undefined;
+    spawnBoss?: (bossId: string, x: number, y: number) => MonsterEntity | null;
+  }
 ): DungeonFloor | null {
-  const bp = FLOOR_BLUEPRINTS[blueprintId];
+  const bp = opts?.blueprint ?? FLOOR_BLUEPRINTS[blueprintId];
   if (!bp) return null;
+  const resolveItem = opts?.instantiateItem ?? instantiateNamedItem;
+  const resolveBoss = opts?.spawnBoss ?? spawnNamedBoss;
 
   const floorSeed = hashSeed(dungeonSeed, `bp:${blueprintId}:${depth}`);
   const rng = new SeededRng(floorSeed);
@@ -4544,7 +4552,7 @@ export function compileBlueprintFloor(
           gold: wh?.gold ?? 400,
           opened: false,
           locked: false,
-          lootItem: wh?.itemId ? instantiateNamedItem(wh.itemId) : undefined,
+          lootItem: wh?.itemId ? resolveItem(wh.itemId) : undefined,
           guardSpawn: wh
             ? { kind: wh.kind, count: wh.count, name: wh.name }
             : { kind: 'berserker', count: 2, name: 'Animated Wax Berserker' },
@@ -4758,7 +4766,7 @@ export function compileBlueprintFloor(
           starChestIdx += 1;
         }
         const lootItem = relicId
-          ? instantiateNamedItem(relicId)
+          ? resolveItem(relicId)
           : ch === '*'
             ? createLootItem(rng, 'rare')
             : ch === 'K'
@@ -4795,7 +4803,7 @@ export function compileBlueprintFloor(
             ? (overrideBossId ?? bp.defaultBossId)
             : bp.extraBossIds?.[bossIdx - 1];
         bossIdx += 1;
-        const boss = bossId ? spawnNamedBoss(bossId, x, y) : null;
+        const boss = bossId ? resolveBoss(bossId, x, y) : null;
         if (boss) {
           if (bossId === 'vex_goblin_chief') boss.dialogueNpcId = 'vex_chieftain';
           if (bossId === 'malakor_underkeep_lord') boss.dialogueNpcId = 'malakor_lich';
@@ -4979,7 +4987,7 @@ export function compileBlueprintFloor(
           opened: false,
           locked: Boolean(entry.locked),
           bonusItem: entry.bonusItem,
-          lootItem: entry.itemId ? instantiateNamedItem(entry.itemId) : undefined,
+          lootItem: entry.itemId ? resolveItem(entry.itemId) : undefined,
         });
       }
     }

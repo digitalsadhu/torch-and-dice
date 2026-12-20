@@ -1,4 +1,5 @@
 import './style.css';
+import { registerAllCampaigns } from './campaigns';
 import { GameController } from './engine/gameController';
 import { saveStore } from './engine/saveStore';
 import { CanvasRenderer } from './render/canvasRenderer';
@@ -62,6 +63,7 @@ function spellToMode(spell: SpellId): CombatActionMode | null {
 
 async function bootstrap(): Promise<void> {
   installGlobalErrorBuffer();
+  registerAllCampaigns();
   const canvas = document.getElementById('game-canvas') as HTMLCanvasElement | null;
   if (!canvas) throw new Error('Missing #game-canvas');
 
@@ -131,7 +133,8 @@ async function bootstrap(): Promise<void> {
     () => renderer.toggleMinimap(),
     () => renderer.minimapEnabled,
     (factor) => renderer.zoomOverworld(factor),
-    () => renderer.centerOverworldOnParty()
+    () => renderer.centerOverworldOnParty(),
+    () => renderer.toggleOverworldAtlasView()
   );
   hudRef = hud;
 
@@ -620,6 +623,8 @@ async function bootstrap(): Promise<void> {
         controller.overworldSurveyHex();
       } else if (key === 'n') {
         hud.openMapPinDialog();
+      } else if (key === 'm') {
+        renderer.toggleOverworldAtlasView();
       } else if (key === 'escape') {
         controller.cancelOverworldAutoPath();
       } else if (key === 'e' || key === 'enter') {

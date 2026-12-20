@@ -1,68 +1,83 @@
 import { GameController } from '../engine/gameController';
-import { HexTerrain } from '../engine/types';
+import { HexTerrain, OverworldPoiDef, TimeOfDay, TownState, WeatherId } from '../engine/types';
 import {
-  DUNGEON_HEXES,
   findDungeonAtHex,
   findOverworldPath,
   findPoiAtHex,
   findTownAtHex,
+  getActiveTreasureMaps,
+  getDungeonHexes,
   getHexNeighbors,
   getHexTerrain,
+  getOverworldHeight,
+  getOverworldPois,
+  getOverworldWidth,
+  getTownHexes,
+  hexDistance,
   hexKey,
   isHexPassable,
-  OVERWORLD_HEIGHT,
-  OVERWORLD_POIS,
-  OVERWORLD_WIDTH,
   TERRAIN_META,
-  TOWN_HEXES,
-} from '../data/overworldMap';
-import { getCalendarDate } from '../data/calendar';
-import { OVERWORLD_TREASURE_MAPS } from '../data/treasureMaps';
-import { MAP_PIN_META } from '../data/overworldSurveys';
+} from '../engine/campaignPack';
+import { getCalendarDate } from '../core/calendar';
+import { MAP_PIN_META } from '../core/overworldSurveys';
 import { getSpriteAtlas, SpriteKey } from './sprites';
 
 const SQRT3 = Math.sqrt(3);
+const MAX_HEX_R = 88;
+
+interface TrailMark {
+  u: number;
+  v: number;
+  bornAt: number;
+}
 
 export class OverworldRenderer {
-  private lastHexR = 26;
+  private lastHexR = 58;
   private lastOriginX = 40;
   private lastOriginY = 40;
   private lastViewW = 800;
   private lastViewH = 600;
-  /** Current hex radius (initialized lazily: fit-to-screen on desktop, thumb-friendly zoomed-in on mobile). */
+  private lastMapDimsKey = '';
+  /** Current & target hex radius (defaults to intimate close-up Expedition View!). */
   private currentHexR: number | null = null;
+  private targetHexR: number | null = null;
   /** Zoom-invariant camera center in multiples of hex radius r. */
-  private camU = ((OVERWORLD_WIDTH - 1) * SQRT3) / 2;
-  private camV = ((OVERWORLD_HEIGHT - 1) * 1.5) / 2;
+  private camU = 10;
+  private camV = 10;
   private followParty = true;
   private lastPartyKey = '';
   private cameraInitialized = false;
+  /** Smoothly interpolated party visual coordinates (in hex-radius-normalized u/v space). */
+  private partyVisU: number | null = null;
+  private partyVisV: number | null = null;
+  private trailMarks: TrailMark[] = [];
 
   private getFitRadius(viewW: number, viewH: number): number {
     const isNarrow = viewW <= 680;
     const padX = isNarrow ? 10 : 28;
-    const padY = isNarrow ? 12 : 38;
+    const padY = isNarrow ? 12 : 40;
     const availW = Math.max(160, viewW - padX * 2);
     const availH = Math.max(140, viewH - padY * 2 - 26);
-    const rByW = availW / ((OVERWORLD_WIDTH + 0.5) * SQRT3);
-    const rByH = availH / (OVERWORLD_HEIGHT * 1.5 + 0.5);
-    return Math.max(11, Math.min(34, Math.min(rByW, rByH)));
+    const rByW = availW / ((getOverworldWidth() + 0.5) * SQRT3);
+    const rByH = availH / (getOverworldHeight() * 1.5 + 0.5);
+    return Math.max(10, Math.min(34, Math.min(rByW, rByH)));
   }
 
+  /** Intimate Expedition View default zoom: ~6–8 hexes across on desktop and mobile! */
   private getDefaultRadius(viewW: number, viewH: number): number {
     const fitR = this.getFitRadius(viewW, viewH);
-    // On mobile/compact screens, default to large thumb-friendly hexes (~62px wide) centered on the party!
     if (viewW <= 680) {
-      return Math.max(fitR, Math.min(40, Math.round(viewW / 8.6)));
+      return Math.max(fitR, Math.min(54, Math.round(viewW / 7.2)));
     }
-    return Math.max(18, fitR);
+    const expeditionR = Math.round(Math.min(viewW * 0.064, viewH * 0.095));
+    return Math.max(fitR * 1.35, Math.max(52, Math.min(72, expeditionR)));
   }
 
   private clampCamera(viewW: number, viewH: number, r: number): void {
     const minU = -SQRT3 * 0.65;
-    const maxU = (OVERWORLD_WIDTH - 0.5) * SQRT3 + SQRT3 * 0.65;
+    const maxU = (getOverworldWidth() - 0.5) * SQRT3 + SQRT3 * 0.65;
     const minV = -1.2;
-    const maxV = (OVERWORLD_HEIGHT - 1) * 1.5 + 1.3;
+    const maxV = (getOverworldHeight() - 1) * 1.5 + 1.3;
     const spanU = maxU - minU;
     const spanV = maxV - minV;
     const usableH = Math.max(100, viewH - 26);
@@ -94,10 +109,10 @@ export class OverworldRenderer {
     const viewH = this.lastViewH;
     const fitR = this.getFitRadius(viewW, viewH);
     const minR = Math.max(10, fitR);
-    const maxR = 54;
     const oldR = this.currentHexR ?? this.getDefaultRadius(viewW, viewH);
-    const newR = Math.max(minR, Math.min(maxR, oldR * factor));
-    if (Math.abs(newR - oldR) < 0.05) return;
+    const baseR = anchorX !== undefined ? oldR : (this.targetHexR ?? oldR);
+    const newR = Math.max(minR, Math.min(MAX_HEX_R, baseR * factor));
+    if (Math.abs(newR - oldR) < 0.05 && Math.abs(newR - (this.targetHexR ?? oldR)) < 0.05) return;
 
     if (anchorX !== undefined && anchorY !== undefined) {
       const usableH = Math.max(100, viewH - 26);
@@ -108,67 +123,141 @@ export class OverworldRenderer {
       this.camU = worldU - (anchorX - viewW / 2) / newR;
       this.camV = worldV - (anchorY - usableH / 2) / newR;
       this.followParty = false;
+      this.currentHexR = newR;
+      this.targetHexR = newR;
+      this.clampCamera(viewW, viewH, newR);
+    } else {
+      this.targetHexR = newR;
     }
-
-    this.currentHexR = newR;
-    this.clampCamera(viewW, viewH, newR);
   }
 
   public centerOnParty(): void {
     this.followParty = true;
-    const viewW = this.lastViewW;
-    const viewH = this.lastViewH;
-    if (viewW <= 680) {
-      const defR = this.getDefaultRadius(viewW, viewH);
-      if ((this.currentHexR ?? defR) < defR * 0.85) {
-        this.currentHexR = defR;
-      }
+    const defR = this.getDefaultRadius(this.lastViewW, this.lastViewH);
+    if ((this.targetHexR ?? this.currentHexR ?? defR) < defR * 0.78) {
+      this.targetHexR = defR;
+    }
+  }
+
+  /** Toggles cleanly between Close-Up Expedition View and Full-Region Atlas Overview! */
+  public toggleAtlasView(): void {
+    const fitR = this.getFitRadius(this.lastViewW, this.lastViewH);
+    const defR = this.getDefaultRadius(this.lastViewW, this.lastViewH);
+    if (this.isZoomedOutOverview()) {
+      this.targetHexR = defR;
+      this.followParty = true;
+    } else {
+      this.targetHexR = Math.max(10, fitR);
+      this.followParty = false;
     }
   }
 
   public isZoomedOutOverview(): boolean {
     const fitR = this.getFitRadius(this.lastViewW, this.lastViewH);
-    return (this.currentHexR ?? fitR) <= fitR * 1.15;
+    const r = this.targetHexR ?? this.currentHexR ?? fitR;
+    return r <= fitR * 1.24;
   }
 
   private computeLayout(
     viewW: number,
     viewH: number,
-    partyHex: { q: number; r: number }
+    partyHex: { q: number; r: number },
+    now: number
   ): { r: number; ox: number; oy: number } {
     const prevW = this.lastViewW;
     this.lastViewW = viewW;
     this.lastViewH = viewH;
 
-    // Re-initialize default zoom if first frame or crossing mobile/desktop breakpoint
+    const dimsKey = `${getOverworldWidth()}x${getOverworldHeight()}`;
+    const dimsChanged = dimsKey !== this.lastMapDimsKey;
+    if (dimsChanged) {
+      this.lastMapDimsKey = dimsKey;
+      this.currentHexR = null;
+      this.targetHexR = null;
+      this.cameraInitialized = false;
+      this.partyVisU = null;
+      this.partyVisV = null;
+      this.trailMarks = [];
+    }
+
+    // Re-initialize default Expedition zoom on first frame or crossing mobile/desktop breakpoint
     if (this.currentHexR === null || (prevW <= 680) !== (viewW <= 680)) {
-      this.currentHexR = this.getDefaultRadius(viewW, viewH);
+      const defR = this.getDefaultRadius(viewW, viewH);
+      this.currentHexR = defR;
+      this.targetHexR = defR;
       this.followParty = true;
       this.cameraInitialized = false;
     }
 
     const fitR = this.getFitRadius(viewW, viewH);
-    const r = Math.max(Math.max(10, fitR), Math.min(54, this.currentHexR));
-    this.currentHexR = r;
+    const minR = Math.max(10, fitR);
+    const clampedTarget = Math.max(minR, Math.min(MAX_HEX_R, this.targetHexR ?? this.currentHexR));
+    this.targetHexR = clampedTarget;
 
-    const pKey = `${partyHex.q},${partyHex.r}`;
-    if (pKey !== this.lastPartyKey) {
-      this.lastPartyKey = pKey;
-      this.followParty = true;
+    if (Math.abs(clampedTarget - this.currentHexR) > 0.12) {
+      this.currentHexR += (clampedTarget - this.currentHexR) * 0.22;
+    } else {
+      this.currentHexR = clampedTarget;
     }
+    const r = Math.max(minR, Math.min(MAX_HEX_R, this.currentHexR));
+    this.currentHexR = r;
 
     const targetU = (partyHex.q + 0.5 * (partyHex.r & 1)) * SQRT3;
     const targetV = partyHex.r * 1.5;
+
+    const pKey = `${partyHex.q},${partyHex.r}`;
+    if (pKey !== this.lastPartyKey) {
+      if (this.partyVisU !== null && this.partyVisV !== null && !dimsChanged) {
+        const distUV = Math.hypot(targetU - this.partyVisU, targetV - this.partyVisV);
+        // Leave subtle footprints/wagon trail when marching adjacent hexes (skip on instant teleports)
+        if (distUV > 0.1 && distUV < 4.0) {
+          for (let s = 1; s <= 3; s++) {
+            const frac = s / 4;
+            this.trailMarks.push({
+              u: this.partyVisU + (targetU - this.partyVisU) * frac,
+              v: this.partyVisV + (targetV - this.partyVisV) * frac,
+              bornAt: now - (3 - s) * 140,
+            });
+          }
+          if (this.trailMarks.length > 18) {
+            this.trailMarks = this.trailMarks.slice(-18);
+          }
+        } else {
+          this.partyVisU = targetU;
+          this.partyVisV = targetV;
+        }
+      }
+      this.lastPartyKey = pKey;
+      if (!this.isZoomedOutOverview()) {
+        this.followParty = true;
+      }
+    }
+
+    if (this.partyVisU === null || this.partyVisV === null) {
+      this.partyVisU = targetU;
+      this.partyVisV = targetV;
+    } else {
+      this.partyVisU += (targetU - this.partyVisU) * 0.24;
+      this.partyVisV += (targetV - this.partyVisV) * 0.24;
+      if (Math.hypot(targetU - this.partyVisU, targetV - this.partyVisV) < 0.015) {
+        this.partyVisU = targetU;
+        this.partyVisV = targetV;
+      }
+    }
+
+    // Expire old footprints
+    this.trailMarks = this.trailMarks.filter((m) => now - m.bornAt < 4200);
+
     if (!this.cameraInitialized) {
-      this.camU = targetU;
-      this.camV = targetV;
+      this.camU = this.partyVisU;
+      this.camV = this.partyVisV;
       this.cameraInitialized = true;
     } else if (this.followParty) {
-      this.camU += (targetU - this.camU) * 0.22;
-      this.camV += (targetV - this.camV) * 0.22;
-      if (Math.hypot(targetU - this.camU, targetV - this.camV) < 0.02) {
-        this.camU = targetU;
-        this.camV = targetV;
+      this.camU += (this.partyVisU - this.camU) * 0.16;
+      this.camV += (this.partyVisV - this.camV) * 0.16;
+      if (Math.hypot(this.partyVisU - this.camU, this.partyVisV - this.camV) < 0.012) {
+        this.camU = this.partyVisU;
+        this.camV = this.partyVisV;
       }
     }
 
@@ -183,7 +272,13 @@ export class OverworldRenderer {
     return { r, ox, oy };
   }
 
-  public hexToPixel(q: number, rRow: number, hexR = this.lastHexR, ox = this.lastOriginX, oy = this.lastOriginY): { x: number; y: number } {
+  public hexToPixel(
+    q: number,
+    rRow: number,
+    hexR = this.lastHexR,
+    ox = this.lastOriginX,
+    oy = this.lastOriginY
+  ): { x: number; y: number } {
     const x = ox + hexR * SQRT3 * (q + 0.5 * (rRow & 1));
     const y = oy + hexR * 1.5 * rRow;
     return { x, y };
@@ -193,8 +288,8 @@ export class OverworldRenderer {
     const r = this.lastHexR;
     let best: { q: number; r: number } | null = null;
     let bestDist = r * 1.04;
-    for (let row = 0; row < OVERWORLD_HEIGHT; row++) {
-      for (let col = 0; col < OVERWORLD_WIDTH; col++) {
+    for (let row = 0; row < getOverworldHeight(); row++) {
+      for (let col = 0; col < getOverworldWidth(); col++) {
         const c = this.hexToPixel(col, row);
         const d = Math.hypot(px - c.x, py - c.y);
         if (d < bestDist) {
@@ -218,6 +313,16 @@ export class OverworldRenderer {
     ctx.closePath();
   }
 
+  private isDesertSurrounded(q: number, row: number): boolean {
+    const nbs = getHexNeighbors(q, row);
+    if (nbs.length === 0) return false;
+    let desertCount = 0;
+    for (const nb of nbs) {
+      if (getHexTerrain(nb.q, nb.r) === 'desert') desertCount++;
+    }
+    return desertCount >= 2;
+  }
+
   private drawTerrainArt(
     ctx: CanvasRenderingContext2D,
     terrain: HexTerrain,
@@ -231,122 +336,220 @@ export class OverworldRenderer {
   ): void {
     const isWinter = season === 'winter';
     const isAutumn = season === 'autumn';
-    const hash = (q * 31 + row * 17) % 13;
+    const hash = Math.abs((q * 73 + row * 137 + q * row * 19) % 97);
+    const isClose = r >= 36;
+    const desertRegion = terrain === 'desert' || this.isDesertSurrounded(q, row);
 
-    // Base seasonal hex fill
-    const fillMap: Record<HexTerrain, string> = {
-      road: isWinter ? '#787e8a' : '#856b46',
-      plains: isWinter ? '#8ca0b5' : isAutumn ? '#7d7a3c' : '#4a7a42',
-      forest: isWinter ? '#4c6966' : isAutumn ? '#4c6330' : '#295735',
-      hills: isWinter ? '#768291' : '#6c6848',
-      swamp: '#314f44',
-      desert: '#c9a259',
-      mountain: '#565c6b',
-      river: '#2c6f9e',
-      coast: '#22598a',
-      deep_sea: '#122f52',
+    const fillMap: Record<HexTerrain, [string, string]> = {
+      road: isWinter
+        ? ['#8c929e', '#6f7582']
+        : desertRegion
+          ? ['#c49a5a', '#a37b40']
+          : ['#8f744c', '#745c3b'],
+      plains: isWinter
+        ? ['#9cb0c4', '#7e93a8']
+        : isAutumn
+          ? ['#8e8944', '#6d6932']
+          : desertRegion
+            ? ['#b89b5a', '#967b42']
+            : ['#588a4a', '#426d39'],
+      forest: isWinter
+        ? ['#54736f', '#3c5754']
+        : isAutumn
+          ? ['#5a6e34', '#3f4f24']
+          : ['#31643c', '#21482b'],
+      hills: isWinter
+        ? ['#84909f', '#667282']
+        : desertRegion
+          ? ['#b58652', '#8f6338']
+          : ['#7c7651', '#5e593d'],
+      swamp: ['#39594c', '#274036'],
+      desert: ['#dbb468', '#bf9246'],
+      mountain: desertRegion ? ['#8c573e', '#5e3827'] : ['#646c7d', '#474e5c'],
+      river: ['#347fb3', '#235e8a'],
+      coast: ['#28689e', '#1c4d7a'],
+      deep_sea: ['#15375e', '#0d2542'],
     };
 
-    this.traceHexPath(ctx, cx, cy, r - 0.5);
-    ctx.fillStyle = fillMap[terrain];
+    const [lightCol, darkCol] = fillMap[terrain];
+    this.traceHexPath(ctx, cx, cy, r + 0.45);
+    if (isClose) {
+      const grad = ctx.createRadialGradient(cx - r * 0.22, cy - r * 0.25, r * 0.1, cx, cy, r * 1.05);
+      grad.addColorStop(0, lightCol);
+      grad.addColorStop(1, darkCol);
+      ctx.fillStyle = grad;
+    } else {
+      ctx.fillStyle = lightCol;
+    }
     ctx.fill();
 
-    // Subtle top-left bevel highlight
     ctx.strokeStyle =
-      terrain === 'deep_sea' ? 'rgba(255,255,255,0.04)' : 'rgba(12, 16, 24, 0.34)';
+      terrain === 'deep_sea'
+        ? 'rgba(255,255,255,0.03)'
+        : isClose
+          ? 'rgba(12, 16, 24, 0.16)'
+          : 'rgba(12, 16, 24, 0.30)';
     ctx.lineWidth = 1;
     ctx.stroke();
 
-    // Pixel terrain details inside the hex
     if (terrain === 'plains') {
-      ctx.fillStyle = isWinter ? 'rgba(235,245,255,0.45)' : 'rgba(142, 194, 102, 0.35)';
-      ctx.fillRect(cx - r * 0.3, cy - r * 0.1 + (hash % 3), 3, 2);
-      ctx.fillRect(cx + r * 0.15, cy + r * 0.2, 3, 2);
-    } else if (terrain === 'forest') {
-      const trees = [
-        [-0.3, -0.15],
-        [0.22, -0.2],
-        [-0.05, 0.2],
-      ];
-      for (const [ox, oy] of trees) {
-        const tx = cx + ox * r;
-        const ty = cy + oy * r;
-        ctx.fillStyle = '#3a2818';
-        ctx.fillRect(tx - 1.5, ty + 3, 3, 4);
-        ctx.fillStyle = isWinter ? '#39574e' : isAutumn ? '#8a5c28' : '#1b3f24';
-        ctx.beginPath();
-        ctx.moveTo(tx, ty - 6);
-        ctx.lineTo(tx - 6, ty + 4);
-        ctx.lineTo(tx + 6, ty + 4);
-        ctx.closePath();
-        ctx.fill();
-        if (isWinter) {
-          ctx.fillStyle = '#dceaff';
-          ctx.fillRect(tx - 2, ty - 5, 4, 2);
+      ctx.fillStyle = isWinter
+        ? 'rgba(235,245,255,0.45)'
+        : desertRegion
+          ? 'rgba(122, 148, 72, 0.45)'
+          : 'rgba(154, 206, 108, 0.42)';
+      const tufts = isClose ? 5 : 2;
+      for (let i = 0; i < tufts; i++) {
+        const ang = ((hash + i * 53) % 360) * (Math.PI / 180);
+        const dist = (0.18 + ((hash + i * 29) % 45) / 100) * r;
+        const tx = cx + Math.cos(ang) * dist;
+        const ty = cy + Math.sin(ang) * dist * 0.85;
+        const w = Math.max(2, r * 0.08);
+        ctx.fillRect(tx - w, ty, w * 2, Math.max(1.5, r * 0.04));
+        if (isClose) {
+          ctx.fillRect(tx - w * 0.5, ty - r * 0.05, Math.max(1.5, r * 0.03), r * 0.06);
         }
       }
+    } else if (terrain === 'forest') {
+      const trees = isClose
+        ? [[-0.42, -0.22, 0.92], [0.14, -0.34, 0.88], [0.44, -0.05, 0.96], [-0.12, -0.02, 1.08], [-0.36, 0.28, 0.95], [0.18, 0.30, 1.0]]
+        : [[-0.3, -0.15, 0.95], [0.22, -0.2, 0.9], [-0.05, 0.2, 1.0]];
+      const baseH = Math.max(6, r * 0.28);
+      const baseW = Math.max(4.5, r * 0.22);
+      for (const [ox, oy, sc] of trees) {
+        const tx = cx + ox * r;
+        const ty = cy + oy * r;
+        const th = baseH * sc;
+        const tw = baseW * sc;
+        if (isClose) {
+          ctx.fillStyle = 'rgba(10, 22, 14, 0.32)';
+          ctx.beginPath();
+          ctx.ellipse(tx + 2, ty + th * 0.42, tw * 0.9, th * 0.26, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.fillStyle = '#3a2818';
+        ctx.fillRect(tx - tw * 0.22, ty + th * 0.14, tw * 0.44, th * 0.36);
+        ctx.fillStyle = isWinter ? '#35524a' : isAutumn ? '#7d4d20' : '#173a20';
+        ctx.beginPath();
+        ctx.moveTo(tx, ty - th * 0.65);
+        ctx.lineTo(tx - tw, ty + th * 0.24);
+        ctx.lineTo(tx + tw, ty + th * 0.24);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = isWinter ? '#4c7066' : isAutumn ? '#b5732b' : '#285e34';
+        ctx.beginPath();
+        ctx.moveTo(tx, ty - th * 0.72);
+        ctx.lineTo(tx - tw * 0.75, ty - th * 0.04);
+        ctx.lineTo(tx + tw * 0.65, ty - th * 0.04);
+        ctx.closePath();
+        ctx.fill();
+      }
     } else if (terrain === 'hills') {
-      ctx.fillStyle = isWinter ? '#9aa9ba' : '#857d52';
-      ctx.beginPath();
-      ctx.arc(cx - r * 0.2, cy + r * 0.15, r * 0.34, Math.PI, 0);
-      ctx.arc(cx + r * 0.24, cy + r * 0.22, r * 0.28, Math.PI, 0);
-      ctx.fill();
+      const ridgeLight = isWinter ? '#a8b7c9' : desertRegion ? '#d4a166' : '#968e5e';
+      const ridgeDark = isWinter ? '#6c7a8c' : desertRegion ? '#8a5d32' : '#5c5638';
+      const mounds = isClose ? [[-0.26, 0.06, 0.36], [0.24, -0.04, 0.32], [0.02, 0.32, 0.34]] : [[-0.2, 0.15, 0.34], [0.24, 0.22, 0.28]];
+      for (const [ox, oy, rad] of mounds) {
+        const hx = cx + ox * r;
+        const hy = cy + oy * r;
+        ctx.fillStyle = ridgeDark;
+        ctx.beginPath();
+        ctx.arc(hx, hy, r * rad, Math.PI, 0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = ridgeLight;
+        ctx.beginPath();
+        ctx.arc(hx - r * 0.04, hy, r * rad * 0.84, Math.PI, -0.2);
+        ctx.closePath();
+        ctx.fill();
+      }
     } else if (terrain === 'mountain') {
-      // Twin jagged granite peaks with snowcaps
-      ctx.fillStyle = '#3a404f';
+      const darkFace = desertRegion ? '#5c3423' : '#383e4d';
+      const midFace = desertRegion ? '#94583c' : '#6b7387';
+      const capColor = desertRegion ? '#d99a6c' : '#e8f2ff';
+      ctx.fillStyle = darkFace;
       ctx.beginPath();
-      ctx.moveTo(cx - r * 0.52, cy + r * 0.35);
-      ctx.lineTo(cx - r * 0.12, cy - r * 0.45);
-      ctx.lineTo(cx + r * 0.28, cy + r * 0.35);
+      ctx.moveTo(cx - r * 0.56, cy + r * 0.34);
+      ctx.lineTo(cx - r * 0.16, cy - r * 0.48);
+      ctx.lineTo(cx + r * 0.24, cy + r * 0.34);
       ctx.closePath();
       ctx.fill();
-      ctx.fillStyle = '#6b7387';
+      ctx.fillStyle = midFace;
       ctx.beginPath();
-      ctx.moveTo(cx - r * 0.05, cy + r * 0.38);
-      ctx.lineTo(cx + r * 0.26, cy - r * 0.28);
-      ctx.lineTo(cx + r * 0.56, cy + r * 0.38);
+      ctx.moveTo(cx - r * 0.16, cy - r * 0.48);
+      ctx.lineTo(cx - r * 0.04, cy + r * 0.34);
+      ctx.lineTo(cx + r * 0.24, cy + r * 0.34);
       ctx.closePath();
       ctx.fill();
-      ctx.fillStyle = '#e6f0ff';
+      ctx.fillStyle = darkFace;
       ctx.beginPath();
-      ctx.moveTo(cx - r * 0.12, cy - r * 0.45);
-      ctx.lineTo(cx - r * 0.25, cy - r * 0.16);
-      ctx.lineTo(cx + r * 0.01, cy - r * 0.16);
+      ctx.moveTo(cx - r * 0.02, cy + r * 0.38);
+      ctx.lineTo(cx + r * 0.28, cy - r * 0.30);
+      ctx.lineTo(cx + r * 0.58, cy + r * 0.38);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = midFace;
+      ctx.beginPath();
+      ctx.moveTo(cx + r * 0.28, cy - r * 0.30);
+      ctx.lineTo(cx + r * 0.36, cy + r * 0.38);
+      ctx.lineTo(cx + r * 0.58, cy + r * 0.38);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = capColor;
+      ctx.beginPath();
+      ctx.moveTo(cx - r * 0.16, cy - r * 0.48);
+      ctx.lineTo(cx - r * 0.29, cy - r * 0.17);
+      ctx.lineTo(cx - r * 0.16, cy - r * 0.22);
+      ctx.lineTo(cx - r * 0.02, cy - r * 0.17);
       ctx.closePath();
       ctx.fill();
     } else if (terrain === 'swamp') {
-      ctx.fillStyle = '#1f3830';
+      ctx.fillStyle = '#1b332b';
       ctx.beginPath();
-      ctx.ellipse(cx, cy + r * 0.12, r * 0.44, r * 0.2, 0, 0, Math.PI * 2);
+      ctx.ellipse(cx - r * 0.08, cy + r * 0.12, r * 0.42, r * 0.2, 0, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = '#5c8248';
-      ctx.fillRect(cx - r * 0.3, cy - r * 0.2, 2, 7);
-      ctx.fillRect(cx + r * 0.2, cy - r * 0.12, 2, 6);
+      ctx.fillStyle = '#689152';
+      const reedH = Math.max(6, r * 0.22);
+      ctx.fillRect(cx - r * 0.32, cy - r * 0.22, 2, reedH);
+      ctx.fillRect(cx - r * 0.25, cy - r * 0.16, 2, reedH * 0.85);
+      ctx.fillRect(cx + r * 0.22, cy - r * 0.12, 2, reedH * 0.9);
     } else if (terrain === 'desert') {
-      ctx.strokeStyle = 'rgba(255, 232, 168, 0.55)';
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.moveTo(cx - r * 0.45, cy + r * 0.1);
-      ctx.quadraticCurveTo(cx, cy - r * 0.2, cx + r * 0.45, cy + r * 0.1);
-      ctx.stroke();
+      const dunes = isClose
+        ? [[-0.50, -0.22, 0.0, -0.40, 0.48, -0.18], [-0.54, 0.14, 0.05, -0.08, 0.54, 0.16], [-0.42, 0.42, 0.0, 0.24, 0.44, 0.42]]
+        : [[-0.45, 0.1, 0, -0.2, 0.45, 0.1]];
+      for (const [x1, y1, mx, my, x2, y2] of dunes) {
+        ctx.fillStyle = 'rgba(138, 92, 34, 0.28)';
+        ctx.beginPath();
+        ctx.moveTo(cx + x1 * r, cy + y1 * r);
+        ctx.quadraticCurveTo(cx + mx * r, cy + my * r, cx + x2 * r, cy + y2 * r);
+        ctx.lineTo(cx + x2 * r, cy + (y2 + 0.14) * r);
+        ctx.quadraticCurveTo(cx + mx * r, cy + (my + 0.12) * r, cx + x1 * r, cy + (y1 + 0.14) * r);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255, 236, 178, 0.65)';
+        ctx.lineWidth = isClose ? 2 : 1.5;
+        ctx.beginPath();
+        ctx.moveTo(cx + x1 * r, cy + y1 * r);
+        ctx.quadraticCurveTo(cx + mx * r, cy + my * r, cx + x2 * r, cy + y2 * r);
+        ctx.stroke();
+      }
     } else if (terrain === 'river' || terrain === 'coast' || terrain === 'deep_sea') {
-      const wave = Math.sin(now * 0.003 + q * 0.8 + row * 1.1) * 2.5;
-      ctx.strokeStyle =
-        terrain === 'deep_sea' ? 'rgba(116, 184, 240, 0.16)' : 'rgba(176, 226, 255, 0.42)';
-      ctx.lineWidth = 1.5;
+      const wave = Math.sin(now * 0.0028 + q * 0.8 + row * 1.1) * (isClose ? 3.5 : 2.2);
+      ctx.strokeStyle = terrain === 'deep_sea' ? 'rgba(116, 184, 240, 0.18)' : 'rgba(186, 232, 255, 0.46)';
+      ctx.lineWidth = isClose ? 1.8 : 1.4;
       ctx.beginPath();
-      ctx.moveTo(cx - r * 0.35 + wave, cy - r * 0.12);
-      ctx.lineTo(cx + r * 0.15 + wave, cy - r * 0.12);
-      ctx.moveTo(cx - r * 0.15 - wave, cy + r * 0.18);
-      ctx.lineTo(cx + r * 0.35 - wave, cy + r * 0.18);
+      ctx.moveTo(cx - r * 0.36 + wave, cy - r * 0.16);
+      ctx.quadraticCurveTo(cx - r * 0.1 + wave, cy - r * 0.22, cx + r * 0.16 + wave, cy - r * 0.16);
+      ctx.moveTo(cx - r * 0.16 - wave, cy + r * 0.18);
+      ctx.quadraticCurveTo(cx + r * 0.1 - wave, cy + r * 0.12, cx + r * 0.36 - wave, cy + r * 0.18);
       ctx.stroke();
     } else if (terrain === 'road') {
-      // Draw crisp highway links to neighboring road hexes
-      ctx.strokeStyle = '#d9be8b';
-      ctx.lineWidth = Math.max(3, r * 0.18);
+      const roadW = Math.max(4, r * 0.21);
+      ctx.strokeStyle = desertRegion ? '#7d5b2c' : '#574328';
+      ctx.lineWidth = roadW + 3;
       ctx.lineCap = 'round';
       for (const nb of getHexNeighbors(q, row)) {
-        if (getHexTerrain(nb.q, nb.r) === 'road') {
+        const nbT = getHexTerrain(nb.q, nb.r);
+        if (nbT === 'road' || findTownAtHex(nb.q, nb.r)) {
           const nc = this.hexToPixel(nb.q, nb.r, r);
           ctx.beginPath();
           ctx.moveTo(cx, cy);
@@ -354,11 +557,304 @@ export class OverworldRenderer {
           ctx.stroke();
         }
       }
-      ctx.fillStyle = '#e8d0a0';
+      ctx.strokeStyle = desertRegion ? '#edd29c' : '#dec492';
+      ctx.lineWidth = roadW;
+      for (const nb of getHexNeighbors(q, row)) {
+        const nbT = getHexTerrain(nb.q, nb.r);
+        if (nbT === 'road' || findTownAtHex(nb.q, nb.r)) {
+          const nc = this.hexToPixel(nb.q, nb.r, r);
+          ctx.beginPath();
+          ctx.moveTo(cx, cy);
+          ctx.lineTo((cx + nc.x) / 2, (cy + nc.y) / 2);
+          ctx.stroke();
+        }
+      }
+      ctx.fillStyle = desertRegion ? '#f5dfb0' : '#ebd5a8';
       ctx.beginPath();
-      ctx.arc(cx, cy, Math.max(2, r * 0.11), 0, Math.PI * 2);
+      ctx.arc(cx, cy, Math.max(2.5, r * 0.12), 0, Math.PI * 2);
       ctx.fill();
     }
+  }
+
+  private drawTownLandmark(
+    ctx: CanvasRenderingContext2D,
+    tx: number,
+    ty: number,
+    r: number,
+    town: TownState,
+    q: number,
+    row: number,
+    isPort: boolean,
+    tod: TimeOfDay,
+    now: number
+  ): void {
+    const sc = Math.max(0.85, Math.min(1.65, r / 34));
+    const isDesertTown = this.isDesertSurrounded(q, row) || getHexTerrain(q, row) === 'desert';
+    const isNight = tod === 'night' || tod === 'dusk';
+
+    ctx.save();
+    ctx.translate(tx, ty);
+    ctx.fillStyle = 'rgba(8, 12, 20, 0.36)';
+    ctx.beginPath();
+    ctx.ellipse(0, 7 * sc, 16 * sc, 6 * sc, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (isDesertTown) {
+      ctx.fillStyle = '#c9a36b';
+      ctx.fillRect(-13 * sc, -5 * sc, 26 * sc, 12 * sc);
+      ctx.fillStyle = '#a37c46';
+      ctx.fillRect(-14 * sc, -9 * sc, 6 * sc, 16 * sc);
+      ctx.fillRect(8 * sc, -9 * sc, 6 * sc, 16 * sc);
+      ctx.fillStyle = '#2e8b94';
+      ctx.beginPath();
+      ctx.arc(0, -5 * sc, 7 * sc, Math.PI, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#ffd859';
+      ctx.fillRect(-1 * sc, -14 * sc, 2 * sc, 3 * sc);
+      ctx.fillStyle = isNight ? '#ffba52' : '#3a2716';
+      ctx.beginPath();
+      ctx.arc(0, 7 * sc, 3.2 * sc, Math.PI, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#ffd859';
+      ctx.lineWidth = 1.4;
+      ctx.strokeRect(-13 * sc, -5 * sc, 26 * sc, 12 * sc);
+    } else {
+      ctx.fillStyle = '#252c3b';
+      ctx.fillRect(-10 * sc, -6 * sc, 20 * sc, 13 * sc);
+      ctx.fillStyle = town.style === 'city' ? '#ffd859' : town.style === 'keep' ? '#b8c9e0' : '#d69954';
+      ctx.fillRect(-11 * sc, -10 * sc, 5.5 * sc, 6 * sc);
+      ctx.fillRect(-2.8 * sc, -12.5 * sc, 5.6 * sc, 8 * sc);
+      ctx.fillRect(5.5 * sc, -10 * sc, 5.5 * sc, 6 * sc);
+      if (isNight) {
+        ctx.fillStyle = '#ffcf66';
+        ctx.fillRect(-6 * sc, -2 * sc, 2.5 * sc, 3 * sc);
+        ctx.fillRect(3.5 * sc, -2 * sc, 2.5 * sc, 3 * sc);
+      }
+      if (isPort && sc >= 1.05) {
+        ctx.fillStyle = '#f5ecd4';
+        ctx.beginPath();
+        ctx.moveTo(13 * sc, 4 * sc);
+        ctx.lineTo(13 * sc, -8 * sc);
+        ctx.lineTo(20 * sc, 2 * sc);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.strokeStyle = '#ffd859';
+      ctx.lineWidth = 1.4;
+      ctx.strokeRect(-10 * sc, -6 * sc, 20 * sc, 13 * sc);
+    }
+    if (sc >= 1.1) {
+      const smokePhase = (now * 0.0007 + q * 0.4) % 1;
+      ctx.fillStyle = `rgba(230, 236, 245, ${(0.32 * (1 - smokePhase)).toFixed(2)})`;
+      ctx.beginPath();
+      ctx.arc((3 + Math.sin(now * 0.002 + q) * 3) * sc, (-13 - smokePhase * 12) * sc, (2.2 + smokePhase * 3) * sc, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  private drawPoiMarker(
+    ctx: CanvasRenderingContext2D,
+    poi: OverworldPoiDef,
+    px: number,
+    py: number,
+    r: number,
+    visited: boolean
+  ): void {
+    const isSeaIsland =
+      poi.kind === 'sea_smuggler_atoll' ||
+      poi.kind === 'sea_wyrm_wreck' ||
+      poi.kind === 'sea_storm_beacon' ||
+      poi.kind === 'sea_coral_vault';
+
+    if (isSeaIsland) {
+      ctx.save();
+      ctx.fillStyle = visited ? '#8a8268' : '#e0c67a';
+      ctx.beginPath();
+      ctx.ellipse(px, py + 2, r * 0.56, r * 0.34, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#62e5ff';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      ctx.fillStyle = visited ? '#4f6d52' : '#4fa357';
+      ctx.beginPath();
+      ctx.arc(px - 2, py, r * 0.22, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.font = `bold ${Math.max(10, Math.floor(r * 0.44))}px sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(
+        poi.kind === 'sea_storm_beacon'
+          ? '🗼'
+          : poi.kind === 'sea_wyrm_wreck'
+            ? '⚓'
+            : poi.kind === 'sea_coral_vault'
+              ? '💎'
+              : '🏴‍☠️',
+        px,
+        py - 3
+      );
+      ctx.restore();
+      return;
+    }
+
+    const sc = Math.max(0.85, Math.min(1.5, r / 38));
+    ctx.save();
+    ctx.translate(px, py);
+    if (r >= 38) {
+      // Evocative miniature POI silhouette in Expedition View!
+      ctx.fillStyle = 'rgba(10, 15, 24, 0.36)';
+      ctx.beginPath();
+      ctx.ellipse(0, 6 * sc, 10 * sc, 4 * sc, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      if (poi.kind === 'desert_oasis' || poi.kind === 'hot_springs') {
+        ctx.fillStyle = visited ? '#4f7a85' : '#38b5d6';
+        ctx.beginPath();
+        ctx.ellipse(0, 2 * sc, 10 * sc, 5 * sc, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#47944a';
+        ctx.beginPath();
+        ctx.arc(-8 * sc, -3 * sc, 4.5 * sc, 0, Math.PI * 2);
+        ctx.arc(8 * sc, -2 * sc, 4 * sc, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (poi.kind === 'standing_stones' || poi.kind === 'wayfarer_shrine') {
+        ctx.fillStyle = visited ? '#8c96a3' : '#e6d4a8';
+        ctx.fillRect(-7 * sc, -7 * sc, 3.5 * sc, 12 * sc);
+        ctx.fillRect(-1.5 * sc, -10 * sc, 4 * sc, 15 * sc);
+        ctx.fillRect(4.5 * sc, -6 * sc, 3.5 * sc, 11 * sc);
+      } else if (poi.kind === 'ruined_watchtower') {
+        ctx.fillStyle = visited ? '#7a808a' : '#c7b89c';
+        ctx.fillRect(-5 * sc, -11 * sc, 10 * sc, 16 * sc);
+        ctx.fillStyle = '#232833';
+        ctx.fillRect(-2 * sc, -6 * sc, 4 * sc, 4 * sc);
+      } else {
+        ctx.rotate(Math.PI / 4);
+        ctx.fillStyle = visited ? 'rgba(120, 145, 165, 0.72)' : '#62e5ff';
+        ctx.fillRect(-6 * sc, -6 * sc, 12 * sc, 12 * sc);
+        ctx.strokeStyle = '#111722';
+        ctx.lineWidth = 1.6;
+        ctx.strokeRect(-6 * sc, -6 * sc, 12 * sc, 12 * sc);
+      }
+      if (!visited) {
+        ctx.strokeStyle = '#62e5ff';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(0, 0, 13 * sc, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    } else {
+      ctx.rotate(Math.PI / 4);
+      ctx.fillStyle = visited ? 'rgba(120, 145, 165, 0.65)' : '#62e5ff';
+      ctx.fillRect(-5, -5, 10, 10);
+      ctx.strokeStyle = '#111722';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(-5, -5, 10, 10);
+    }
+    ctx.restore();
+  }
+
+  private drawAtmosphereAndLighting(
+    ctx: CanvasRenderingContext2D,
+    viewW: number,
+    viewH: number,
+    partyPx: number,
+    partyPy: number,
+    r: number,
+    tod: TimeOfDay,
+    weather: WeatherId,
+    season: string,
+    partyTerrain: HexTerrain,
+    now: number
+  ): void {
+    // 1. Time-of-Day atmosphere & Night lantern glow
+    ctx.save();
+    if (tod === 'dawn') {
+      ctx.fillStyle = 'rgba(255, 168, 102, 0.09)';
+      ctx.fillRect(0, 0, viewW, viewH);
+    } else if (tod === 'dusk') {
+      ctx.fillStyle = 'rgba(182, 86, 52, 0.14)';
+      ctx.fillRect(0, 0, viewW, viewH);
+    } else if (tod === 'night') {
+      const lanternFlicker = 1 + Math.sin(now * 0.011) * 0.04;
+      const glowR = Math.max(120, r * 3.4) * lanternFlicker;
+      const nightGrad = ctx.createRadialGradient(
+        partyPx,
+        partyPy,
+        r * 0.45,
+        partyPx,
+        partyPy,
+        glowR
+      );
+      nightGrad.addColorStop(0, 'rgba(255, 198, 104, 0.08)');
+      nightGrad.addColorStop(0.45, 'rgba(14, 24, 52, 0.24)');
+      nightGrad.addColorStop(1, 'rgba(8, 13, 28, 0.44)');
+      ctx.fillStyle = nightGrad;
+      ctx.fillRect(0, 0, viewW, viewH);
+    }
+    ctx.restore();
+
+    // 2. Ambient Weather & Biome Particles (Desert sand wisps, rain, snow, seasonal motes)
+    ctx.save();
+    const isDesert = partyTerrain === 'desert';
+    if (weather === 'rain') {
+      ctx.strokeStyle = 'rgba(166, 214, 255, 0.34)';
+      ctx.lineWidth = 1.2;
+      for (let i = 0; i < 36; i++) {
+        const rx = (((i * 97 + now * 0.18) % (viewW + 40)) + viewW + 40) % (viewW + 40) - 20;
+        const ry = (((i * 61 + now * 0.42) % (viewH + 30)) + viewH + 30) % (viewH + 30) - 15;
+        ctx.beginPath();
+        ctx.moveTo(rx, ry);
+        ctx.lineTo(rx - 5, ry + 12);
+        ctx.stroke();
+      }
+    } else if (weather === 'blizzard') {
+      ctx.fillStyle = 'rgba(235, 246, 255, 0.65)';
+      for (let i = 0; i < 34; i++) {
+        const sx = (((i * 89 + now * 0.08 + Math.sin(now * 0.002 + i) * 20) % viewW) + viewW) % viewW;
+        const sy = (((i * 67 + now * 0.07) % viewH) + viewH) % viewH;
+        ctx.fillRect(Math.round(sx), Math.round(sy), 2.5, 2.5);
+      }
+    } else if (isDesert || weather === 'heatwave') {
+      // Drifting golden wind-blown sand streaks across the frontier
+      const count = weather === 'heatwave' ? 24 : 16;
+      for (let i = 0; i < count; i++) {
+        const sx = (((i * 131 + now * 0.095) % (viewW + 80)) + viewW + 80) % (viewW + 80) - 40;
+        const sy = (((i * 73 + Math.sin(now * 0.0018 + i) * 18) % viewH) + viewH) % viewH;
+        const len = 16 + (i % 4) * 9;
+        ctx.strokeStyle = `rgba(246, 214, 146, ${(0.16 + (i % 3) * 0.07).toFixed(2)})`;
+        ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(sx + len, sy + 2.5);
+        ctx.stroke();
+      }
+    } else if (season === 'autumn') {
+      for (let i = 0; i < 16; i++) {
+        const lx = (((i * 113 + now * 0.018 + Math.sin(now * 0.002 + i) * 24) % viewW) + viewW) % viewW;
+        const ly = (((i * 79 + now * 0.022) % viewH) + viewH) % viewH;
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(232, 146, 52, 0.55)' : 'rgba(208, 86, 48, 0.5)';
+        ctx.fillRect(Math.round(lx), Math.round(ly), 3, 2);
+      }
+    } else if (season === 'summer') {
+      for (let i = 0; i < 14; i++) {
+        const pulse = 0.25 + 0.55 * Math.abs(Math.sin(now * 0.003 + i * 1.4));
+        const fx = (((i * 137 + Math.sin(now * 0.001 + i) * 28) % viewW) + viewW) % viewW;
+        const fy = (((i * 97 + Math.cos(now * 0.0012 + i) * 20) % viewH) + viewH) % viewH;
+        ctx.fillStyle = `rgba(255, 236, 130, ${pulse.toFixed(2)})`;
+        ctx.fillRect(Math.round(fx), Math.round(fy), 2, 2);
+      }
+    } else if (season === 'spring') {
+      for (let i = 0; i < 14; i++) {
+        const bx = (((i * 127 + now * 0.014 + Math.sin(now * 0.0018 + i) * 22) % viewW) + viewW) % viewW;
+        const by = (((i * 89 + now * 0.016) % viewH) + viewH) % viewH;
+        ctx.fillStyle = 'rgba(255, 206, 226, 0.52)';
+        ctx.fillRect(Math.round(bx), Math.round(by), 2, 2);
+      }
+    }
+    ctx.restore();
   }
 
   public render(
@@ -372,59 +868,86 @@ export class OverworldRenderer {
     const world = controller.state.world;
     const cal = getCalendarDate(world.day);
     const now = performance.now();
-    const { r, ox, oy } = this.computeLayout(viewW, viewH, ow.partyHex);
+    const { r, ox, oy } = this.computeLayout(viewW, viewH, ow.partyHex, now);
 
-    // Rich antique maritime parchment-slate background
-    const bgGrad = ctx.createRadialGradient(viewW / 2, viewH / 2, 40, viewW / 2, viewH / 2, Math.max(viewW, viewH) * 0.72);
-    bgGrad.addColorStop(0, '#182436');
-    bgGrad.addColorStop(1, '#0b111c');
+    const bgGrad = ctx.createRadialGradient(viewW / 2, viewH / 2, 40, viewW / 2, viewH / 2, Math.max(viewW, viewH) * 0.78);
+    bgGrad.addColorStop(0, '#16202e');
+    bgGrad.addColorStop(1, '#090e17');
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, viewW, viewH);
-
-    // Title Banner (desktop only — on mobile the top bar already displays Hex Atlas & date)
-    if (viewW > 640) {
-      ctx.fillStyle = '#f2d38a';
-      ctx.font = 'bold 14px monospace';
-      ctx.textAlign = 'center';
-      ctx.fillText(
-        `THE ${world.regionName.toUpperCase()} — HEXCRAWL ATLAS (${cal.seasonIcon} ${cal.formattedDate})`,
-        viewW / 2,
-        20,
-        viewW - 24
-      );
-    }
 
     const exploredSet = new Set(ow.exploredHexes);
     const discoveredSet = new Set(ow.discoveredDungeons);
     const visitedPoiSet = new Set(ow.visitedPois);
     const hoverHex = hoverPos ? this.screenToHex(hoverPos.x, hoverPos.y) : null;
 
-    // 1. Draw all Hexes + Fog of War
-    for (let row = 0; row < OVERWORLD_HEIGHT; row++) {
-      for (let col = 0; col < OVERWORLD_WIDTH; col++) {
+    const partyTerrain = getHexTerrain(ow.partyHex.q, ow.partyHex.r);
+    const activeSightRadius = partyTerrain === 'hills' ? 3 : 2;
+    const mapH = getOverworldHeight();
+    const mapW = getOverworldWidth();
+
+    // 1. Draw visible & explored Hexes (with viewport culling for crisp 60fps on larger maps!)
+    const unchartedFrontierHexes: Array<{ cx: number; cy: number; col: number; row: number }> = [];
+    for (let row = 0; row < mapH; row++) {
+      for (let col = 0; col < mapW; col++) {
         const { x: cx, y: cy } = this.hexToPixel(col, row, r, ox, oy);
+        if (cx < -r * 2.2 || cx > viewW + r * 2.2 || cy < -r * 2.2 || cy > viewH + r * 2.2) {
+          continue;
+        }
         const k = hexKey(col, row);
         const isExplored = exploredSet.has(k);
         const terrain = getHexTerrain(col, row);
 
         if (isExplored || terrain === 'deep_sea') {
           this.drawTerrainArt(ctx, terrain, cx, cy, r, col, row, cal.season, now);
+
+          const distFromParty = hexDistance(ow.partyHex.q, ow.partyHex.r, col, row);
+          if (distFromParty > activeSightRadius && terrain !== 'deep_sea') {
+            this.traceHexPath(ctx, cx, cy, r + 0.3);
+            ctx.fillStyle = 'rgba(14, 19, 28, 0.30)';
+            ctx.fill();
+          }
         } else {
-          // Fog of War — uncharted parchment clouds
-          this.traceHexPath(ctx, cx, cy, r - 0.5);
-          ctx.fillStyle = '#151c29';
-          ctx.fill();
-          ctx.strokeStyle = 'rgba(130, 150, 185, 0.16)';
-          ctx.lineWidth = 1;
-          ctx.stroke();
-          if ((col + row) % 3 === 0) {
-            ctx.fillStyle = 'rgba(170, 188, 220, 0.08)';
-            ctx.font = 'bold 10px monospace';
-            ctx.textAlign = 'center';
-            ctx.fillText('?', cx, cy + 3);
+          // Tier 3 Fog of War: Soft uncharted frontier (no harsh '?' grid spam!)
+          const hasExploredNeighbor = getHexNeighbors(col, row).some((nb) =>
+            exploredSet.has(hexKey(nb.q, nb.r))
+          );
+          if (hasExploredNeighbor) {
+            unchartedFrontierHexes.push({ cx, cy, col, row });
           }
         }
       }
+    }
+
+    if (unchartedFrontierHexes.length > 0) {
+      ctx.save();
+      for (const f of unchartedFrontierHexes) {
+        const drift = Math.sin(now * 0.0008 + f.col * 0.9 + f.row * 1.3) * (r * 0.08);
+        const mistGrad = ctx.createRadialGradient(f.cx + drift, f.cy, r * 0.15, f.cx + drift, f.cy, r * 1.25);
+        mistGrad.addColorStop(0, 'rgba(24, 32, 46, 0.62)');
+        mistGrad.addColorStop(0.55, 'rgba(16, 22, 34, 0.36)');
+        mistGrad.addColorStop(1, 'rgba(10, 15, 24, 0)');
+        ctx.fillStyle = mistGrad;
+        ctx.beginPath();
+        ctx.arc(f.cx + drift, f.cy, r * 1.25, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    if (this.trailMarks.length > 0) {
+      ctx.save();
+      for (const m of this.trailMarks) {
+        const age = (now - m.bornAt) / 4200;
+        const alpha = Math.max(0, 0.55 * (1 - age));
+        const mx = ox + m.u * r;
+        const my = oy + m.v * r;
+        ctx.fillStyle = `rgba(245, 222, 166, ${alpha.toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(mx, my + 3, Math.max(1.8, r * 0.065), 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
     }
 
     const rationStatus = controller.getOverworldRationStatus();
@@ -460,16 +983,10 @@ export class OverworldRenderer {
         estDays > rationStatus.daysLeft + 0.5;
       const routeLowFood = !routeOutOfFood && estDays > rationStatus.daysLeft;
       const pathStroke = routeOutOfFood
-        ? activePath.length > 0
-          ? '#ff5b5b'
-          : 'rgba(255, 96, 96, 0.88)'
+        ? activePath.length > 0 ? '#ff5b5b' : 'rgba(255, 96, 96, 0.88)'
         : routeLowFood
-          ? activePath.length > 0
-            ? '#ffae42'
-            : 'rgba(255, 174, 66, 0.85)'
-          : activePath.length > 0
-            ? '#ffd859'
-            : 'rgba(255, 224, 118, 0.78)';
+          ? activePath.length > 0 ? '#ffae42' : 'rgba(255, 174, 66, 0.85)'
+          : activePath.length > 0 ? '#ffd859' : 'rgba(255, 224, 118, 0.82)';
       const pillColor = routeOutOfFood ? '#ff6464' : routeLowFood ? '#ffae42' : '#ffd859';
       const pillText = routeOutOfFood
         ? `${estDays.toFixed(1)}d · ⚠ NO FOOD!`
@@ -479,10 +996,13 @@ export class OverworldRenderer {
 
       ctx.save();
       ctx.strokeStyle = pathStroke;
-      ctx.lineWidth = 3;
-      ctx.setLineDash([6, 5]);
+      ctx.lineWidth = r >= 44 ? 3.6 : 2.8;
+      ctx.setLineDash([7, 5]);
       ctx.beginPath();
-      const startP = this.hexToPixel(ow.partyHex.q, ow.partyHex.r, r, ox, oy);
+      const startP = {
+        x: ox + (this.partyVisU ?? 0) * r,
+        y: oy + (this.partyVisV ?? 0) * r,
+      };
       ctx.moveTo(startP.x, startP.y);
       for (const step of previewPath) {
         const sp = this.hexToPixel(step.q, step.r, r, ox, oy);
@@ -490,91 +1010,44 @@ export class OverworldRenderer {
       }
       ctx.stroke();
       ctx.setLineDash([]);
-      const endP = this.hexToPixel(
-        previewPath[previewPath.length - 1].q,
-        previewPath[previewPath.length - 1].r,
-        r,
-        ox,
-        oy
-      );
-      ctx.font = 'bold 10px monospace';
-      const pillW = Math.max(40, ctx.measureText(pillText).width + 12);
+      const endP = this.hexToPixel(previewPath[previewPath.length - 1].q, previewPath[previewPath.length - 1].r, r, ox, oy);
+      ctx.font = 'bold 10.5px monospace';
+      const pillW = Math.max(44, ctx.measureText(pillText).width + 12);
       const pillX = Math.max(4, Math.min(viewW - pillW - 4, endP.x - pillW / 2));
-      const pillY = Math.max(4, endP.y - r - 14);
+      const pillY = Math.max(4, endP.y - r * 0.85 - 14);
       ctx.fillStyle = 'rgba(12, 17, 26, 0.92)';
-      ctx.fillRect(pillX, pillY, pillW, 15);
+      ctx.fillRect(pillX, pillY, pillW, 16);
       ctx.strokeStyle = pillColor;
       ctx.lineWidth = 1.2;
-      ctx.strokeRect(pillX, pillY, pillW, 15);
+      ctx.strokeRect(pillX, pillY, pillW, 16);
       ctx.fillStyle = pillColor;
       ctx.textAlign = 'center';
-      ctx.fillText(pillText, pillX + pillW / 2, pillY + 11);
+      ctx.fillText(pillText, pillX + pillW / 2, pillY + 11.5);
       ctx.restore();
     }
 
-    // 3. Hover Hex Highlight
     if (hoverHex) {
       const hc = this.hexToPixel(hoverHex.q, hoverHex.r, r, ox, oy);
-      const passable = isHexPassable(hoverHex.q, hoverHex.r, Boolean(ow.hasBoat));
+      const passable = isHexPassable(hoverHex.q, hoverHex.r, Boolean(ow.hasBoat), Boolean(ow.hasSloop));
       this.traceHexPath(ctx, hc.x, hc.y, r - 1.5);
-      ctx.strokeStyle = passable ? '#ffd859' : '#ff5c5c';
-      ctx.lineWidth = 2.2;
+      ctx.strokeStyle = passable ? 'rgba(255, 216, 89, 0.92)' : 'rgba(255, 92, 92, 0.88)';
+      ctx.lineWidth = r >= 44 ? 2.6 : 2.0;
       ctx.stroke();
     }
 
     // 4. Discovered Wilderness POIs
-    for (const poi of OVERWORLD_POIS) {
+    for (const poi of getOverworldPois()) {
       if (!exploredSet.has(hexKey(poi.q, poi.r))) continue;
       const visited = visitedPoiSet.has(poi.id);
       const { x: px, y: py } = this.hexToPixel(poi.q, poi.r, r, ox, oy);
-      const isSeaIsland =
-        poi.kind === 'sea_smuggler_atoll' ||
-        poi.kind === 'sea_wyrm_wreck' ||
-        poi.kind === 'sea_storm_beacon' ||
-        poi.kind === 'sea_coral_vault';
-      if (isSeaIsland) {
-        // Sandy atoll / reef island silhouette rising out of the Sea of Dread!
-        ctx.save();
-        ctx.fillStyle = visited ? '#8a8268' : '#e0c67a';
-        ctx.beginPath();
-        ctx.ellipse(px, py + 2, r * 0.56, r * 0.34, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.strokeStyle = '#62e5ff';
-        ctx.lineWidth = 1.2;
-        ctx.stroke();
-        ctx.fillStyle = visited ? '#4f6d52' : '#4fa357';
-        ctx.beginPath();
-        ctx.arc(px - 2, py, r * 0.22, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.font = `bold ${Math.max(10, Math.floor(r * 0.48))}px sans-serif`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(
-          poi.kind === 'sea_storm_beacon'
-            ? '🗼'
-            : poi.kind === 'sea_wyrm_wreck'
-              ? '⚓'
-              : poi.kind === 'sea_coral_vault'
-                ? '💎'
-                : '🏴‍☠️',
-          px,
-          py - 3
-        );
-        ctx.restore();
-      } else {
-        ctx.save();
-        ctx.translate(px, py);
-        ctx.rotate(Math.PI / 4);
-        ctx.fillStyle = visited ? 'rgba(120, 145, 165, 0.65)' : '#62e5ff';
-        ctx.fillRect(-5, -5, 10, 10);
-        ctx.strokeStyle = '#111722';
-        ctx.lineWidth = 1.5;
-        ctx.strokeRect(-5, -5, 10, 10);
-        ctx.restore();
+      this.drawPoiMarker(ctx, poi, px, py, r, visited);
+      const hovered = hoverHex?.q === poi.q && hoverHex?.r === poi.r;
+      if (hovered || (r >= 52 && !visited && hexDistance(ow.partyHex.q, ow.partyHex.r, poi.q, poi.r) <= activeSightRadius)) {
+        this.drawPill(ctx, px, py + r * 0.56, poi.name, visited ? '#9fb4c8' : '#62e5ff');
       }
     }
 
-    // Precompute active/ready quest markers for Dungeons and Towns on the World Map!
+    // Precompute active/ready quest markers for Dungeons and Towns
     const allWorldQuests = Object.values(world.quests);
     const activeQuestDungeonIds = new Set<string>();
     const readyQuestTownIds = new Set<string>();
@@ -583,7 +1056,7 @@ export class OverworldRenderer {
       if (q.status === 'completed') {
         readyQuestTownIds.add(q.townId);
       } else if (q.status === 'active') {
-        if (q.dungeonId && DUNGEON_HEXES[q.dungeonId]) {
+        if (q.dungeonId && getDungeonHexes()[q.dungeonId]) {
           activeQuestDungeonIds.add(q.dungeonId);
         } else {
           activeInTownQuestTownIds.add(q.townId);
@@ -592,7 +1065,7 @@ export class OverworldRenderer {
     }
 
     // 5. Discovered Dungeons
-    for (const [did, pos] of Object.entries(DUNGEON_HEXES)) {
+    for (const [did, pos] of Object.entries(getDungeonHexes())) {
       if (!discoveredSet.has(did)) continue;
       const d = world.dungeons[did];
       if (!d) continue;
@@ -600,45 +1073,63 @@ export class OverworldRenderer {
       const isPacified = Boolean(d.bossDefeated);
       const highThreat = !isPacified && (d.threat ?? 0) >= 60;
       const hasActiveQuest = activeQuestDungeonIds.has(did);
+      const isDesertTomb = getHexTerrain(pos.q, pos.r) === 'desert' || this.isDesertSurrounded(pos.q, pos.r);
 
       if (hasActiveQuest) {
         const qPulse = 0.55 + 0.4 * Math.sin(now * 0.008 + pos.q);
         ctx.strokeStyle = `rgba(255, 216, 89, ${qPulse.toFixed(2)})`;
-        ctx.lineWidth = 2.5;
+        ctx.lineWidth = 2.6;
         ctx.beginPath();
-        ctx.arc(dx, dy, r * 0.64, 0, Math.PI * 2);
+        ctx.arc(dx, dy, r * 0.54, 0, Math.PI * 2);
         ctx.stroke();
       } else if (highThreat) {
         const pulse = 0.4 + 0.35 * Math.sin(now * 0.008);
         ctx.strokeStyle = `rgba(255, 86, 86, ${pulse.toFixed(2)})`;
-        ctx.lineWidth = 2;
+        ctx.lineWidth = 2.2;
         ctx.beginPath();
-        ctx.arc(dx, dy, r * 0.56, 0, Math.PI * 2);
+        ctx.arc(dx, dy, r * 0.50, 0, Math.PI * 2);
         ctx.stroke();
       }
 
-      // Dungeon entrance arch icon
-      ctx.fillStyle = '#141923';
-      ctx.beginPath();
-      ctx.arc(dx, dy + 2, r * 0.36, Math.PI, 0);
-      ctx.lineTo(dx + r * 0.36, dy + r * 0.32);
-      ctx.lineTo(dx - r * 0.36, dy + r * 0.32);
-      ctx.closePath();
-      ctx.fill();
-      ctx.strokeStyle = hasActiveQuest ? '#ffd859' : isPacified ? '#66e088' : '#ff6b57';
-      ctx.lineWidth = 2;
-      ctx.stroke();
+      const archR = Math.max(9, Math.min(22, r * 0.34));
+      if (isDesertTomb && r >= 36) {
+        // Sandstone pylon tomb facade!
+        ctx.fillStyle = '#b58d52';
+        ctx.beginPath();
+        ctx.moveTo(dx - archR * 1.25, dy + archR * 0.85);
+        ctx.lineTo(dx - archR * 0.9, dy - archR * 0.95);
+        ctx.lineTo(dx + archR * 0.9, dy - archR * 0.95);
+        ctx.lineTo(dx + archR * 1.25, dy + archR * 0.85);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = hasActiveQuest ? '#ffd859' : isPacified ? '#66e088' : '#ff6b57';
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+        ctx.fillStyle = '#141923';
+        ctx.fillRect(dx - archR * 0.42, dy - archR * 0.25, archR * 0.84, archR * 1.1);
+      } else {
+        ctx.fillStyle = '#141923';
+        ctx.beginPath();
+        ctx.arc(dx, dy + 2, archR, Math.PI, 0);
+        ctx.lineTo(dx + archR, dy + archR * 0.85);
+        ctx.lineTo(dx - archR, dy + archR * 0.85);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = hasActiveQuest ? '#ffd859' : isPacified ? '#66e088' : '#ff6b57';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
 
       ctx.fillStyle = isPacified ? '#66e088' : '#ffb8a8';
-      ctx.font = 'bold 9px monospace';
+      ctx.font = `bold ${r >= 44 ? 12 : 9}px monospace`;
       ctx.textAlign = 'center';
-      ctx.fillText(isPacified ? '✓' : '⚔', dx, dy + 5);
+      ctx.fillText(isPacified ? '✓' : '⚔', dx, dy + (r >= 44 ? 6 : 5));
 
       if (hasActiveQuest) {
         const bob = Math.round(Math.sin(now * 0.007 + pos.q) * 1.5);
         ctx.fillStyle = '#101622';
         ctx.beginPath();
-        ctx.arc(dx + r * 0.36, dy - r * 0.38 + bob, 7, 0, Math.PI * 2);
+        ctx.arc(dx + archR * 0.95, dy - archR * 0.9 + bob, 7.5, 0, Math.PI * 2);
         ctx.fill();
         ctx.strokeStyle = '#ffd859';
         ctx.lineWidth = 1.5;
@@ -646,27 +1137,27 @@ export class OverworldRenderer {
         ctx.fillStyle = '#ffd859';
         ctx.font = 'bold 10px monospace';
         ctx.textAlign = 'center';
-        ctx.fillText('★', dx + r * 0.36, dy - r * 0.38 + 3.5 + bob);
+        ctx.fillText('★', dx + archR * 0.95, dy - archR * 0.9 + 3.5 + bob);
       }
 
       const hovered = hoverHex?.q === pos.q && hoverHex?.r === pos.r;
       const partyHere = ow.partyHex.q === pos.q && ow.partyHex.r === pos.r;
-      if (hovered || partyHere || (hasActiveQuest && r >= 22)) {
-        this.drawPill(ctx, dx, dy + r * 0.72, d.name, hasActiveQuest ? '#ffd859' : isPacified ? '#66e088' : '#ffb8a8');
+      if (hovered || partyHere || r >= 44 || (hasActiveQuest && r >= 22)) {
+        this.drawPill(ctx, dx, dy + Math.max(18, r * 0.60), d.name, hasActiveQuest ? '#ffd859' : isPacified ? '#66e088' : '#ffb8a8');
       }
     }
 
-    // 5c. Active Weathered Treasure Map "X Marks the Spot" Beacons!
+    // 5c. Active Weathered Treasure Map "X Marks the Spot" Beacons
     const foundMaps = ow.foundTreasureMaps ?? [];
     const dugMaps = ow.dugTreasureMaps ?? [];
-    for (const tm of OVERWORLD_TREASURE_MAPS) {
+    for (const tm of getActiveTreasureMaps()) {
       if (!foundMaps.includes(tm.id) || dugMaps.includes(tm.id)) continue;
       const { x: tx, y: ty } = this.hexToPixel(tm.q, tm.r, r, ox, oy);
       const pulse = 0.65 + 0.35 * Math.sin(now * 0.009 + tm.q);
       ctx.save();
       ctx.strokeStyle = `rgba(255, 216, 89, ${pulse.toFixed(2)})`;
-      ctx.lineWidth = 2.6;
-      const sz = r * 0.36;
+      ctx.lineWidth = 2.8;
+      const sz = Math.min(20, r * 0.34);
       ctx.beginPath();
       ctx.moveTo(tx - sz, ty - sz);
       ctx.lineTo(tx + sz, ty + sz);
@@ -676,36 +1167,36 @@ export class OverworldRenderer {
       ctx.restore();
     }
 
-    // 5d. EX-2 Surveyed Uncharted Micro-Landmarks (subtle compass cairn marker + hover label)
+    // 5d. Surveyed Uncharted Micro-Landmarks
     for (const lm of ow.surveyedLandmarks ?? []) {
       const { x: lx, y: ly } = this.hexToPixel(lm.q, lm.r, r, ox, oy);
       ctx.save();
       ctx.fillStyle = 'rgba(14, 22, 34, 0.85)';
       ctx.beginPath();
-      ctx.arc(lx, ly + 2, 6, 0, Math.PI * 2);
+      ctx.arc(lx, ly + 2, 6.5, 0, Math.PI * 2);
       ctx.fill();
       ctx.strokeStyle = '#9ef2b4';
       ctx.lineWidth = 1.4;
       ctx.stroke();
       ctx.fillStyle = '#9ef2b4';
-      ctx.font = 'bold 8px monospace';
+      ctx.font = 'bold 8.5px monospace';
       ctx.textAlign = 'center';
       ctx.fillText('✦', lx, ly + 5);
       const hovered = hoverHex?.q === lm.q && hoverHex?.r === lm.r;
       if (hovered) {
-        this.drawPill(ctx, lx, ly - r * 0.68, lm.name, '#9ef2b4');
+        this.drawPill(ctx, lx, ly - r * 0.56, lm.name, '#9ef2b4');
       }
       ctx.restore();
     }
 
-    // 5e. EX-2 Custom Player Map Pins (colored note badge + label on hover)
+    // 5e. Custom Player Map Pins
     for (const pin of ow.mapPins ?? []) {
       const { x: pxPin, y: pyPin } = this.hexToPixel(pin.q, pin.r, r, ox, oy);
       const pm = MAP_PIN_META[pin.icon] ?? MAP_PIN_META.star;
       ctx.save();
       ctx.fillStyle = '#101622';
       ctx.beginPath();
-      ctx.arc(pxPin - r * 0.36, pyPin - r * 0.34, 7.5, 0, Math.PI * 2);
+      ctx.arc(pxPin - r * 0.32, pyPin - r * 0.32, 8, 0, Math.PI * 2);
       ctx.fill();
       ctx.strokeStyle = pm.color;
       ctx.lineWidth = 1.6;
@@ -713,17 +1204,20 @@ export class OverworldRenderer {
       ctx.fillStyle = pm.color;
       ctx.font = 'bold 10px monospace';
       ctx.textAlign = 'center';
-      ctx.fillText(pm.glyph, pxPin - r * 0.36, pyPin - r * 0.34 + 3.5);
+      ctx.fillText(pm.glyph, pxPin - r * 0.32, pyPin - r * 0.32 + 3.5);
       const hovered = hoverHex?.q === pin.q && hoverHex?.r === pin.r;
-      if (hovered) {
-        this.drawPill(ctx, pxPin, pyPin - r * 0.78, `📌 ${pin.label}`, pm.color);
+      if (hovered || r >= 54) {
+        this.drawPill(ctx, pxPin, pyPin - r * 0.64, `📌 ${pin.label}`, pm.color);
       }
       ctx.restore();
     }
 
-    // 5b. Living World Roamers (Wandering Tinker, Marching Raiders, Monster Bounties, Rival Bands)
+    // 5b. Living World Roamers (full crispness inside active sight, faint rumor silhouette in distant explored territory!)
     for (const rm of ow.roamers ?? []) {
       if (rm.resolved) continue;
+      const dist = hexDistance(ow.partyHex.q, ow.partyHex.r, rm.q, rm.r);
+      const inSight = dist <= activeSightRadius + 1;
+      if (!inSight && !exploredSet.has(hexKey(rm.q, rm.r))) continue;
       const { x: rx, y: ry } = this.hexToPixel(rm.q, rm.r, r, ox, oy);
       const pulse = 0.55 + 0.4 * Math.sin(now * 0.008 + rm.q);
       const color =
@@ -743,35 +1237,35 @@ export class OverworldRenderer {
               ? '🛒'
               : '⚑';
       ctx.save();
+      ctx.globalAlpha = inSight ? 1 : 0.58;
       ctx.strokeStyle = color;
-      ctx.globalAlpha = pulse;
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.arc(rx, ry, r * 0.56, 0, Math.PI * 2);
+      ctx.arc(rx, ry, Math.min(24, r * 0.46) * (0.94 + pulse * 0.08), 0, Math.PI * 2);
       ctx.stroke();
-      ctx.globalAlpha = 1;
       ctx.fillStyle = 'rgba(14, 18, 28, 0.92)';
       ctx.beginPath();
-      ctx.arc(rx, ry, r * 0.36, 0, Math.PI * 2);
+      ctx.arc(rx, ry, Math.min(16, r * 0.32), 0, Math.PI * 2);
       ctx.fill();
       ctx.strokeStyle = color;
       ctx.lineWidth = 1.5;
       ctx.stroke();
       ctx.fillStyle = color;
-      ctx.font = 'bold 11px monospace';
+      ctx.font = `bold ${r >= 44 ? 13 : 11}px monospace`;
       ctx.textAlign = 'center';
-      ctx.fillText(icon, rx, ry + 4);
+      ctx.fillText(icon, rx, ry + 4.5);
       const hovered = hoverHex?.q === rm.q && hoverHex?.r === rm.r;
-      if (hovered || (ow.partyHex.q === rm.q && ow.partyHex.r === rm.r)) {
-        this.drawPill(ctx, rx, ry - r * 0.72, rm.name, color);
+      if (hovered || (ow.partyHex.q === rm.q && ow.partyHex.r === rm.r) || (inSight && r >= 52)) {
+        this.drawPill(ctx, rx, ry - Math.max(18, r * 0.56), rm.name, color);
       }
       ctx.restore();
     }
 
     // 6. Towns & Caravan Destination Beacon
-    for (const [tid, pos] of Object.entries(TOWN_HEXES)) {
+    for (const [tid, pos] of Object.entries(getTownHexes())) {
       const town = world.towns[tid];
       if (!town) continue;
+      if (!exploredSet.has(hexKey(pos.q, pos.r))) continue;
       const { x: tx, y: ty } = this.hexToPixel(pos.q, pos.r, r, ox, oy);
       const isCaravanGoal = ow.activeCaravan?.toTownId === tid;
 
@@ -780,29 +1274,22 @@ export class OverworldRenderer {
         ctx.strokeStyle = `rgba(114, 255, 160, ${pulse.toFixed(2)})`;
         ctx.lineWidth = 3;
         ctx.beginPath();
-        ctx.arc(tx, ty, r * 0.72, 0, Math.PI * 2);
+        ctx.arc(tx, ty, Math.min(34, r * 0.62), 0, Math.PI * 2);
         ctx.stroke();
       }
 
-      // Keep / City / Village turret icon
-      ctx.fillStyle = '#252c3b';
-      ctx.fillRect(tx - 9, ty - 6, 18, 13);
-      ctx.fillStyle = town.style === 'city' ? '#ffd859' : town.style === 'keep' ? '#b8c9e0' : '#d69954';
-      ctx.fillRect(tx - 10, ty - 9, 5, 5);
-      ctx.fillRect(tx - 2.5, ty - 11, 5, 7);
-      ctx.fillRect(tx + 5, ty - 9, 5, 5);
-      ctx.strokeStyle = '#ffd859';
-      ctx.lineWidth = 1.5;
-      ctx.strokeRect(tx - 9, ty - 6, 18, 13);
+      this.drawTownLandmark(ctx, tx, ty, r, town, pos.q, pos.r, Boolean(pos.isPort), world.timeOfDay ?? 'day', now);
 
       const hasTurnIn = readyQuestTownIds.has(tid);
       const hasLocalQuest = activeInTownQuestTownIds.has(tid);
       if (hasTurnIn || hasLocalQuest) {
         const bob = Math.round(Math.sin(now * 0.007 + pos.q) * 1.5);
         const badgeColor = hasTurnIn ? '#69e38a' : '#ffd859';
+        const bx = tx + Math.max(13, r * 0.34);
+        const by = ty - Math.max(12, r * 0.30) + bob;
         ctx.fillStyle = '#101622';
         ctx.beginPath();
-        ctx.arc(tx + 12, ty - 11 + bob, 7.5, 0, Math.PI * 2);
+        ctx.arc(bx, by, 8, 0, Math.PI * 2);
         ctx.fill();
         ctx.strokeStyle = badgeColor;
         ctx.lineWidth = 1.6;
@@ -810,67 +1297,75 @@ export class OverworldRenderer {
         ctx.fillStyle = badgeColor;
         ctx.font = 'bold 11px monospace';
         ctx.textAlign = 'center';
-        ctx.fillText(hasTurnIn ? '?' : '★', tx + 12, ty - 7.5 + bob);
+        ctx.fillText(hasTurnIn ? '?' : '★', bx, by + 3.5);
       }
 
       const portMark = pos.isPort ? ' ⚓' : '';
       this.drawPill(
         ctx,
         tx,
-        ty + r * 0.74,
+        ty + Math.max(18, r * 0.58),
         `${town.name}${portMark}`,
         isCaravanGoal ? '#7dffb2' : '#ffd859'
       );
     }
 
-    // 6b. Parked Expedition Cart / Wagon Marker (when unhitched on a hex or shore)
+    // 6b. Parked Expedition Cart / Wagon Marker
     const expCart = controller.state.cart;
     if (expCart && !expCart.attached && expCart.parkedHex) {
       const { x: cx, y: cy } = this.hexToPixel(expCart.parkedHex.q, expCart.parkedHex.r, r, ox, oy);
       ctx.save();
+      const offX = cx + Math.min(26, r * 0.42);
+      const offY = cy + Math.min(18, r * 0.25);
       ctx.fillStyle = 'rgba(18, 24, 38, 0.92)';
       ctx.beginPath();
-      ctx.arc(cx + r * 0.42, cy + r * 0.25, 10, 0, Math.PI * 2);
+      ctx.arc(offX, offY, 10, 0, Math.PI * 2);
       ctx.fill();
       ctx.strokeStyle = '#ffae42';
       ctx.lineWidth = 2;
       ctx.stroke();
       ctx.fillStyle = expCart.tier === 'ironbound_wagon' ? '#f0e6ce' : '#c9883a';
-      ctx.fillRect(cx + r * 0.42 - 5, cy + r * 0.25 - 4, 10, 6);
+      ctx.fillRect(offX - 5, offY - 4, 10, 6);
       ctx.fillStyle = '#5a3618';
-      ctx.fillRect(cx + r * 0.42 - 4, cy + r * 0.25 + 2, 3, 3);
-      ctx.fillRect(cx + r * 0.42 + 1, cy + r * 0.25 + 2, 3, 3);
+      ctx.fillRect(offX - 4, offY + 2, 3, 3);
+      ctx.fillRect(offX + 1, offY + 2, 3, 3);
       this.drawPill(
         ctx,
-        cx + r * 0.42,
-        cy + r * 0.25 + 16,
+        offX,
+        offY + 16,
         expCart.tier === 'ironbound_wagon' ? 'PARKED WAGON' : 'PARKED CART',
         '#ffae42'
       );
       ctx.restore();
     }
 
-    // 7. Party Token (with Boat/Sloop hull, animated water wake ripples, Cart badge, or Caravan flag!)
-    const { x: px, y: py } = this.hexToPixel(ow.partyHex.q, ow.partyHex.r, r, ox, oy);
-    const partyTerrain = getHexTerrain(ow.partyHex.q, ow.partyHex.r);
+    // 7. Gliding Party Token (with Boat/Sloop hull, wake ripples, Cart badge, & Food alerts!)
+    const px = ox + (this.partyVisU ?? 0) * r;
+    const py = oy + (this.partyVisV ?? 0) * r;
     const onWater = partyTerrain === 'river' || partyTerrain === 'coast' || partyTerrain === 'deep_sea';
-    const bob = Math.sin(now * 0.007) * 2;
+    const bob = Math.sin(now * 0.007) * (r >= 44 ? 2.4 : 1.8);
     const atlas = getSpriteAtlas();
     const leader = controller.getLeader();
     const spKey: SpriteKey =
       leader?.kind === 'hero' && leader.heroClass ? leader.heroClass : 'fighter';
 
+    const tokenR = Math.max(13, Math.min(26, r * 0.44));
     ctx.save();
     if (onWater) {
-      // Animated expanding sea-wake ripples beneath Skiff / Coastal Sloop!
       const wakePhase = (now * 0.0014) % 1;
       ctx.strokeStyle = `rgba(142, 232, 255, ${(0.65 * (1 - wakePhase)).toFixed(2)})`;
       ctx.lineWidth = 1.6;
       ctx.beginPath();
-      ctx.ellipse(px, py + 7, r * (0.45 + wakePhase * 0.45), r * (0.2 + wakePhase * 0.2), 0, 0, Math.PI * 2);
+      ctx.ellipse(px, py + 8, tokenR * (1.0 + wakePhase * 0.8), tokenR * (0.45 + wakePhase * 0.35), 0, 0, Math.PI * 2);
       ctx.stroke();
     }
-    // Pulsing medallion (shifts to pulsing amber/red when rations are low or out!)
+
+    // Subtle ground shadow beneath the party medallion
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.38)';
+    ctx.beginPath();
+    ctx.ellipse(px, py + tokenR * 0.72, tokenR * 0.9, tokenR * 0.38, 0, 0, Math.PI * 2);
+    ctx.fill();
+
     const showFoodAlert = !rationStatus.onTownHex && rationStatus.level !== 'ok';
     const isFoodCrit = rationStatus.level === 'starving' || rationStatus.level === 'empty';
     if (showFoodAlert) {
@@ -880,58 +1375,47 @@ export class OverworldRenderer {
         : `rgba(255, 174, 66, ${warnPulse.toFixed(2)})`;
       ctx.lineWidth = isFoodCrit ? 3 : 2.2;
       ctx.beginPath();
-      ctx.arc(px, py - 2, r * 0.72, 0, Math.PI * 2);
+      ctx.arc(px, py - 2, tokenR * 1.28, 0, Math.PI * 2);
       ctx.stroke();
     }
-    ctx.fillStyle = 'rgba(12, 18, 30, 0.88)';
+
+    ctx.fillStyle = 'rgba(12, 18, 30, 0.90)';
     ctx.beginPath();
-    ctx.arc(px, py - 2, r * 0.56, 0, Math.PI * 2);
+    ctx.arc(px, py - 2, tokenR, 0, Math.PI * 2);
     ctx.fill();
     ctx.strokeStyle = showFoodAlert ? (isFoodCrit ? '#ff5555' : '#ffae42') : '#ffd859';
     ctx.lineWidth = showFoodAlert ? 2.8 : 2.5;
     ctx.stroke();
 
     if (onWater) {
-      // Wooden boat / Coastal Sloop hull & crisp sail
       ctx.fillStyle = '#8f5d32';
       ctx.beginPath();
-      ctx.moveTo(px - 11, py + 4);
-      ctx.lineTo(px + 11, py + 4);
-      ctx.lineTo(px + 7, py + 10);
-      ctx.lineTo(px - 7, py + 10);
+      ctx.moveTo(px - 12, py + 5);
+      ctx.lineTo(px + 12, py + 5);
+      ctx.lineTo(px + 8, py + 11);
+      ctx.lineTo(px - 8, py + 11);
       ctx.closePath();
       ctx.fill();
       if (ow.hasSloop) {
         ctx.fillStyle = '#f8f0dc';
         ctx.beginPath();
-        ctx.moveTo(px + 2, py + 3);
-        ctx.lineTo(px + 2, py - 12);
-        ctx.lineTo(px + 12, py + 1);
+        ctx.moveTo(px + 2, py + 4);
+        ctx.lineTo(px + 2, py - 13);
+        ctx.lineTo(px + 13, py + 2);
         ctx.closePath();
         ctx.fill();
       }
     }
 
-    const spriteSize = Math.max(18, Math.round(r * 0.92));
-    ctx.drawImage(
-      atlas.canvases[spKey],
-      0,
-      0,
-      16,
-      16,
-      px - spriteSize / 2,
-      py - spriteSize / 2 - 3 + bob,
-      spriteSize,
-      spriteSize
-    );
+    const spriteSize = Math.max(20, Math.min(40, Math.round(tokenR * 1.55)));
+    ctx.drawImage(atlas.canvases[spKey], 0, 0, 16, 16, px - spriteSize / 2, py - spriteSize / 2 - 3 + bob, spriteSize, spriteSize);
 
     if (expCart?.attached && !onWater) {
-      // Crisp trailing 8-bit Cart / Wagon badge beside the party medallion!
-      const tx = px + r * 0.56;
-      const ty = py + r * 0.28;
+      const tx = px + tokenR * 1.05;
+      const ty = py + tokenR * 0.48;
       ctx.fillStyle = 'rgba(12, 18, 30, 0.92)';
       ctx.beginPath();
-      ctx.arc(tx, ty, 9, 0, Math.PI * 2);
+      ctx.arc(tx, ty, 9.5, 0, Math.PI * 2);
       ctx.fill();
       ctx.strokeStyle = expCart.haulGp > 0 ? '#ffd859' : '#c99a3b';
       ctx.lineWidth = 1.6;
@@ -948,10 +1432,10 @@ export class OverworldRenderer {
     }
 
     if (ow.activeCaravan) {
-      this.drawPill(ctx, px, py - r * 0.82, 'CARAVAN ESCORT', '#7dffb2');
+      this.drawPill(ctx, px, py - tokenR - 14, 'CARAVAN ESCORT', '#7dffb2');
     }
     if (showFoodAlert) {
-      const foodPillY = ow.activeCaravan ? py - r * 0.82 - 15 : py - r * 0.82;
+      const foodPillY = ow.activeCaravan ? py - tokenR - 30 : py - tokenR - 14;
       const foodPillText =
         rationStatus.level === 'starving'
           ? `☠ STARVING D${rationStatus.starvationDays}`
@@ -962,33 +1446,38 @@ export class OverworldRenderer {
     }
     ctx.restore();
 
-    // 7b. Ambient Seasonal Overworld Particles (Summer fireflies, Autumn leaves, Spring blossoms)
-    ctx.save();
-    const owCal = getCalendarDate(world.day);
-    if (owCal.season === 'autumn') {
-      for (let i = 0; i < 16; i++) {
-        const lx = (((i * 113 + now * 0.018 + Math.sin(now * 0.002 + i) * 24) % viewW) + viewW) % viewW;
-        const ly = (((i * 79 + now * 0.022) % viewH) + viewH) % viewH;
-        ctx.fillStyle = i % 2 === 0 ? 'rgba(232, 146, 52, 0.55)' : 'rgba(208, 86, 48, 0.5)';
-        ctx.fillRect(Math.round(lx), Math.round(ly), 3, 2);
-      }
-    } else if (owCal.season === 'summer') {
-      for (let i = 0; i < 14; i++) {
-        const pulse = 0.25 + 0.55 * Math.abs(Math.sin(now * 0.003 + i * 1.4));
-        const fx = (((i * 137 + Math.sin(now * 0.001 + i) * 28) % viewW) + viewW) % viewW;
-        const fy = (((i * 97 + Math.cos(now * 0.0012 + i) * 20) % viewH) + viewH) % viewH;
-        ctx.fillStyle = `rgba(255, 236, 130, ${pulse.toFixed(2)})`;
-        ctx.fillRect(Math.round(fx), Math.round(fy), 2, 2);
-      }
-    } else if (owCal.season === 'spring') {
-      for (let i = 0; i < 14; i++) {
-        const bx = (((i * 127 + now * 0.014 + Math.sin(now * 0.0018 + i) * 22) % viewW) + viewW) % viewW;
-        const by = (((i * 89 + now * 0.016) % viewH) + viewH) % viewH;
-        ctx.fillStyle = 'rgba(255, 206, 226, 0.52)';
-        ctx.fillRect(Math.round(bx), Math.round(by), 2, 2);
-      }
+    // 7b. Time-of-day, Night Lantern Glow & Weather Atmosphere
+    this.drawAtmosphereAndLighting(
+      ctx,
+      viewW,
+      viewH,
+      px,
+      py,
+      r,
+      world.timeOfDay ?? 'day',
+      world.weather ?? 'clear',
+      cal.season,
+      partyTerrain,
+      now
+    );
+
+    if (viewW > 640) {
+      const isOverview = this.isZoomedOutOverview();
+      const modeTag = isOverview ? 'ATLAS OVERVIEW [M]' : 'EXPEDITION VIEW [M]';
+      ctx.save();
+      ctx.fillStyle = 'rgba(10, 15, 24, 0.72)';
+      ctx.fillRect(0, 0, viewW, 28);
+      ctx.fillStyle = '#f2d38a';
+      ctx.font = 'bold 13px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(
+        `${world.regionName.toUpperCase()} · ${cal.seasonIcon} ${cal.formattedDate} · ${modeTag}`,
+        viewW / 2,
+        19,
+        viewW - 24
+      );
+      ctx.restore();
     }
-    ctx.restore();
 
     // 8. Bottom Info Strip (Hovered Hex or Current Hex Status)
     const inspectHex = hoverHex ?? ow.partyHex;
@@ -1044,11 +1533,11 @@ export class OverworldRenderer {
 
   private drawPill(ctx: CanvasRenderingContext2D, cx: number, cy: number, text: string, color: string): void {
     ctx.save();
-    const fontPx = this.lastHexR >= 30 ? 11 : 9.5;
-    const pillH = this.lastHexR >= 30 ? 16 : 13;
+    const fontPx = this.lastHexR >= 44 ? 11.5 : this.lastHexR >= 30 ? 10.5 : 9.5;
+    const pillH = this.lastHexR >= 44 ? 17 : this.lastHexR >= 30 ? 15 : 13;
     ctx.font = `bold ${fontPx}px monospace`;
     const w = ctx.measureText(text).width + 12;
-    ctx.fillStyle = 'rgba(10, 15, 24, 0.88)';
+    ctx.fillStyle = 'rgba(10, 15, 24, 0.90)';
     ctx.fillRect(cx - w / 2, cy - pillH * 0.62, w, pillH);
     ctx.strokeStyle = color;
     ctx.lineWidth = 1;

@@ -3639,12 +3639,18 @@ body {
 /* Floating Overworld Map Zoom & Center Controls */
 .overworld-zoom-controls {
   position: absolute;
-  top: 10px;
+  top: 36px;
   right: 10px;
   z-index: 15;
   display: flex;
   flex-direction: column;
   gap: 5px;
+}
+
+@media (max-width: 640px) {
+  .overworld-zoom-controls {
+    top: 10px;
+  }
 }
 
 .overworld-zoom-controls[hidden] {
@@ -3988,3 +3994,5 @@ body {
     gap: 4px;
   }
 }
+
+

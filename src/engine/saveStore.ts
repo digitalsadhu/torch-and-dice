@@ -1,5 +1,5 @@
 import type { CampaignState, HeroClass } from './types';
-import { getCalendarDate } from '../data/calendar';
+import { getCalendarDate } from '../core/calendar';
 import { migrateCampaignState } from './world';
 
 export type SaveSlotId = 1 | 2 | 3;
@@ -104,19 +104,64 @@ export function buildSaveSummary(
 class CampaignSaveStore {
   private dbPromise: Promise<IDBDatabase | null> | null = null;
   private activeSlot: SaveSlotId = 1;
+  private namespace = '';
   public persistentGranted: boolean | null = null;
   public isFileBacked = false;
   public desktopSavesDir: string | null = null;
 
   constructor() {
+    this.reloadActiveSlotFromStorage();
+  }
+
+  private getDbName(): string {
+    return this.namespace ? `torch_and_dice_saves_${this.namespace}` : DB_NAME;
+  }
+
+  private getActiveSlotStorageKey(): string {
+    return this.namespace ? `${ACTIVE_SLOT_KEY}_${this.namespace}` : ACTIVE_SLOT_KEY;
+  }
+
+  private getLastExportStorageKey(): string {
+    return this.namespace ? `${LAST_EXPORT_KEY}_${this.namespace}` : LAST_EXPORT_KEY;
+  }
+
+  private getDiskKey(key: string): string {
+    return this.namespace ? `${this.namespace}__${key}` : key;
+  }
+
+  private reloadActiveSlotFromStorage(): void {
     try {
-      const savedSlot = Number(localStorage.getItem(ACTIVE_SLOT_KEY));
+      const savedSlot = Number(localStorage.getItem(this.getActiveSlotStorageKey()));
       if (savedSlot === 1 || savedSlot === 2 || savedSlot === 3) {
         this.activeSlot = savedSlot;
+      } else {
+        this.activeSlot = 1;
       }
     } catch {
       this.activeSlot = 1;
     }
+  }
+
+  /** Switches active campaign save namespace ('' preserves legacy default Borderlands saves). */
+  public setCampaignNamespace(namespace: string): void {
+    const clean = namespace.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
+    if (clean === this.namespace) return;
+    if (this.dbPromise) {
+      void this.dbPromise.then((db) => {
+        try {
+          db?.close();
+        } catch {
+          // ignore
+        }
+      });
+    }
+    this.dbPromise = null;
+    this.namespace = clean;
+    this.reloadActiveSlotFromStorage();
+  }
+
+  public getCampaignNamespace(): string {
+    return this.namespace;
   }
 
   public getActiveSlot(): SaveSlotId {
@@ -126,7 +171,7 @@ class CampaignSaveStore {
   public setActiveSlot(slot: SaveSlotId): void {
     this.activeSlot = slot;
     try {
-      localStorage.setItem(ACTIVE_SLOT_KEY, String(slot));
+      localStorage.setItem(this.getActiveSlotStorageKey(), String(slot));
     } catch {
       // ignore
     }
@@ -135,9 +180,10 @@ class CampaignSaveStore {
   private openDb(): Promise<IDBDatabase | null> {
     if (typeof indexedDB === 'undefined') return Promise.resolve(null);
     if (this.dbPromise) return this.dbPromise;
+    const dbName = this.getDbName();
     this.dbPromise = new Promise((resolve) => {
       try {
-        const req = indexedDB.open(DB_NAME, DB_VERSION);
+        const req = indexedDB.open(dbName, DB_VERSION);
         req.onupgradeneeded = () => {
           const db = req.result;
           if (!db.objectStoreNames.contains(STORE_NAME)) {
@@ -157,7 +203,7 @@ class CampaignSaveStore {
     const bridge = getDesktopBridge();
     if (bridge) {
       try {
-        await bridge.putSaveRecord(rec.key, JSON.stringify(rec));
+        await bridge.putSaveRecord(this.getDiskKey(rec.key), JSON.stringify(rec));
       } catch {
         // Fall through to IndexedDB fallback if disk write fails
       }
@@ -175,8 +221,8 @@ class CampaignSaveStore {
         }
       });
     }
-    // Mirror active primary slot to localStorage as fast-boot safety net when it fits cleanly (<3.5MB)
-    if (!bridge && rec.key === `slot_${this.activeSlot}` && rec.json.length < 3_500_000) {
+    // Mirror active primary slot to legacy localStorage only for default Borderlands namespace (<3.5MB)
+    if (!bridge && !this.namespace && rec.key === `slot_${this.activeSlot}` && rec.json.length < 3_500_000) {
       try {
         localStorage.setItem(LEGACY_LS_KEY, rec.json);
       } catch {
@@ -189,7 +235,7 @@ class CampaignSaveStore {
     const bridge = getDesktopBridge();
     if (bridge) {
       try {
-        const raw = await bridge.getSaveRecord(key);
+        const raw = await bridge.getSaveRecord(this.getDiskKey(key));
         if (raw) {
           const parsed = JSON.parse(raw) as StoredRecord;
           if (parsed && typeof parsed.json === 'string') return parsed;
@@ -213,7 +259,7 @@ class CampaignSaveStore {
       if (rec) {
         if (bridge) {
           try {
-            await bridge.putSaveRecord(rec.key, JSON.stringify(rec));
+            await bridge.putSaveRecord(this.getDiskKey(rec.key), JSON.stringify(rec));
           } catch {
             // ignore one-time disk migration failure
           }
@@ -228,7 +274,7 @@ class CampaignSaveStore {
     const bridge = getDesktopBridge();
     if (bridge) {
       try {
-        await bridge.deleteSaveRecord(key);
+        await bridge.deleteSaveRecord(this.getDiskKey(key));
       } catch {
         // ignore
       }
@@ -276,20 +322,22 @@ class CampaignSaveStore {
       }
     }
 
-    // Seamlessly migrate legacy single-slot localStorage save into Slot 1 if Slot 1 is empty
-    const existing1 = await this.getRecord('slot_1');
-    if (!existing1) {
-      try {
-        const legacyRaw = localStorage.getItem(LEGACY_LS_KEY);
-        if (legacyRaw) {
-          const parsed = migrateCampaignState(JSON.parse(legacyRaw) as CampaignState);
-          if (parsed) {
-            await this.saveToSlot(1, parsed);
-            await this.saveTownBackup(1, parsed);
+    // Seamlessly migrate legacy single-slot localStorage save into Slot 1 for default namespace only
+    if (!this.namespace) {
+      const existing1 = await this.getRecord('slot_1');
+      if (!existing1) {
+        try {
+          const legacyRaw = localStorage.getItem(LEGACY_LS_KEY);
+          if (legacyRaw) {
+            const parsed = migrateCampaignState(JSON.parse(legacyRaw) as CampaignState);
+            if (parsed) {
+              await this.saveToSlot(1, parsed);
+              await this.saveTownBackup(1, parsed);
+            }
           }
+        } catch {
+          // ignore corrupt legacy data
         }
-      } catch {
-        // ignore corrupt legacy data
       }
     }
   }
@@ -337,8 +385,8 @@ class CampaignSaveStore {
         return null;
       }
     }
-    // Final fallback: legacy localStorage for Slot 1
-    if (slot === 1) {
+    // Final fallback: legacy localStorage for Slot 1 in default namespace
+    if (!this.namespace && slot === 1) {
       try {
         const legacyRaw = localStorage.getItem(LEGACY_LS_KEY);
         if (legacyRaw) return migrateCampaignState(JSON.parse(legacyRaw) as CampaignState);
@@ -362,7 +410,7 @@ class CampaignSaveStore {
   public async deleteSlot(slot: SaveSlotId): Promise<void> {
     await this.deleteRecord(`slot_${slot}`);
     await this.deleteRecord(`backup_${slot}`);
-    if (slot === this.activeSlot) {
+    if (!this.namespace && slot === this.activeSlot) {
       try {
         localStorage.removeItem(LEGACY_LS_KEY);
       } catch {
@@ -397,7 +445,7 @@ class CampaignSaveStore {
 
   public markExported(day: number): void {
     try {
-      localStorage.setItem(LAST_EXPORT_KEY, String(day));
+      localStorage.setItem(this.getLastExportStorageKey(), String(day));
     } catch {
       // ignore
     }
@@ -405,7 +453,7 @@ class CampaignSaveStore {
 
   public getLastExportDay(): number {
     try {
-      return Number(localStorage.getItem(LAST_EXPORT_KEY) ?? 0);
+      return Number(localStorage.getItem(this.getLastExportStorageKey()) ?? 0);
     } catch {
       return 0;
     }

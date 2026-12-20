@@ -1,5 +1,10 @@
 import { GameController } from '../engine/gameController';
 import {
+  getActiveCampaign,
+  getAllCampaignPacks,
+  setActiveCampaign,
+} from '../engine/campaignPack';
+import {
   decodeSaveCode,
   SAVE_SLOT_IDS,
   SaveSlotId,
@@ -319,14 +324,38 @@ export class TitleScreenController {
       `;
     }
 
+    const activeCampaign = getActiveCampaign();
+    const allCampaigns = getAllCampaignPacks();
+    const campaignSwitcherHtml =
+      allCampaigns.length > 1
+        ? `
+          <div style="display:flex;justify-content:center;gap:8px;flex-wrap:wrap;margin:2px 0 4px;">
+            ${allCampaigns
+              .map(
+                (pack) => `
+                  <button
+                    type="button"
+                    class="btn btn-sm ${pack.id === activeCampaign.id ? 'btn-gold active' : ''}"
+                    data-ts-action="pick-campaign"
+                    data-campaign-id="${esc(pack.id)}"
+                    title="${esc(pack.description)}"
+                  >${pack.icon} ${esc(pack.title)}</button>
+                `
+              )
+              .join('')}
+          </div>
+        `
+        : '';
+
     this.el.innerHTML = `
       <div class="title-backdrop-glow"></div>
       <div class="title-card">
         <div class="title-logo-wrap">
-          <div class="title-eyebrow">1981 BASIC / EXPERT BORDERLANDS CRAWLER</div>
+          <div class="title-eyebrow">1981 BASIC / EXPERT DUNGEON CRAWLER · ${esc(activeCampaign.badge)}</div>
           <h1 class="title-logo">TORCH &amp; DICE</h1>
-          <div class="title-tagline">19 Handcrafted Classic Adventures · 6 Living Settlements · Hexcrawl &amp; Sea of Dread</div>
+          <div class="title-tagline">${esc(activeCampaign.subtitle)}</div>
         </div>
+        ${campaignSwitcherHtml}
         ${this.noticeText ? `<div class="title-notice">${esc(this.noticeText)}</div>` : ''}
         ${panelHtml}
         <div class="title-footer">
@@ -380,7 +409,20 @@ export class TitleScreenController {
       if (!target) return;
       const act = target.dataset.tsAction;
 
-      if (act === 'continue-slot') {
+      if (act === 'pick-campaign') {
+        const cid = target.dataset.campaignId;
+        if (cid && cid !== getActiveCampaign().id) {
+          const pack = setActiveCampaign(cid);
+          await saveStore.init();
+          this.setupParty = this.buildInitialSetupParty();
+          this.slots = await saveStore.listSlots();
+          const emptySlot = SAVE_SLOT_IDS.find((s) => !this.slots[s]);
+          this.setupSlot = emptySlot ?? saveStore.getActiveSlot();
+          this.mode = 'main';
+          this.noticeText = `Switched world to ${pack.icon} ${pack.title} (isolated save slots).`;
+          this.render();
+        }
+      } else if (act === 'continue-slot') {
         const slot = Number(target.dataset.slot) as SaveSlotId;
         const ok = await this.controller.loadFromSlot(slot);
         if (ok) {
