@@ -134,8 +134,9 @@ export class TitleScreenController {
     const activeSummary = this.slots[activeSlot] ?? SAVE_SLOT_IDS.map((s) => this.slots[s]).find(Boolean) ?? null;
     const atlas = getSpriteAtlas();
 
-    const persistBadge =
-      saveStore.persistentGranted === true
+    const persistBadge = saveStore.isFileBacked
+      ? 'Local Disk Saves Active + Safe-Town Auto-Backup'
+      : saveStore.persistentGranted === true
         ? 'IndexedDB Persistent Storage Active'
         : 'IndexedDB Multi-Slot Storage + Safe-Town Auto-Backup';
 

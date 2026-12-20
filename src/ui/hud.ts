@@ -75,6 +75,7 @@ import {
   buildBackupFilename,
   decodeSaveCode,
   encodeSaveCode,
+  getDesktopBridge,
   SAVE_SLOT_IDS,
   SaveSlotId,
   saveStore,
@@ -555,10 +556,12 @@ export class HudController {
     const day = this.controller.state.world.day;
     const lastExportDay = saveStore.getLastExportDay();
     const daysSinceExport = day - lastExportDay;
-    const backupDue = day >= 10 && daysSinceExport >= 10;
+    const desktopBridge = getDesktopBridge();
+    const backupDue = !saveStore.isFileBacked && day >= 10 && daysSinceExport >= 10;
 
-    const persistStatus =
-      saveStore.persistentGranted === true
+    const persistStatus = saveStore.isFileBacked
+      ? '<span style="color:#69e38a;">📁 Local Disk Saves Active</span>'
+      : saveStore.persistentGranted === true
         ? '<span style="color:#69e38a;">🛡️ Browser Persistent Storage Granted</span>'
         : '<span style="color:#7ce2ff;">💾 IndexedDB Multi-Slot Storage Active</span>';
 
@@ -621,7 +624,10 @@ export class HudController {
           }
           ${notice ? `<div class="title-notice">${esc(notice)}</div>` : ''}
 
-          <div class="section-title">1. IndexedDB Save Slots &amp; Safe-Town Rollback</div>
+          <div class="section-title" style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+            <span>1. ${saveStore.isFileBacked ? 'Local Disk' : 'IndexedDB'} Save Slots &amp; Safe-Town Rollback</span>
+            ${desktopBridge ? '<button type="button" class="btn btn-sm" data-action="sm-open-saves-folder">📂 Open Saves Folder</button>' : ''}
+          </div>
           <div style="display:flex;flex-direction:column;gap:6px;">${slotRows}</div>
 
           <div class="section-title">2. Portable File Backup (.JSON)</div>
@@ -649,7 +655,10 @@ export class HudController {
           </div>
         </div>
         <div class="lu-footer" style="justify-content:space-between;">
-          <button type="button" class="btn" data-action="open-title">🏠 Return to Title Screen</button>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button type="button" class="btn" data-action="open-title">🏠 Return to Title Screen</button>
+            ${desktopBridge ? '<button type="button" class="btn btn-danger" data-action="desktop-quit">⏻ Exit Game</button>' : ''}
+          </div>
           <button type="button" class="btn btn-gold" data-action="close-chronicle">Back to Game</button>
         </div>
       </div>
@@ -1713,7 +1722,9 @@ export class HudController {
   private renderMobileMenuDialog(): void {
     const state = this.controller.state;
     const saveWarn =
-      state.world.day >= 10 && state.world.day - saveStore.getLastExportDay() >= 10 ? 'btn-gold' : '';
+      !saveStore.isFileBacked && state.world.day >= 10 && state.world.day - saveStore.getLastExportDay() >= 10
+        ? 'btn-gold'
+        : '';
     const bgmPct = music.muted ? 0 : Math.round(music.volume * 100);
     const sfxPct = sfx.muted ? 0 : Math.round(sfx.volume * 100);
     this.mobileMenuEl.innerHTML = `
@@ -3136,7 +3147,9 @@ export class HudController {
     const locKind = state.world.currentLocation.kind;
     const extra = opts?.extraPrefixHtml ?? '';
     const saveWarn =
-      state.world.day >= 10 && state.world.day - saveStore.getLastExportDay() >= 10 ? 'btn-gold' : '';
+      !saveStore.isFileBacked && state.world.day >= 10 && state.world.day - saveStore.getLastExportDay() >= 10
+        ? 'btn-gold'
+        : '';
     const readyLevels = locKind === 'town' ? state.party.filter((m) => canLevelUp(m)).length : 0;
     const drawerLabel =
       locKind === 'town'
@@ -8929,6 +8942,16 @@ export class HudController {
               }
             });
           }
+          break;
+        }
+        case 'sm-open-saves-folder': {
+          const bridge = getDesktopBridge();
+          if (bridge) void bridge.openSavesFolder();
+          break;
+        }
+        case 'desktop-quit': {
+          const bridge = getDesktopBridge();
+          if (bridge) void bridge.quit();
           break;
         }
         case 'sm-copy-code': {

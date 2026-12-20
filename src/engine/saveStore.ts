@@ -31,6 +31,23 @@ interface StoredRecord {
   summary: Omit<SaveSlotSummary, 'hasBackup' | 'backupUpdatedAt' | 'backupDay'>;
 }
 
+export interface DesktopBridge {
+  isDesktop: true;
+  getSavesDir: () => Promise<string>;
+  putSaveRecord: (key: string, payloadJson: string) => Promise<boolean>;
+  getSaveRecord: (key: string) => Promise<string | null>;
+  deleteSaveRecord: (key: string) => Promise<boolean>;
+  openSavesFolder: () => Promise<void>;
+  toggleFullscreen: () => Promise<boolean>;
+  quit: () => Promise<void>;
+}
+
+export function getDesktopBridge(): DesktopBridge | null {
+  if (typeof window === 'undefined') return null;
+  const bridge = (window as unknown as { desktopBridge?: DesktopBridge }).desktopBridge;
+  return bridge && bridge.isDesktop ? bridge : null;
+}
+
 const DB_NAME = 'torch_and_dice_saves_db';
 const DB_VERSION = 1;
 const STORE_NAME = 'slots';
@@ -88,6 +105,8 @@ class CampaignSaveStore {
   private dbPromise: Promise<IDBDatabase | null> | null = null;
   private activeSlot: SaveSlotId = 1;
   public persistentGranted: boolean | null = null;
+  public isFileBacked = false;
+  public desktopSavesDir: string | null = null;
 
   constructor() {
     try {
@@ -135,6 +154,14 @@ class CampaignSaveStore {
   }
 
   private async putRecord(rec: StoredRecord): Promise<void> {
+    const bridge = getDesktopBridge();
+    if (bridge) {
+      try {
+        await bridge.putSaveRecord(rec.key, JSON.stringify(rec));
+      } catch {
+        // Fall through to IndexedDB fallback if disk write fails
+      }
+    }
     const db = await this.openDb();
     if (db) {
       await new Promise<void>((resolve) => {
@@ -149,7 +176,7 @@ class CampaignSaveStore {
       });
     }
     // Mirror active primary slot to localStorage as fast-boot safety net when it fits cleanly (<3.5MB)
-    if (rec.key === `slot_${this.activeSlot}` && rec.json.length < 3_500_000) {
+    if (!bridge && rec.key === `slot_${this.activeSlot}` && rec.json.length < 3_500_000) {
       try {
         localStorage.setItem(LEGACY_LS_KEY, rec.json);
       } catch {
@@ -159,6 +186,18 @@ class CampaignSaveStore {
   }
 
   private async getRecord(key: string): Promise<StoredRecord | null> {
+    const bridge = getDesktopBridge();
+    if (bridge) {
+      try {
+        const raw = await bridge.getSaveRecord(key);
+        if (raw) {
+          const parsed = JSON.parse(raw) as StoredRecord;
+          if (parsed && typeof parsed.json === 'string') return parsed;
+        }
+      } catch {
+        // Fall back to IndexedDB if file is absent or unreadable
+      }
+    }
     const db = await this.openDb();
     if (db) {
       const rec = await new Promise<StoredRecord | null>((resolve) => {
@@ -171,12 +210,29 @@ class CampaignSaveStore {
           resolve(null);
         }
       });
-      if (rec) return rec;
+      if (rec) {
+        if (bridge) {
+          try {
+            await bridge.putSaveRecord(rec.key, JSON.stringify(rec));
+          } catch {
+            // ignore one-time disk migration failure
+          }
+        }
+        return rec;
+      }
     }
     return null;
   }
 
   private async deleteRecord(key: string): Promise<void> {
+    const bridge = getDesktopBridge();
+    if (bridge) {
+      try {
+        await bridge.deleteSaveRecord(key);
+      } catch {
+        // ignore
+      }
+    }
     const db = await this.openDb();
     if (db) {
       await new Promise<void>((resolve) => {
@@ -192,9 +248,18 @@ class CampaignSaveStore {
     }
   }
 
-  /** Initializes IndexedDB, requests persistent browser storage, and migrates any legacy localStorage save into Slot 1! */
+  /** Initializes Desktop disk saves (when in Electron) or IndexedDB, and migrates any legacy save into Slot 1. */
   public async init(): Promise<void> {
-    if (typeof navigator !== 'undefined' && navigator.storage?.persist) {
+    const bridge = getDesktopBridge();
+    if (bridge) {
+      this.isFileBacked = true;
+      this.persistentGranted = true;
+      try {
+        this.desktopSavesDir = await bridge.getSavesDir();
+      } catch {
+        this.desktopSavesDir = null;
+      }
+    } else if (typeof navigator !== 'undefined' && navigator.storage?.persist) {
       try {
         this.persistentGranted = await navigator.storage.persist();
       } catch {
@@ -203,7 +268,15 @@ class CampaignSaveStore {
     }
     await this.openDb();
 
-    // Seamlessly migrate legacy single-slot localStorage save into IndexedDB Slot 1 if Slot 1 is empty
+    // If running on desktop, mirror any pre-existing IndexedDB slots onto disk automatically
+    if (bridge) {
+      for (const slot of SAVE_SLOT_IDS) {
+        await this.getRecord(`slot_${slot}`);
+        await this.getRecord(`backup_${slot}`);
+      }
+    }
+
+    // Seamlessly migrate legacy single-slot localStorage save into Slot 1 if Slot 1 is empty
     const existing1 = await this.getRecord('slot_1');
     if (!existing1) {
       try {

@@ -1,0 +1,52 @@
+{
+  "name": "torch-and-dice-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Isolated Electron desktop wrapper for Torch & Dice (loads ../dist/index.html with file-backed saves).",
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "dev": "VITE_DEV_SERVER_URL=http://localhost:5173 electron .",
+    "sync-web": "node sync-web.cjs",
+    "prepack": "npm run sync-web",
+    "pack": "electron-builder --dir",
+    "predist": "npm run sync-web",
+    "dist": "electron-builder"
+  },
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "io.torchanddice.app",
+    "productName": "Torch & Dice",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "main.cjs",
+      "preload.cjs",
+      "dist/**/*"
+    ],
+    "mac": {
+      "category": "public.app-category.role-playing-games",
+      "target": [
+        "zip",
+        "dmg"
+      ]
+    },
+    "win": {
+      "target": [
+        "portable",
+        "nsis"
+      ]
+    },
+    "linux": {
+      "category": "Game",
+      "target": [
+        "AppImage",
+        "tar.gz"
+      ]
+    }
+  }
+}
