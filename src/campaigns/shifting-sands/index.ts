@@ -28,6 +28,7 @@ export const SHIFTING_SANDS_CAMPAIGN: CampaignPack = {
   icon: '🏜️',
   description:
     'A Conan & Mesopotamian desert campaign anchored by the sprawling river metropolis of Mari — its Grand Bazaar, Temple of Shamash, Ur-Nammu Battle Hall, Palace Lagoon, Docks, and treacherous mudbrick alleys.',
+  hidden: true,
   saveNamespace: 'shifting_sands',
   startingTownId: 'mari',
   defaultPartySpecs: [

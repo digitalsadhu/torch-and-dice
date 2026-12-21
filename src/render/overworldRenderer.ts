@@ -1479,7 +1479,11 @@ export class OverworldRenderer {
       ctx.restore();
     }
 
-    // 8. Bottom Info Strip (Hovered Hex or Current Hex Status)
+    // 8. Visible Cartographer Coordinate Index (Top Column q & Left Row r Edge Rulers)
+    const rulerTopY = viewW > 640 ? 28 : 0;
+    this.drawCoordinateIndexRulers(ctx, viewW, viewH, rulerTopY, mapW, mapH, r, ox, oy, hoverHex, ow.partyHex);
+
+    // 8b. Hover Hex Floating Inspector Card (Coordinates, Feature, and All Quests in Cell)
     const inspectHex = hoverHex ?? ow.partyHex;
     const inspectKey = hexKey(inspectHex.q, inspectHex.r);
     const isExp = exploredSet.has(inspectKey);
@@ -1488,16 +1492,56 @@ export class OverworldRenderer {
     const tId = findTownAtHex(inspectHex.q, inspectHex.r);
     const dId = findDungeonAtHex(inspectHex.q, inspectHex.r);
     const poi = findPoiAtHex(inspectHex.q, inspectHex.r);
+    const inspectQuests = this.collectHexQuestHints(
+      world,
+      ow,
+      inspectHex.q,
+      inspectHex.r,
+      discoveredSet,
+      exploredSet,
+      activeSightRadius
+    );
 
     const isTouch =
       viewW <= 640 ||
       (typeof window !== 'undefined' &&
         window.matchMedia?.('(hover: none) and (pointer: coarse)').matches);
+
+    if (hoverHex && !isTouch) {
+      const hoverPx = this.hexToPixel(hoverHex.q, hoverHex.r, r, ox, oy);
+      this.drawHexHoverTooltip(
+        ctx,
+        viewW,
+        viewH,
+        rulerTopY + 18,
+        hoverPx.x,
+        hoverPx.y,
+        r,
+        hoverHex.q,
+        hoverHex.r,
+        hexDistance(ow.partyHex.q, ow.partyHex.r, hoverHex.q, hoverHex.r),
+        isExp,
+        t,
+        tId ? world.towns[tId]?.name ?? null : null,
+        dId && discoveredSet.has(dId) ? world.dungeons[dId]?.name ?? null : null,
+        isExp && poi ? `${poi.name}${visitedPoiSet.has(poi.id) ? ' (Visited)' : ''}` : null,
+        isExp ? (ow.surveyedLandmarks ?? []).find((l) => l.q === hoverHex.q && l.r === hoverHex.r)?.name ?? null : null,
+        (ow.mapPins ?? []).find((p) => p.q === hoverHex.q && p.r === hoverHex.r)?.label ?? null,
+        Boolean(ow.hasBoat),
+        inspectQuests
+      );
+    }
+
+    // 8c. Bottom Info Strip (Hovered Hex or Current Hex Status — always includes Hex (q,r) & Quests)
     let stripText = '';
+    const questSummary =
+      inspectQuests.length > 0
+        ? ` · ${inspectQuests.map((qh) => `${qh.badge} ${qh.text}`).join(' · ')}`
+        : '';
     if (!isExp && t !== 'deep_sea') {
       stripText = isTouch
-        ? `Uncharted Frontier (${inspectHex.q},${inspectHex.r}) — Tap to scout!`
-        : `Uncharted Frontier (${inspectHex.q},${inspectHex.r}) — Click or march with WASD to scout!`;
+        ? `Hex (${inspectHex.q},${inspectHex.r}) · Uncharted Frontier — Tap to scout!${questSummary}`
+        : `Hex (${inspectHex.q},${inspectHex.r}) · Uncharted Frontier — Click or march with WASD to scout!${questSummary}`;
     } else {
       const surveyedLm = (ow.surveyedLandmarks ?? []).find((l) => l.q === inspectHex.q && l.r === inspectHex.r);
       const customPin = (ow.mapPins ?? []).find((p) => p.q === inspectHex.q && p.r === inspectHex.r);
@@ -1515,7 +1559,7 @@ export class OverworldRenderer {
                 : meta.flavor;
       const pinNote = customPin ? ` · 📌 ${customPin.label}` : '';
       const boatTag = meta.requiresBoat && !meta.impassable ? (ow.hasBoat ? ' · Sailing by Boat!' : ' · Needs River Skiff!') : '';
-      stripText = `${meta.label} (${meta.baseDays}d/hex${meta.lostChance > 0 ? ` · ${Math.round(meta.lostChance * 100)}% Lost` : ''}${boatTag}) — ${feature}${pinNote}`;
+      stripText = `Hex (${inspectHex.q},${inspectHex.r}) · ${meta.label} (${meta.baseDays}d/hex${meta.lostChance > 0 ? ` · ${Math.round(meta.lostChance * 100)}% Lost` : ''}${boatTag}) — ${feature}${pinNote}${questSummary}`;
     }
 
     ctx.fillStyle = 'rgba(10, 15, 24, 0.92)';
@@ -1529,6 +1573,263 @@ export class OverworldRenderer {
     ctx.font = '11px monospace';
     ctx.textAlign = 'center';
     ctx.fillText(stripText, viewW / 2, viewH - 9, Math.max(120, viewW - 16));
+  }
+
+  /** Collects active/ready quests, treasure maps, caravans, and bounties associated with a map hex (q,r). */
+  private collectHexQuestHints(
+    world: GameController['state']['world'],
+    ow: NonNullable<GameController['state']['world']['overworld']>,
+    q: number,
+    r: number,
+    discoveredSet: Set<string>,
+    exploredSet: Set<string>,
+    activeSightRadius: number
+  ): Array<{ badge: string; text: string; color: string }> {
+    const hints: Array<{ badge: string; text: string; color: string }> = [];
+    const seen = new Set<string>();
+    const pushUnique = (badge: string, text: string, color: string) => {
+      const k = `${badge}|${text}`;
+      if (seen.has(k)) return;
+      seen.add(k);
+      hints.push({ badge, text, color });
+    };
+
+    const tId = findTownAtHex(q, r);
+    const dId = findDungeonAtHex(q, r);
+    const allQuests = Object.values(world.quests);
+    const coordPattern = new RegExp(`\\(\\s*${q}\\s*,\\s*${r}\\s*\\)`);
+
+    let availableHereCount = 0;
+    for (const quest of allQuests) {
+      if (quest.status === 'completed' && tId && quest.townId === tId) {
+        pushUnique('✅', `Turn in: ${quest.title} (${quest.giverName})`, '#66e088');
+      } else if (quest.status === 'active') {
+        if (dId && discoveredSet.has(dId) && quest.dungeonId === dId) {
+          const prog = quest.targetCount > 1 ? ` (${quest.progress}/${quest.targetCount})` : '';
+          pushUnique('⚔', `Quest: ${quest.title}${prog}`, '#ffd859');
+        } else if (tId && quest.townId === tId && (!quest.dungeonId || !getDungeonHexes()[quest.dungeonId])) {
+          pushUnique('★', `Quest: ${quest.title}`, '#ffd859');
+        } else if (coordPattern.test(quest.description)) {
+          pushUnique('🧭', `Quest: ${quest.title}`, '#ffd859');
+        }
+      } else if (quest.status === 'available' && tId && quest.townId === tId) {
+        availableHereCount++;
+      }
+    }
+
+    if (availableHereCount > 0 && tId) {
+      pushUnique('!', `${availableHereCount} available quest${availableHereCount === 1 ? '' : 's'} in town`, '#7ce2ff');
+    }
+
+    // Active Caravan Escort destination hex
+    if (ow.activeCaravan && tId && ow.activeCaravan.toTownId === tId) {
+      pushUnique(
+        '🚚',
+        `Caravan Delivery: ${ow.activeCaravan.cargoName} (+${ow.activeCaravan.rewardGp} GP)`,
+        '#7dffb2'
+      );
+    }
+
+    // Active Weathered Treasure Maps pointing to (q, r)
+    const foundMaps = ow.foundTreasureMaps ?? [];
+    const dugMaps = ow.dugTreasureMaps ?? [];
+    for (const tm of getActiveTreasureMaps()) {
+      if (tm.q === q && tm.r === r && foundMaps.includes(tm.id) && !dugMaps.includes(tm.id)) {
+        pushUnique('🗺️', `Treasure Map: ${tm.title}`, '#ffd859');
+      }
+    }
+
+    // Active Monster Bounties / Living-World Roamers on this hex
+    for (const rm of ow.roamers ?? []) {
+      if (rm.resolved || rm.q !== q || rm.r !== r) continue;
+      const dist = hexDistance(ow.partyHex.q, ow.partyHex.r, rm.q, rm.r);
+      if (dist <= activeSightRadius + 1 || exploredSet.has(hexKey(rm.q, rm.r))) {
+        const badge = rm.kind === 'monster_bounty' ? '★' : rm.kind === 'raider_warband' ? '☠' : '⚑';
+        const color =
+          rm.kind === 'monster_bounty'
+            ? '#ffae42'
+            : rm.kind === 'raider_warband'
+              ? '#ff6b6b'
+              : '#7ce2ff';
+        pushUnique(badge, rm.name, color);
+      }
+    }
+
+    return hints;
+  }
+
+  /** Draws subtle cartographer column (q) and row (r) coordinate index rulers along the top & left edges. */
+  private drawCoordinateIndexRulers(
+    ctx: CanvasRenderingContext2D,
+    viewW: number,
+    viewH: number,
+    topY: number,
+    mapW: number,
+    mapH: number,
+    r: number,
+    ox: number,
+    oy: number,
+    hoverHex: { q: number; r: number } | null,
+    partyHex: { q: number; r: number }
+  ): void {
+    const topBarH = 16;
+    const leftBarW = 22;
+    const bottomLimit = viewH - 26;
+
+    ctx.save();
+    // Top column index strip (q)
+    ctx.fillStyle = 'rgba(10, 15, 24, 0.74)';
+    ctx.fillRect(0, topY, viewW, topBarH);
+    ctx.strokeStyle = 'rgba(218, 178, 96, 0.25)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, topY + topBarH);
+    ctx.lineTo(viewW, topY + topBarH);
+    ctx.stroke();
+
+    // Left row index strip (r)
+    ctx.fillStyle = 'rgba(10, 15, 24, 0.74)';
+    ctx.fillRect(0, topY + topBarH, leftBarW, Math.max(0, bottomLimit - (topY + topBarH)));
+    ctx.beginPath();
+    ctx.moveTo(leftBarW, topY + topBarH);
+    ctx.lineTo(leftBarW, bottomLimit);
+    ctx.stroke();
+
+    // Corner label "q,r"
+    ctx.fillStyle = '#9fb4c8';
+    ctx.font = 'bold 8.5px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('q,r', leftBarW / 2, topY + 11);
+
+    // Column ticks (q = 0..mapW-1)
+    const minColStep = r < 14 ? 2 : 1;
+    for (let col = 0; col < mapW; col++) {
+      const isHover = hoverHex?.q === col;
+      const isParty = partyHex.q === col;
+      if (!isHover && !isParty && col % minColStep !== 0) continue;
+      const px = this.hexToPixel(col, 0, r, ox, oy).x;
+      if (px < leftBarW + 8 || px > viewW - 8) continue;
+      if (isHover) {
+        ctx.fillStyle = 'rgba(255, 216, 89, 0.22)';
+        ctx.fillRect(px - 10, topY + 1, 20, topBarH - 2);
+      }
+      ctx.fillStyle = isHover ? '#ffd859' : isParty ? '#7ce2ff' : 'rgba(205, 218, 236, 0.76)';
+      ctx.font = isHover || isParty ? 'bold 10px monospace' : '9.5px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(String(col), px, topY + 11.5);
+    }
+
+    // Row ticks (r = 0..mapH-1)
+    const minRowStep = r < 14 ? 2 : 1;
+    for (let row = 0; row < mapH; row++) {
+      const isHover = hoverHex?.r === row;
+      const isParty = partyHex.r === row;
+      if (!isHover && !isParty && row % minRowStep !== 0) continue;
+      const py = this.hexToPixel(0, row, r, ox, oy).y;
+      if (py < topY + topBarH + 8 || py > bottomLimit - 6) continue;
+      if (isHover) {
+        ctx.fillStyle = 'rgba(255, 216, 89, 0.22)';
+        ctx.fillRect(1, py - 7, leftBarW - 2, 14);
+      }
+      ctx.fillStyle = isHover ? '#ffd859' : isParty ? '#7ce2ff' : 'rgba(205, 218, 236, 0.76)';
+      ctx.font = isHover || isParty ? 'bold 10px monospace' : '9.5px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(String(row), leftBarW / 2, py + 3.5);
+    }
+
+    ctx.restore();
+  }
+
+  /** Renders a crisp floating tooltip near the hovered hex showing coordinates, terrain/feature, and quests. */
+  private drawHexHoverTooltip(
+    ctx: CanvasRenderingContext2D,
+    viewW: number,
+    viewH: number,
+    minTopY: number,
+    hexX: number,
+    hexY: number,
+    hexR: number,
+    q: number,
+    r: number,
+    distFromParty: number,
+    isExplored: boolean,
+    terrain: HexTerrain,
+    townName: string | null,
+    dungeonName: string | null,
+    poiLabel: string | null,
+    surveyedName: string | null,
+    pinLabel: string | null,
+    hasBoat: boolean,
+    quests: Array<{ badge: string; text: string; color: string }>
+  ): void {
+    const meta = TERRAIN_META[terrain];
+    const lines: Array<{ text: string; color: string; bold?: boolean }> = [];
+
+    const distTag = distFromParty === 0 ? 'Here' : `${distFromParty} hex${distFromParty === 1 ? '' : 'es'}`;
+    if (!isExplored && terrain !== 'deep_sea') {
+      lines.push({ text: `Hex (${q}, ${r}) · Uncharted (${distTag})`, color: '#ffd859', bold: true });
+    } else {
+      lines.push({ text: `Hex (${q}, ${r}) · ${meta.label} (${distTag})`, color: '#ffd859', bold: true });
+      const subParts: string[] = [];
+      if (townName) subParts.push(`Settlement: ${townName}`);
+      else if (dungeonName) subParts.push(`Dungeon: ${dungeonName}`);
+      else if (poiLabel) subParts.push(poiLabel);
+      else if (surveyedName) subParts.push(`Surveyed: ${surveyedName}`);
+      if (meta.impassable) {
+        subParts.push('Impassable');
+      } else {
+        subParts.push(`${meta.baseDays}d/hex`);
+        if (meta.requiresBoat) subParts.push(hasBoat ? 'By Boat' : 'Needs Boat');
+      }
+      if (subParts.length > 0) {
+        lines.push({ text: subParts.join(' · '), color: '#cfdcf0' });
+      }
+      if (pinLabel) {
+        lines.push({ text: `📌 ${pinLabel}`, color: '#9ef2b4' });
+      }
+    }
+
+    for (const qh of quests.slice(0, 5)) {
+      lines.push({ text: `${qh.badge} ${qh.text}`, color: qh.color, bold: true });
+    }
+
+    ctx.save();
+    const padX = 9;
+    const padY = 6;
+    const lineH = 14;
+    let maxW = 0;
+    for (const ln of lines) {
+      ctx.font = `${ln.bold ? 'bold ' : ''}11px monospace`;
+      maxW = Math.max(maxW, ctx.measureText(ln.text).width);
+    }
+    const boxW = Math.min(viewW - 40, Math.ceil(maxW + padX * 2));
+    const boxH = padY * 2 + lines.length * lineH;
+
+    // Position neatly to the right/above the hovered hex, flipping if near screen edges
+    let bx = hexX + Math.max(18, hexR * 0.82);
+    if (bx + boxW > viewW - 10) {
+      bx = hexX - Math.max(18, hexR * 0.82) - boxW;
+    }
+    bx = Math.max(28, Math.min(viewW - boxW - 8, bx));
+
+    let by = hexY - boxH * 0.5;
+    if (by < minTopY + 4) by = minTopY + 4;
+    if (by + boxH > viewH - 32) by = viewH - 32 - boxH;
+
+    ctx.fillStyle = 'rgba(10, 15, 24, 0.94)';
+    ctx.fillRect(bx, by, boxW, boxH);
+    ctx.strokeStyle = quests.length > 0 ? '#ffd859' : 'rgba(218, 178, 96, 0.55)';
+    ctx.lineWidth = quests.length > 0 ? 1.5 : 1.1;
+    ctx.strokeRect(bx, by, boxW, boxH);
+
+    ctx.textAlign = 'left';
+    for (let i = 0; i < lines.length; i++) {
+      const ln = lines[i];
+      ctx.font = `${ln.bold ? 'bold ' : ''}11px monospace`;
+      ctx.fillStyle = ln.color;
+      ctx.fillText(ln.text, bx + padX, by + padY + 10 + i * lineH, boxW - padX * 2);
+    }
+    ctx.restore();
   }
 
   private drawPill(ctx: CanvasRenderingContext2D, cx: number, cy: number, text: string, color: string): void {

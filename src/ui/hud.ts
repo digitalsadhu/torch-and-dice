@@ -228,6 +228,74 @@ function stripShortcutTokensFromNode(el: HTMLElement): void {
   }
 }
 
+interface GroupedItemStack {
+  rep: InventoryItem;
+  items: InventoryItem[];
+  count: number;
+  totalWeightCn: number;
+  totalValueGp: number;
+  idsAttr: string;
+}
+
+/**
+ * Groups identical consumable items (potions & scrolls, excluding quest items and spellbooks)
+ * so cargo, stash, pack, and shop sell lists stay compact and easy to manage/sell in bulk.
+ */
+function groupIdenticalConsumables(items: InventoryItem[]): GroupedItemStack[] {
+  const result: GroupedItemStack[] = [];
+  const stackMap = new Map<string, GroupedItemStack>();
+  for (const item of items) {
+    const isGroupableConsumable =
+      (item.category === 'potion' || item.category === 'scroll') &&
+      !item.questId &&
+      !(item.spellbookSpells && item.spellbookSpells.length > 0);
+    if (!isGroupableConsumable) {
+      result.push({
+        rep: item,
+        items: [item],
+        count: 1,
+        totalWeightCn: item.weightCn,
+        totalValueGp: item.valueGp,
+        idsAttr: item.id,
+      });
+      continue;
+    }
+    const key = [
+      item.category,
+      item.identified ? '1' : '0',
+      item.identified ? item.name : (item.unidentifiedName ?? item.name),
+      item.templateId,
+      item.potionEffect ?? '',
+      item.spellId ?? '',
+      item.valueGp,
+      item.weightCn,
+      item.cursed ? '1' : '0',
+      item.trait ?? '',
+      item.charges ?? '',
+    ].join('|');
+    const existing = stackMap.get(key);
+    if (existing) {
+      existing.items.push(item);
+      existing.count++;
+      existing.totalWeightCn += item.weightCn;
+      existing.totalValueGp += item.valueGp;
+      existing.idsAttr = existing.items.map((x) => x.id).join(',');
+    } else {
+      const stack: GroupedItemStack = {
+        rep: item,
+        items: [item],
+        count: 1,
+        totalWeightCn: item.weightCn,
+        totalValueGp: item.valueGp,
+        idsAttr: item.id,
+      };
+      stackMap.set(key, stack);
+      result.push(stack);
+    }
+  }
+  return result;
+}
+
 function stripMobileShortcutsIn(root: ParentNode | null | undefined): void {
   if (!root || !isMobileTouchUi()) return;
   const buttons = root.querySelectorAll<HTMLElement>('button, .panel-header > span');
@@ -730,41 +798,63 @@ export class HudController {
       })
       .join('');
 
+    const groupedPack = groupIdenticalConsumables(state.pack);
     const packRows =
-      state.pack.length > 0
-        ? state.pack
-            .map((it) => {
+      groupedPack.length > 0
+        ? groupedPack
+            .map((grp) => {
+              const it = grp.rep;
+              const qtyBadge = grp.count > 1 ? ` <span class="pill-badge">×${grp.count}</span>` : '';
               const displayName = it.identified
-                ? esc(it.name)
-                : `${esc(it.unidentifiedName ?? 'Mysterious Relic')} <span class="pill-badge magic">UNIDENTIFIED</span>`;
-              const valueStr = it.identified ? `${it.valueGp} GP` : 'Unidentified';
+                ? `${esc(it.name)}${qtyBadge}`
+                : `${esc(it.unidentifiedName ?? 'Mysterious Relic')}${qtyBadge} <span class="pill-badge magic">UNIDENTIFIED</span>`;
+              const valueStr = it.identified
+                ? grp.count > 1
+                  ? `${it.valueGp} GP ea`
+                  : `${it.valueGp} GP`
+                : 'Unidentified';
+              const wtStr = grp.count > 1 ? `${grp.totalWeightCn} cn (${it.weightCn} ea)` : `${it.weightCn} cn`;
               return `
                 <div class="town-row" style="padding:4px 7px;">
                   <div class="town-row-info">
                     <span class="town-row-title" style="font-size:11px;">${displayName}</span>
-                    <span class="town-row-sub">${it.weightCn} cn · ${valueStr}</span>
+                    <span class="town-row-sub">${wtStr} · ${valueStr}</span>
                   </div>
-                  <button type="button" class="btn btn-sm" data-action="cart-item-in" data-item-id="${it.id}" ${!accessible ? 'disabled' : ''}>Stash &rarr;</button>
+                  <div class="order-btns">
+                    <button type="button" class="btn btn-sm" data-action="cart-item-in" data-item-id="${it.id}" ${!accessible ? 'disabled' : ''}>Stash &rarr;</button>
+                    ${grp.count > 1 ? `<button type="button" class="btn btn-sm btn-gold" data-action="cart-items-in-batch" data-item-ids="${esc(grp.idsAttr)}" ${!accessible ? 'disabled' : ''}>All (${grp.count})</button>` : ''}
+                  </div>
                 </div>`;
             })
             .join('')
         : '<div style="font-size:11px;color:#8ea2bc;padding:6px;">Party pack is empty.</div>';
 
+    const groupedCart = groupIdenticalConsumables(cart.items);
     const cartItemRows =
-      cart.items.length > 0
-        ? cart.items
-            .map((it) => {
+      groupedCart.length > 0
+        ? groupedCart
+            .map((grp) => {
+              const it = grp.rep;
+              const qtyBadge = grp.count > 1 ? ` <span class="pill-badge">×${grp.count}</span>` : '';
               const displayName = it.identified
-                ? esc(it.name)
-                : `${esc(it.unidentifiedName ?? 'Mysterious Relic')} <span class="pill-badge magic">UNIDENTIFIED</span>`;
-              const valueStr = it.identified ? `${it.valueGp} GP` : 'Unidentified';
+                ? `${esc(it.name)}${qtyBadge}`
+                : `${esc(it.unidentifiedName ?? 'Mysterious Relic')}${qtyBadge} <span class="pill-badge magic">UNIDENTIFIED</span>`;
+              const valueStr = it.identified
+                ? grp.count > 1
+                  ? `${it.valueGp} GP ea`
+                  : `${it.valueGp} GP`
+                : 'Unidentified';
+              const wtStr = grp.count > 1 ? `${grp.totalWeightCn} cn (${it.weightCn} ea)` : `${it.weightCn} cn`;
               return `
                 <div class="town-row" style="padding:4px 7px;border-color:#5b4b25;">
                   <div class="town-row-info">
                     <span class="town-row-title" style="font-size:11px;color:#ffd859;">${displayName}</span>
-                    <span class="town-row-sub">${it.weightCn} cn · ${valueStr}</span>
+                    <span class="town-row-sub">${wtStr} · ${valueStr}</span>
                   </div>
-                  <button type="button" class="btn btn-sm btn-gold" data-action="cart-item-out" data-item-id="${it.id}" ${!accessible ? 'disabled' : ''}>&larr; Take</button>
+                  <div class="order-btns">
+                    <button type="button" class="btn btn-sm btn-gold" data-action="cart-item-out" data-item-id="${it.id}" ${!accessible ? 'disabled' : ''}>&larr; Take</button>
+                    ${grp.count > 1 ? `<button type="button" class="btn btn-sm" data-action="cart-items-out-batch" data-item-ids="${esc(grp.idsAttr)}" ${!accessible ? 'disabled' : ''}>All (${grp.count})</button>` : ''}
+                  </div>
                 </div>`;
             })
             .join('')
@@ -3014,28 +3104,37 @@ export class HudController {
           (item.category !== 'relic' || item.trait === 'heavy_idol' || Boolean(item.spellbookSpells?.length))
       );
 
+      const groupedSellable = groupIdenticalConsumables(sellablePack);
       const quickSellHtml =
-        sellablePack.length > 0
-          ? sellablePack
-              .map((item) => {
+        groupedSellable.length > 0
+          ? groupedSellable
+              .map((grp) => {
+                const item = grp.rep;
                 const displayName = item.identified
                   ? item.name
                   : `${item.unidentifiedName ?? 'Mysterious Relic'} (?)`;
+                const unitSellGp = item.trait === 'heavy_idol'
+                  ? item.valueGp
+                  : Math.max(5, Math.floor(item.valueGp * 0.5));
                 const sellVal = item.trait === 'heavy_idol'
                   ? `${item.valueGp}g + XP`
                   : `${Math.max(1, Math.floor(item.valueGp * 0.5))}g`;
+                const sellAllVal = `${unitSellGp * grp.count}g`;
                 const sellStats = this.describeItemCombatStats(item);
                 const sellTrait = item.identified && item.trait ? getItemTraitLabel(item.trait) : '';
+                const qtyBadge = grp.count > 1 ? ` <span class="pill-badge">×${grp.count}</span>` : '';
+                const wtStr = grp.count > 1 ? `${grp.totalWeightCn} cn` : `${item.weightCn} cn`;
                 return `
                   <div class="town-row" style="padding:5px 7px;">
                     <div class="town-row-info">
-                      <span class="town-row-title" style="font-size:11px;">${esc(displayName)} ${!item.identified ? '<span class="pill-badge magic">?</span>' : ''}</span>
-                      <span class="town-row-sub" style="font-size:10px;">${item.category.toUpperCase()}${sellStats ? ` · ${esc(sellStats)}` : ''} · ${item.weightCn} cn</span>
+                      <span class="town-row-title" style="font-size:11px;">${esc(displayName)}${qtyBadge} ${!item.identified ? '<span class="pill-badge magic">?</span>' : ''}</span>
+                      <span class="town-row-sub" style="font-size:10px;">${item.category.toUpperCase()}${sellStats ? ` · ${esc(sellStats)}` : ''} · ${wtStr}</span>
                       ${sellTrait ? `<div class="sheet-trait-line ${item.cursed ? 'cursed' : ''}">✦ ${esc(sellTrait)}</div>` : ''}
                     </div>
                     <div class="order-btns">
                       ${!item.identified ? `<button type="button" class="btn btn-sm" data-action="identify-item" data-item-id="${item.id}" ${availGp < idCost ? 'disabled' : ''}>ID ${idCost}g</button>` : ''}
                       <button type="button" class="btn btn-sm ${item.trait === 'heavy_idol' ? 'btn-gold' : ''}" data-action="sell-pack-item" data-item-id="${item.id}">Sell (${sellVal})</button>
+                      ${grp.count > 1 ? `<button type="button" class="btn btn-sm btn-gold" data-action="sell-pack-batch" data-item-ids="${esc(grp.idsAttr)}">Sell All (${sellAllVal})</button>` : ''}
                     </div>
                   </div>
                 `;
@@ -6830,36 +6929,49 @@ export class HudController {
     const rosterCap = this.controller.getHouseRosterCapacity(lv);
     const activeHeroes = this.controller.getLivingHeroes();
 
+    const groupedHousePack = groupIdenticalConsumables(state.pack);
     const packRows =
-      state.pack.length > 0
-        ? state.pack
-            .map((item) => {
+      groupedHousePack.length > 0
+        ? groupedHousePack
+            .map((grp) => {
+              const item = grp.rep;
               const name = item.identified ? item.name : `${item.unidentifiedName ?? 'Mysterious Relic'} (?)`;
+              const qtyBadge = grp.count > 1 ? ` <span class="pill-badge">×${grp.count}</span>` : '';
+              const wtStr = grp.count > 1 ? `${grp.totalWeightCn} cn (${item.weightCn} ea)` : `${item.weightCn} cn`;
               return `
                 <div class="town-row">
                   <div class="town-row-info">
-                    <span class="town-row-title">${esc(name)}</span>
-                    <span class="town-row-sub">${item.category.toUpperCase()} · ${item.weightCn} cn</span>
+                    <span class="town-row-title">${esc(name)}${qtyBadge}</span>
+                    <span class="town-row-sub">${item.category.toUpperCase()} · ${wtStr}</span>
                   </div>
-                  <button type="button" class="btn btn-sm btn-gold" data-action="house-stash-item" data-item-id="${item.id}">Stash (-${item.weightCn} cn)</button>
+                  <div class="order-btns">
+                    <button type="button" class="btn btn-sm btn-gold" data-action="house-stash-item" data-item-id="${item.id}">Stash (-${item.weightCn} cn)</button>
+                    ${grp.count > 1 ? `<button type="button" class="btn btn-sm" data-action="house-stash-batch" data-item-ids="${esc(grp.idsAttr)}">All (${grp.count})</button>` : ''}
+                  </div>
                 </div>
               `;
             })
             .join('')
         : '<div class="town-row-sub">Your Pack is empty — traveling light!</div>';
 
+    const groupedHouseStash = groupIdenticalConsumables(stash);
     const stashRows =
-      stash.length > 0
-        ? stash
-            .map((item) => {
+      groupedHouseStash.length > 0
+        ? groupedHouseStash
+            .map((grp) => {
+              const item = grp.rep;
               const name = item.identified ? item.name : `${item.unidentifiedName ?? 'Mysterious Relic'} (?)`;
+              const qtyBadge = grp.count > 1 ? ` <span class="pill-badge">×${grp.count}</span>` : '';
               return `
                 <div class="town-row">
                   <div class="town-row-info">
-                    <span class="town-row-title">${esc(name)} <span class="pill-badge">0 cn</span></span>
-                    <span class="town-row-sub">${item.category.toUpperCase()} · Stored in ${esc(town.name)} (${item.weightCn} cn when carried)</span>
+                    <span class="town-row-title">${esc(name)}${qtyBadge} <span class="pill-badge">0 cn</span></span>
+                    <span class="town-row-sub">${item.category.toUpperCase()} · Stored in ${esc(town.name)} (${item.weightCn} cn ea when carried)</span>
                   </div>
-                  <button type="button" class="btn btn-sm" data-action="house-withdraw-item" data-item-id="${item.id}">Take</button>
+                  <div class="order-btns">
+                    <button type="button" class="btn btn-sm" data-action="house-withdraw-item" data-item-id="${item.id}">Take</button>
+                    ${grp.count > 1 ? `<button type="button" class="btn btn-sm btn-gold" data-action="house-withdraw-batch" data-item-ids="${esc(grp.idsAttr)}">Take All (${grp.count})</button>` : ''}
+                  </div>
                 </div>
               `;
             })
@@ -8043,8 +8155,10 @@ export class HudController {
           ? []
           : state.pack.filter((i) => getPackCategory(i) === this.sheetPackFilter);
 
+    const groupedFilteredPack = groupIdenticalConsumables(filteredPack);
     const memberWounded = member.hp < member.maxHp;
-    const packEntries = filteredPack.map((item, idx) => {
+    const packEntries = groupedFilteredPack.map((grp, idx) => {
+      const item = grp.rep;
       const displayName = item.identified
         ? item.name
         : `${item.unidentifiedName ?? 'Mysterious Relic'} (?)`;
@@ -8118,7 +8232,7 @@ export class HudController {
             : canSelectedUse
               ? 2
               : 3;
-      return { item, idx, displayName, allowedHint, canSelectedUse, isHealPotion, isCapturedBook, priority };
+      return { item, grp, idx, displayName, allowedHint, canSelectedUse, isHealPotion, isCapturedBook, priority };
     });
 
     packEntries.sort((a, b) => a.priority - b.priority || a.idx - b.idx);
@@ -8126,7 +8240,7 @@ export class HudController {
     const packHtml =
       packEntries.length > 0
         ? packEntries
-            .map(({ item, displayName, allowedHint, canSelectedUse, isHealPotion, isCapturedBook }) => {
+            .map(({ item, grp, displayName, allowedHint, canSelectedUse, isHealPotion, isCapturedBook }) => {
               const scrollDef = item.category === 'scroll' && item.spellId ? SPELLS[item.spellId] : undefined;
               const partyCleric = this.controller.getLivingHeroes().find((h) => h.heroClass === 'cleric');
               const isActivatableTrinket =
@@ -8302,11 +8416,19 @@ export class HudController {
                   ? `<span class="pill-badge magic">${item.charges} CHG</span>`
                   : '';
 
+              const qtyBadge = grp.count > 1 ? `<span class="pill-badge">×${grp.count}</span>` : '';
+              const packWtStr = grp.count > 1 ? `${grp.totalWeightCn} cn (${item.weightCn} ea)` : `${item.weightCn} cn`;
+              const packValStr = item.identified
+                ? grp.count > 1
+                  ? `Val ${item.valueGp.toLocaleString()} GP ea`
+                  : `Val ${item.valueGp.toLocaleString()} GP`
+                : 'Unappraised (ID at Chapel)';
+
               return `
                 <div class="${rowClasses}">
                   <div class="town-row-info">
-                    <span class="town-row-title">${memberWounded && isHealPotion ? '🧪 ' : ''}${esc(cleanDisplayName)} ${chargeBadge} ${isQuestItem ? '<span class="pill-badge quest">QUEST ITEM</span>' : !item.identified ? '<span class="pill-badge magic">?</span>' : item.cursed ? '<span class="pill-badge danger">CURSED</span>' : ''}</span>
-                    <span class="town-row-sub">${item.category.toUpperCase()}${itemStatLine ? ` · ${esc(itemStatLine)}` : ''} · ${item.weightCn} cn · ${item.identified ? `Val ${item.valueGp.toLocaleString()} GP` : 'Unappraised (ID at Chapel)'}${allowedHint}</span>
+                    <span class="town-row-title">${memberWounded && isHealPotion ? '🧪 ' : ''}${esc(cleanDisplayName)} ${qtyBadge} ${chargeBadge} ${isQuestItem ? '<span class="pill-badge quest">QUEST ITEM</span>' : !item.identified ? '<span class="pill-badge magic">?</span>' : item.cursed ? '<span class="pill-badge danger">CURSED</span>' : ''}</span>
+                    <span class="town-row-sub">${item.category.toUpperCase()}${itemStatLine ? ` · ${esc(itemStatLine)}` : ''} · ${packWtStr} · ${packValStr}${allowedHint}</span>
                     ${traitLabel ? `<div class="sheet-trait-line ${item.cursed ? 'cursed' : ''}">✦ ${esc(traitLabel)}</div>` : ''}
                   </div>
                   <div class="order-btns">
@@ -8315,6 +8437,7 @@ export class HudController {
                     ${item.category !== 'relic' ? `<button type="button" class="btn btn-sm ${canSelectedUse && !packScrollCopyBtn ? 'btn-gold' : ''}" data-action="use-pack-item" data-item-id="${item.id}" data-member-id="${member.id}" ${!canSelectedUse ? 'disabled' : ''}>${actionLabel}</button>` : ''}
                     ${isTown && !item.identified ? `<button type="button" class="btn btn-sm" data-action="identify-item" data-item-id="${item.id}" ${this.controller.getAvailableTownGp() < idCost ? 'disabled' : ''}>ID ${idCost}g</button>` : ''}
                     ${canSell ? `<button type="button" class="btn btn-sm ${item.trait === 'heavy_idol' ? 'btn-gold' : ''}" data-action="sell-pack-item" data-item-id="${item.id}">${sellLabel}</button>` : ''}
+                    ${canSell && grp.count > 1 ? `<button type="button" class="btn btn-sm btn-gold" data-action="sell-pack-batch" data-item-ids="${esc(grp.idsAttr)}">Sell All (${grp.count})</button>` : ''}
                   </div>
                 </div>
               `;
@@ -9433,6 +9556,11 @@ export class HudController {
             this.controller.sellPackItem(target.dataset.itemId);
           }
           break;
+        case 'sell-pack-batch':
+          if (target.dataset.itemIds) {
+            this.controller.sellPackItems(target.dataset.itemIds.split(',').filter(Boolean));
+          }
+          break;
         case 'drop-excess-gold':
           this.controller.dropExcessCarriedGold();
           this.renderSheetDialog();
@@ -9673,9 +9801,19 @@ export class HudController {
             this.controller.stashPackItemInHouse(target.dataset.itemId);
           }
           break;
+        case 'house-stash-batch':
+          if (target.dataset.itemIds) {
+            this.controller.stashPackItemsInHouse(target.dataset.itemIds.split(',').filter(Boolean));
+          }
+          break;
         case 'house-withdraw-item':
           if (target.dataset.itemId) {
             this.controller.withdrawHouseItemToPack(target.dataset.itemId);
+          }
+          break;
+        case 'house-withdraw-batch':
+          if (target.dataset.itemIds) {
+            this.controller.withdrawHouseItemsToPack(target.dataset.itemIds.split(',').filter(Boolean));
           }
           break;
         case 'house-stash-all':
@@ -10114,10 +10252,26 @@ export class HudController {
           }
           break;
         }
+        case 'cart-items-in-batch': {
+          const ids = (target.dataset.itemIds ?? '').split(',').filter(Boolean);
+          if (ids.length > 0) {
+            this.controller.transferItemsToCart(ids);
+            if (this.chronicleEl.open) this.openCartDialog();
+          }
+          break;
+        }
         case 'cart-item-out': {
           const itemId = target.dataset.itemId;
           if (itemId) {
             this.controller.transferItemFromCart(itemId);
+            if (this.chronicleEl.open) this.openCartDialog();
+          }
+          break;
+        }
+        case 'cart-items-out-batch': {
+          const ids = (target.dataset.itemIds ?? '').split(',').filter(Boolean);
+          if (ids.length > 0) {
+            this.controller.transferItemsFromCart(ids);
             if (this.chronicleEl.open) this.openCartDialog();
           }
           break;

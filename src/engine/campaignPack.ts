@@ -89,6 +89,8 @@ export interface CampaignPack {
   badge: string;
   icon: string;
   description: string;
+  /** Optional flag to hide unfinished campaigns from the Title Screen switcher. */
+  hidden?: boolean;
   /** Save namespace prefix; '' preserves legacy Borderlands saves untouched. */
   saveNamespace: string;
   startingTownId: string;
@@ -165,9 +167,11 @@ export function initActiveCampaignFromStorage(fallbackId = 'borderlands'): Campa
   } catch {
     savedId = null;
   }
+  const savedPack = savedId ? campaignRegistry.get(savedId) : undefined;
   const chosen =
-    (savedId ? campaignRegistry.get(savedId) : undefined) ??
+    (savedPack && !savedPack.hidden ? savedPack : undefined) ??
     campaignRegistry.get(fallbackId) ??
+    [...campaignRegistry.values()].find((p) => !p.hidden) ??
     [...campaignRegistry.values()][0];
   if (!chosen) {
     throw new Error('No campaign packs registered.');

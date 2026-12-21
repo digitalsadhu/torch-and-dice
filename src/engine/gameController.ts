@@ -8953,6 +8953,67 @@ export class GameController {
     this.emit();
   }
 
+  public transferItemsToCart(itemIds: string[]): void {
+    const cart = this.state.cart;
+    if (!cart || !this.isCartAccessibleHere() || itemIds.length === 0) return;
+    const idSet = new Set(itemIds);
+    let moved = 0;
+    let totalCn = 0;
+    let sampleName = 'item';
+    let hitFull = false;
+    for (let i = this.state.pack.length - 1; i >= 0; i--) {
+      const item = this.state.pack[i];
+      if (!idSet.has(item.id)) continue;
+      const cargo = computeCartCargoCn(cart);
+      if (cargo.loadCn + item.weightCn > cargo.capacityCn) {
+        hitFull = true;
+        continue;
+      }
+      sampleName = item.identified ? item.name : (item.unidentifiedName ?? 'Mysterious Relic');
+      this.state.pack.splice(i, 1);
+      cart.items.push(item);
+      moved++;
+      totalCn += item.weightCn;
+    }
+    if (moved > 0) {
+      sfx.play('step');
+      const qtyTag = moved > 1 ? `${moved}× ` : '';
+      this.addLog(
+        `Stashed ${qtyTag}${sampleName} (${totalCn} cn) in the ${CART_TIER_META[cart.tier].shortName}.${hitFull ? ' (Cart full — remaining kept in Pack.)' : ''}`,
+        hitFull ? 'warn' : 'good'
+      );
+      this.emit();
+    } else if (hitFull) {
+      this.addLog(`Not enough room in your ${CART_TIER_META[cart.tier].shortName}!`, 'warn');
+      this.emit();
+    }
+  }
+
+  public transferItemsFromCart(itemIds: string[]): void {
+    const cart = this.state.cart;
+    if (!cart || !this.isCartAccessibleHere() || itemIds.length === 0) return;
+    const idSet = new Set(itemIds);
+    let moved = 0;
+    let sampleName = 'item';
+    for (let i = cart.items.length - 1; i >= 0; i--) {
+      const item = cart.items[i];
+      if (!idSet.has(item.id)) continue;
+      sampleName = item.identified ? item.name : (item.unidentifiedName ?? 'Mysterious Relic');
+      cart.items.splice(i, 1);
+      this.state.pack.push(item);
+      moved++;
+    }
+    if (moved > 0) {
+      sfx.play('step');
+      const qtyTag = moved > 1 ? `${moved}× ` : '';
+      this.addLog(
+        `Retrieved ${qtyTag}${sampleName} from the ${CART_TIER_META[cart.tier].shortName} into your Pack.`,
+        'good'
+      );
+      this.emit();
+    }
+  }
+
   public transferSupplyToCart(
     kind: 'torches' | 'rations' | 'oilFlasks' | 'ironSpikes',
     delta: number
@@ -9488,6 +9549,53 @@ export class GameController {
       'normal'
     );
     this.emit();
+  }
+
+  public stashPackItemsInHouse(itemIds: string[]): void {
+    const town = getCurrentTown(this.state);
+    if (!town || (town.buildings.house?.level ?? 0) < 1 || itemIds.length === 0) return;
+    if (!town.houseStash) town.houseStash = [];
+    const idSet = new Set(itemIds);
+    let moved = 0;
+    let totalCn = 0;
+    let sampleName = 'item';
+    for (let i = this.state.pack.length - 1; i >= 0; i--) {
+      const item = this.state.pack[i];
+      if (!idSet.has(item.id)) continue;
+      sampleName = item.identified ? item.name : (item.unidentifiedName ?? item.name);
+      this.state.pack.splice(i, 1);
+      town.houseStash.push(item);
+      moved++;
+      totalCn += item.weightCn;
+    }
+    if (moved > 0) {
+      const qtyTag = moved > 1 ? `${moved}× ` : '';
+      this.addLog(`Stashed ${qtyTag}${sampleName} in your ${town.name} Armory Chest (-${totalCn} cn).`, 'good');
+      this.emit();
+    }
+  }
+
+  public withdrawHouseItemsToPack(itemIds: string[]): void {
+    const town = getCurrentTown(this.state);
+    if (!town || (town.buildings.house?.level ?? 0) < 1 || !town.houseStash || itemIds.length === 0) return;
+    const idSet = new Set(itemIds);
+    let moved = 0;
+    let totalCn = 0;
+    let sampleName = 'item';
+    for (let i = town.houseStash.length - 1; i >= 0; i--) {
+      const item = town.houseStash[i];
+      if (!idSet.has(item.id)) continue;
+      sampleName = item.identified ? item.name : (item.unidentifiedName ?? item.name);
+      town.houseStash.splice(i, 1);
+      this.state.pack.push(item);
+      moved++;
+      totalCn += item.weightCn;
+    }
+    if (moved > 0) {
+      const qtyTag = moved > 1 ? `${moved}× ` : '';
+      this.addLog(`Withdrew ${qtyTag}${sampleName} from your ${town.name} Armory (+${totalCn} cn).`, 'normal');
+      this.emit();
+    }
   }
 
   public stashAllPackItemsInHouse(): void {
@@ -11258,6 +11366,46 @@ export class GameController {
     );
     this.checkPartyBonds();
     this.emit();
+  }
+
+  public sellPackItems(itemIds: string[]): void {
+    if (this.state.world.currentLocation.kind !== 'town' || itemIds.length === 0) return;
+    const idSet = new Set(itemIds);
+    const marketMult = this.getMarketSellBonusMult();
+    const smugglerMult = this.hasPartyBackstoryPerk('merchant_eye') ? 1.1 : 1.0;
+    let soldCount = 0;
+    let totalPayout = 0;
+    let sampleName = 'item';
+    let anyUnidentified = false;
+    for (let i = this.state.pack.length - 1; i >= 0; i--) {
+      const item = this.state.pack[i];
+      if (!idSet.has(item.id)) continue;
+      if (item.trait === 'heavy_idol') {
+        this.sellPackItem(item.id);
+        continue;
+      }
+      this.state.pack.splice(i, 1);
+      sampleName = item.identified ? item.name : (item.unidentifiedName ?? item.name);
+      if (!item.identified) anyUnidentified = true;
+      const basePayout = !item.identified
+        ? Math.min(50, Math.max(5, Math.floor(item.valueGp * 0.5)))
+        : Math.max(5, Math.floor(item.valueGp * 0.5));
+      totalPayout += Math.max(5, Math.round(basePayout * marketMult * smugglerMult));
+      soldCount++;
+    }
+    if (soldCount > 0) {
+      this.state.treasuryGp += totalPayout;
+      const bonusNote =
+        (marketMult > 1 ? ` (+${Math.round((marketMult - 1) * 100)}% Market Hall)` : '') +
+        (smugglerMult > 1 ? ' (+10% Smuggler)' : '');
+      const qtyTag = soldCount > 1 ? `${soldCount}× ` : '';
+      this.addLog(
+        `Sold ${qtyTag}${sampleName} for ${totalPayout} GP${anyUnidentified ? ' (unidentified appraisal)' : ''}${bonusNote}.`,
+        'gold'
+      );
+      this.checkPartyBonds();
+      this.emit();
+    }
   }
 
   public useOrEquipPackItem(

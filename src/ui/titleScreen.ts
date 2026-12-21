@@ -325,7 +325,7 @@ export class TitleScreenController {
     }
 
     const activeCampaign = getActiveCampaign();
-    const allCampaigns = getAllCampaignPacks();
+    const allCampaigns = getAllCampaignPacks().filter((pack) => !pack.hidden);
     const campaignSwitcherHtml =
       allCampaigns.length > 1
         ? `
