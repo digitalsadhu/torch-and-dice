@@ -4,6 +4,7 @@ import {
   ArtisanId,
   BiomeId,
   BuildingId,
+  BuildingInteriorLayout,
   BuildingState,
   CampaignState,
   CartTier,
@@ -11,6 +12,7 @@ import {
   ChronicleEntry,
   CodexBestiaryEntry,
   CodexLoreEntry,
+  CoinDenom,
   CombatActionMode,
   DialogueChoice,
   DialogueCondition,
@@ -27,6 +29,7 @@ import {
   HirelingRole,
   InteriorStationId,
   InventoryItem,
+  ItemTrait,
   LogTone,
   MapPinIcon,
   MonsterEntity,
@@ -44,6 +47,7 @@ import {
   SpellId,
   TimeOfDay,
   TrapEntity,
+  TreasureHaul,
   UnpaidRetainerWergild,
   VisualEffect,
   WeatherId,
@@ -62,7 +66,24 @@ import {
   getRangerLostReduction,
   getSylvanTownMultiplier,
 } from '../core/factionHelpers';
+import { buildStrongholdInterior } from '../core/strongholdInterior';
 import { TROPHY_DROP_RULES, TROPHY_RECIPES } from '../core/trophyCrafting';
+import {
+  CAROUSE_TIERS,
+  CarouseTier,
+  DOMAIN_TAX_RATES,
+  DomainTaxRate,
+  ENCHANT_PLUS_COSTS,
+  ENCHANT_TRAIT_RECIPES,
+  GARRISON_ENLIST_COST_GP,
+  GARRISON_WEEKLY_WAGE_GP,
+  LAND_CLEAR_COST_GP,
+  SPELL_RESEARCH_COSTS,
+  SPY_RECON_COST_GP,
+  STRONGHOLD_TIERS,
+  STRONGHOLD_WINGS,
+  StrongholdTier,
+} from '../core/strongholdData';
 import { generateCampfireBanter, pickBossEpithet, rollBattleScar } from '../core/personality';
 import {
   BackstoryPerkId,
@@ -156,6 +177,7 @@ import { getSpriteAtlas } from '../render/sprites';
 import { sfx } from '../audio/sfx';
 import {
   abilityMod,
+  addHauls,
   applyLevelUp,
   ARCANE_SPELLS,
   areFactionsRival,
@@ -163,17 +185,26 @@ import {
   canLevelUp,
   CART_TIER_META,
   CLASS_META,
+  cloneHaul,
   computeCartCargoCn,
   computePartyEncumbrance,
+  computeSoloScoutEncumbrance,
+  createEmptyHaul,
   createHero,
   createHireling,
+  canHeroCastSpell,
   createInitialCart,
   createLootItem,
+  dropDenomFromHaul,
+  formatHaulSummary,
   getClassTitle,
   getDefaultFactionForKind,
   getDelveMomentum,
+  getEffectiveCarriedHaul,
   getEffectiveStr,
   getFactionLabel,
+  getHaulGpValue,
+  getHaulWeightCn,
   getMasteryBonuses,
   getMasteryWeaponKey,
   getMaxTorchCapacity,
@@ -181,19 +212,31 @@ import {
   getMemberAttackBonus,
   getMemberMaxMoves,
   getMemberWeapon,
+  getMonsterCells,
+  getMonsterSize,
   getPrimeReqXpMultiplier,
   getRoleLabel,
   getSavingThrows,
   getScrollCaseCapacity,
+  getSpellCastBlockReason,
   getSpellSlotLevels,
   getThiefSkills,
   getTurnUndeadRequirement,
+  haulFromGp,
+  isHaulEmpty,
+  scaleHaulByMult,
+  shedHaulWeight,
+  takeHaulBulkFirst,
+  takeHaulByDensity,
   getMaxCastableSpellLevel,
   getRequiredHeroLevelForSpell,
   isArcaneCaster,
   isIntelligentFaction,
   makeId,
   MONSTER_TEMPLATES,
+  monsterEuclidDist,
+  monsterManhattanDist,
+  monsterOccupies,
   spawnMonster,
   SPELLS,
   WEAPONS,
@@ -201,6 +244,7 @@ import {
 import { computeVisibility, hasLineOfSight, isWalkableTile, VisibilityResult } from './fov';
 import { hashSeed, rollDice, rollDie, SeededRng } from './rng';
 import {
+  buildPlaytestCampaignState,
   clearSavedCampaign,
   createNewCampaign,
   getCurrentDungeon,
@@ -212,6 +256,7 @@ import {
   NewCampaignOptions,
   rollTavernRecruits,
 } from './world';
+import type { EditorPlaytestPayload } from '../editor/playtestBridge';
 import { SaveSlotId, saveStore } from './saveStore';
 
 export interface LevelUpReport {
@@ -680,6 +725,7 @@ export class GameController {
   public activeInteriorStationId: InteriorStationId | null = null;
   private pendingBarrelConfirmId: string | null = null;
   public onTownPanelAction?: (action: TownPanelAction) => void;
+  public onOpenStrongholdTab?: (tab: 'domain' | 'wings' | 'forge' | 'research') => void;
   public onSleepTransition?: (info: SleepTransitionInfo) => void;
   public onBossDefeated?: (info: BossDefeatBannerInfo) => void;
   public onLootAcquired?: (info: LootAcquiredInfo) => void;
@@ -710,6 +756,7 @@ export class GameController {
     questCompletedTitles: string[];
   } | null = null;
 
+  public playtestMode = false;
   private lastTownStepAt = 0;
   private lastDungeonStepAt = 0;
   private overworldWalkTimer: number | null = null;
@@ -762,12 +809,38 @@ export class GameController {
         this.state.world.visitedTownIds.push(tid);
       }
     }
-    void saveStore.saveToSlot(saveStore.getActiveSlot(), this.state);
+    if (!this.playtestMode) {
+      void saveStore.saveToSlot(saveStore.getActiveSlot(), this.state);
+    }
     for (const fn of this.listeners) fn();
   }
 
   public snapshotSafeTownBackup(): void {
-    void saveStore.saveTownBackup(saveStore.getActiveSlot(), this.state);
+    if (!this.playtestMode) {
+      void saveStore.saveTownBackup(saveStore.getActiveSlot(), this.state);
+    }
+  }
+
+  /**
+   * Launch an isolated, non-persisting playtest session from the Standalone Dungeon Editor.
+   * Never writes to `saveStore`, keeping all real campaign slots untouched.
+   */
+  public launchPlaytestSession(payload: EditorPlaytestPayload): void {
+    this.playtestMode = true;
+    const { state, startFloor, spawnPos } = buildPlaytestCampaignState(payload);
+    this.state = state;
+    this.deployPartyNear(startFloor, spawnPos.x, spawnPos.y);
+    this.resetCombatState();
+    this.recomputeVisibility();
+    const heroSummary = payload.testParty.heroes
+      .map((h) => `${h.name} (Lv${h.level} ${CLASS_META[h.heroClass].label})`)
+      .join(', ');
+    this.addLog(
+      `🧪 PLAYTEST SANDBOX: "${payload.dungeonName}" — Floor ${startFloor.depth} (${startFloor.sectorName ?? `Floor ${startFloor.depth}`}). Real saves are locked & untouched.`,
+      'magic'
+    );
+    this.addLog(`Test Party: ${heroSummary}.`, 'gold');
+    this.emit();
   }
 
   public addLog(text: string, tone: LogTone = 'normal'): void {
@@ -975,13 +1048,159 @@ export class GameController {
     return heroes.length > 0 ? heroes : this.getLivingParty();
   }
 
+  public getSoloScout(): PartyMember | null {
+    if (!this.state.soloScoutId) return null;
+    if (this.state.world.currentLocation.kind !== 'dungeon') return null;
+    const living = this.getLivingParty();
+    if (living.length <= 1) {
+      this.state.soloScoutId = null;
+      this.state.soloHaulCn = 0;
+      return null;
+    }
+    const found = this.getLivingHeroes().find((h) => h.id === this.state.soloScoutId) ?? null;
+    if (!found) {
+      this.state.soloScoutId = null;
+      this.state.soloHaulCn = 0;
+    }
+    return found;
+  }
+
+  public isSoloScouting(): boolean {
+    return Boolean(this.getSoloScout());
+  }
+
+  /** True when the detached Solo Scout is standing in sunlight, brazier light, or within range of the waiting party's torch. */
+  public isSoloScoutInLight(floorArg?: DungeonFloor | null, scoutArg?: PartyMember | null): boolean {
+    const scout = scoutArg ?? this.getSoloScout();
+    if (!scout) return !this.isPartyInDarkness();
+    const floor = floorArg ?? getCurrentFloor(this.state);
+    if (!floor) return true;
+    if (this.isFloorSunlit(floor)) return true;
+    if (
+      scout.weaponTrait === 'glowing_light' ||
+      scout.trinketTrait === 'revealing' ||
+      scout.ringTrait === 'revealing'
+    ) {
+      return true;
+    }
+    // Check nearby lit dungeon braziers (radius 3.6)
+    for (const b of floor.braziers) {
+      if (Math.hypot(b.x - scout.x, b.y - scout.y) <= 3.6 && hasLineOfSight(floor, b.x, b.y, scout.x, scout.y)) {
+        return true;
+      }
+    }
+    // Check if the waiting party's torch/Light spell reaches the scout
+    if (!this.isPartyInDarkness()) {
+      const torchR = this.getTorchLightRadius();
+      const tb = this.getLivingParty().find(
+        (m) => m.id !== scout.id && m.kind === 'hireling' && m.hirelingRole === 'torchbearer' && !m.fleeing
+      );
+      const carrier = tb ?? this.getHeroTorchCarrier();
+      if (
+        carrier &&
+        carrier.id !== scout.id &&
+        Math.hypot(carrier.x - scout.x, carrier.y - scout.y) <= torchR &&
+        hasLineOfSight(floor, carrier.x, carrier.y, scout.x, scout.y)
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  public startSoloScout(heroId?: string): void {
+    if (this.state.combat.active) {
+      this.addLog('Cannot split up while locked in combat!', 'warn');
+      this.emit();
+      return;
+    }
+    const floor = getCurrentFloor(this.state);
+    if (!floor) return;
+    const heroes = this.getLivingHeroes();
+    if (this.getLivingParty().length <= 1) {
+      this.addLog('Need at least one other companion to hold position while scouting solo.', 'warn');
+      this.emit();
+      return;
+    }
+    const chosen =
+      (heroId ? heroes.find((h) => h.id === heroId) : undefined) ??
+      heroes.find((h) => h.heroClass === 'thief') ??
+      heroes[0];
+    if (!chosen) return;
+
+    // Hand the party torch off to a waiting companion so the scout creeps ahead in shadow!
+    if (this.state.torchCarrierId === chosen.id || this.getHeroTorchCarrier()?.id === chosen.id) {
+      const altCarrier = heroes.find((h) => h.id !== chosen.id);
+      if (altCarrier) {
+        this.state.torchCarrierId = altCarrier.id;
+      }
+    }
+
+    this.state.soloScoutId = chosen.id;
+    this.state.soloHaulCn = 0;
+    this.peekedTiles.clear();
+    this.exploreSpellAim = null;
+    this.exploreDistractionAim = null;
+    sfx.play('step');
+    this.spawnFloat(chosen.x, chosen.y, 'SOLO SCOUT!', '#62e5ff');
+    const darkNote =
+      chosen.heroClass && CLASS_META[chosen.heroClass].hasInfravision
+        ? 'Relying on Infravision once beyond the party’s torchlight.'
+        : 'Leaving the torch behind — once in pitch darkness, you can only feel adjacent walls, chests & hoards (or use braziers)!';
+    this.addLog(
+      `SCOUT SOLO: ${chosen.name} detaches from the company while the others hold position with the torch! ${darkNote} (Bump an ally or click Regroup to reunite.)`,
+      'magic'
+    );
+    this.recomputeVisibility();
+    this.emit();
+  }
+
+  public regroupParty(silent = false): void {
+    const scout = this.getSoloScout();
+    if (!scout) {
+      this.state.soloScoutId = null;
+      this.state.soloHaulCn = 0;
+      return;
+    }
+    if (this.state.combat.active) {
+      this.addLog('Cannot auto-regroup during combat — move your heroes together manually!', 'warn');
+      this.emit();
+      return;
+    }
+    const floor = getCurrentFloor(this.state);
+    this.state.soloScoutId = null;
+    this.state.soloHaulCn = 0;
+    if (floor) {
+      const others = this.getLivingParty().filter((m) => m.id !== scout.id);
+      const alreadyNear = others.some((o) => Math.abs(o.x - scout.x) + Math.abs(o.y - scout.y) <= 2);
+      if (!alreadyNear) {
+        // Call the waiting party forward to join the scout's tile
+        this.deployPartyNear(floor, scout.x, scout.y);
+      }
+    }
+    if (!silent) {
+      sfx.play('step');
+      this.spawnFloat(scout.x, scout.y, 'REGROUPED', '#7dffb2');
+      this.addLog(`REGROUPED: The company reunites with ${scout.name} and resumes marching order.`, 'good');
+    }
+    this.recomputeVisibility();
+    if (!silent) {
+      this.checkForCombatTrigger();
+    }
+    this.emit();
+  }
+
   public getLeader(): PartyMember | null {
+    const scout = this.getSoloScout();
+    if (scout) return scout;
     return this.getLivingHeroes()[0] ?? this.getLivingParty()[0] ?? null;
   }
 
   public getActiveCombatMember(): PartyMember | null {
     if (!this.state.combat.active || !this.state.combat.activeMemberId) return null;
-    return this.state.party.find((m) => m.id === this.state.combat.activeMemberId && m.alive) ?? null;
+    const found = this.state.party.find((m) => m.id === this.state.combat.activeMemberId && m.alive) ?? null;
+    if (found && this.isMemberGuardingCartUnderground(found)) return null;
+    return found;
   }
 
   public isPartyWiped(): boolean {
@@ -1160,8 +1379,10 @@ export class GameController {
         ? 1
         : 0) +
       (category === 'deathPoison' && this.hasHeroBackstoryPerk(member, 'poison_ward') ? 1 : 0);
+    const shSaveBonus = this.getStrongholdBonuses().saveBonus;
     const buffBonus =
       originSaveBonus +
+      shSaveBonus +
       (member.blessedDelve ? 1 : 0) +
       ((member.protEvilRounds ?? 0) > 0 ? 1 : 0) +
       ((member.blessCombatRounds ?? 0) > 0 ? 1 : 0) +
@@ -1320,7 +1541,21 @@ export class GameController {
     const radius = this.getTorchLightRadius();
     const inDark = this.isPartyInDarkness();
     const heroCarrierId = this.getHeroTorchCarrier()?.id;
+    const soloScout = this.getSoloScout();
+    const sunlit = this.isFloorSunlit(floor);
     const sources = living.map((m) => {
+      if (soloScout && m.id === soloScout.id && !sunlit) {
+        // Solo Scout left the party torch behind! Strict B/X vision: 2.2 Infravision for Dwarves/Elves, 1.15 tactile darkness for Humans/Halflings!
+        if (m.weaponTrait === 'glowing_light' || m.trinketTrait === 'revealing' || m.ringTrait === 'revealing') {
+          return { x: m.x, y: m.y, radius: Math.max(3.6, radius - 0.6) };
+        }
+        const hasInfra = Boolean(m.heroClass && CLASS_META[m.heroClass].hasInfravision);
+        return {
+          x: m.x,
+          y: m.y,
+          radius: hasInfra ? 2.2 : 1.15,
+        };
+      }
       if (inDark) {
         // Authentic B/X Pitch Darkness: ONLY Dwarves & Elves get dim 2.2-tile Infravision; humans & hirelings are blind beyond arm's reach!
         const hasInfra = Boolean(m.heroClass && CLASS_META[m.heroClass].hasInfravision);
@@ -1779,10 +2014,10 @@ export class GameController {
     const makeHealingPotion = (): InventoryItem => ({
       id: makeId('pot'),
       category: 'potion',
-      templateId: 'potion_healing',
+      templateId: 'potion_heal',
       name: 'Potion of Healing',
       identified: true,
-      weightCn: 5,
+      weightCn: 10,
       valueGp: 50,
       potionEffect: 'heal',
     });
@@ -2851,6 +3086,8 @@ export class GameController {
       if (cond.hasSupply === 'hasTenFootPole' && !s.hasTenFootPole) return false;
       if (cond.hasSupply === 'hasCrowbar' && !s.hasCrowbar) return false;
       if (cond.hasSupply === 'hasThievesTools' && !s.hasThievesTools) return false;
+      if (cond.hasSupply === 'hasSledgehammer' && !s.hasSledgehammer) return false;
+      if (cond.hasSupply === 'hasShovel' && !s.hasShovel) return false;
     }
 
     if (cond.hasOpenHeroSlot && this.getLivingHeroes().length >= 4) return false;
@@ -2980,8 +3217,10 @@ export class GameController {
     const floor = getCurrentFloor(this.state);
     if (!floor || !actor.alive || !target.alive) return null;
     const weapon = getMemberWeapon(actor);
-    const dist = Math.hypot(target.x - actor.x, target.y - actor.y);
-    const isMelee = Math.abs(target.x - actor.x) <= 1 && Math.abs(target.y - actor.y) <= 1;
+    const dist = monsterEuclidDist(target, actor.x, actor.y);
+    const isMelee = getMonsterCells(target).some(
+      (c) => Math.abs(c.x - actor.x) <= 1 && Math.abs(c.y - actor.y) <= 1
+    );
     if (!isMelee && (!weapon.range || dist > weapon.range)) return null;
 
     const tags: string[] = [];
@@ -2995,15 +3234,18 @@ export class GameController {
     }
     if (isMelee) {
       const flankAllies = this.getLivingParty().filter(
-        (p) => p.id !== actor.id && Math.abs(p.x - target.x) <= 1 && Math.abs(p.y - target.y) <= 1
+        (p) =>
+          p.id !== actor.id &&
+          getMonsterCells(target).some((c) => Math.abs(p.x - c.x) <= 1 && Math.abs(p.y - c.y) <= 1)
       ).length;
       if (flankAllies > 0) {
         atk += flankAllies;
         tags.push(`+${flankAllies} Flank`);
       }
       if (target.facing) {
-        const dx = actor.x - target.x;
-        const dy = actor.y - target.y;
+        const half = (getMonsterSize(target) - 1) / 2;
+        const dx = actor.x - (target.x + half);
+        const dy = actor.y - (target.y + half);
         const isBehind =
           (target.facing === 'N' && dy > 0) ||
           (target.facing === 'S' && dy < 0) ||
@@ -3209,8 +3451,8 @@ export class GameController {
     if (!loc || !loc.isInCurrentTown || !loc.npcId) return false;
 
     const curBid = this.getCurrentBuildingId();
-    if (curBid) {
-      if (loc.buildingId === curBid) {
+    if (curBid || this.isInsideStronghold()) {
+      if (curBid && loc.buildingId === curBid) {
         const placed = this.getPlacedInteriorNpcs(curBid).find((pn) => pn.npc.id === loc.npcId);
         if (placed) {
           this.handleInteriorTileClick(curBid, placed.x, placed.y);
@@ -4876,73 +5118,7 @@ export class GameController {
       }
     }
     if (this.state.carriedGp > 0 || cartHaulGp > 0 || this.state.delveMonsterXp > 0) {
-      const livingHeroes = this.getLivingHeroes();
-      const goldBanked = this.state.carriedGp + cartHaulGp;
-      if (cartHere && cartHere.attached && cartHaulGp > 0) {
-        cartHere.haulGp = 0;
-      }
-      const monsterXpBanked = this.state.delveMonsterXp;
-      const empRepBefore = this.ensureEmployerRep();
-      const prevRepDelves = empRepBefore.delvesSurvived;
-      for (const m of this.state.party) {
-        if (!m.alive) continue;
-        const prevDelves = m.delvesSurvived ?? 0;
-        m.delvesSurvived = prevDelves + 1;
-        if (m.kind === 'hireling' && m.hirelingRole !== 'warhound') {
-          empRepBefore.delvesSurvived += 1;
-          if (prevDelves < 3 && m.delvesSurvived >= 3) {
-            this.addLog(
-              `VETERAN RETAINER!! ${m.name} has survived 3 delves beside your band — visit the Tavern to promote them into a full Level 1 Hero!`,
-              'gold'
-            );
-          }
-        }
-      }
-      if (empRepBefore.unpaidWergild.length === 0 && prevRepDelves < 3 && empRepBefore.delvesSurvived >= 3) {
-        this.addLog(
-          'FAIR CAPTAIN! Word spreads that retainers return safely from your delves (−15% retainer wages & +1 starting Morale)!',
-          'gold'
-        );
-      }
-      const momentum = getDelveMomentum(this.state.delveStreak ?? 0);
-      const totalXpPool = Math.round((goldBanked + monsterXpBanked) * momentum.xpMult);
-      this.state.treasuryGp += goldBanked;
-      let baseXpEach = 0;
-      if (livingHeroes.length > 0 && totalXpPool > 0) {
-        baseXpEach = Math.max(1, Math.floor(totalXpPool / livingHeroes.length));
-        for (const h of livingHeroes) {
-          const fastMult = this.hasHeroBackstoryPerk(h, 'fast_learner') ? 1.05 : 1;
-          h.xp += Math.max(1, Math.round(baseXpEach * getPrimeReqXpMultiplier(h) * fastMult));
-        }
-      }
-      this.state.lastReturnSummary =
-        totalXpPool > 0
-          ? {
-              goldBanked,
-              monsterXpBanked,
-              momentumLabel: momentum.tier > 1 ? momentum.label : undefined,
-              xpPerHero: baseXpEach,
-              survivorCount: livingHeroes.length,
-            }
-          : null;
-      const parts: string[] = [];
-      if (goldBanked > 0) parts.push(`+${goldBanked} GP`);
-      if (monsterXpBanked > 0) parts.push(`+${monsterXpBanked} Kill XP`);
-      sfx.play('quest');
-      this.addLog(
-        `EXPEDITION HAUL BANKED at ${this.state.world.towns[tid].name}! ${parts.join(' & ')}${momentum.tier > 1 ? ` [${momentum.label} STREAK!]` : ''} → +${baseXpEach} XP per survivor!`,
-        'gold'
-      );
-      this.state.carriedGp = 0;
-      this.state.delveMonsterXp = 0;
-      this.state.delveStreak = 0;
-      this.checkPartyBonds();
-      if (this.getLivingHeroes().some((h) => canLevelUp(h))) {
-        this.triggerOnboardingTip('first_level_ready');
-      }
-      if (this.state.pack.some((i) => !i.identified)) {
-        this.triggerOnboardingTip('first_unidentified');
-      }
+      this.settleCarriedDelveHaul(this.state.world.towns[tid].name, cartHaulGp);
     }
 
     const town = this.state.world.towns[tid];
@@ -4955,6 +5131,79 @@ export class GameController {
     }
     this.emit();
     this.snapshotSafeTownBackup();
+  }
+
+  private settleCarriedDelveHaul(locationName: string, cartHaulGp: number): void {
+    const cartHere = this.state.cart;
+    const livingHeroes = this.getLivingHeroes();
+    const goldBanked = this.state.carriedGp + cartHaulGp;
+    if (cartHere && cartHere.attached && cartHaulGp > 0) {
+      cartHere.haulGp = 0;
+      cartHere.haul = createEmptyHaul();
+    }
+    const monsterXpBanked = this.state.delveMonsterXp;
+    const empRepBefore = this.ensureEmployerRep();
+    const prevRepDelves = empRepBefore.delvesSurvived;
+    for (const m of this.state.party) {
+      if (!m.alive) continue;
+      const prevDelves = m.delvesSurvived ?? 0;
+      m.delvesSurvived = prevDelves + 1;
+      if (m.kind === 'hireling' && m.hirelingRole !== 'warhound') {
+        empRepBefore.delvesSurvived += 1;
+        if (prevDelves < 3 && m.delvesSurvived >= 3) {
+          this.addLog(
+            `VETERAN RETAINER!! ${m.name} has survived 3 delves beside your band — visit the Tavern to promote them into a full Level 1 Hero!`,
+            'gold'
+          );
+        }
+      }
+    }
+    if (empRepBefore.unpaidWergild.length === 0 && prevRepDelves < 3 && empRepBefore.delvesSurvived >= 3) {
+      this.addLog(
+        'FAIR CAPTAIN! Word spreads that retainers return safely from your delves (−15% retainer wages & +1 starting Morale)!',
+        'gold'
+      );
+    }
+    const momentum = getDelveMomentum(this.state.delveStreak ?? 0);
+    const totalXpPool = Math.round((goldBanked + monsterXpBanked) * momentum.xpMult);
+    this.state.treasuryGp += goldBanked;
+    let baseXpEach = 0;
+    if (livingHeroes.length > 0 && totalXpPool > 0) {
+      baseXpEach = Math.max(1, Math.floor(totalXpPool / livingHeroes.length));
+      for (const h of livingHeroes) {
+        const fastMult = this.hasHeroBackstoryPerk(h, 'fast_learner') ? 1.05 : 1;
+        h.xp += Math.max(1, Math.round(baseXpEach * getPrimeReqXpMultiplier(h) * fastMult));
+      }
+    }
+    this.state.lastReturnSummary =
+      totalXpPool > 0
+        ? {
+            goldBanked,
+            monsterXpBanked,
+            momentumLabel: momentum.tier > 1 ? momentum.label : undefined,
+            xpPerHero: baseXpEach,
+            survivorCount: livingHeroes.length,
+          }
+        : null;
+    const parts: string[] = [];
+    if (goldBanked > 0) parts.push(`+${goldBanked} GP`);
+    if (monsterXpBanked > 0) parts.push(`+${monsterXpBanked} Kill XP`);
+    sfx.play('quest');
+    this.addLog(
+      `EXPEDITION HAUL BANKED at ${locationName}! ${parts.join(' & ')}${momentum.tier > 1 ? ` [${momentum.label} STREAK!]` : ''} → +${baseXpEach} XP per survivor!`,
+      'gold'
+    );
+    this.state.carriedGp = 0;
+    this.state.carriedHaul = createEmptyHaul();
+    this.state.delveMonsterXp = 0;
+    this.state.delveStreak = 0;
+    this.checkPartyBonds();
+    if (this.getLivingHeroes().some((h) => canLevelUp(h))) {
+      this.triggerOnboardingTip('first_level_ready');
+    }
+    if (this.state.pack.some((i) => !i.identified)) {
+      this.triggerOnboardingTip('first_unidentified');
+    }
   }
 
 
@@ -4995,6 +5244,8 @@ export class GameController {
       m.blessedDelve = false;
     }
     this.state.partySneaking = false;
+    this.state.soloScoutId = null;
+    this.state.soloHaulCn = 0;
     this.peekedTiles.clear();
     this.exploreDistractionAim = null;
 
@@ -5039,6 +5290,11 @@ export class GameController {
       return;
     }
     if (goalQ === ow.partyHex.q && goalR === ow.partyHex.r) {
+      const sh = this.state.world.stronghold;
+      if (sh?.claimed && sh.hex && sh.hex.q === goalQ && sh.hex.r === goalR) {
+        this.enterStrongholdFromOverworld();
+        return;
+      }
       const tid = findTownAtHex(goalQ, goalR);
       if (tid) {
         this.enterTownFromOverworld(tid);
@@ -5284,7 +5540,7 @@ export class GameController {
               (finalTerrain === 'desert' && calNow.season === 'summer')
             ? 1
             : 0;
-      const rationNeed = livingHeroes.length + extraWeatherRation;
+      const rationNeed = Math.max(1, Math.ceil(livingHeroes.length / 2)) + extraWeatherRation;
       // Auto-draw reserve rations from an attached Expedition Cart before starving!
       if (this.state.supplies.rations < rationNeed && cart?.attached && cart.supplies.rations > 0) {
         const pull = Math.min(cart.supplies.rations, rationNeed - this.state.supplies.rations);
@@ -5293,17 +5549,21 @@ export class GameController {
         this.addLog(`Drew ${pull} reserve Ration(s) from your ${CART_TIER_META[cart.tier].shortName}.`, 'normal');
       }
       const heartyHave = this.state.supplies.heartyRations ?? 0;
+      let ateToday = false;
       if (this.state.supplies.rations >= rationNeed) {
         this.state.supplies.rations -= rationNeed;
         ow.starvationDays = 0;
+        ateToday = true;
       } else if (heartyHave >= rationNeed) {
         this.state.supplies.heartyRations = heartyHave - rationNeed;
         ow.starvationDays = 0;
+        ateToday = true;
       } else if (this.state.supplies.rations + heartyHave >= rationNeed) {
         const fromStd = this.state.supplies.rations;
         this.state.supplies.rations = 0;
         this.state.supplies.heartyRations = heartyHave - (rationNeed - fromStd);
         ow.starvationDays = 0;
+        ateToday = true;
       } else {
         this.state.supplies.rations = 0;
         starved = true;
@@ -5359,6 +5619,28 @@ export class GameController {
             return false;
           }
         }
+      }
+      // Nightly Trail Bivouac: when a full travel day passes and the party eats, they pitch a brief roadside camp (+1 HP light rest & 1 spell slot!)
+      if (ateToday) {
+        let bivHeal = 0;
+        let slotsRegained = 0;
+        for (const m of this.getLivingParty()) {
+          if (m.hp < m.maxHp) {
+            m.hp = Math.min(m.maxHp, m.hp + 1);
+            bivHeal += 1;
+          }
+          if (m.kind === 'hero' && m.spellsRemaining.length < m.spellsMemorized.length) {
+            const missing = m.spellsMemorized.find((sp) => !m.spellsRemaining.includes(sp)) ?? m.spellsMemorized[0];
+            if (missing) {
+              m.spellsRemaining.push(missing);
+              slotsRegained += 1;
+            }
+          }
+        }
+        this.addLog(
+          `Nightly Trail Bivouac (Day ${this.state.world.day}): Made brief evening camp (-${rationNeed} rations${bivHeal > 0 ? `, +1 HP light rest` : ''}${slotsRegained > 0 ? `, +1 spell slot` : ''}). Press [C] for a full Wilderness Camp.`,
+          'normal'
+        );
       }
     }
 
@@ -5606,6 +5888,7 @@ export class GameController {
       if (this.state.carriedGp > 0) {
         this.state.treasuryGp += this.state.carriedGp;
         this.state.carriedGp = 0;
+        this.state.carriedHaul = createEmptyHaul();
       }
       this.state.delveMonsterXp = 0;
       if (xpPool > 0 && heroes.length > 0) {
@@ -5932,7 +6215,7 @@ export class GameController {
         this.state.pack.push({
           id: makeId('item'),
           category: 'potion',
-          templateId: 'potion_healing',
+          templateId: 'potion_heal',
           name: 'Potion of Healing',
           identified: true,
           weightCn: 10,
@@ -6216,6 +6499,7 @@ export class GameController {
     }
 
     this.advanceWorldDay();
+    ow.dayProgress = 0;
     ow.starvationDays = 0;
     const watchHero = living.find((h) => h.id === watchMemberId) ?? living[0];
     const watchCls = watchHero?.heroClass;
@@ -6341,24 +6625,88 @@ export class GameController {
       this.emit();
       return;
     }
+    const hKey = hexKey(ow.partyHex.q, ow.partyHex.r);
+    ow.foragedHexes ??= {};
+    const lastDay = ow.foragedHexes[hKey];
+    if (lastDay !== undefined && this.state.world.day - lastDay < 3) {
+      const waitDays = 3 - (this.state.world.day - lastDay);
+      this.addLog(
+        `You already foraged this ${TERRAIN_META[t].label} hex recently — move to fresh ground or wait ${waitDays} more day${waitDays === 1 ? '' : 's'}!`,
+        'warn'
+      );
+      this.emit();
+      return;
+    }
+
+    ow.foragedHexes[hKey] = this.state.world.day;
     ow.dayProgress = (ow.dayProgress ?? 0) + 0.5;
+    let crossedDay = false;
     if (ow.dayProgress >= 1.0) {
       ow.dayProgress -= 1.0;
       this.advanceWorldDay();
+      crossedDay = true;
     }
-    const bonus = this.getLivingHeroes().some((h) => h.heroClass === 'elf' || h.heroClass === 'halfling') ? 2 : 0;
+
+    // Authentic B/X Foraging Roll (d6): base 2-in-6, modified by terrain, woodcraft & season
+    const livingHeroes = this.getLivingHeroes();
+    const hasWoodcraft = livingHeroes.some((h) => h.heroClass === 'elf' || h.heroClass === 'halfling');
     const rangerBonus = getRangerForageBonus(this.getReputation('rangers'));
     const poacherBonus = this.hasPartyBackstoryPerk('forage_bonus') ? 1 : 0;
-    const found = rollDie(4) + 1 + bonus + rangerBonus + poacherBonus;
-    this.state.supplies.rations += found;
-    if ((ow.starvationDays ?? 0) > 0 && found > 0) {
-      ow.starvationDays = 0;
+    const calNow = getCalendarDate(this.state.world.day);
+    let targetIn6 = 2;
+    if (t === 'forest' || t === 'plains' || t === 'river') targetIn6 += 1;
+    if (t === 'swamp' || t === 'mountain') targetIn6 -= 1;
+    if (calNow.season === 'winter') targetIn6 -= 1;
+    if (hasWoodcraft || poacherBonus > 0 || rangerBonus > 0) targetIn6 += 1;
+    targetIn6 = Math.max(1, Math.min(5, targetIn6));
+
+    const roll = rollDie(6);
+    if (roll <= targetIn6) {
+      const found = rollDie(3) + (hasWoodcraft ? 1 : 0) + (poacherBonus > 0 ? 1 : 0) + Math.min(2, rangerBonus);
+      this.state.supplies.rations += found;
+      if ((ow.starvationDays ?? 0) > 0 && found > 0) {
+        ow.starvationDays = 0;
+      }
+      sfx.play('quest');
+      this.addLog(
+        `Foraged & hunted in the ${TERRAIN_META[t].label} (0.5d · rolled ${roll} vs ${targetIn6}-in-6): gathered +${found} Rations${hasWoodcraft ? ' (Elf/Halfling woodcraft)' : ''}!`,
+        'good'
+      );
+    } else {
+      sfx.play('miss');
+      this.addLog(
+        `Foraged the ${TERRAIN_META[t].label} for half a day (rolled ${roll} vs ${targetIn6}-in-6) — found only sparse game and bitter roots (+0 Rations).`,
+        'warn'
+      );
     }
-    sfx.play('quest');
-    this.addLog(
-      `Foraged & hunted in the ${TERRAIN_META[t].label} (0.5d): gathered +${found} Rations${bonus > 0 ? ' (Elf/Halfling woodcraft!)' : ''}${poacherBonus > 0 ? ' (+1 Poacher)' : ''}${rangerBonus > 0 ? ` (+${rangerBonus} Rangers’ Lodge)` : ''}!`,
-      'good'
-    );
+
+    // Daily rations are still eaten if foraging crosses dusk into a new day!
+    if (crossedDay && livingHeroes.length > 0) {
+      const need = Math.max(1, Math.ceil(livingHeroes.length / 2));
+      if (this.state.supplies.rations >= need) {
+        this.state.supplies.rations -= need;
+        this.addLog(`Evening Meal (Day ${this.state.world.day}): Consumed -${need} rations while encamped.`, 'normal');
+      } else if ((this.state.supplies.heartyRations ?? 0) >= need) {
+        this.state.supplies.heartyRations = (this.state.supplies.heartyRations ?? 0) - need;
+        this.addLog(`Evening Meal (Day ${this.state.world.day}): Consumed -${need} hearty rations while encamped.`, 'normal');
+      }
+    }
+
+    // Real OSR risk: 20% wandering wilderness encounter while hunting off-trail!
+    if (!findTownAtHex(ow.partyHex.q, ow.partyHex.r) && Math.random() < 0.2) {
+      const avgLv = livingHeroes.reduce((s, h) => s + h.level, 0) / Math.max(1, livingHeroes.length);
+      const enc = rollWildernessEncounter(
+        t,
+        avgLv,
+        hashSeed(this.state.world.seed, `forage:${this.state.world.day}:${ow.partyHex.q}:${ow.partyHex.r}`),
+        false
+      );
+      if (enc && !enc.friendly) {
+        ow.pendingEncounter = enc;
+        sfx.play('alarm');
+        this.addLog(`FORAGING AMBUSH! ${enc.title} tracks your hunting party through the ${TERRAIN_META[t].label}!`, 'danger');
+      }
+    }
     this.emit();
   }
 
@@ -6854,23 +7202,249 @@ export class GameController {
     this.onTownPanelAction?.({ kind: 'building', buildingId, stationId: initialStationId });
   }
 
+  public isInsideStronghold(): boolean {
+    return Boolean(
+      this.state.world.currentLocation.kind === 'town' &&
+        this.state.world.currentLocation.insideStronghold &&
+        this.state.world.stronghold?.claimed
+    );
+  }
+
+  public isStrongholdReturningToOverworld(): boolean {
+    const loc = this.state.world.currentLocation;
+    return Boolean(loc.kind === 'town' && loc.insideStronghold && loc.returnToOverworld);
+  }
+
+  public isAtStrongholdHex(): boolean {
+    if (this.state.world.currentLocation.kind !== 'overworld') return false;
+    const sh = this.state.world.stronghold;
+    if (!sh?.claimed || !sh.hex) return false;
+    const ow = this.getOverworldState();
+    return ow.partyHex.q === sh.hex.q && ow.partyHex.r === sh.hex.r;
+  }
+
+  private getNearestTownIdForHex(q: number, r: number): string {
+    const townHexes = getTownHexes();
+    let bestId: string | null = null;
+    let bestDist = Infinity;
+    for (const [tid, pos] of Object.entries(townHexes)) {
+      if (!this.state.world.towns[tid]) continue;
+      const d = hexDistance(q, r, pos.q, pos.r);
+      if (d < bestDist) {
+        bestDist = d;
+        bestId = tid;
+      }
+    }
+    return bestId ?? Object.keys(this.state.world.towns)[0];
+  }
+
+  public canFoundStrongholdAtHex(q: number, r: number): {
+    ok: boolean;
+    reason: string;
+    terrainLabel: string;
+    pacifiedDungeonName?: string;
+  } {
+    const t = getHexTerrain(q, r);
+    const meta = TERRAIN_META[t];
+    if (meta.impassable || meta.requiresBoat) {
+      return {
+        ok: false,
+        reason: `Cannot raise a stronghold on ${meta.label} — march to dry overland ground!`,
+        terrainLabel: meta.label,
+      };
+    }
+    const existingTownId = findTownAtHex(q, r);
+    if (existingTownId) {
+      const tName = this.state.world.towns[existingTownId]?.name ?? 'an existing settlement';
+      return {
+        ok: false,
+        reason: `Cannot found a stronghold inside ${tName} — march to an unclaimed overland hex!`,
+        terrainLabel: meta.label,
+      };
+    }
+    const dId = findDungeonAtHex(q, r);
+    if (dId && this.state.world.dungeons[dId]) {
+      const dun = this.state.world.dungeons[dId];
+      if (!dun.bossDefeated) {
+        return {
+          ok: false,
+          reason: `Clear and pacify ${dun.name} before raising your Stronghold on this hex!`,
+          terrainLabel: meta.label,
+        };
+      }
+      return {
+        ok: true,
+        reason: `Pacified site of ${dun.name} — ready to raise your Domain Stronghold!`,
+        terrainLabel: meta.label,
+        pacifiedDungeonName: dun.name,
+      };
+    }
+    return {
+      ok: true,
+      reason: `Valid overland site (${meta.label}) — ready to raise your Domain Stronghold!`,
+      terrainLabel: meta.label,
+    };
+  }
+
+  public getActiveInteriorLayout(): BuildingInteriorLayout | null {
+    if (this.isInsideStronghold() && this.state.world.stronghold) {
+      return buildStrongholdInterior(this.state.world.stronghold);
+    }
+    const town = getCurrentTown(this.state);
+    const bid = this.getCurrentBuildingId();
+    if (!town || !bid) return null;
+    return getBuildingInterior(bid, town.id);
+  }
+
+  public enterStrongholdFromOverworld(): void {
+    const sh = this.state.world.stronghold;
+    if (!sh?.claimed) {
+      this.addLog('Found a Domain Stronghold on the World Map first!', 'warn');
+      this.emit();
+      return;
+    }
+    if (this.state.world.currentLocation.kind !== 'overworld') return;
+    const ow = this.getOverworldState();
+    if (!sh.hex) {
+      this.addLog(`Place ${sh.name} on an overland hex before entering its gates!`, 'warn');
+      this.emit();
+      return;
+    }
+    if (ow.partyHex.q !== sh.hex.q || ow.partyHex.r !== sh.hex.r) {
+      this.addLog(`March to ${sh.name} at Hex (${sh.hex.q}, ${sh.hex.r}) to enter its halls!`, 'warn');
+      this.emit();
+      return;
+    }
+    this.cancelOverworldAutoPath();
+    ow.pendingEncounter = null;
+    ow.starvationDays = 0;
+
+    // Stabilize unconscious heroes on reaching the safety of your own Stronghold
+    const revived: string[] = [];
+    for (const m of this.state.party) {
+      if (!m.alive && m.unconscious) {
+        m.alive = true;
+        m.unconscious = false;
+        m.hp = 1;
+        revived.push(m.name);
+      }
+    }
+    if (revived.length > 0) {
+      this.addLog(
+        `RECOVERED AT ${sh.name.toUpperCase()}! Your garrison chirurgeons stabilize ${revived.join(', ')} at 1 HP.`,
+        'good'
+      );
+    }
+
+    // Fold attached cart purse & settle carried delve haul into Stronghold treasury + XP!
+    const cartHere = this.state.cart;
+    const cartHaulGp = cartHere && cartHere.attached ? Math.max(0, cartHere.haulGp) : 0;
+    const cartPurseGp = cartHere && cartHere.attached ? Math.max(0, cartHere.goldGp) : 0;
+    if (cartHere && cartHere.attached) {
+      cartHere.unguardedTurns = 0;
+      if (cartPurseGp > 0) {
+        this.state.treasuryGp += cartPurseGp;
+        cartHere.goldGp = 0;
+        this.addLog(
+          `Unloaded ${cartPurseGp} GP from your ${CART_TIER_META[cartHere.tier].shortName} into the party purse.`,
+          'gold'
+        );
+      }
+    }
+    if (this.state.carriedGp > 0 || cartHaulGp > 0 || this.state.delveMonsterXp > 0) {
+      this.settleCarriedDelveHaul(sh.name, cartHaulGp);
+    }
+
+    const backingTownId = this.getNearestTownIdForHex(sh.hex.q, sh.hex.r);
+    this.townAutoPath = [];
+    this.townPendingAction = null;
+    this.activeInteriorStationId = null;
+    this.activeServiceDialog = null;
+    this.state.townInteriorPos = undefined;
+    this.state.strongholdPos = undefined;
+    this.state.world.currentLocation = {
+      kind: 'town',
+      townId: backingTownId,
+      insideStronghold: true,
+      returnToOverworld: true,
+    };
+    this.ensureTownPartyPositions(true);
+    sfx.play('door');
+    this.addLog(
+      `Entered ${sh.name} at Hex (${sh.hex.q}, ${sh.hex.r}) — walk the Great Hall, rest for free, or visit your Class Wings!`,
+      'gold'
+    );
+    this.emit();
+    this.snapshotSafeTownBackup();
+  }
+
+  public enterStronghold(): void {
+    const sh = this.state.world.stronghold;
+    if (!sh?.claimed) {
+      this.addLog('Found a Domain Stronghold on an Overworld hex first!', 'warn');
+      this.emit();
+      return;
+    }
+    if (this.state.world.currentLocation.kind === 'overworld') {
+      this.enterStrongholdFromOverworld();
+      return;
+    }
+    if (sh.hex) {
+      this.addLog(
+        `Leave town and march to ${sh.name} at Hex (${sh.hex.q}, ${sh.hex.r}) on the World Map to enter its halls!`,
+        'normal'
+      );
+      this.emit();
+      return;
+    }
+    const town = getCurrentTown(this.state);
+    if (!town) return;
+    this.townAutoPath = [];
+    this.townPendingAction = null;
+    this.activeInteriorStationId = null;
+    this.activeServiceDialog = null;
+    this.state.townInteriorPos = undefined;
+    this.state.strongholdPos = undefined;
+    this.state.world.currentLocation = { kind: 'town', townId: town.id, insideStronghold: true };
+    this.ensureTownPartyPositions(true);
+    sfx.play('door');
+    this.addLog(`Entered ${sh.name} — walk the Great Hall, inspect mounted trophies, or visit your Class Wings!`, 'gold');
+    this.emit();
+  }
+
   public exitTownBuilding(): void {
     const town = getCurrentTown(this.state);
     const prevBid = this.getCurrentBuildingId();
-    if (!town || !prevBid) return;
+    const wasStronghold = this.isInsideStronghold();
+    const shouldReturnToOverworld = this.isStrongholdReturningToOverworld();
+    if (!town || (!prevBid && !wasStronghold)) return;
 
     this.townAutoPath = [];
     this.townPendingAction = null;
     this.activeInteriorStationId = null;
     this.activeServiceDialog = null;
     this.state.townInteriorPos = undefined;
+    this.state.strongholdPos = undefined;
+
+    if (wasStronghold && shouldReturnToOverworld) {
+      const ow = this.getOverworldState();
+      const destHex = this.state.world.stronghold?.hex ?? ow.partyHex;
+      ow.partyHex = { q: destHex.q, r: destHex.r };
+      this.state.world.currentLocation = { kind: 'overworld', q: destHex.q, r: destHex.r };
+      sfx.play('door');
+      this.addLog(`Stepped out of ${this.state.world.stronghold?.name ?? 'your Stronghold'} onto Hex (${destHex.q}, ${destHex.r}).`, 'normal');
+      this.emit();
+      return;
+    }
+
     this.state.world.currentLocation = { kind: 'town', townId: town.id };
 
-    // Place party cleanly outside the building's front door!
-    const townLayout = getTownMapLayout(town.id);
-    const plot = townLayout.buildings.find((p) => p.buildingId === prevBid);
-    if (plot) {
-      this.state.townPos = { townId: town.id, x: plot.doorX, y: plot.doorY };
+    if (prevBid) {
+      const townLayout = getTownMapLayout(town.id);
+      const plot = townLayout.buildings.find((p) => p.buildingId === prevBid);
+      if (plot) {
+        this.state.townPos = { townId: town.id, x: plot.doorX, y: plot.doorY };
+      }
     }
     this.ensureTownPartyPositions(false);
     sfx.play('door');
@@ -6878,8 +7452,76 @@ export class GameController {
     this.onTownPanelAction?.({ kind: 'overview' });
   }
 
+  public restAtStronghold(): void {
+    const sh = this.state.world.stronghold;
+    if (!this.isInsideStronghold() || !sh?.claimed) {
+      this.addLog('Enter your Domain Stronghold to rest in your private quarters for free!', 'warn');
+      this.emit();
+      return;
+    }
+    this.advanceWorldDay();
+    this.state.world.timeOfDay = 'dawn';
+    this.state.supplies.floatingDiscActive = false;
+    for (const m of this.state.party) {
+      if (!m.alive && m.unconscious) {
+        m.alive = true;
+        m.unconscious = false;
+      }
+      if (!m.alive) continue;
+      m.hp = m.maxHp;
+      m.spellsRemaining = [...m.spellsMemorized];
+      m.fleeing = false;
+      m.guarding = false;
+      m.poisoned = false;
+      m.diseased = false;
+      m.paralyzedRounds = 0;
+      m.blindedRounds = 0;
+      m.silencedRounds = 0;
+      m.stenchedRounds = 0;
+      m.laughingRounds = 0;
+      m.snaredRounds = 0;
+      m.diminishedRounds = 0;
+      m.shieldBuffRounds = 0;
+      m.protEvilRounds = 0;
+      m.mirrorImages = 0;
+      m.invisible = false;
+      m.stealthed = false;
+      m.blessCombatRounds = 0;
+      m.fearWardRounds = 0;
+    }
+    sfx.play('heal');
+    this.triggerSleepTransition(sh.name, 'HP restored · Spells memorized · Conditions cured');
+    this.addLog(
+      `Rested soundly inside ${sh.name} (Day ${this.state.world.day}, Free) — full HP, memorized spells & conditions restored!`,
+      'good'
+    );
+    this.emit();
+    this.snapshotSafeTownBackup();
+  }
+
   public selectInteriorStation(stationId: InteriorStationId | null): void {
     const town = getCurrentTown(this.state);
+    if (this.isInsideStronghold()) {
+      this.activeInteriorStationId = stationId;
+      if (stationId === 'sh_domain') {
+        this.onOpenStrongholdTab?.('domain');
+        return;
+      }
+      if (stationId === 'sh_wings') {
+        this.onOpenStrongholdTab?.('wings');
+        return;
+      }
+      if (stationId === 'sh_forge') {
+        this.onOpenStrongholdTab?.('forge');
+        return;
+      }
+      if (stationId === 'sh_research') {
+        this.onOpenStrongholdTab?.('research');
+        return;
+      }
+      this.emit();
+      return;
+    }
     const bid = this.getCurrentBuildingId();
     if (!town || !bid) return;
     const layout = getBuildingInterior(bid, town.id);
@@ -6897,7 +7539,6 @@ export class GameController {
     this.activeInteriorStationId = stationId;
     if (stationId) {
       const placed = this.getPlacedInteriorNpcs(bid);
-      // For proprietor-staffed buildings, interacting with any service counter goes through the proprietor's dialogue first!
       const proprietor = BUILDING_SERVICE_META[bid]
         ? (placed.find((pn) => isProprietorNpc(pn.npc)) ?? placed[0])
         : undefined;
@@ -6905,7 +7546,6 @@ export class GameController {
         this.startNpcDialogue(proprietor.npc.id);
         return;
       }
-      // Self-service buildings (Player House, Cottages, Graveyard): open the Service Modal directly!
       this.openServiceDialog(bid, stationId, null);
       return;
     }
@@ -6920,14 +7560,22 @@ export class GameController {
     const portalSet = new Set((layout.portals ?? []).map((p) => `${p.x},${p.y}`));
     const midGate = layout.gateTiles[Math.floor(layout.gateTiles.length / 2)] ?? layout.gateTiles[0];
     if (!midGate) return undefined;
-    // Pick a clean walkable street tile just inside the town gate (not on a gate or portal tile!)
+    // Pick a clean walkable street tile just INSIDE the town gate (preferring the direction toward Town Square!)
     for (let dist = 1; dist <= 4; dist++) {
       const candidates = [
         { x: midGate.x, y: midGate.y + dist },
+        { x: midGate.x, y: midGate.y - dist },
+        { x: midGate.x - dist, y: midGate.y },
+        { x: midGate.x + dist, y: midGate.y },
         { x: midGate.x - 1, y: midGate.y + dist },
         { x: midGate.x + 1, y: midGate.y + dist },
-        { x: midGate.x, y: midGate.y - dist },
-      ];
+        { x: midGate.x - 1, y: midGate.y - dist },
+        { x: midGate.x + 1, y: midGate.y - dist },
+      ].sort(
+        (a, b) =>
+          Math.hypot(a.x - layout.spawnX, a.y - layout.spawnY) -
+          Math.hypot(b.x - layout.spawnX, b.y - layout.spawnY)
+      );
       for (const c of candidates) {
         const k = `${c.x},${c.y}`;
         if (gateSet.has(k) || portalSet.has(k)) continue;
@@ -7027,6 +7675,65 @@ export class GameController {
     if (!town) return;
     const walking = this.getTownWalkingParty();
     if (walking.length === 0) return;
+
+    if (this.isInsideStronghold() && this.state.world.stronghold) {
+      const layout = buildStrongholdInterior(this.state.world.stronghold);
+      const placedNpcs: PlacedInteriorNpc[] = [];
+      const shKey = `stronghold:${this.state.world.stronghold.tier}:${walking.map((m) => m.id).join(',')}`;
+      const leader = walking[0];
+      const leaderAlreadyValid =
+        !forceSpawn &&
+        this.lastTownPlacedKey === shKey &&
+        isInteriorTileWalkable(layout, placedNpcs, leader.x, leader.y) &&
+        walking.every((m) => Math.abs(m.x - leader.x) + Math.abs(m.y - leader.y) <= 10);
+      if (leaderAlreadyValid) return;
+
+      this.townAutoPath = [];
+      this.townPendingAction = null;
+      this.lastTownPlacedKey = shKey;
+
+      const saved = this.state.strongholdPos;
+      const canKeepSaved =
+        !forceSpawn && saved && isInteriorTileWalkable(layout, placedNpcs, saved.x, saved.y);
+      const anchorX = canKeepSaved ? saved.x : layout.spawnX;
+      const anchorY = canKeepSaved ? saved.y : layout.spawnY;
+
+      const taken = new Set<string>([`${anchorX},${anchorY}`]);
+      walking[0].x = anchorX;
+      walking[0].y = anchorY;
+      this.state.strongholdPos = { x: anchorX, y: anchorY };
+
+      const offsets = [
+        [-1, 0],
+        [1, 0],
+        [0, 1],
+        [-1, 1],
+        [1, 1],
+        [-2, 0],
+        [2, 0],
+      ];
+      for (let i = 1; i < walking.length; i++) {
+        let placed = false;
+        for (const [ox, oy] of offsets) {
+          const nx = anchorX + ox;
+          const ny = anchorY + oy;
+          const k = `${nx},${ny}`;
+          if (taken.has(k)) continue;
+          if (isInteriorTileWalkable(layout, placedNpcs, nx, ny) && !isInteriorExitTile(layout, nx, ny)) {
+            walking[i].x = nx;
+            walking[i].y = ny;
+            taken.add(k);
+            placed = true;
+            break;
+          }
+        }
+        if (!placed) {
+          walking[i].x = anchorX;
+          walking[i].y = anchorY;
+        }
+      }
+      return;
+    }
 
     const bid = this.getCurrentBuildingId();
     const sceneKey = `${town.id}:${bid ?? 'street'}:${walking.map((m) => m.id).join(',')}`;
@@ -7172,7 +7879,9 @@ export class GameController {
     walking[0].y = ny;
 
     const bid = this.getCurrentBuildingId();
-    if (bid) {
+    if (this.isInsideStronghold()) {
+      this.state.strongholdPos = { x: nx, y: ny };
+    } else if (bid) {
       this.state.townInteriorPos = { townId: town.id, buildingId: bid, x: nx, y: ny };
     } else {
       this.state.townPos = { townId: town.id, x: nx, y: ny };
@@ -7259,6 +7968,10 @@ export class GameController {
     this.townAutoPath = [];
     this.townPendingAction = null;
 
+    if (this.isInsideStronghold()) {
+      this.moveInteriorInput(null, dx, dy);
+      return;
+    }
     const bid = this.getCurrentBuildingId();
     if (bid) {
       this.moveInteriorInput(bid, dx, dy);
@@ -7337,12 +8050,13 @@ export class GameController {
     this.emit();
   }
 
-  private moveInteriorInput(bid: BuildingId, dx: number, dy: number): void {
+  private moveInteriorInput(bid: BuildingId | null, dx: number, dy: number): void {
     const town = getCurrentTown(this.state);
     const leader = this.getLeader();
     if (!town || !leader) return;
-    const layout = getBuildingInterior(bid, town.id);
-    const placedNpcs = this.getPlacedInteriorNpcs(bid);
+    const layout = bid ? getBuildingInterior(bid, town.id) : this.getActiveInteriorLayout();
+    if (!layout) return;
+    const placedNpcs = bid ? this.getPlacedInteriorNpcs(bid) : [];
 
     const nx = leader.x + dx;
     const ny = leader.y + dy;
@@ -7384,6 +8098,10 @@ export class GameController {
     this.townAutoPath = [];
     this.townPendingAction = null;
 
+    if (this.isInsideStronghold()) {
+      this.handleInteriorTileClick(null, tx, ty);
+      return;
+    }
     const bid = this.getCurrentBuildingId();
     if (bid) {
       this.handleInteriorTileClick(bid, tx, ty);
@@ -7533,12 +8251,13 @@ export class GameController {
     }
   }
 
-  private handleInteriorTileClick(bid: BuildingId, tx: number, ty: number): void {
+  private handleInteriorTileClick(bid: BuildingId | null, tx: number, ty: number): void {
     const town = getCurrentTown(this.state);
     const leader = this.getLeader();
     if (!town || !leader) return;
-    const layout = getBuildingInterior(bid, town.id);
-    const placedNpcs = this.getPlacedInteriorNpcs(bid);
+    const layout = bid ? getBuildingInterior(bid, town.id) : this.getActiveInteriorLayout();
+    if (!layout) return;
+    const placedNpcs = bid ? this.getPlacedInteriorNpcs(bid) : [];
     if (tx < 0 || ty < 0 || tx >= layout.width || ty >= layout.height) return;
 
     // 1. Clicked a seated/behind-counter NPC -> walk to them (or front of counter) & talk!
@@ -7590,7 +8309,7 @@ export class GameController {
       const path = findInteriorPath(layout, placedNpcs, leader.x, leader.y, station.standX, station.standY, false);
       if (path && path.length > 0) {
         this.townAutoPath = path;
-        this.townPendingAction = { kind: 'station', buildingId: bid, stationId: station.id };
+        this.townPendingAction = { kind: 'station', buildingId: bid ?? 'watch', stationId: station.id };
       } else {
         this.selectInteriorStation(station.id);
       }
@@ -7622,7 +8341,7 @@ export class GameController {
 
     // Check dark alley encounters while auto-walking through shady/cutthroat districts!
     const curTown = getCurrentTown(this.state);
-    if (curTown && !this.getCurrentBuildingId()) {
+    if (curTown && !this.getCurrentBuildingId() && !this.isInsideStronghold()) {
       const curLayout = getTownMapLayout(curTown.id);
       if (this.maybeTriggerDarkAlleyEncounter(curLayout, curTown, next.x, next.y)) {
         return;
@@ -7653,10 +8372,11 @@ export class GameController {
     }
 
     // Unbuilt plot: exit any current interior and stand right at the staked plot outside!
-    if (this.getCurrentBuildingId()) {
+    if (this.getCurrentBuildingId() || this.isInsideStronghold()) {
       this.state.world.currentLocation = { kind: 'town', townId: town.id };
       this.activeInteriorStationId = null;
       this.state.townInteriorPos = undefined;
+      this.state.strongholdPos = undefined;
     }
     const layout = getTownMapLayout(town.id);
     const plot = layout.buildings.find((b) => b.buildingId === buildingId);
@@ -7676,10 +8396,11 @@ export class GameController {
   public walkToTownLandmark(x: number, y: number, label?: string): void {
     const town = getCurrentTown(this.state);
     if (!town) return;
-    if (this.getCurrentBuildingId()) {
+    if (this.getCurrentBuildingId() || this.isInsideStronghold()) {
       this.state.world.currentLocation = { kind: 'town', townId: town.id };
       this.activeInteriorStationId = null;
       this.state.townInteriorPos = undefined;
+      this.state.strongholdPos = undefined;
     }
     const layout = getTownMapLayout(town.id);
     const leader = this.getLeader();
@@ -7758,11 +8479,12 @@ export class GameController {
     if (!town || !leader) return null;
 
     const bid = this.getCurrentBuildingId();
-    if (bid) {
-      const layout = getBuildingInterior(bid, town.id);
-      const placedNpcs = this.getPlacedInteriorNpcs(bid);
+    const inStronghold = this.isInsideStronghold();
+    if (bid || inStronghold) {
+      const layout = this.getActiveInteriorLayout();
+      if (!layout) return null;
+      const placedNpcs = bid ? this.getPlacedInteriorNpcs(bid) : [];
 
-      // Adjacent interior NPC (or directly across a 1-tile counter!)
       for (const pn of placedNpcs) {
         const directAdj = Math.abs(pn.x - leader.x) + Math.abs(pn.y - leader.y) <= 1;
         const counterAdj = pn.acrossCounterY !== undefined && pn.x === leader.x && pn.acrossCounterY === leader.y;
@@ -7774,7 +8496,6 @@ export class GameController {
         }
       }
 
-      // Standing at or adjacent to an Interior Activity Station
       for (const st of layout.stations) {
         if (
           (leader.x === st.standX && leader.y === st.standY) ||
@@ -7782,16 +8503,15 @@ export class GameController {
         ) {
           return {
             label: st.label,
-            action: { kind: 'station', buildingId: bid, stationId: st.id },
+            action: { kind: 'station', buildingId: bid ?? 'watch', stationId: st.id },
           };
         }
       }
 
-      // Adjacent to Exit Mat
       for (const ex of layout.exitTiles) {
         if (Math.abs(ex.x - leader.x) + Math.abs(ex.y - leader.y) <= 1) {
           return {
-            label: `Exit to ${town.name} Streets`,
+            label: this.isStrongholdReturningToOverworld() ? 'Exit to World Map' : `Exit to ${town.name} Streets`,
             action: { kind: 'exit_building' },
           };
         }
@@ -8165,20 +8885,159 @@ export class GameController {
     }
   }
 
+  private getAllRosterHeroes(): PartyMember[] {
+    const heroes: PartyMember[] = this.getLivingHeroes();
+    for (const t of Object.values(this.state.world.towns)) {
+      for (const h of t.houseRoster ?? []) {
+        if (h.alive && h.kind === 'hero') heroes.push(h);
+      }
+    }
+    return heroes;
+  }
+
   public isStrongholdEligible(): boolean {
     if (this.state.world.stronghold?.claimed) return true;
-    const hasNameLevel = this.getLivingHeroes().some((h) => h.level >= 5);
-    const caldwellCleared = Boolean(this.state.world.dungeons.castle_caldwell?.bossDefeated);
-    return hasNameLevel || caldwellCleared;
+    const heroes = this.getLivingHeroes();
+    const hasEarlyFighter = heroes.some((h) => h.heroClass === 'fighter' && h.level >= STRONGHOLD_TIERS[1].minFighterLevel);
+    const hasEarlyHalfling = heroes.some((h) => h.heroClass === 'halfling' && h.level >= STRONGHOLD_TIERS[1].minHalflingLevel);
+    const hasVeteranHero = heroes.some((h) => h.level >= STRONGHOLD_TIERS[1].minOtherLevel);
+    const pacifiedKeep = Object.values(this.state.world.dungeons).some(
+      (d) => d.bossDefeated && (d.id === 'castle_caldwell' || d.name.toLowerCase().includes('castle') || d.name.toLowerCase().includes('keep'))
+    );
+    return hasEarlyFighter || hasEarlyHalfling || hasVeteranHero || pacifiedKeep;
   }
 
   public getStrongholdClaimCost(): number {
-    return this.state.world.dungeons.castle_caldwell?.bossDefeated ? 400 : 800;
+    const pacifiedKeep = Object.values(this.state.world.dungeons).some(
+      (d) => d.bossDefeated && (d.id === 'castle_caldwell' || d.name.toLowerCase().includes('castle') || d.name.toLowerCase().includes('keep'))
+    );
+    return pacifiedKeep ? STRONGHOLD_TIERS[1].discountCostGp : STRONGHOLD_TIERS[1].costGp;
   }
 
-  public getStrongholdBonuses(): { dmgBonus: number; moraleBonus: number; saveBonus: number; trophyCount: number } {
+  public getStrongholdWingLevel(heroClass: HeroClass): number {
+    return this.state.world.stronghold?.wings?.[heroClass] ?? 0;
+  }
+
+  public getStrongholdWingCost(heroClass: HeroClass): number {
+    const cur = this.getStrongholdWingLevel(heroClass);
+    if (cur >= 3) return 0;
+    const base = STRONGHOLD_WINGS[heroClass].costs[cur];
+    if (heroClass === 'cleric' && this.getReputation('dawn_church') >= 50) {
+      return Math.round(base * 0.75);
+    }
+    return base;
+  }
+
+  public canBuildStrongholdWing(heroClass: HeroClass): { ok: boolean; reason: string; cost: number; nextLevel: number } {
     const sh = this.state.world.stronghold;
-    if (!sh?.claimed) return { dmgBonus: 0, moraleBonus: 0, saveBonus: 0, trophyCount: 0 };
+    if (!sh?.claimed) return { ok: false, reason: 'Claim a Stronghold first.', cost: 0, nextLevel: 1 };
+    const cur = this.getStrongholdWingLevel(heroClass);
+    if (cur >= 3) return { ok: false, reason: 'Maximum level reached.', cost: 0, nextLevel: 3 };
+    const nextLv = cur + 1;
+    const meta = STRONGHOLD_WINGS[heroClass];
+    const reqLv = meta.minLevels[cur];
+    const cost = this.getStrongholdWingCost(heroClass);
+    const heroes = this.getAllRosterHeroes();
+    const hasQualifyingHero = heroes.some((h) => h.heroClass === heroClass && h.level >= reqLv);
+    if (!hasQualifyingHero) {
+      return {
+        ok: false,
+        reason: `Requires a ${CLASS_META[heroClass].label} of Level ${reqLv}+ in your party or Guildhouse bench.`,
+        cost,
+        nextLevel: nextLv,
+      };
+    }
+    if (nextLv >= 2 && sh.tier < 2) {
+      return { ok: false, reason: 'Requires Stronghold Tier 2 (Stone Keep) or higher.', cost, nextLevel: nextLv };
+    }
+    if (nextLv >= 3 && sh.tier < 3) {
+      return { ok: false, reason: 'Requires Stronghold Tier 3 (Baronial Castle) or higher.', cost, nextLevel: nextLv };
+    }
+    if (this.getAvailableTownGp() < cost) {
+      return { ok: false, reason: `Need ${cost.toLocaleString()} GP.`, cost, nextLevel: nextLv };
+    }
+    return { ok: true, reason: 'Ready to construct!', cost, nextLevel: nextLv };
+  }
+
+  public getStrongholdUpgradeInfo(): { canUpgrade: boolean; nextTier: StrongholdTier | null; cost: number; reason: string } {
+    const sh = this.state.world.stronghold;
+    if (!sh?.claimed || sh.tier >= 4) {
+      return { canUpgrade: false, nextTier: null, cost: 0, reason: 'Maximum Citadel tier reached.' };
+    }
+    const nextTier = (sh.tier + 1) as StrongholdTier;
+    const meta = STRONGHOLD_TIERS[nextTier];
+    const heroes = this.getLivingHeroes();
+    const meetsLevel = heroes.some(
+      (h) =>
+        (h.heroClass === 'fighter' && h.level >= meta.minFighterLevel) ||
+        (h.heroClass === 'halfling' && h.level >= meta.minHalflingLevel) ||
+        h.level >= meta.minOtherLevel
+    );
+    if (!meetsLevel) {
+      const reqStr =
+        meta.minFighterLevel < meta.minOtherLevel
+          ? `Fighter Lv ${meta.minFighterLevel}+, Halfling Lv ${meta.minHalflingLevel}+, or any Hero Lv ${meta.minOtherLevel}+`
+          : `Any Hero Lv ${meta.minOtherLevel}+ (or Halfling Lv ${meta.minHalflingLevel}+)`;
+      return { canUpgrade: false, nextTier, cost: meta.costGp, reason: `Requires ${reqStr}.` };
+    }
+    if (this.getAvailableTownGp() < meta.costGp) {
+      return { canUpgrade: false, nextTier, cost: meta.costGp, reason: `Need ${meta.costGp.toLocaleString()} GP.` };
+    }
+    return { canUpgrade: true, nextTier, cost: meta.costGp, reason: 'Ready to expand!' };
+  }
+
+  public getStrongholdMaxGuards(): number {
+    const sh = this.state.world.stronghold;
+    if (!sh?.claimed) return 0;
+    const tierMeta = STRONGHOLD_TIERS[sh.tier as StrongholdTier] ?? STRONGHOLD_TIERS[1];
+    const fighterLv = this.getStrongholdWingLevel('fighter');
+    const extra = fighterLv >= 2 ? 25 : fighterLv === 1 ? 10 : 0;
+    return tierMeta.maxGuards + extra;
+  }
+
+  public getStrongholdBonuses(): {
+    trophyCount: number;
+    moraleBonus: number;
+    dmgBonus: number;
+    atkBonus: number;
+    rangedAtkBonus: number;
+    acBonus: number;
+    saveBonus: number;
+    initBonus: number;
+    turnUndeadBonus: number;
+    resaleBonus: number;
+    thiefSkillBonus: number;
+    carouseXpBonus: number;
+    freeIdentify: boolean;
+    maxEnchantPlus: 0 | 1 | 2 | 3;
+    canImbueTraits: boolean;
+    maxArcaneResearchCircle: number;
+    maxDivineResearchCircle: number;
+    extraPatrolThreatCut: number;
+  } {
+    const sh = this.state.world.stronghold;
+    if (!sh?.claimed) {
+      return {
+        trophyCount: 0,
+        moraleBonus: 0,
+        dmgBonus: 0,
+        atkBonus: 0,
+        rangedAtkBonus: 0,
+        acBonus: 0,
+        saveBonus: 0,
+        initBonus: 0,
+        turnUndeadBonus: 0,
+        resaleBonus: 0,
+        thiefSkillBonus: 0,
+        carouseXpBonus: 0,
+        freeIdentify: false,
+        maxEnchantPlus: 0,
+        canImbueTraits: false,
+        maxArcaneResearchCircle: 0,
+        maxDivineResearchCircle: 0,
+        extraPatrolThreatCut: 0,
+      };
+    }
     const pacifiedNames = Object.values(this.state.world.dungeons)
       .filter((d) => d.bossDefeated)
       .map((d) => d.name);
@@ -8186,29 +9045,144 @@ export class GameController {
       if (!sh.trophies.includes(n)) sh.trophies.push(n);
     }
     const c = sh.trophies.length;
+    const fLv = sh.wings?.fighter ?? 0;
+    const muLv = sh.wings?.['magic-user'] ?? 0;
+    const clLv = sh.wings?.cleric ?? 0;
+    const thLv = sh.wings?.thief ?? 0;
+    const dwLv = sh.wings?.dwarf ?? 0;
+    const elLv = sh.wings?.elf ?? 0;
+    const haLv = sh.wings?.halfling ?? 0;
+
+    const maxEnchantPlus: 0 | 1 | 2 | 3 =
+      muLv >= 3 || dwLv >= 2 || sh.tier >= 4
+        ? 3
+        : muLv >= 2 || dwLv >= 1 || elLv >= 2 || sh.tier >= 3
+          ? 2
+          : muLv >= 1 || elLv >= 1 || sh.tier >= 2
+            ? 1
+            : 0;
+    const canImbueTraits = muLv >= 3 || dwLv >= 3 || elLv >= 3 || sh.tier >= 3;
+    const maxArcaneResearchCircle =
+      muLv >= 2 || elLv >= 2 ? 9 : muLv >= 1 || elLv >= 1 ? 7 : sh.tier >= 3 ? 6 : 0;
+    const maxDivineResearchCircle =
+      clLv >= 3 ? 9 : clLv >= 2 ? 7 : sh.tier >= 3 ? 6 : 0;
+
     return {
       trophyCount: c,
       moraleBonus: c >= 1 ? 1 : 0,
-      dmgBonus: c >= 3 ? 1 : 0,
-      saveBonus: c >= 6 ? 1 : 0,
+      dmgBonus: (c >= 3 ? 1 : 0) + (fLv >= 3 ? 1 : 0),
+      atkBonus: fLv >= 2 ? 1 : 0,
+      rangedAtkBonus: elLv >= 3 ? 1 : 0,
+      acBonus: dwLv >= 2 ? 1 : 0,
+      saveBonus: (c >= 6 ? 1 : 0) + (clLv >= 3 ? 2 : clLv >= 2 ? 1 : 0) + (haLv >= 2 ? 1 : 0),
+      initBonus: elLv >= 3 ? 2 : elLv >= 1 ? 1 : 0,
+      turnUndeadBonus: clLv >= 3 ? 2 : 0,
+      resaleBonus: thLv >= 3 ? 0.25 : thLv === 2 ? 0.2 : thLv === 1 ? 0.15 : 0,
+      thiefSkillBonus: thLv * 5,
+      carouseXpBonus: haLv >= 3 ? 0.4 : haLv >= 2 ? 0.25 : 0,
+      freeIdentify: muLv >= 3,
+      maxEnchantPlus,
+      canImbueTraits,
+      maxArcaneResearchCircle,
+      maxDivineResearchCircle,
+      extraPatrolThreatCut: fLv >= 3 ? 20 : 0,
+    };
+  }
+
+  public getWeeklyDomainProjection(): {
+    families: number;
+    confidence: number;
+    taxRate: DomainTaxRate;
+    grossTaxGp: number;
+    wingIncomeGp: number;
+    crownTaxGp: number;
+    churchTitheGp: number;
+    payrollGp: number;
+    netGp: number;
+  } {
+    const sh = this.state.world.stronghold;
+    if (!sh?.claimed) {
+      return {
+        families: 0,
+        confidence: 65,
+        taxRate: 'standard',
+        grossTaxGp: 0,
+        wingIncomeGp: 0,
+        crownTaxGp: 0,
+        churchTitheGp: 0,
+        payrollGp: 0,
+        netGp: 0,
+      };
+    }
+    const tierMeta = STRONGHOLD_TIERS[sh.tier as StrongholdTier] ?? STRONGHOLD_TIERS[1];
+    const families = sh.families ?? tierMeta.startingFamilies;
+    const confidence = sh.confidence ?? 65;
+    const taxRate: DomainTaxRate = sh.taxRate ?? 'standard';
+    const taxMeta = DOMAIN_TAX_RATES[taxRate];
+    const dwLv = sh.wings?.dwarf ?? 0;
+    const thLv = sh.wings?.thief ?? 0;
+    const haLv = sh.wings?.halfling ?? 0;
+    const wingIncomeGp =
+      (dwLv >= 3 ? 3000 : dwLv === 2 ? 1500 : dwLv === 1 ? 600 : 0) +
+      (thLv >= 3 ? 1500 : 0) +
+      (haLv >= 3 ? 1800 : 0);
+    const familyTax = Math.round(families * taxMeta.gpPerFamilyWeekly * (0.65 + (confidence / 100) * 0.5));
+    const grossTaxGp = tierMeta.baseWeeklyTaxGp + familyTax + wingIncomeGp;
+    const crownTaxGp = Math.round(grossTaxGp * 0.2);
+    const churchTitheGp = Math.round(grossTaxGp * 0.1);
+    const payrollGp = sh.garrisonCount * GARRISON_WEEKLY_WAGE_GP;
+    const netGp = grossTaxGp - crownTaxGp - churchTitheGp - payrollGp;
+    return {
+      families,
+      confidence,
+      taxRate,
+      grossTaxGp,
+      wingIncomeGp,
+      crownTaxGp,
+      churchTitheGp,
+      payrollGp,
+      netGp,
     };
   }
 
   public claimStronghold(): void {
     if (this.state.world.stronghold?.claimed) return;
+    if (this.state.world.currentLocation.kind !== 'overworld') {
+      this.addLog(
+        'Leave town and march to the Overworld hex where you want to found your Domain Stronghold!',
+        'warn'
+      );
+      this.emit();
+      return;
+    }
     if (!this.isStrongholdEligible()) {
-      this.addLog('Reach Level 5 with a Hero (BECMI Name-Level) or pacify Castle Caldwell to claim a Domain Stronghold!', 'warn');
+      this.addLog(
+        'Reach Fighter Lv 4+, Halfling Lv 6+, any Hero Lv 7+, or pacify a frontier Keep to charter a Domain Stronghold!',
+        'warn'
+      );
+      this.emit();
+      return;
+    }
+    const ow = this.getOverworldState();
+    const { q, r } = ow.partyHex;
+    const siteCheck = this.canFoundStrongholdAtHex(q, r);
+    if (!siteCheck.ok) {
+      this.addLog(siteCheck.reason, 'warn');
       this.emit();
       return;
     }
     const cost = this.getStrongholdClaimCost();
     if (!this.spendTownGold(cost)) {
-      this.addLog(`Need ${cost} GP charter & restoration fee to claim your Borderland Stronghold.`, 'warn');
+      this.addLog(`Need ${cost.toLocaleString()} GP charter & masonry fee to raise your Domain Stronghold.`, 'warn');
       this.emit();
       return;
     }
-    const caldwell = Boolean(this.state.world.dungeons.castle_caldwell?.bossDefeated);
-    const name = caldwell ? 'Caldwell Keep' : 'Borderland Bastion';
+    const pacifiedSiteName = siteCheck.pacifiedDungeonName;
+    const name = pacifiedSiteName
+      ? /keep|castle|fort|citadel|tower|hold/i.test(pacifiedSiteName)
+        ? pacifiedSiteName
+        : `${pacifiedSiteName} Hold`
+      : `${this.state.world.regionName} Bastion`;
     const pacified = Object.values(this.state.world.dungeons)
       .filter((d) => d.bossDefeated)
       .map((d) => d.name);
@@ -8216,67 +9190,378 @@ export class GameController {
       claimed: true,
       name,
       tier: 1,
-      garrisonCount: 3,
+      hex: { q, r },
+      garrisonCount: 4,
       lastTaxDay: this.state.world.day,
       lastPatrolDay: 0,
       trophies: pacified,
+      wings: {},
+      families: STRONGHOLD_TIERS[1].startingFamilies,
+      confidence: 68,
+      taxRate: 'standard',
+      clearedHexes: 1,
     };
     sfx.play('levelup');
     this.addLog(
-      `DOMAIN STRONGHOLD CLAIMED!! "${name}" raises your banner (${cost} GP, 3 Men-at-Arms sworn, +80 GP/wk domain taxes & Trophy Hall unlocked)!`,
+      `DOMAIN STRONGHOLD FOUNDED!! "${name}" (${STRONGHOLD_TIERS[1].name}) raised at ${siteCheck.terrainLabel} Hex (${q}, ${r}) (${cost.toLocaleString()} GP · 120 settler families · 4 Men-at-Arms sworn · Trophy Hall & Class Wings unlocked)!`,
       'gold'
     );
-    this.adjustReputation('crown', 15, 'Granted Borderland Barony');
+    this.adjustReputation('crown', 15, 'Chartered Frontier Domain');
     this.recordChronicle(
       'town',
-      `New Barony Raised: ${name}`,
-      `Under royal charter, your company restored ${name} as a fortified Borderland Stronghold, rallying men-at-arms and hanging vanquished trophies in its great hall.`
+      `New Dominion Raised: ${name}`,
+      `Under royal charter, your company raised ${name} on ${siteCheck.terrainLabel} Hex (${q}, ${r}), rallying men-at-arms and settling 120 frontier families.`
+    );
+    this.emit();
+  }
+
+  public placeStrongholdAtCurrentHex(): void {
+    const sh = this.state.world.stronghold;
+    if (!sh?.claimed || sh.hex) return;
+    if (this.state.world.currentLocation.kind !== 'overworld') {
+      this.addLog('March to an Overworld hex to anchor your Stronghold on the map!', 'warn');
+      this.emit();
+      return;
+    }
+    const ow = this.getOverworldState();
+    const { q, r } = ow.partyHex;
+    const siteCheck = this.canFoundStrongholdAtHex(q, r);
+    if (!siteCheck.ok) {
+      this.addLog(siteCheck.reason, 'warn');
+      this.emit();
+      return;
+    }
+    sh.hex = { q, r };
+    sfx.play('levelup');
+    this.addLog(
+      `${sh.name} is now anchored on the World Map at ${siteCheck.terrainLabel} Hex (${q}, ${r}) — press [E] anytime here to walk its halls!`,
+      'gold'
     );
     this.emit();
   }
 
   public upgradeStronghold(): void {
     const sh = this.state.world.stronghold;
-    if (!sh?.claimed || sh.tier >= 3) return;
-    const cost = sh.tier === 1 ? 1500 : 3000;
-    if (!this.spendTownGold(cost)) {
-      this.addLog(`Need ${cost} GP to expand ${sh.name} to Tier ${sh.tier + 1}!`, 'warn');
+    if (!sh?.claimed || sh.tier >= 4) return;
+    const info = this.getStrongholdUpgradeInfo();
+    if (!info.canUpgrade || !info.nextTier) {
+      this.addLog(info.reason, 'warn');
       this.emit();
       return;
     }
-    sh.tier = (sh.tier + 1) as 2 | 3;
+    if (!this.spendTownGold(info.cost)) {
+      this.addLog(`Need ${info.cost.toLocaleString()} GP to expand ${sh.name}!`, 'warn');
+      this.emit();
+      return;
+    }
+    const meta = STRONGHOLD_TIERS[info.nextTier];
+    sh.tier = info.nextTier;
+    sh.families = Math.max(sh.families ?? 120, meta.startingFamilies);
+    sh.confidence = Math.min(100, (sh.confidence ?? 65) + 8);
     sfx.play('levelup');
-    const title = sh.tier === 2 ? 'Baronial Castle' : 'Grand Borderland Citadel';
     this.addLog(
-      `STRONGHOLD EXPANDED!! ${sh.name} is now a ${title} (Tier ${sh.tier}) — higher weekly taxes & larger Men-at-Arms garrison!`,
+      `STRONGHOLD EXPANDED!! ${sh.name} is now a ${meta.name} (Tier ${sh.tier}/4, ${info.cost.toLocaleString()} GP) — max ${this.getStrongholdMaxGuards()} troops & ${sh.families} settler families!`,
       'gold'
     );
+    this.adjustReputation('crown', 10, `Expanded ${sh.name}`);
     this.recordChronicle(
       'town',
-      `${sh.name} Expanded into a ${title}`,
-      `Master stone masons completed curtain walls and keep towers at ${sh.name}, cementing your company’s domain over the frontier.`
+      `${sh.name} Expanded into a ${meta.name}`,
+      `Master engineers and stone masons completed grand fortifications at ${sh.name} (${info.cost.toLocaleString()} GP), drawing settlers and cementing your realm’s sovereignty.`
     );
     this.emit();
   }
 
-  public recruitStrongholdGuard(): void {
+  public buildStrongholdWing(heroClass: HeroClass): void {
     const sh = this.state.world.stronghold;
     if (!sh?.claimed) return;
-    const maxGuards = sh.tier === 3 ? 20 : sh.tier === 2 ? 12 : 6;
-    if (sh.garrisonCount >= maxGuards) {
+    const check = this.canBuildStrongholdWing(heroClass);
+    if (!check.ok) {
+      this.addLog(check.reason, 'warn');
+      this.emit();
+      return;
+    }
+    if (!this.spendTownGold(check.cost)) {
+      this.addLog(`Need ${check.cost.toLocaleString()} GP to construct this Stronghold Wing.`, 'warn');
+      this.emit();
+      return;
+    }
+    sh.wings ??= {};
+    sh.wings[heroClass] = check.nextLevel;
+    const meta = STRONGHOLD_WINGS[heroClass];
+    const title = meta.levelTitles[check.nextLevel - 1];
+    if (heroClass === 'cleric' || heroClass === 'halfling') {
+      sh.confidence = Math.min(100, (sh.confidence ?? 65) + 10);
+    }
+    sfx.play('levelup');
+    this.addLog(
+      `STRONGHOLD WING BUILT!! ${meta.icon} ${title} (Lv ${check.nextLevel} ${meta.name}, ${check.cost.toLocaleString()} GP) — ${meta.levelEffects[check.nextLevel - 1]}!`,
+      'gold'
+    );
+    this.recordChronicle(
+      'town',
+      `${title} Completed at ${sh.name}`,
+      `Your company invested ${check.cost.toLocaleString()} GP to raise the ${title} at ${sh.name}, attracting followers and unlocking domain-level mastery.`
+    );
+    this.emit();
+  }
+
+  public setStrongholdTaxRate(rate: DomainTaxRate): void {
+    const sh = this.state.world.stronghold;
+    if (!sh?.claimed) return;
+    sh.taxRate = rate;
+    this.addLog(`Dominion tax charter set to ${DOMAIN_TAX_RATES[rate].label}: ${DOMAIN_TAX_RATES[rate].summary}`, 'normal');
+    this.emit();
+  }
+
+  public clearDomainHex(): void {
+    const sh = this.state.world.stronghold;
+    if (!sh?.claimed) return;
+    const tierMeta = STRONGHOLD_TIERS[sh.tier as StrongholdTier] ?? STRONGHOLD_TIERS[1];
+    const current = sh.clearedHexes ?? 1;
+    if (current >= tierMeta.maxClearedHexes) {
+      this.addLog(`Your ${tierMeta.shortName} already administers its maximum ${tierMeta.maxClearedHexes} frontier hexes — expand your Stronghold tier to clear more!`, 'warn');
+      this.emit();
+      return;
+    }
+    if (!this.spendTownGold(LAND_CLEAR_COST_GP)) {
+      this.addLog(`Need ${LAND_CLEAR_COST_GP.toLocaleString()} GP to fund a frontier land-clearing expedition.`, 'warn');
+      this.emit();
+      return;
+    }
+    sh.clearedHexes = current + 1;
+    sh.families = (sh.families ?? tierMeta.startingFamilies) + 60;
+    sh.confidence = Math.min(100, (sh.confidence ?? 65) + 4);
+    for (const d of Object.values(this.state.world.dungeons)) {
+      if (this.isDungeonThreatActive(d) && (d.threat ?? 0) > 0) {
+        d.threat = Math.max(0, Math.round(((d.threat ?? 0) - 8) * 10) / 10);
+      }
+    }
+    this.refreshThreatWorldEvents();
+    sfx.play('quest');
+    this.addLog(
+      `FRONTIER HEX CLEARED (${LAND_CLEAR_COST_GP.toLocaleString()} GP)!! ${sh.name} now spans ${sh.clearedHexes}/${tierMeta.maxClearedHexes} cleared hexes (+60 settler families, +4 Confidence & -8% regional Threat)!`,
+      'gold'
+    );
+    this.emit();
+  }
+
+  public dispatchSpyRecon(): void {
+    const sh = this.state.world.stronghold;
+    if (!sh?.claimed || this.getStrongholdWingLevel('thief') < 2) {
+      this.addLog('Requires Shadow Guildhall Lv 2 (Thieves’ Guildhall) to dispatch Spy Recon!', 'warn');
+      this.emit();
+      return;
+    }
+    const ow = this.getOverworldState();
+    const hexes = getDungeonHexes();
+    const undiscovered = Object.keys(hexes).filter((did) => !ow.discoveredDungeons.includes(did));
+    if (undiscovered.length === 0) {
+      this.addLog('Your Shadow Syndicate reports that every dungeon on the regional map is already known!', 'normal');
+      this.emit();
+      return;
+    }
+    if (!this.spendTownGold(SPY_RECON_COST_GP)) {
+      this.addLog(`Need ${SPY_RECON_COST_GP.toLocaleString()} GP to bribe informants and dispatch Guild spies.`, 'warn');
+      this.emit();
+      return;
+    }
+    const targetId = undiscovered[0];
+    const pos = hexes[targetId];
+    ow.discoveredDungeons.push(targetId);
+    if (!ow.exploredHexes.includes(hexKey(pos.q, pos.r))) ow.exploredHexes.push(hexKey(pos.q, pos.r));
+    const dName = this.state.world.dungeons[targetId]?.name ?? targetId;
+    sfx.play('quest');
+    this.addLog(
+      `SPY NETWORK RECON (${SPY_RECON_COST_GP.toLocaleString()} GP): Guild scouts uncovered ${dName} at (${pos.q}, ${pos.r}) on your Overworld Map!`,
+      'gold'
+    );
+    this.emit();
+  }
+
+  public enchantHeroGear(memberId: string, slot: 'weapon' | 'armor' | 'shield'): void {
+    const sh = this.state.world.stronghold;
+    if (!sh?.claimed) return;
+    const bonuses = this.getStrongholdBonuses();
+    if (bonuses.maxEnchantPlus <= 0) {
+      this.addLog('Build an Arcane Spire, Dwarven Mithril Forge, Sylvan Glade, or Stone Keep (Tier 2+) to enchant gear!', 'warn');
+      this.emit();
+      return;
+    }
+    const member = this.state.party.find((m) => m.id === memberId && m.alive);
+    if (!member) return;
+    if (slot === 'armor' && member.armorId === 'none') {
+      this.addLog(`${member.name} isn’t wearing armor to enchant!`, 'warn');
+      this.emit();
+      return;
+    }
+    if (slot === 'shield' && !member.hasShield) {
+      this.addLog(`${member.name} isn’t carrying a shield to enchant!`, 'warn');
+      this.emit();
+      return;
+    }
+    const curBonus =
+      slot === 'weapon'
+        ? (member.weaponMagicBonus ?? 0)
+        : slot === 'armor'
+          ? (member.armorMagicBonus ?? 0)
+          : (member.shieldMagicBonus ?? 0);
+    if (curBonus >= 3) {
+      this.addLog(`${member.name}’s ${slot} is already at +3 Masterwork maximum!`, 'warn');
+      this.emit();
+      return;
+    }
+    const nextBonus = (curBonus + 1) as 1 | 2 | 3;
+    if (nextBonus > bonuses.maxEnchantPlus) {
+      this.addLog(
+        `Upgrade your Arcane Spire, Dwarven Mithril Forge, or Stronghold Tier to forge +${nextBonus} enchantments!`,
+        'warn'
+      );
+      this.emit();
+      return;
+    }
+    const cost = ENCHANT_PLUS_COSTS[nextBonus];
+    if (!this.spendTownGold(cost)) {
+      this.addLog(`Need ${cost.toLocaleString()} GP in rare inks, mithril dust & reagents for a +${nextBonus} enchantment.`, 'warn');
+      this.emit();
+      return;
+    }
+    const stripPlus = (s: string) => s.replace(/\s*\+\d+\b/, '').trim();
+    if (slot === 'weapon') {
+      const base = stripPlus(member.weaponDisplayName ?? WEAPONS[member.weaponId]?.name ?? 'Weapon');
+      member.weaponMagicBonus = nextBonus;
+      member.weaponDisplayName = `${base} +${nextBonus}`;
+    } else if (slot === 'armor') {
+      const base = stripPlus(member.armorDisplayName ?? ARMORS[member.armorId]?.name ?? 'Armor');
+      member.armorMagicBonus = nextBonus;
+      member.armorDisplayName = `${base} +${nextBonus}`;
+    } else {
+      const base = stripPlus(member.shieldDisplayName ?? 'Shield');
+      member.shieldMagicBonus = nextBonus;
+      member.shieldDisplayName = `${base} +${nextBonus}`;
+    }
+    sfx.play('levelup');
+    this.addLog(
+      `MASTERWORK ENCHANTMENT (${cost.toLocaleString()} GP)!! ${member.name}’s ${slot} is forged to +${nextBonus} magic potency!`,
+      'magic'
+    );
+    this.emit();
+  }
+
+  public imbueHeroTrait(memberId: string, trait: ItemTrait): void {
+    const sh = this.state.world.stronghold;
+    if (!sh?.claimed) return;
+    const bonuses = this.getStrongholdBonuses();
+    if (!bonuses.canImbueTraits) {
+      this.addLog('Requires Stronghold Tier 3 (Baronial Castle) or a Lv 3 Arcane Spire / Mithril Forge / Star-Glade to imbue legendary traits!', 'warn');
+      this.emit();
+      return;
+    }
+    const recipe = ENCHANT_TRAIT_RECIPES.find((r) => r.trait === trait);
+    if (!recipe) return;
+    const member = this.state.party.find((m) => m.id === memberId && m.alive);
+    if (!member) return;
+    if (recipe.slot === 'armor' && member.armorId === 'none') {
+      this.addLog(`${member.name} must wear armor to imbue ${recipe.name}!`, 'warn');
+      this.emit();
+      return;
+    }
+    if (!this.spendTownGold(recipe.costGp)) {
+      this.addLog(`Need ${recipe.costGp.toLocaleString()} GP to imbue ${recipe.name}.`, 'warn');
+      this.emit();
+      return;
+    }
+    if (recipe.slot === 'weapon') {
+      member.weaponTrait = trait;
+      if ((member.weaponMagicBonus ?? 0) < 1) member.weaponMagicBonus = 1;
+      const base = member.weaponDisplayName ?? `${WEAPONS[member.weaponId]?.name ?? 'Weapon'} +${member.weaponMagicBonus}`;
+      if (!base.includes('(')) member.weaponDisplayName = `${base} (${recipe.name})`;
+    } else if (recipe.slot === 'armor') {
+      member.armorTrait = trait;
+      if ((member.armorMagicBonus ?? 0) < 1) member.armorMagicBonus = 1;
+      const base = member.armorDisplayName ?? `${ARMORS[member.armorId]?.name ?? 'Armor'} +${member.armorMagicBonus}`;
+      if (!base.includes('(')) member.armorDisplayName = `${base} (${recipe.name})`;
+    } else {
+      member.trinketTrait = trait;
+      member.trinketDisplayName = `${recipe.name} Talisman`;
+    }
+    sfx.play('levelup');
+    this.addLog(
+      `LEGENDARY IMBUEMENT (${recipe.costGp.toLocaleString()} GP)!! ${member.name} receives ${recipe.name} (${recipe.summary})!`,
+      'magic'
+    );
+    this.emit();
+  }
+
+  public researchStrongholdSpell(memberId: string, spellId: SpellId): void {
+    const sh = this.state.world.stronghold;
+    if (!sh?.claimed) return;
+    const spell = SPELLS[spellId];
+    if (!spell) return;
+    const bonuses = this.getStrongholdBonuses();
+    const maxCircle =
+      spell.school === 'arcane' ? bonuses.maxArcaneResearchCircle : bonuses.maxDivineResearchCircle;
+    if (spell.level > maxCircle) {
+      this.addLog(
+        `Upgrade your ${spell.school === 'arcane' ? 'Arcane Spire / Star-Glade' : 'Fortified Abbey'} to research Circle ${spell.level} spells!`,
+        'warn'
+      );
+      this.emit();
+      return;
+    }
+    const member = this.state.party.find((m) => m.id === memberId && m.alive && m.kind === 'hero');
+    if (!member) return;
+    const isArcane = member.heroClass === 'magic-user' || member.heroClass === 'elf';
+    const isDivine = member.heroClass === 'cleric';
+    if ((spell.school === 'arcane' && !isArcane) || (spell.school === 'divine' && !isDivine)) {
+      this.addLog(`${member.name} cannot transcribe ${spell.school} spells.`, 'warn');
+      this.emit();
+      return;
+    }
+    member.spellbook ??= [];
+    if (member.spellbook.includes(spellId)) {
+      this.addLog(`${member.name} already has ${spell.name} transcribed!`, 'normal');
+      this.emit();
+      return;
+    }
+    const cost = SPELL_RESEARCH_COSTS[spell.level] ?? spell.level * 5000;
+    if (!this.spendTownGold(cost)) {
+      this.addLog(`Need ${cost.toLocaleString()} GP in rare inks & laboratory components to research ${spell.name}.`, 'warn');
+      this.emit();
+      return;
+    }
+    member.spellbook.push(spellId);
+    sfx.play('magic');
+    this.addLog(
+      `HIGH-CIRCLE SPELL RESEARCHED (${cost.toLocaleString()} GP)!! ${member.name} permanently transcribes Circle ${spell.level} ${spell.name}!`,
+      'magic'
+    );
+    this.emit();
+  }
+
+  public recruitStrongholdGuard(count = 1): void {
+    const sh = this.state.world.stronghold;
+    if (!sh?.claimed) return;
+    const maxGuards = this.getStrongholdMaxGuards();
+    const freeSlots = Math.max(0, maxGuards - sh.garrisonCount);
+    if (freeSlots <= 0) {
       this.addLog(`${sh.name} barracks are at full capacity (${sh.garrisonCount}/${maxGuards} Men-at-Arms)!`, 'warn');
       this.emit();
       return;
     }
-    const cost = 30;
+    const toHire = Math.min(freeSlots, Math.max(1, count));
+    const cost = toHire * GARRISON_ENLIST_COST_GP;
     if (!this.spendTownGold(cost)) {
-      this.addLog(`Need ${cost} GP to outfit a veteran Man-at-Arms.`, 'warn');
+      this.addLog(`Need ${cost.toLocaleString()} GP to outfit ${toHire} veteran Men-at-Arms (${GARRISON_ENLIST_COST_GP} GP each, ${GARRISON_WEEKLY_WAGE_GP} GP/wk wage).`, 'warn');
       this.emit();
       return;
     }
-    sh.garrisonCount += 1;
+    sh.garrisonCount += toHire;
     sfx.play('quest');
-    this.addLog(`Enlisted a sworn Man-at-Arms at ${sh.name} (${sh.garrisonCount}/${maxGuards} Garrison).`, 'good');
+    this.addLog(
+      `Enlisted ${toHire} sworn Men-at-Arms at ${sh.name} (${cost.toLocaleString()} GP · ${sh.garrisonCount}/${maxGuards} Garrison).`,
+      'good'
+    );
     this.emit();
   }
 
@@ -8285,7 +9570,7 @@ export class GameController {
     if (!sh?.claimed) return;
     const day = this.state.world.day;
     if (sh.garrisonCount < 3) {
-      this.addLog('Need at least 3 Men-at-Arms in garrison to dispatch a Borderland Patrol!', 'warn');
+      this.addLog('Need at least 3 Men-at-Arms in garrison to dispatch a Domain Patrol!', 'warn');
       this.emit();
       return;
     }
@@ -8295,7 +9580,8 @@ export class GameController {
       return;
     }
     sh.lastPatrolDay = day;
-    const threatCut = 10 + Math.min(10, sh.garrisonCount);
+    const extraCut = this.getStrongholdBonuses().extraPatrolThreatCut;
+    const threatCut = 10 + Math.min(20, sh.garrisonCount) + extraCut;
     let pushed = 0;
     for (const d of Object.values(this.state.world.dungeons)) {
       if (this.isDungeonThreatActive(d) && (d.threat ?? 0) > 0) {
@@ -8303,7 +9589,6 @@ export class GameController {
         pushed += 1;
       }
     }
-    // Garrison patrol can also scatter 1 active Raider War-Band!
     const ow = this.getOverworldState();
     const raider = (ow.roamers ?? []).find((r) => !r.resolved && r.kind === 'raider_warband');
     let raiderNote = '';
@@ -8326,13 +9611,52 @@ export class GameController {
     const day = this.state.world.day;
     if (day - sh.lastTaxDay >= 7) {
       sh.lastTaxDay = day;
-      const baseTax = sh.tier === 3 ? 340 : sh.tier === 2 ? 180 : 80;
-      const patrolBonus = Math.floor(sh.garrisonCount / 2) * 12;
-      const total = baseTax + patrolBonus;
-      this.state.treasuryGp += total;
+      const proj = this.getWeeklyDomainProjection();
+      const taxMeta = DOMAIN_TAX_RATES[proj.taxRate];
+
+      // Settle net weekly domain ledger (gross tax - 20% Crown Liege Tax - 10% Church Tithe - Garrison Payroll)
+      if (proj.netGp >= 0) {
+        this.state.treasuryGp += proj.netGp;
+      } else {
+        const deficit = -proj.netGp;
+        const fromBank = Math.min(this.state.bankedGp ?? 0, deficit);
+        this.state.bankedGp = (this.state.bankedGp ?? 0) - fromBank;
+        const rem = deficit - fromBank;
+        if (rem > 0) {
+          this.state.treasuryGp = Math.max(0, this.state.treasuryGp - rem);
+        }
+      }
+
+      // Confidence & Settler family growth (authentic BECMI Dominion dynamics!)
+      const nextConf = Math.max(10, Math.min(100, proj.confidence + taxMeta.weeklyConfidenceDelta));
+      sh.confidence = nextConf;
+      const maxFamilies = (sh.clearedHexes ?? 1) * 140 + sh.tier * 120;
+      const haLv = sh.wings?.halfling ?? 0;
+      const growthMult = haLv >= 1 ? 1.3 : 1.0;
+      let famDelta = 0;
+      if (nextConf >= 55 && proj.families < maxFamilies) {
+        famDelta = Math.min(maxFamilies - proj.families, Math.max(5, Math.round((nextConf - 45) * 0.45 * growthMult)));
+      } else if (nextConf < 35 && proj.families > 40) {
+        famDelta = -Math.max(4, Math.round((40 - nextConf) * 0.5));
+      }
+      sh.families = Math.max(40, proj.families + famDelta);
+
+      // Weekly wing supply provisions
+      const supplyNotes: string[] = [];
+      if ((sh.wings?.cleric ?? 0) >= 1) {
+        this.state.supplies.holyWaterVials = (this.state.supplies.holyWaterVials ?? 0) + 2;
+        supplyNotes.push('+2 Abbey Holy Water');
+      }
+      if (haLv >= 1) {
+        this.state.supplies.heartyRations = (this.state.supplies.heartyRations ?? 0) + 4;
+        supplyNotes.push('+4 Shire Hearty Rations');
+      }
+
+      const netStr = proj.netGp >= 0 ? `+${proj.netGp.toLocaleString()} GP` : `${proj.netGp.toLocaleString()} GP deficit`;
+      sh.lastLedgerSummary = `Day ${day}: Gross ${proj.grossTaxGp.toLocaleString()} GP − Crown ${proj.crownTaxGp.toLocaleString()} − Tithe ${proj.churchTitheGp.toLocaleString()} − Payroll ${proj.payrollGp.toLocaleString()} = ${netStr} (${sh.families} families · Conf ${sh.confidence}%)`;
       this.addLog(
-        `Domain Revenue (${sh.name}): Steward remitted +${total} GP in weekly barony taxes & road tariffs!`,
-        'gold'
+        `Domain Ledger (${sh.name}): ${netStr} after Crown Tax, Church Tithe & Garrison Payroll (${sh.families} families${famDelta !== 0 ? ` [${famDelta > 0 ? '+' : ''}${famDelta}]` : ''} · Confidence ${sh.confidence}%)${supplyNotes.length > 0 ? ` · ${supplyNotes.join(', ')}` : ''}.`,
+        proj.netGp >= 0 ? 'gold' : 'warn'
       );
     }
     // Passive garrison threat dampening (-0.5% per 2 guards each day)
@@ -8694,7 +10018,8 @@ export class GameController {
     const lv = town?.buildings.market_hall?.level ?? 0;
     const base = lv >= 3 ? 1.35 : lv === 2 ? 1.25 : lv === 1 ? 1.15 : 1.0;
     const ecoBonus = town ? getTownEconomy(town.id).sellBonus ?? 0 : 0;
-    return base + getMerchantSellBonus(this.getReputation('merchants')) + ecoBonus;
+    const guildBonus = this.getStrongholdBonuses().resaleBonus;
+    return base + getMerchantSellBonus(this.getReputation('merchants')) + ecoBonus + guildBonus;
   }
 
   public getStablesPackMulePrice(): number {
@@ -8712,20 +10037,20 @@ export class GameController {
       return;
     }
     if (this.state.supplies.hasPackMule) {
-      this.addLog('Your band already owns a loyal Borderland Pack Mule (+350 cn & +2 torch cap)!', 'warn');
+      this.addLog('Your band already owns a loyal Pack Mule (carries up to 2,000 cn off-encumbrance & +2 torch cap)!', 'warn');
       this.emit();
       return;
     }
     const cost = this.getStablesPackMulePrice();
     if (!this.spendTownGold(cost)) {
-      this.addLog(`Need ${cost} GP to purchase a sturdy Borderland Pack Mule.`, 'warn');
+      this.addLog(`Need ${cost} GP to purchase a sturdy Pack Mule.`, 'warn');
       this.emit();
       return;
     }
     this.state.supplies.hasPackMule = true;
     sfx.play('quest');
     this.addLog(
-      `Outfitted a sturdy Borderland Pack Mule (${cost} GP) — permanent +350 cn carrying capacity & +2 torch carry cap!`,
+      `Outfitted a sturdy Pack Mule (${cost} GP) — carries up to 2,000 cn of loot & supplies weightlessly (0 cn on party) & +2 torch cap!`,
       'gold'
     );
     this.emit();
@@ -8774,7 +10099,7 @@ export class GameController {
       prev.parkedHex = null;
       prev.parkedTownId = null;
       this.addLog(
-        `UPGRADED TO IRONBOUND EXPEDITION WAGON (${cost} GP trade-in)! 6,000 cn hold, lockbox raid protection & covered camp shelter!`,
+        `UPGRADED TO IRONBOUND EXPEDITION WAGON (${cost.toLocaleString()} GP trade-in)! 25,000 cn hold, lockbox raid protection & covered camp shelter!`,
         'gold'
       );
     } else {
@@ -8872,28 +10197,37 @@ export class GameController {
       this.emit();
       return;
     }
-    let movedHaul = 0;
-    let movedPurse = 0;
-    if (this.state.carriedGp > 0) {
-      movedHaul = Math.min(this.state.carriedGp, freeCn);
-      this.state.carriedGp -= movedHaul;
-      cart.haulGp += movedHaul;
+    const carriedHaul = getEffectiveCarriedHaul(this.state);
+    const cartHaul = cart.haul ? cloneHaul(cart.haul) : haulFromGp(cart.haulGp);
+    // Load bulkiest / lowest-density coins into the Cart first (cp -> sp -> ep -> gp -> pp -> jewelry -> gems)
+    const movedHaulObj = takeHaulBulkFirst(carriedHaul, freeCn);
+    const movedHaulCn = getHaulWeightCn(movedHaulObj);
+    const movedHaulGp = getHaulGpValue(movedHaulObj);
+    if (movedHaulCn > 0) {
+      addHauls(cartHaul, movedHaulObj);
+      cart.haul = cartHaul;
+      cart.haulGp = getHaulGpValue(cartHaul);
+      this.state.carriedHaul = carriedHaul;
+      this.state.carriedGp = getHaulGpValue(carriedHaul);
     }
-    const remCn = freeCn - movedHaul;
+    let movedPurse = 0;
+    const remCn = Math.max(0, freeCn - movedHaulCn);
     if (remCn > 0 && this.state.treasuryGp > 0 && this.state.world.currentLocation.kind !== 'town') {
       movedPurse = Math.min(this.state.treasuryGp, remCn);
       this.state.treasuryGp -= movedPurse;
       cart.goldGp += movedPurse;
     }
-    const totalMoved = movedHaul + movedPurse;
-    if (totalMoved <= 0) {
+    const totalMovedCn = movedHaulCn + movedPurse;
+    const totalMovedGp = movedHaulGp + movedPurse;
+    if (totalMovedCn <= 0) {
       this.addLog('No carried treasure coins to stash in the cart.', 'normal');
       this.emit();
       return;
     }
+    const summary = movedHaulCn > 0 ? ` (${formatHaulSummary(movedHaulObj, true)})` : '';
     sfx.play('chest');
     this.addLog(
-      `Loaded ${totalMoved.toLocaleString()} GP into your ${CART_TIER_META[cart.tier].shortName} (${computeCartCargoCn(cart).loadCn}/${cargo.capacityCn} cn)!`,
+      `Loaded ${totalMovedGp.toLocaleString()} GP / ${totalMovedCn.toLocaleString()} cn${summary} into your ${CART_TIER_META[cart.tier].shortName} (${computeCartCargoCn(cart).loadCn}/${cargo.capacityCn} cn)!`,
       'gold'
     );
     this.emit();
@@ -8902,10 +10236,16 @@ export class GameController {
   public retrieveGpFromCart(): void {
     const cart = this.state.cart;
     if (!cart || !this.isCartAccessibleHere()) return;
-    const total = cart.haulGp + cart.goldGp;
+    const cartHaul = cart.haul ? cloneHaul(cart.haul) : haulFromGp(cart.haulGp);
+    const haulVal = getHaulGpValue(cartHaul);
+    const total = haulVal + cart.goldGp;
     if (total <= 0) return;
-    if (cart.haulGp > 0) {
-      this.state.carriedGp += cart.haulGp;
+    if (!isHaulEmpty(cartHaul)) {
+      const carried = getEffectiveCarriedHaul(this.state);
+      addHauls(carried, cartHaul);
+      this.state.carriedHaul = carried;
+      this.state.carriedGp = getHaulGpValue(carried);
+      cart.haul = createEmptyHaul();
       cart.haulGp = 0;
     }
     if (cart.goldGp > 0) {
@@ -9229,18 +10569,29 @@ export class GameController {
 
   public getMageTowerSpellPrice(spellId: SpellId, kind: 'learn' | 'scroll'): number {
     const lv = SPELLS[spellId]?.level ?? 1;
-    const base =
-      kind === 'learn'
-        ? lv >= 3
-          ? 320
-          : lv === 2
-            ? 150
-            : 60
-        : lv >= 3
-          ? 190
-          : lv === 2
-            ? 85
-            : 35;
+    const learnTable: Record<number, number> = {
+      1: 60,
+      2: 150,
+      3: 320,
+      4: 480,
+      5: 680,
+      6: 950,
+      7: 1250,
+      8: 1650,
+      9: 2200,
+    };
+    const scrollTable: Record<number, number> = {
+      1: 35,
+      2: 85,
+      3: 190,
+      4: 320,
+      5: 460,
+      6: 650,
+      7: 850,
+      8: 1100,
+      9: 1500,
+    };
+    const base = kind === 'learn' ? (learnTable[lv] ?? 2200) : (scrollTable[lv] ?? 1500);
     const arcaneMult = getArcaneDiscountMultiplier(this.getReputation('arcane_collegium'));
     const town = getCurrentTown(this.state);
     const ecoMult = town ? getTownEconomy(town.id).arcaneMult ?? 1.0 : 1.0;
@@ -9253,8 +10604,9 @@ export class GameController {
     const towerLv = town?.buildings.mage_tower?.level ?? 0;
     const def = SPELLS[spellId];
     if (!town || !def || def.school !== 'arcane') return;
-    if (towerLv < def.level) {
-      this.addLog(`Requires Mage’s Tower Lv ${def.level} to transcribe Lv ${def.level} arcane spells!`, 'warn');
+    const reqTowerLv = Math.min(3, def.level);
+    if (towerLv < reqTowerLv) {
+      this.addLog(`Requires Mage’s Tower Lv ${reqTowerLv} to transcribe Lv ${def.level} arcane spells!`, 'warn');
       this.emit();
       return;
     }
@@ -9307,8 +10659,9 @@ export class GameController {
     const towerLv = town?.buildings.mage_tower?.level ?? 0;
     const def = SPELLS[spellId];
     if (!town || !def || def.school !== 'arcane') return;
-    if (towerLv < def.level) {
-      this.addLog(`Requires Mage’s Tower Lv ${def.level} to purchase Lv ${def.level} scrolls!`, 'warn');
+    const reqTowerLv = Math.min(3, def.level);
+    if (towerLv < reqTowerLv) {
+      this.addLog(`Requires Mage’s Tower Lv ${reqTowerLv} to purchase Lv ${def.level} scrolls!`, 'warn');
       this.emit();
       return;
     }
@@ -9355,6 +10708,35 @@ export class GameController {
     };
   }
 
+  /** Daily per-town apothecary/merchant stock cap: 1 Healing Potion + 1 Antidote per town per calendar day. */
+  public getTownDailyPotionRemaining(kind: 'potion_heal' | 'antidote'): number {
+    const town = getCurrentTown(this.state);
+    if (!town) return 0;
+    const today = this.state.world.day;
+    if (town.potionStockDay !== today) return 1;
+    const bought =
+      kind === 'potion_heal'
+        ? (town.healPotionsBoughtToday ?? 0)
+        : (town.antidotePotionsBoughtToday ?? 0);
+    return Math.max(0, 1 - bought);
+  }
+
+  private consumeTownDailyPotionStock(kind: 'potion_heal' | 'antidote'): void {
+    const town = getCurrentTown(this.state);
+    if (!town) return;
+    const today = this.state.world.day;
+    if (town.potionStockDay !== today) {
+      town.potionStockDay = today;
+      town.healPotionsBoughtToday = 0;
+      town.antidotePotionsBoughtToday = 0;
+    }
+    if (kind === 'potion_heal') {
+      town.healPotionsBoughtToday = (town.healPotionsBoughtToday ?? 0) + 1;
+    } else {
+      town.antidotePotionsBoughtToday = (town.antidotePotionsBoughtToday ?? 0) + 1;
+    }
+  }
+
   public marketBuyExotic(
     kind: 'potion_heal' | 'antidote' | 'holy_water' | 'invisibility_potion' | 'silver_dagger'
   ): void {
@@ -9367,15 +10749,21 @@ export class GameController {
     }
     const prices = this.getMarketExoticPrices();
     if (kind === 'potion_heal') {
+      if (this.getTownDailyPotionRemaining('potion_heal') <= 0) {
+        this.addLog(`${town.name} is out of Healing Potions for today — fresh stock arrives tomorrow!`, 'warn');
+        this.emit();
+        return;
+      }
       if (!this.spendTownGold(prices.potionHeal)) {
         this.addLog(`Need ${prices.potionHeal} GP for a Healing Potion.`, 'warn');
         this.emit();
         return;
       }
+      this.consumeTownDailyPotionStock('potion_heal');
       this.state.pack.push({
         id: makeId('item'),
         category: 'potion',
-        templateId: 'potion_healing',
+        templateId: 'potion_heal',
         name: 'Potion of Healing',
         identified: true,
         weightCn: 10,
@@ -9383,28 +10771,34 @@ export class GameController {
         potionEffect: 'heal',
       });
       sfx.play('chest');
-      this.addLog(`Merchant Guild Exchange: Bought Potion of Healing (${prices.potionHeal} GP).`, 'good');
+      this.addLog(`Merchant Guild Exchange: Bought Potion of Healing (${prices.potionHeal} GP · daily stock claimed).`, 'good');
       this.emit();
       return;
     }
     if (kind === 'antidote') {
+      if (this.getTownDailyPotionRemaining('antidote') <= 0) {
+        this.addLog(`${town.name} is out of Antidote Elixirs for today — fresh stock arrives tomorrow!`, 'warn');
+        this.emit();
+        return;
+      }
       if (!this.spendTownGold(prices.antidote)) {
         this.addLog(`Need ${prices.antidote} GP for a Vial of Antidote.`, 'warn');
         this.emit();
         return;
       }
+      this.consumeTownDailyPotionStock('antidote');
       this.state.pack.push({
         id: makeId('item'),
         category: 'potion',
         templateId: 'potion_antidote',
-        name: 'Antidote Vial',
+        name: 'Antidote Elixir',
         identified: true,
-        weightCn: 5,
-        valueGp: 30,
+        weightCn: 10,
+        valueGp: 40,
         potionEffect: 'antidote',
       });
       sfx.play('chest');
-      this.addLog(`Merchant Guild Exchange: Bought Antidote Vial (${prices.antidote} GP).`, 'good');
+      this.addLog(`Merchant Guild Exchange: Bought Antidote Vial (${prices.antidote} GP · daily stock claimed).`, 'good');
       this.emit();
       return;
     }
@@ -10036,6 +11430,7 @@ export class GameController {
   }
 
   public getIdentifyCost(): number {
+    if (this.getStrongholdBonuses().freeIdentify) return 0;
     const town = getCurrentTown(this.state);
     const lv = town?.buildings.temple.level ?? 1;
     const base = lv >= 3 ? 10 : lv === 2 ? 15 : 25;
@@ -10166,7 +11561,7 @@ export class GameController {
     return this.state.world.lastCarouseDay === this.state.world.day;
   }
 
-  public carouseInTown(tier: 'modest' | 'grand'): void {
+  public carouseInTown(tier: CarouseTier): void {
     const town = getCurrentTown(this.state);
     if (!town) return;
     const heroes = this.getLivingHeroes();
@@ -10181,11 +11576,18 @@ export class GameController {
       return;
     }
 
+    const meta = CAROUSE_TIERS[tier];
+    const maxHeroLv = Math.max(...heroes.map((h) => h.level));
+    if (maxHeroLv < meta.minHeroLevel) {
+      this.addLog(`Requires a Level ${meta.minHeroLevel}+ Hero to host a ${meta.name}.`, 'warn');
+      this.emit();
+      return;
+    }
+
     const fest = getCalendarDate(this.state.world.day).activeFestival;
-    const baseCost = tier === 'grand' ? 300 : 100;
-    const cost = fest?.tavernDiscount ? Math.round(baseCost * fest.tavernDiscount) : baseCost;
+    const cost = fest?.tavernDiscount ? Math.round(meta.baseCostGp * fest.tavernDiscount) : meta.baseCostGp;
     if (!this.spendTownGold(cost)) {
-      this.addLog(`Need ${cost} GP to host a ${tier} feast at ${town.buildings.tavern.name}.`, 'warn');
+      this.addLog(`Need ${cost.toLocaleString()} GP to host a ${meta.name} in ${town.name}.`, 'warn');
       this.emit();
       return;
     }
@@ -10193,15 +11595,30 @@ export class GameController {
     this.state.world.lastCarouseDay = this.state.world.day;
     this.state.world.timeOfDay = 'night';
 
-    const rawXp =
-      tier === 'grand'
-        ? 220 + rollDice(4, 40)
-        : 60 + rollDice(2, 25);
-    const baseXp = fest?.carouseXpBonus ? Math.round(rawXp * (1 + fest.carouseXpBonus)) : rawXp;
+    const shBonuses = this.getStrongholdBonuses();
+    const rawXp = meta.minXpEach + Math.floor(Math.random() * (meta.maxXpEach - meta.minXpEach + 1));
+    const totalXpMult = (1 + (fest?.carouseXpBonus ?? 0)) * (1 + shBonuses.carouseXpBonus);
+    const baseXp = Math.round(rawXp * totalXpMult);
 
     for (const h of heroes) {
       const gained = Math.round(baseXp * getPrimeReqXpMultiplier(h));
       h.xp += gained;
+    }
+
+    if (meta.crownRepBonus > 0) {
+      this.adjustReputation('crown', meta.crownRepBonus, meta.name);
+      if (tier === 'jubilee') {
+        this.adjustReputation('dawn_church', 10, meta.name);
+        this.adjustReputation('merchants', 10, meta.name);
+      } else if (tier === 'baronial' || tier === 'tournament') {
+        this.adjustReputation('merchants', Math.round(meta.crownRepBonus * 0.5), meta.name);
+      }
+    }
+    if (meta.confidenceBonus > 0 && this.state.world.stronghold?.claimed) {
+      this.state.world.stronghold.confidence = Math.min(
+        100,
+        (this.state.world.stronghold.confidence ?? 65) + meta.confidenceBonus
+      );
     }
 
     // Classic OSR Carousing Mishap / Boon Table (1d8)!
@@ -10226,18 +11643,19 @@ export class GameController {
       });
       eventNote = 'A grateful bard leaves a Potion of Healing at your table!';
     } else if (eventRoll === 4) {
+      const brawlBonus = tier === 'jubilee' ? 1200 : tier === 'tournament' ? 500 : tier === 'baronial' ? 180 : 35;
       for (const h of heroes) {
         if (h.hp > 1) h.hp -= 1;
-        h.xp += 35;
+        h.xp += brawlBonus;
       }
-      eventNote = 'A midnight tavern brawl earns bruised knuckles (-1 HP) and +35 Bonus XP in legend!';
+      eventNote = `A legendary melee / tavern bout earns bruised knuckles (-1 HP) and +${brawlBonus.toLocaleString()} Bonus XP in legend!`;
     } else if (eventRoll === 5) {
       town.tavernRecruits = rollTavernRecruits(
         hashSeed(this.state.world.seed, `carouse:${this.state.world.day}`),
         6,
         Math.min(3, town.buildings.tavern.level + 1)
       );
-      eventNote = 'Your tales attract seasoned adventurers to the Tavern roster!';
+      eventNote = 'Your lavish revelry attracts seasoned adventurers to the Tavern roster!';
     } else if (eventRoll === 6) {
       const ow = this.getOverworldState();
       const hiddenHexes = getDungeonHexes();
@@ -10253,19 +11671,27 @@ export class GameController {
         eventNote = 'A generous baker slips 3 Hearty Trail Rations into your pack!';
       }
     } else if (eventRoll === 7) {
-      const rebate = Math.round(cost * 0.45);
+      const rebate = Math.round(cost * 0.25);
       this.state.treasuryGp += rebate;
-      eventNote = `Hot dice! You win back +${rebate} GP at the hearthstone gambling table!`;
+      eventNote = `Hot dice & tourney wagers! You win back +${rebate.toLocaleString()} GP!`;
     } else {
       for (const m of this.state.party) {
         if (m.alive && m.kind === 'hireling') m.morale = Math.min(12, m.morale + 1);
       }
-      eventNote = 'Locals toast your band until dawn — hireling morale rises (+1) and spirits soar!';
+      eventNote = 'The whole town toasts your band until dawn — hireling morale rises (+1) and songs spread your fame!';
+    }
+
+    if (tier === 'tournament' || tier === 'jubilee') {
+      this.recordChronicle(
+        'town',
+        `${meta.name} Hosted in ${town.name}`,
+        `Spending ${cost.toLocaleString()} GP, your company threw a legendary ${meta.name} in ${town.name}, drawing nobles, bards, and champions from across the frontier.`
+      );
     }
 
     sfx.play('quest');
     this.addLog(
-      `Caroused at ${town.buildings.tavern.name} (${cost} GP): +${baseXp} XP each! ${eventNote}`,
+      `${meta.name} in ${town.name} (${cost.toLocaleString()} GP): +${baseXp.toLocaleString()} XP each! ${eventNote}`,
       'gold'
     );
     this.emit();
@@ -10368,7 +11794,7 @@ export class GameController {
         this.state.pack.push({
           id: makeId('item'),
           category: 'potion',
-          templateId: 'potion_healing',
+          templateId: 'potion_heal',
           name: 'Potion of Healing',
           identified: true,
           weightCn: 10,
@@ -10744,7 +12170,7 @@ export class GameController {
     }
     if (def.level > getMaxCastableSpellLevel(member)) {
       const reqLv = getRequiredHeroLevelForSpell(member.heroClass, def.level);
-      const msg = `${member.name} must reach Level ${reqLv} (Circle ${def.level} slots) to copy ${def.name} into their Spellbook — keep it to read as a one-shot scroll or save it for Lv ${reqLv}!`;
+      const msg = `${member.name} must reach Hero Level ${reqLv} (Circle ${def.level} slots) to copy ${def.name} into their Spellbook — save it in your Pack or Stash until Hero Lv ${reqLv}!`;
       this.addLog(msg, 'warn');
       this.emit();
       return { ok: false, message: msg, tone: 'warn' };
@@ -10788,7 +12214,7 @@ export class GameController {
     }
     if (def.level > getMaxCastableSpellLevel(member)) {
       const reqLv = getRequiredHeroLevelForSpell(member.heroClass, def.level);
-      const msg = `${member.name} must reach Level ${reqLv} (Circle ${def.level} slots) to copy ${def.name} into their Spellbook — keep it to read as a one-shot scroll or save it for Lv ${reqLv}!`;
+      const msg = `${member.name} must reach Hero Level ${reqLv} (Circle ${def.level} slots) to copy ${def.name} into their Spellbook — save it in your Pack or Stash until Hero Lv ${reqLv}!`;
       this.addLog(msg, 'warn');
       this.emit();
       return { ok: false, message: msg, tone: 'warn' };
@@ -11329,9 +12755,11 @@ export class GameController {
     if (idx === -1) return;
     const item = this.state.pack.splice(idx, 1)[0];
 
-    // Heavy Dungeon Treasure Idols sell at 100% value AND award B/X Treasure XP split across living heroes!
+    // Heavy Dungeon Treasure Idols & Grave Goods sell at 100% value (+ Town Market/Specialty Appraisal!) AND award B/X Treasure XP!
     if (item.trait === 'heavy_idol') {
-      const payout = item.valueGp;
+      const marketMult = this.getMarketSellBonusMult();
+      const smugglerMult = this.hasPartyBackstoryPerk('merchant_eye') ? 1.1 : 1.0;
+      const payout = Math.round(item.valueGp * marketMult * smugglerMult);
       this.state.treasuryGp += payout;
       const heroes = this.getLivingHeroes();
       const xpEach = heroes.length > 0 ? Math.max(1, Math.floor(payout / heroes.length)) : 0;
@@ -11339,9 +12767,12 @@ export class GameController {
         const fastMult = this.hasHeroBackstoryPerk(h, 'fast_learner') ? 1.05 : 1;
         h.xp += Math.max(1, Math.round(xpEach * getPrimeReqXpMultiplier(h) * fastMult));
       }
+      const bonusNote =
+        (marketMult > 1 ? ` (+${Math.round((marketMult - 1) * 100)}% Appraisal)` : '') +
+        (smugglerMult > 1 ? ' (+10% Smuggler)' : '');
       sfx.play('quest');
       this.addLog(
-        `Appraised & sold ${item.name} for ${payout} GP — +${xpEach} Treasure XP per hero!`,
+        `Appraised & sold ${item.name} for ${payout.toLocaleString()} GP${bonusNote} — +${xpEach.toLocaleString()} Treasure XP per hero!`,
         'gold'
       );
       this.checkPartyBonds();
@@ -11419,6 +12850,96 @@ export class GameController {
     }
     const item = this.state.pack[idx];
 
+    if (item.runicTablet) {
+      this.state.pack.splice(idx, 1);
+      const roll = rollDie(8);
+      let msg = '';
+      if (roll === 1) {
+        member.blessedDelve = true;
+        member.hp = member.maxHp;
+        sfx.play('heal');
+        this.vfx.spawnHolyWave(member.x, member.y);
+        this.spawnFloat(member.x, member.y, 'RUNE BOON!', '#ffe98a');
+        msg = `RUNIC TABLET (${member.name}): Golden runes flare warmly — ${member.name} is restored to full HP & Blessed for the delve!`;
+        this.addLog(msg, 'gold');
+        this.emit();
+        return { ok: true, message: msg, tone: 'good' };
+      }
+      if (roll === 2) {
+        const xpGain = 250;
+        member.xp += xpGain;
+        sfx.play('quest');
+        this.spawnFloat(member.x, member.y, `+${xpGain} XP`, '#62e5ff');
+        msg = `RUNIC TABLET (${member.name}): Visions of the ancient kings of the moor flood ${member.name}’s mind (+${xpGain} XP)!`;
+        this.addLog(msg, 'magic');
+        this.emit();
+        return { ok: true, message: msg, tone: 'magic' };
+      }
+      if (roll === 3) {
+        const bonusGp = rollDice(4, 20) + 40;
+        this.state.carriedGp += bonusGp;
+        sfx.play('chest');
+        this.spawnFloat(member.x, member.y, `+${bonusGp} GP`, '#ffe07d');
+        msg = `RUNIC TABLET (${member.name}): The clay tablet crumbles into gleaming ancient gold coins (+${bonusGp} GP)!`;
+        this.addLog(msg, 'gold');
+        this.emit();
+        return { ok: true, message: msg, tone: 'good' };
+      }
+      if (roll === 4) {
+        this.state.supplies.lightSpellTurns = Math.max(this.state.supplies.lightSpellTurns ?? 0, 90);
+        this.state.supplies.torchTurnsLeft = Math.max(this.state.supplies.torchTurnsLeft, 90);
+        sfx.play('magic');
+        this.spawnFloat(member.x, member.y, 'RADIANCE!', '#ffe98a');
+        msg = `RUNIC TABLET (${member.name}): Pale starlight bursts from the glyphs, bathing the company in 90 turns of magical Light!`;
+        this.addLog(msg, 'magic');
+        this.recomputeVisibility();
+        this.emit();
+        return { ok: true, message: msg, tone: 'magic' };
+      }
+      if (roll === 5) {
+        const dmg = rollDice(2, 6);
+        sfx.play('trap');
+        this.vfx.triggerShake(5, 220);
+        this.spawnFloat(member.x, member.y, `CURSE -${dmg}`, '#ff5c5c');
+        this.damagePartyMember(member, dmg, 'Runic Tablet Ward');
+        msg = `RUNIC TABLET (${member.name}): A violet necromantic glyph detonates in ${member.name}’s hands (${dmg} dmg)!`;
+        this.addLog(msg, 'danger');
+        this.emit();
+        return { ok: true, message: msg, tone: 'warn' };
+      }
+      if (roll === 6) {
+        member.pitCursed = true;
+        sfx.play('miss');
+        this.spawnFloat(member.x, member.y, 'HEXED!', '#d882ff');
+        msg = `RUNIC TABLET (${member.name}): "Cursed be the tomb-robber!" ${member.name} suffers -1 ATK & -1 Saves until Remove Curse or Temple cleansing!`;
+        this.addLog(msg, 'danger');
+        this.emit();
+        return { ok: true, message: msg, tone: 'warn' };
+      }
+      if (roll === 7) {
+        const floor = getCurrentFloor(this.state);
+        if (floor && !floor.isExteriorClearing) {
+          const spot = this.findNearestFreeDungeonTile(floor, member.x, member.y);
+          const rng = new SeededRng(hashSeed(floor.seed, `tablet:${floor.turnClock ?? 0}:${member.x}`));
+          const skel = spawnMonster('sapphire_skeleton', spot.x, spot.y, rng);
+          skel.name = 'Runic Guardian Skeleton';
+          floor.monsters.push(skel);
+          sfx.play('alarm');
+          this.spawnFloat(spot.x, spot.y, 'SUMMONED!', '#62e5ff');
+          msg = `RUNIC TABLET (${member.name}): Ancient summoning glyphs shatter — a Sapphire Skeleton materializes right beside the party!`;
+          this.addLog(msg, 'danger');
+          this.checkForCombatTrigger();
+          this.emit();
+          return { ok: true, message: msg, tone: 'warn' };
+        }
+      }
+      sfx.play('magic');
+      msg = `RUNIC TABLET (${member.name}): The glyphs flare briefly with pale smoke and crumble harmlessly to dust.`;
+      this.addLog(msg, 'normal');
+      this.emit();
+      return { ok: true, message: msg, tone: 'good' };
+    }
+
     if (item.category === 'potion') {
       item.identified = true;
       this.state.pack.splice(idx, 1);
@@ -11478,6 +12999,52 @@ export class GameController {
         this.spawnFloat(member.x, member.y, 'FULL REGEN!', '#7cf59b');
         msg = `${member.name} applies Troll-Blood Regeneration Salve — wounds seal instantly (FULL HP & all ailments purged)!`;
         this.addLog(msg, 'gold');
+      } else if (item.potionEffect === 'extra_heal') {
+        const heal = rollDice(3, 6) + 3;
+        const before = member.hp;
+        member.hp = Math.min(member.maxHp, member.hp + heal);
+        member.poisoned = false;
+        member.paralyzedRounds = 0;
+        sfx.play('heal');
+        this.vfx.spawnHealCrosses(member.x, member.y);
+        this.spawnFloat(member.x, member.y, `+${member.hp - before} HP`, '#58c96b');
+        msg = `${member.name} quaffs ${item.name} — restored +${member.hp - before} HP (${member.hp}/${member.maxHp}) & purged poison!`;
+        this.addLog(msg, 'good');
+      } else if (item.potionEffect === 'fire_resist') {
+        member.protEvilRounds = Math.max(member.protEvilRounds ?? 0, 12);
+        member.shieldBuffRounds = Math.max(member.shieldBuffRounds ?? 0, 12);
+        sfx.play('magic');
+        this.vfx.spawnHolyWave(member.x, member.y);
+        this.spawnFloat(member.x, member.y, 'FIRE RESIST!', '#ff9447');
+        msg = `${member.name} drinks ${item.name} — shimmering cooling aura shields against flames & dragon breath!`;
+        this.addLog(msg, 'magic');
+      } else if (item.potionEffect === 'giant_strength') {
+        member.strikingRounds = Math.max(member.strikingRounds ?? 0, 10);
+        member.blessCombatRounds = Math.max(member.blessCombatRounds ?? 0, 10);
+        sfx.play('magic');
+        this.vfx.spawnHolyWave(member.x, member.y);
+        this.spawnFloat(member.x, member.y, 'GIANT STR!', '#ffd859');
+        msg = `${member.name} quaffs ${item.name} — mighty muscles swell with Giant Strength (+1d6 dmg & +1 ATK for 10 rounds)!`;
+        this.addLog(msg, 'gold');
+      } else if (item.potionEffect === 'heroism') {
+        const bonus = rollDice(2, 6) + 4;
+        member.hp = Math.min(member.maxHp + 10, member.hp + bonus);
+        member.blessCombatRounds = Math.max(member.blessCombatRounds ?? 0, 10);
+        member.fearWardRounds = Math.max(member.fearWardRounds ?? 0, 10);
+        sfx.play('heal');
+        this.vfx.spawnHolyWave(member.x, member.y);
+        this.spawnFloat(member.x, member.y, 'HEROISM!', '#ffe07d');
+        msg = `${member.name} drinks ${item.name} — +${bonus} heroic vitality, +1 ATK & immunity to fear for 10 rounds!`;
+        this.addLog(msg, 'gold');
+      } else if (item.potionEffect === 'invulnerability') {
+        member.shieldBuffRounds = Math.max(member.shieldBuffRounds ?? 0, 10);
+        member.protEvilRounds = Math.max(member.protEvilRounds ?? 0, 10);
+        member.mirrorImages = Math.max(member.mirrorImages ?? 0, 2);
+        sfx.play('magic');
+        this.vfx.spawnHolyWave(member.x, member.y);
+        this.spawnFloat(member.x, member.y, 'INVULNERABLE!', '#62e5ff');
+        msg = `${member.name} quaffs ${item.name} — steel-hard aura grants +4 AC, +2 Saves & 2 deflecting wards!`;
+        this.addLog(msg, 'magic');
       } else if (item.potionEffect === 'venom_haste') {
         member.hasteRounds = Math.max(member.hasteRounds ?? 0, 5);
         member.hp = Math.min(member.maxHp, member.hp + 3);
@@ -11578,6 +13145,73 @@ export class GameController {
       this.spawnFloat(member.x, member.y, 'RAHASIA WARD!', '#ffe98a');
       const msg = `${member.name} speaks "RAHASIA!" — a 30-foot invisible circle of pure law shields the whole party from evil spells & hexes for 10 rounds! (${item.charges} charge(s) left)`;
       this.addLog(msg, 'gold');
+      if (this.state.combat.active && this.state.combat.activeMemberId === member.id) {
+        this.markMemberActed(member);
+        this.checkCombatEndOrAdvance();
+      }
+      this.emit();
+      return { ok: true, message: msg, tone: 'magic' };
+    }
+
+    // Classic BECMI Offensive Charged Wands & Staves (Magic Missiles, Fireballs, Lightning Bolts, Cold)!
+    if (
+      item.trait === 'wand_mm' ||
+      item.trait === 'wand_fireball' ||
+      item.trait === 'wand_lightning' ||
+      item.trait === 'wand_cold'
+    ) {
+      item.identified = true;
+      const floor = getCurrentFloor(this.state);
+      if (!floor) return { ok: false, message: `Use ${item.name} inside a dungeon!`, tone: 'warn' };
+      const visibleFoes = floor.monsters
+        .filter(
+          (m) =>
+            m.alive &&
+            m.disposition !== 'truce' &&
+            m.disposition !== 'surrendered' &&
+            getMonsterCells(m).some((c) => this.visibility.visible.has(`${c.x},${c.y}`)) &&
+            monsterEuclidDist(m, member.x, member.y) <= 8
+        )
+        .sort((a, b) => monsterEuclidDist(a, member.x, member.y) - monsterEuclidDist(b, member.x, member.y));
+      if (visibleFoes.length === 0) {
+        return { ok: false, message: `No visible foes within 8 tiles for ${item.name}!`, tone: 'warn' };
+      }
+      item.charges = Math.max(0, (item.charges ?? 10) - 1);
+      const isAoe = item.trait !== 'wand_mm';
+      const targets = isAoe ? visibleFoes.slice(0, 4) : visibleFoes.slice(0, 1);
+      const color =
+        item.trait === 'wand_fireball'
+          ? '#ff5c28'
+          : item.trait === 'wand_lightning'
+            ? '#67dcff'
+            : item.trait === 'wand_cold'
+              ? '#a4ecff'
+              : '#c89bff';
+      sfx.play(item.trait === 'wand_fireball' ? 'fireball' : item.trait === 'wand_lightning' ? 'lightning' : 'magic');
+      this.vfx.triggerShake(isAoe ? 6 : 3, 240);
+      let slain = 0;
+      let totalDmg = 0;
+      for (const t of targets) {
+        this.spawnEffect('spell_arc', member.x, member.y, t.x, t.y, color, 280);
+        const raw = item.trait === 'wand_mm' ? rollDice(2, 6) + 2 : rollDice(6, 6);
+        const saved = isAoe && rollDie(20) >= Math.max(6, 16 - Math.floor(t.hitDice / 2));
+        let dmg = saved ? Math.max(1, Math.floor(raw / 2)) : raw;
+        if (item.trait === 'wand_fireball') {
+          if (t.fireImmune) dmg = 0;
+          else if (t.weakFire) dmg *= 2;
+          if ((t.regenPerRound ?? 0) > 0) t.fireSuppressedRounds = 3;
+        }
+        t.asleep = false;
+        this.spawnFloat(t.x, t.y, dmg === 0 ? 'IMMUNE' : `-${dmg}!`, color);
+        if (dmg > 0) {
+          this.damageMonster(t, dmg, true, false);
+          totalDmg += dmg;
+        }
+        if (!t.alive) slain += 1;
+      }
+      const msg = `${member.name} unleashes ${item.name} (${item.charges} charges left) — hits ${targets.length} foe(s) for ${totalDmg} total dmg${slain > 0 ? `, felling ${slain}` : ''}!`;
+      if (item.charges <= 0) this.state.pack.splice(idx, 1);
+      this.addLog(msg, 'magic');
       if (this.state.combat.active && this.state.combat.activeMemberId === member.id) {
         this.markMemberActed(member);
         this.checkCombatEndOrAdvance();
@@ -11731,9 +13365,18 @@ export class GameController {
     if (item.category === 'scroll' && item.spellId) {
       const spDef = SPELLS[item.spellId];
       if (spDef?.school === 'divine') {
-        const cleric = this.getLivingHeroes().find((h) => h.heroClass === 'cleric');
-        if (!cleric) {
+        const anyCleric = this.getLivingHeroes().find((h) => h.heroClass === 'cleric');
+        if (!anyCleric) {
           const msg = `Only a living Cleric can read divine scrolls (${spDef.name})!`;
+          this.addLog(msg, 'warn');
+          this.emit();
+          return { ok: false, message: msg, tone: 'warn' };
+        }
+        const cleric = this.getLivingHeroes().find((h) => canHeroCastSpell(h, item.spellId!));
+        if (!cleric) {
+          const msg =
+            getSpellCastBlockReason(anyCleric, item.spellId) ??
+            `${anyCleric.name} cannot cast ${spDef.name} yet!`;
           this.addLog(msg, 'warn');
           this.emit();
           return { ok: false, message: msg, tone: 'warn' };
@@ -11753,12 +13396,58 @@ export class GameController {
           this.emit();
           return { ok: true, message: msg, tone: 'magic' };
         }
-        if (item.spellId === 'cure-disease') {
+        if (item.spellId === 'cure-serious-wounds') {
+          const celHeal = getCelestialAlignment(this.state.world.day)?.healBonus ?? 0;
+          const heal = rollDice(2, 6) + 2 + celHeal;
+          const before = member.hp;
+          member.hp = Math.min(member.maxHp, member.hp + heal);
+          member.paralyzedRounds = 0;
+          member.poisoned = false;
+          sfx.play('heal');
+          this.vfx.spawnHealCrosses(member.x, member.y);
+          this.spawnFloat(member.x, member.y, `+${member.hp - before} HP`, '#58c96b');
+          const msg = `${cleric.name} reads Scroll of Cure Serious Wounds on ${member.name} (+${member.hp - before} HP)!`;
+          this.addLog(msg, 'magic');
+          this.emit();
+          return { ok: true, message: msg, tone: 'magic' };
+        }
+        if (item.spellId === 'heal') {
+          const before = member.hp;
+          member.hp = member.maxHp;
+          member.poisoned = false;
+          member.diseased = false;
+          member.paralyzedRounds = 0;
+          member.blindedRounds = 0;
+          member.silencedRounds = 0;
+          this.purifyMemberCurses(member);
+          sfx.play('heal');
+          this.vfx.spawnHolyWave(member.x, member.y);
+          this.vfx.spawnHealCrosses(member.x, member.y);
+          const msg = `${cleric.name} reads Scroll of Heal on ${member.name} — FULL HP (+${member.hp - before}) & all ailments cured!`;
+          this.addLog(msg, 'gold');
+          this.emit();
+          return { ok: true, message: msg, tone: 'magic' };
+        }
+        if (item.spellId === 'cure-blindness') {
+          const before = member.hp;
+          member.hp = Math.min(member.maxHp, member.hp + rollDice(2, 6));
+          member.blindedRounds = 0;
+          member.silencedRounds = 0;
+          member.stenchedRounds = 0;
+          member.paralyzedRounds = 0;
+          sfx.play('heal');
+          this.vfx.spawnHealCrosses(member.x, member.y);
+          const msg = `${cleric.name} reads Scroll of Cure Blindness on ${member.name} (+${member.hp - before} HP, senses restored)!`;
+          this.addLog(msg, 'magic');
+          this.emit();
+          return { ok: true, message: msg, tone: 'magic' };
+        }
+        if (item.spellId === 'cure-disease' || item.spellId === 'neutralize-poison') {
           member.diseased = false;
           member.poisoned = false;
           sfx.play('heal');
           this.vfx.spawnHealCrosses(member.x, member.y);
-          const msg = `${cleric.name} reads Scroll of Cure Disease on ${member.name} — affliction cleansed!`;
+          const msg = `${cleric.name} reads ${item.name} on ${member.name} — affliction cleansed!`;
           this.addLog(msg, 'magic');
           this.emit();
           return { ok: true, message: msg, tone: 'magic' };
@@ -12244,6 +13933,8 @@ export class GameController {
       | 'pole'
       | 'thieves_tools'
       | 'crowbar'
+      | 'sledgehammer'
+      | 'shovel'
       | 'rations'
       | 'potion_heal'
       | 'antidote'
@@ -12256,6 +13947,8 @@ export class GameController {
       pole: 1,
       thieves_tools: 25,
       crowbar: 5,
+      sledgehammer: 5,
+      shovel: 4,
       rations: 2,
       potion_heal: this.getPotionBasePrice('potion_heal'),
       antidote: this.getPotionBasePrice('antidote'),
@@ -12295,6 +13988,28 @@ export class GameController {
       this.emit();
       return;
     }
+    if (kind === 'sledgehammer' && this.state.supplies.hasSledgehammer) {
+      this.addLog('You already carry a Mason’s Sledgehammer.', 'normal');
+      this.emit();
+      return;
+    }
+    if (kind === 'shovel' && this.state.supplies.hasShovel) {
+      this.addLog('You already carry an Iron-Shod Shovel.', 'normal');
+      this.emit();
+      return;
+    }
+
+    if (kind === 'potion_heal' || kind === 'antidote') {
+      if (this.getTownDailyPotionRemaining(kind) <= 0) {
+        const townName = getCurrentTown(this.state)?.name ?? 'This settlement';
+        this.addLog(
+          `${townName} has sold out of ${kind === 'potion_heal' ? 'Healing Potions' : 'Antidote Elixirs'} for today (limit 1/day — restocks tomorrow!).`,
+          'warn'
+        );
+        this.emit();
+        return;
+      }
+    }
 
     if (!this.spendTownGold(cost)) {
       this.addLog(`Not enough gold (need ${cost} GP).`, 'warn');
@@ -12310,6 +14025,7 @@ export class GameController {
     }
 
     if (kind === 'antidote') {
+      this.consumeTownDailyPotionStock('antidote');
       this.state.pack.push({
         id: makeId('item'),
         category: 'potion',
@@ -12320,12 +14036,13 @@ export class GameController {
         valueGp: 40,
         potionEffect: 'antidote',
       });
-      this.addLog(`Bought Antidote Elixir (${cost} GP) — stored in Expedition Pack.`, 'good');
+      this.addLog(`Bought Antidote Elixir (${cost} GP · 1/day town stock claimed) — stored in Expedition Pack.`, 'good');
       this.emit();
       return;
     }
 
     if (kind === 'potion_heal') {
+      this.consumeTownDailyPotionStock('potion_heal');
       this.state.pack.push({
         id: `pot_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
         category: 'potion',
@@ -12336,7 +14053,7 @@ export class GameController {
         valueGp: 50,
         potionEffect: 'heal',
       });
-      this.addLog(`Bought Potion of Healing (${cost} GP) — stored in Expedition Pack.`, 'good');
+      this.addLog(`Bought Potion of Healing (${cost} GP · 1/day town stock claimed) — stored in Expedition Pack.`, 'good');
       this.emit();
       return;
     }
@@ -12362,6 +14079,12 @@ export class GameController {
     } else if (kind === 'crowbar') {
       this.state.supplies.hasCrowbar = true;
       this.addLog(`Bought an Iron Crowbar (${cost} GP) — +4 bonus to Force Locked Doors & Pry Chests!`, 'good');
+    } else if (kind === 'sledgehammer') {
+      this.state.supplies.hasSledgehammer = true;
+      this.addLog(`Bought a Mason’s Sledgehammer (${cost} GP) — smashes Bricked-Up Tomb Walls & breaks Sealed Barrow coverstones!`, 'good');
+    } else if (kind === 'shovel') {
+      this.state.supplies.hasShovel = true;
+      this.addLog(`Bought an Iron-Shod Shovel (${cost} GP) — excavates earth-Covered Barrow Mounds cleanly!`, 'good');
     }
     this.emit();
   }
@@ -12454,6 +14177,149 @@ export class GameController {
       holy_water: qty === 1 ? 'Holy Water Vial' : 'Holy Water Vials',
     };
     this.addLog(`Dropped ${qty} ${labels[kind]} to lighten your load.`, 'normal');
+    this.emit();
+  }
+
+  /** Toggle whether auto-looting skips bulky low-value copper & silver coins (cp/sp). */
+  public toggleSkipLowCoins(): void {
+    this.state.skipLowCoins = !this.state.skipLowCoins;
+    this.addLog(
+      this.state.skipLowCoins
+        ? 'Skip CP/SP enabled: chests & hoards will leave copper & silver behind while taking gems, jewelry, pp, gp & ep.'
+        : 'Skip CP/SP disabled: chests & hoards will collect all coins up to carry capacity.',
+      'normal'
+    );
+    this.emit();
+  }
+
+  /** Deposits a TreasureHaul onto the current dungeon tile as a pickupable Coin Stash (never lost!). */
+  private depositHaulToCurrentFloor(dropped: TreasureHaul): boolean {
+    const floor = getCurrentFloor(this.state);
+    const leader = this.getLeader();
+    if (!floor || !leader) return false;
+    const existing = floor.chests.find(
+      (c) =>
+        c.x === leader.x &&
+        c.y === leader.y &&
+        !c.locked &&
+        !c.trapped &&
+        (c.isGoldPile || !c.opened)
+    );
+    if (existing) {
+      const existingHaul = existing.haul ? cloneHaul(existing.haul) : haulFromGp(existing.gold);
+      addHauls(existingHaul, dropped);
+      existing.haul = existingHaul;
+      existing.gold = getHaulGpValue(existingHaul);
+      existing.opened = false;
+    } else {
+      const pileHaul = cloneHaul(dropped);
+      floor.chests.push({
+        id: makeId('stash'),
+        x: leader.x,
+        y: leader.y,
+        gold: getHaulGpValue(pileHaul),
+        haul: pileHaul,
+        opened: false,
+        isGoldPile: true,
+      });
+    }
+    return true;
+  }
+
+  /**
+   * Drops all carried coins of a specific denomination (e.g., 'cp', 'sp', 'ep', 'gp', 'pp', or 'low_coins' = cp+sp+ep)
+   * onto the current dungeon floor tile as a pickupable Coin Stash.
+   */
+  public dropHaulDenomination(denom: CoinDenom | 'low_coins'): void {
+    const carried = getEffectiveCarriedHaul(this.state);
+    const dropped = dropDenomFromHaul(carried, denom);
+    const droppedCn = getHaulWeightCn(dropped);
+    const droppedGp = getHaulGpValue(dropped);
+    if (droppedCn <= 0) {
+      this.addLog(`No carried ${denom === 'low_coins' ? 'cp/sp/ep' : denom} coins to drop.`, 'normal');
+      this.emit();
+      return;
+    }
+    this.state.carriedHaul = carried;
+    this.state.carriedGp = getHaulGpValue(carried);
+    const soloScout = this.getSoloScout();
+    if (soloScout) {
+      this.state.soloHaulCn = Math.max(0, (this.state.soloHaulCn ?? 0) - droppedCn);
+    }
+    const leader = this.getLeader();
+    const placedOnFloor = this.depositHaulToCurrentFloor(dropped);
+    sfx.play('chest');
+    if (placedOnFloor && leader) {
+      this.spawnFloat(leader.x, leader.y, `DROPPED -${droppedCn}cn`, '#ffd859');
+      this.addLog(
+        `${leader.name} sets down ${formatHaulSummary(dropped, true)} (${droppedGp.toLocaleString()} GP · ${droppedCn.toLocaleString()} cn) in a floor Coin Stash!`,
+        'gold'
+      );
+    } else {
+      this.addLog(
+        `Dropped ${formatHaulSummary(dropped, true)} (${droppedGp.toLocaleString()} GP · ${droppedCn.toLocaleString()} cn) to lighten your load.`,
+        'warn'
+      );
+    }
+    this.emit();
+  }
+
+  /**
+   * Sets carried coins down on the current dungeon floor tile as a pickupable Coin Stash (never lost!),
+   * shedding lowest value-per-weight denominations first (cp -> sp -> ep -> gp -> pp).
+   */
+  public dropGoldToFloor(amount: number | 'all'): void {
+    const soloScout = this.getSoloScout();
+    const carried = getEffectiveCarriedHaul(this.state);
+    const availCarriedCn = getHaulWeightCn(carried);
+    const availTreasury = soloScout ? 0 : Math.max(0, Math.round(this.state.treasuryGp || 0));
+    const maxAvailCn = soloScout
+      ? Math.min(availCarriedCn, this.state.soloHaulCn ?? availCarriedCn)
+      : availCarriedCn + availTreasury;
+    if (maxAvailCn <= 0) {
+      this.addLog(
+        soloScout
+          ? `${soloScout.name} isn't carrying any loose coins to stash.`
+          : 'You have no loose carried coins to drop.',
+        'warn'
+      );
+      this.emit();
+      return;
+    }
+
+    const reqCn = amount === 'all' ? maxAvailCn : Math.max(1, Math.round(amount));
+    const targetCn = Math.min(maxAvailCn, reqCn);
+    const droppedHaul = shedHaulWeight(carried, Math.min(availCarriedCn, targetCn));
+    const shedCarriedCn = getHaulWeightCn(droppedHaul);
+    this.state.carriedHaul = carried;
+    this.state.carriedGp = getHaulGpValue(carried);
+
+    const remCn = Math.max(0, targetCn - shedCarriedCn);
+    if (remCn > 0 && availTreasury > 0) {
+      const fromTreasury = Math.min(availTreasury, remCn);
+      this.state.treasuryGp -= fromTreasury;
+      droppedHaul.gp += fromTreasury;
+    }
+    const totalDropCn = getHaulWeightCn(droppedHaul);
+    const totalDropGp = getHaulGpValue(droppedHaul);
+    if (soloScout) {
+      this.state.soloHaulCn = Math.max(0, (this.state.soloHaulCn ?? 0) - totalDropCn);
+    }
+
+    const leader = this.getLeader();
+    if (this.depositHaulToCurrentFloor(droppedHaul) && leader) {
+      sfx.play('chest');
+      this.spawnFloat(leader.x, leader.y, `STASHED -${totalDropCn}cn`, '#ffd859');
+      this.addLog(
+        `${leader.name} sets down ${formatHaulSummary(droppedHaul, true)} (${totalDropGp.toLocaleString()} GP · ${totalDropCn.toLocaleString()} cn) in a floor Coin Stash (nothing lost — step onto it later to collect!).`,
+        'gold'
+      );
+    } else {
+      this.addLog(
+        `Dropped ${formatHaulSummary(droppedHaul, true)} (${totalDropGp.toLocaleString()} GP · ${totalDropCn.toLocaleString()} cn) to lighten your load.`,
+        'warn'
+      );
+    }
     this.emit();
   }
 
@@ -12829,13 +14695,20 @@ export class GameController {
     }
 
     const caveExitPortal = (floor.portals ?? []).find(
-      (p) => p.kind === 'cave_mouth' && p.shortLabel === 'TO RAVINE'
+      (p) =>
+        (p.kind === 'cave_mouth' && p.shortLabel === 'TO RAVINE') ||
+        (p.kind === 'mound_entrance' &&
+          (!p.lockState || p.lockState === 'open') &&
+          p.destinations.some((d) => d.targetDepth === 0) &&
+          this.getLivingHeroes().some((h) => h.x === p.x && h.y === p.y))
     );
     const destinationLabel =
       dungeon.id === '__wilderness__'
         ? 'the Overworld'
         : caveExitPortal
-          ? 'the Ravine outside'
+          ? caveExitPortal.kind === 'mound_entrance'
+            ? `${caveExitPortal.shortLabel ?? 'the Surface Mound'} (Surface)`
+            : 'the Ravine outside'
           : floor.depth <= 1
             ? getDungeonHexes()[dungeon.id]
               ? `${dungeon.name} Staging Clearing`
@@ -12851,13 +14724,23 @@ export class GameController {
   }
 
   public useStairs(forcePrevFloor = false, confirmedCombatEscape = false): void {
+    if (this.isSoloScouting() && !this.state.combat.active) {
+      this.addLog('Rejoin your waiting party first (click Regroup or walk back to them) before using stairs!', 'warn');
+      this.emit();
+      return;
+    }
     const leader = this.getLeader();
     const floor = getCurrentFloor(this.state);
     const dungeon = getCurrentDungeon(this.state);
     if (!leader || !floor || !dungeon) return;
 
     const caveExitPortal = (floor.portals ?? []).find(
-      (p) => p.kind === 'cave_mouth' && p.shortLabel === 'TO RAVINE'
+      (p) =>
+        (p.kind === 'cave_mouth' && p.shortLabel === 'TO RAVINE') ||
+        (p.kind === 'mound_entrance' &&
+          (!p.lockState || p.lockState === 'open') &&
+          p.destinations.some((d) => d.targetDepth === 0) &&
+          this.getLivingHeroes().some((h) => h.x === p.x && h.y === p.y))
     );
     const anyHeroOnExit = this.getLivingHeroes().some(
       (h) =>
@@ -12951,9 +14834,16 @@ export class GameController {
       };
 
       if (overloaded && this.state.carriedGp > 0) {
-        const droppedGp = Math.min(this.state.carriedGp, Math.max(10, Math.round(this.state.carriedGp * 0.2)));
-        this.state.carriedGp -= droppedGp;
-        this.addLog(`Dropped ${droppedGp} GP on the stairwell to escape while Overloaded!`, 'warn');
+        const carried = getEffectiveCarriedHaul(this.state);
+        const dropCn = Math.max(10, Math.round(getHaulWeightCn(carried) * 0.2));
+        const shed = shedHaulWeight(carried, dropCn);
+        const droppedGp = getHaulGpValue(shed);
+        this.state.carriedHaul = carried;
+        this.state.carriedGp = getHaulGpValue(carried);
+        this.addLog(
+          `Dropped ${formatHaulSummary(shed, true)} (${droppedGp} GP) on the stairwell to escape while Overloaded!`,
+          'warn'
+        );
       }
 
       for (const m of floor.monsters) m.alerted = false;
@@ -12971,9 +14861,15 @@ export class GameController {
           dest.targetX,
           dest.targetY,
           dest.targetPortalId,
-          'Cave Mouth Exit'
+          caveExitPortal.kind === 'mound_entrance' ? caveExitPortal.name : 'Cave Mouth Exit',
+          true
         );
-        this.addLog('Bolted out the cave mouth back into the Ravine of Chaos!', 'warn');
+        this.addLog(
+          caveExitPortal.kind === 'mound_entrance'
+            ? `Scrambled back up ${caveExitPortal.shortLabel ?? 'the barrow shaft'} onto the surface moor!`
+            : 'Bolted out the cave mouth back into the Ravine of Chaos!',
+          'warn'
+        );
         notifyStairCasualties(false);
         this.emit();
         return;
@@ -13198,6 +15094,113 @@ export class GameController {
       this.emit();
       return;
     }
+    if (this.isSoloScouting()) {
+      this.addLog('Rejoin your waiting party first (click Regroup or walk back to them) before entering a portal!', 'warn');
+      this.emit();
+      return;
+    }
+    // Check destination availability BEFORE digging/breaching so choked expansion shafts
+    // never consume Iron Spikes or falsely flip to 'open' when no destination is unlocked yet.
+    const availableBeforeLock = portal.destinations.filter(
+      (d) => !d.requiredFlag || Boolean(this.getWorldFlag(d.requiredFlag))
+    );
+    if (availableBeforeLock.length === 0) {
+      this.addLog(
+        `${portal.name}: ${portal.lockNote ?? 'The deeper shaft is choked with impassable rubble and cannot be entered yet.'}`,
+        'warn'
+      );
+      this.emit();
+      return;
+    }
+
+    // Data-driven physical access lock states for Barrow Mounds & buried entrances (Covered -> Sealed -> Open; Collapsed -> Open)
+    if (portal.lockState && portal.lockState !== 'open') {
+      const floor = getCurrentFloor(this.state);
+      const dungeon = getCurrentDungeon(this.state);
+      if (portal.lockState === 'covered') {
+        const hasShovel = Boolean(this.state.supplies.hasShovel);
+        const turnsSpent = hasShovel ? 3 : 6;
+        portal.lockState = 'sealed';
+        if (floor) {
+          floor.turnClock = (floor.turnClock ?? 0) + turnsSpent;
+          for (let i = 0; i < Math.min(3, turnsSpent); i++) {
+            this.advanceExplorationTurn(floor);
+          }
+        }
+        sfx.play('door');
+        this.vfx.triggerShake(4, 180);
+        this.spawnFloat(portal.x, portal.y, 'EXCAVATED!', '#8bd47e');
+        this.state.delveMonsterXp += 35;
+        this.addLog(
+          `${portal.name}: Excavated the earth-buried mound entrance (${turnsSpent}T${hasShovel ? ' with Iron-Shod Shovel' : ' by hand — buy a Shovel in town to dig twice as fast!'})! A heavy SEALED coverstone slab now blocks the shaft (+35 Delve XP). Interact again with a Sledgehammer & Iron Spike to break it open!`,
+          'gold'
+        );
+        this.emit();
+        return;
+      }
+      if (portal.lockState === 'sealed') {
+        const hasSledge = Boolean(this.state.supplies.hasSledgehammer);
+        const hasSpikes = this.state.supplies.ironSpikes > 0;
+        if (!hasSledge && !this.state.supplies.hasCrowbar) {
+          this.addLog(
+            `${portal.name} is SEALED beneath a massive stone coverstone! Bring a Mason’s Sledgehammer (5 GP at any Outfitter) or Iron Crowbar to break it open.${portal.lockNote ? ` (${portal.lockNote})` : ''}`,
+            'warn'
+          );
+          this.emit();
+          return;
+        }
+        if (hasSpikes) {
+          this.state.supplies.ironSpikes -= 1;
+        }
+        portal.lockState = 'open';
+        // Synchronize linked opposite-side portal so breaching from surface OR underground unlocks both sides permanently!
+        if (dungeon && portal.linkedPortalId) {
+          for (const d of portal.destinations) {
+            const destFloor = getOrGenerateFloor(dungeon, d.targetDepth);
+            const twin = destFloor.portals?.find((p) => p.id === portal.linkedPortalId);
+            if (twin) twin.lockState = 'open';
+          }
+        }
+        if (floor) {
+          floor.turnClock = (floor.turnClock ?? 0) + (hasSledge ? 2 : 4);
+          this.emitDungeonNoise(floor, portal.x, portal.y, 8, true);
+          this.advanceExplorationTurn(floor);
+        }
+        sfx.play('door');
+        this.vfx.triggerShake(6, 240);
+        this.spawnFloat(portal.x, portal.y, 'UNSEALED!', '#ffd859');
+        this.state.delveMonsterXp += 50;
+        this.addLog(
+          `${portal.name}: CRACK!! Your company drives wedges${hasSpikes ? ' (-1 Iron Spike)' : ''} and shatters the ancient coverstone with the ${hasSledge ? 'Mason’s Sledgehammer' : 'Iron Crowbar'}! The entrance is now PERMANENTLY OPEN (+50 Delve XP · loud noise echoes across the moor)!`,
+          'gold'
+        );
+        this.emit();
+        return;
+      }
+      if (portal.lockState === 'collapsed') {
+        portal.lockState = 'open';
+        if (dungeon && portal.linkedPortalId) {
+          for (const d of portal.destinations) {
+            const destFloor = getOrGenerateFloor(dungeon, d.targetDepth);
+            const twin = destFloor.portals?.find((p) => p.id === portal.linkedPortalId);
+            if (twin) twin.lockState = 'open';
+          }
+        }
+        if (floor) {
+          floor.turnClock = (floor.turnClock ?? 0) + 2;
+          this.advanceExplorationTurn(floor);
+        }
+        sfx.play('door');
+        this.spawnFloat(portal.x, portal.y, 'ROPE RIGGED!', '#ffe07d');
+        this.state.delveMonsterXp += 40;
+        this.addLog(
+          `${portal.name}: Secured knotted rope & pitons around the collapsed sinkhole rim! You can now descend and climb back out freely (+40 Delve XP).`,
+          'gold'
+        );
+        this.emit();
+        return;
+      }
+    }
     if (portal.requiredKeyId && !(this.state.keys ?? []).some((k) => k.id === portal.requiredKeyId)) {
       this.addLog(
         `${portal.name} stays inert — requires ${portal.requiredKeyName ?? 'a cult talisman or key'}!`,
@@ -13221,7 +15224,14 @@ export class GameController {
         this.emit();
         return;
       }
-      this.teleportPartyToFloor(d.targetDepth, d.targetX, d.targetY, d.targetPortalId, portal.name);
+      this.teleportPartyToFloor(
+        d.targetDepth,
+        d.targetX,
+        d.targetY,
+        d.targetPortalId,
+        portal.name,
+        portal.kind === 'passage' || portal.kind === 'mound_entrance' || portal.kind === 'cave_mouth'
+      );
       this.emit();
       return;
     }
@@ -13233,7 +15243,8 @@ export class GameController {
     targetX?: number,
     targetY?: number,
     targetPortalId?: string,
-    viaName?: string
+    viaName?: string,
+    physicalTransition = false
   ): void {
     const dungeon = getCurrentDungeon(this.state);
     if (!dungeon) return;
@@ -13250,24 +15261,48 @@ export class GameController {
     if (targetPortalId && destFloor.portals) {
       const targetPortal = destFloor.portals.find((p) => p.id === targetPortalId);
       if (targetPortal) {
+        if (targetPortal.lockState && targetPortal.lockState !== 'open') {
+          targetPortal.lockState = 'open';
+        }
         ax = targetPortal.x;
         ay = targetPortal.y;
       }
     }
+    // Auto-light a torch if descending from sunlit exterior clearing into dark underground!
+    if (!destFloor.isExteriorClearing && !destFloor.openSky && this.state.supplies.torchTurnsLeft <= 0 && this.state.supplies.torches > 0) {
+      this.state.supplies.torches -= 1;
+      this.state.supplies.torchTurnsLeft = 60;
+    }
     this.deployPartyNear(destFloor, ax, ay);
-    const ecoDest = runDungeonEcologyOnEntry(dungeon, destFloor, this.state.world.day, this.state.fallen);
-    for (const l of ecoDest.logs) this.addLog(l.text, l.tone);
-    if (targetDepth > prevDepth) {
+    if (destFloor.isExteriorClearing) {
+      if (this.state.cart?.attached) {
+        this.state.cart.unguardedTurns = 0;
+      }
+    } else {
+      const ecoDest = runDungeonEcologyOnEntry(dungeon, destFloor, this.state.world.day, this.state.fallen);
+      for (const l of ecoDest.logs) this.addLog(l.text, l.tone);
+    }
+    if (targetDepth > prevDepth && !dungeon.horizontalMegadungeon) {
       this.state.delveStreak = (this.state.delveStreak ?? 0) + 1;
     }
-    sfx.play('magic');
-    this.vfx.spawnHolyWave(ax, ay);
-    this.spawnFloat(ax, ay, 'WARPED!', '#62e5ff');
-    this.recomputeVisibility();
-    this.addLog(
-      `${viaName ? `${viaName}: ` : ''}Transported to ${dungeon.name} — Floor ${targetDepth}!`,
-      'magic'
-    );
+    const destLabel = destFloor.sectorName ?? dungeon.floorLabels?.[targetDepth] ?? `Floor ${targetDepth}`;
+    if (physicalTransition) {
+      sfx.play('door');
+      this.recomputeVisibility();
+      this.addLog(
+        `${viaName ? `${viaName} → ` : ''}Entered ${dungeon.name} — ${destLabel}.`,
+        'gold'
+      );
+    } else {
+      sfx.play('magic');
+      this.vfx.spawnHolyWave(ax, ay);
+      this.spawnFloat(ax, ay, 'WARPED!', '#62e5ff');
+      this.recomputeVisibility();
+      this.addLog(
+        `${viaName ? `${viaName}: ` : ''}Transported to ${dungeon.name} — ${destLabel}!`,
+        'magic'
+      );
+    }
     if (!this.isPartyWiped()) {
       this.checkRoomEntryNarration(destFloor);
       this.checkForCombatTrigger();
@@ -13387,12 +15422,15 @@ export class GameController {
       m.blessedDelve = false;
     }
     this.state.partySneaking = false;
+    this.state.soloScoutId = null;
+    this.state.soloHaulCn = 0;
     this.peekedTiles.clear();
     this.exploreDistractionAim = null;
 
     let delveSpentDay = afterWipe;
     if (afterWipe) {
       this.state.carriedGp = 0;
+      this.state.carriedHaul = createEmptyHaul();
       this.state.delveMonsterXp = 0;
       const wipeCart = this.state.cart;
       const wipeHex = dungeon ? getDungeonHexes()[dungeon.id] : undefined;
@@ -13428,7 +15466,10 @@ export class GameController {
       const cartHaul = retCart?.attached ? Math.max(0, retCart.haulGp) : 0;
       if (retCart?.attached) {
         retCart.unguardedTurns = 0;
-        if (retCart.haulGp > 0) retCart.haulGp = 0;
+        if (retCart.haulGp > 0) {
+          retCart.haulGp = 0;
+          retCart.haul = createEmptyHaul();
+        }
         if (retCart.goldGp > 0) {
           this.state.treasuryGp += retCart.goldGp;
           retCart.goldGp = 0;
@@ -13508,6 +15549,7 @@ export class GameController {
         this.addLog(`Returned safely to ${destTownName}.`, 'gold');
       }
       this.state.carriedGp = 0;
+      this.state.carriedHaul = createEmptyHaul();
       this.state.delveMonsterXp = 0;
       this.state.delveStreak = 0;
     }
@@ -13624,7 +15666,7 @@ export class GameController {
     const activeHazards = new Set((floor.hazards ?? []).map((h) => `${h.x},${h.y}`));
     const blockingProps = new Set(
       (floor.props ?? [])
-        .filter((p) => !p.used && (p.kind === 'oil_barrel' || p.kind === 'lever' || p.kind === 'shrine' || p.kind === 'library' || p.kind === 'toan_egg' || p.kind === 'obstacle'))
+        .filter((p) => !p.used && (p.kind === 'oil_barrel' || p.kind === 'lever' || p.kind === 'shrine' || p.kind === 'library' || p.kind === 'toan_egg' || p.kind === 'obstacle' || p.kind === 'alcove_bank'))
         .map((p) => `${p.x},${p.y}`)
     );
     const closedChests = new Set(floor.chests.filter((c) => !c.opened).map((c) => `${c.x},${c.y}`));
@@ -13818,11 +15860,16 @@ export class GameController {
       return;
     }
 
-    // Bump closed door -> open
+    // Bump closed door -> open (synchronizing paired double doors!)
     if (tile === 'door_closed') {
-      floor.tiles[ny][nx] = 'door_open';
+      const isDouble = this.setDoorWithDoublePair(floor, nx, ny, 'door_open');
       sfx.play('door');
-      this.addLog(`${leader.name} pushes open the creaking wooden door.`, 'normal');
+      this.addLog(
+        isDouble
+          ? `${leader.name} swings open the heavy wooden double doors.`
+          : `${leader.name} pushes open the creaking wooden door.`,
+        'normal'
+      );
       this.advanceExplorationTurn(floor);
       this.recomputeVisibility();
       this.checkForCombatTrigger();
@@ -13853,11 +15900,12 @@ export class GameController {
 
     // Bump destructible bricked-up / cracked masonry wall!
     if (tile === 'rubble_wall') {
+      const hasSledge = Boolean(this.state.supplies.hasSledgehammer);
       const hasCrowbar = Boolean(this.state.supplies.hasCrowbar);
       const strongest = [...this.getLivingHeroes()].sort((a, b) => b.abilities.str - a.abilities.str)[0];
       const bestStr = strongest ? abilityMod(strongest.abilities.str) : 0;
-      const roll = rollDie(6) + bestStr + (hasCrowbar ? 4 : 0);
-      if (hasCrowbar || roll >= 4) {
+      const roll = rollDie(6) + bestStr + (hasSledge ? 6 : hasCrowbar ? 4 : 0);
+      if (hasSledge || hasCrowbar || roll >= 4) {
         floor.tiles[ny][nx] = 'floor';
         sfx.play('door');
         this.vfx.triggerShake(5, 210);
@@ -13866,13 +15914,15 @@ export class GameController {
         codex.stats.crackedWallsBreached += 1;
         this.state.delveMonsterXp += 35;
         this.addLog(
-          hasCrowbar
-            ? `${strongest?.name ?? leader.name} pries down the crumbling mortared wall with the Iron Crowbar! (+35 Delve XP · radius 5 noise)`
-            : `${strongest?.name ?? leader.name} smashes through the weakened brick wall (${roll} vs 4)! (+35 Delve XP · loud crash alerts nearby rooms!)`,
+          hasSledge
+            ? `${strongest?.name ?? leader.name} shatters the bricked-up tomb wall cleanly with the Mason’s Sledgehammer! (+35 Delve XP · loud crash echoes!)`
+            : hasCrowbar
+              ? `${strongest?.name ?? leader.name} pries down the crumbling mortared wall with the Iron Crowbar! (+35 Delve XP · radius 5 noise)`
+              : `${strongest?.name ?? leader.name} smashes through the weakened brick wall (${roll} vs 4)! (+35 Delve XP · loud crash alerts nearby rooms!)`,
           'gold'
         );
-        this.emitDungeonNoise(floor, nx, ny, hasCrowbar ? 5 : 8, !hasCrowbar);
-        floor.turnClock = (floor.turnClock ?? 0) + (hasCrowbar ? 2 : 4);
+        this.emitDungeonNoise(floor, nx, ny, hasSledge ? 7 : hasCrowbar ? 5 : 8, !hasCrowbar);
+        floor.turnClock = (floor.turnClock ?? 0) + (hasSledge ? 1 : hasCrowbar ? 2 : 4);
         this.advanceExplorationTurn(floor);
         this.recomputeVisibility();
         this.checkForCombatTrigger();
@@ -13881,7 +15931,7 @@ export class GameController {
         this.emitDungeonNoise(floor, nx, ny, 7, true);
         floor.turnClock = (floor.turnClock ?? 0) + 3;
         this.addLog(
-          `THUD! The mortared brick wall holds firm (${roll} vs 4) — the hammering echoes down the hall! Bring an Iron Crowbar or try again.`,
+          `THUD! The mortared brick wall holds firm (${roll} vs 4) — the hammering echoes down the hall! Bring a Mason’s Sledgehammer or Iron Crowbar.`,
           'warn'
         );
         this.advanceExplorationTurn(floor);
@@ -13906,7 +15956,7 @@ export class GameController {
 
     // Bump spiked door -> pry spike loose
     if (tile === 'door_spiked') {
-      floor.tiles[ny][nx] = 'door_open';
+      this.setDoorWithDoublePair(floor, nx, ny, 'door_open');
       this.addLog(`${leader.name} pries loose the iron spike and opens the door.`, 'warn');
       this.advanceExplorationTurn(floor);
       this.recomputeVisibility();
@@ -13924,6 +15974,15 @@ export class GameController {
       ny === floor.cartPad.y
     ) {
       this.onOpenCartManifest?.();
+      return;
+    }
+
+    // Bump a locked physical entrance (e.g. Sealed / Covered / Collapsed Barrow Mound): prompt/perform excavation or breaching!
+    const lockedPortalAtTarget = (floor.portals ?? []).find(
+      (p) => p.x === nx && p.y === ny && p.lockState && p.lockState !== 'open'
+    );
+    if (lockedPortalAtTarget) {
+      this.activatePortal(lockedPortalAtTarget);
       return;
     }
 
@@ -13972,6 +16031,7 @@ export class GameController {
         propAtTarget.kind === 'lever' ||
         propAtTarget.kind === 'shrine' ||
         propAtTarget.kind === 'library' ||
+        propAtTarget.kind === 'alcove_bank' ||
         propAtTarget.kind === 'toan_egg' ||
         propAtTarget.kind === 'obstacle' ||
         propAtTarget.kind === 'vault_seal' ||
@@ -14002,8 +16062,12 @@ export class GameController {
       }
     }
 
-    // Bump unopened chest -> show Option B Chest Action Card if locked or has detected armed trap!
-    const chestAtTarget = floor.chests.find((c) => !c.opened && c.x === nx && c.y === ny);
+    // Bump unopened chest / 2×2 treasure hoard -> show Chest Action Card if locked or has detected armed trap!
+    const chestAtTarget = floor.chests.find((c) => {
+      if (c.opened) return false;
+      const sz = c.size === 2 || c.isHoard ? 2 : 1;
+      return nx >= c.x && nx < c.x + sz && ny >= c.y && ny < c.y + sz;
+    });
     if (chestAtTarget) {
       const needsChoice =
         Boolean(chestAtTarget.locked) ||
@@ -14023,8 +16087,7 @@ export class GameController {
     const monsterAtTarget = floor.monsters.find(
       (m) =>
         m.alive &&
-        m.x === nx &&
-        m.y === ny &&
+        monsterOccupies(m, nx, ny) &&
         m.disposition !== 'truce' &&
         m.disposition !== 'surrendered'
     );
@@ -14034,7 +16097,18 @@ export class GameController {
       return;
     }
 
-    // Advance party in Marching Order (or Shift+Move to PULL an adjacent barrel/brazier out of a corner!)
+    // Advance party in Marching Order — OR move ONLY the detached Solo Scout!
+    const soloScout = this.getSoloScout();
+    if (soloScout) {
+      const bumpedAlly = this.getLivingParty().find(
+        (m) => m.id !== soloScout.id && m.x === nx && m.y === ny
+      );
+      if (bumpedAlly) {
+        this.regroupParty();
+        return;
+      }
+    }
+
     this.exploreSpellAim = null;
     this.exploreDistractionAim = null;
     this.peekedTiles.clear();
@@ -14042,8 +16116,9 @@ export class GameController {
     sfx.play('step');
     const living = this.getLivingParty();
     const prevPositions = living.map((m) => ({ x: m.x, y: m.y }));
-    const behindX = living[0].x - dx;
-    const behindY = living[0].y - dy;
+    const activeMover = soloScout ?? living[0];
+    const behindX = activeMover.x - dx;
+    const behindY = activeMover.y - dy;
     const pullBarrel = pullObject
       ? (floor.props ?? []).find(
           (p) => p.kind === 'oil_barrel' && !p.used && p.x === behindX && p.y === behindY
@@ -14055,13 +16130,15 @@ export class GameController {
         : undefined;
     const pulled = Boolean(pullBarrel || pullBrazier);
 
-    living[0].facing = this.computeFacing(living[0].x, living[0].y, nx, ny, living[0].facing);
-    living[0].x = nx;
-    living[0].y = ny;
+    const activePrevX = activeMover.x;
+    const activePrevY = activeMover.y;
+    activeMover.facing = this.computeFacing(activeMover.x, activeMover.y, nx, ny, activeMover.facing);
+    activeMover.x = nx;
+    activeMover.y = ny;
 
     if (pulled) {
-      const destX = prevPositions[0].x;
-      const destY = prevPositions[0].y;
+      const destX = activePrevX;
+      const destY = activePrevY;
       // Keep followers off the vacated tile so the pulled object lands cleanly without overlapping!
       if (pullBarrel) {
         pullBarrel.x = destX;
@@ -14086,7 +16163,7 @@ export class GameController {
           this.igniteConnectedWebs(floor, destX, destY, 'Iron Coal Brazier', 1);
         }
       }
-    } else {
+    } else if (!soloScout) {
       for (let i = 1; i < living.length; i++) {
         living[i].facing = this.computeFacing(living[i].x, living[i].y, prevPositions[i - 1].x, prevPositions[i - 1].y, living[i].facing);
         living[i].x = prevPositions[i - 1].x;
@@ -14113,12 +16190,67 @@ export class GameController {
       }
     }
 
-    // Trap checks across ALL moving party members BEFORE passive senses on the newly stepped tile
-    // (so passive senses warn about nearby traps ahead, rather than retroactively cancelling a trap you just stepped onto!)
-    for (let i = 0; i < living.length; i++) {
-      const m = living[i];
-      if (!m.alive) continue;
-      this.checkAndTriggerPartyTrap(floor, m, i === 0);
+    // Trap check on the stepped tile: Solo Scout takes traps alone; marching party rolls on 1 front-rank adventurer!
+    const trapAtLeader = floor.traps.find(
+      (t) => !t.disarmed && t.x === nx && t.y === ny
+    );
+    if (trapAtLeader && living.length > 0) {
+      if (!trapAtLeader.triggered) {
+        const frontPool = living.slice(0, Math.min(3, living.length));
+        const victim = soloScout
+          ? soloScout
+          : Math.random() < 0.65
+            ? living[0]
+            : frontPool[Math.floor(Math.random() * frontPool.length)];
+        const savedX = victim.x;
+        const savedY = victim.y;
+        victim.x = nx;
+        victim.y = ny;
+        this.checkAndTriggerPartyTrap(floor, victim, victim.id === activeMover.id);
+        victim.x = savedX;
+        victim.y = savedY;
+      } else if (trapAtLeader.kind === 'pit') {
+        if (Math.random() < 0.25) {
+          const slipper = soloScout ?? living[Math.floor(Math.random() * living.length)];
+          const savedX = slipper.x;
+          const savedY = slipper.y;
+          slipper.x = nx;
+          slipper.y = ny;
+          this.checkAndTriggerPartyTrap(floor, slipper, false);
+          slipper.x = savedX;
+          slipper.y = savedY;
+        } else {
+          this.addLog(
+            soloScout
+              ? `${soloScout.name} edges carefully along the lip of the open pit trap.`
+              : 'The party edges carefully along the lip of the open pit trap.',
+            'normal'
+          );
+        }
+      }
+    }
+
+    // Tactile Blind-Feeling in Pitch Darkness: feeling adjacent chests & 2×2 hoards by touch!
+    const explorerInDark = soloScout ? !this.isSoloScoutInLight(floor, soloScout) : this.isPartyInDarkness();
+    if (explorerInDark) {
+      const feltChest = floor.chests.find((c) => {
+        if (c.opened) return false;
+        const sz = c.size === 2 || c.isHoard ? 2 : 1;
+        for (let cy = c.y; cy < c.y + sz; cy++) {
+          for (let cx = c.x; cx < c.x + sz; cx++) {
+            if (Math.abs(cx - nx) + Math.abs(cy - ny) === 1) return true;
+          }
+        }
+        return false;
+      });
+      if (feltChest) {
+        this.addLog(
+          feltChest.isHoard
+            ? `In the pitch dark, ${activeMover.name}'s boot clinks against a sprawling mountain of loose coins — a Treasure Hoard lies right beside you!`
+            : `In the pitch dark, ${activeMover.name}'s fingers brush cold iron bindings — a Treasure Chest sits right beside you!`,
+          'gold'
+        );
+      }
     }
 
     // Passive Elf Secret Door Sense & Dwarf Stonework Trap Sense!
@@ -14159,7 +16291,11 @@ export class GameController {
       }
     }
 
-    const chestHere = floor.chests.find((c) => !c.opened && c.x === nx && c.y === ny);
+    const chestHere = floor.chests.find((c) => {
+      if (c.opened) return false;
+      const sz = c.size === 2 || c.isHoard ? 2 : 1;
+      return nx >= c.x && nx < c.x + sz && ny >= c.y && ny < c.y + sz;
+    });
     if (chestHere) {
       const needsChoice =
         Boolean(chestHere.locked) ||
@@ -14169,6 +16305,11 @@ export class GameController {
       } else {
         this.tryOpenChest(floor, chestHere);
       }
+    }
+
+    const portalStepped = (floor.portals ?? []).find((p) => p.x === nx && p.y === ny);
+    if (portalStepped && (!portalStepped.lockState || portalStepped.lockState === 'open')) {
+      this.addLog(`${portalStepped.name} — press [E] or click to enter.`, 'gold');
     }
 
     if (tile === 'stairs_up') {
@@ -14694,7 +16835,9 @@ export class GameController {
     const forceNeed = Math.max(2, Math.min(20, 13 - forceBonus));
     const forcePct = Math.max(5, Math.min(95, (21 - forceNeed) * 5));
     const knockCaster = living.find(
-      (h) => h.spellsRemaining.includes('knock') || h.scrolls.includes('knock')
+      (h) =>
+        canHeroCastSpell(h, 'knock') &&
+        (h.spellsRemaining.includes('knock') || h.scrolls.includes('knock'))
     );
     const key = this.getMatchingKeyForLock(floor, target.kind);
     const hasOtherKeys = !key && (this.state.keys?.length ?? 0) > 0;
@@ -14959,7 +17102,9 @@ export class GameController {
 
     if (method === 'knock') {
       const caster = this.getLivingHeroes().find(
-        (h) => h.spellsRemaining.includes('knock') || h.scrolls.includes('knock')
+        (h) =>
+          canHeroCastSpell(h, 'knock') &&
+          (h.spellsRemaining.includes('knock') || h.scrolls.includes('knock'))
       );
       if (!caster) return;
       const src = this.consumeSpellOrScroll(caster, 'knock', true);
@@ -15092,12 +17237,14 @@ export class GameController {
 
     if (explicitMethod === 'knock') {
       const caster = this.getLivingHeroes().find(
-        (h) => h.spellsRemaining.includes('knock') || h.scrolls.includes('knock')
+        (h) =>
+          canHeroCastSpell(h, 'knock') &&
+          (h.spellsRemaining.includes('knock') || h.scrolls.includes('knock'))
       );
       if (!caster) return;
       const src = this.consumeSpellOrScroll(caster, 'knock', true);
       if (!src) return;
-      floor.tiles[ny][nx] = 'door_open';
+      this.setDoorWithDoublePair(floor, nx, ny, 'door_open');
       if (floor.jammedDoors) floor.jammedDoors = floor.jammedDoors.filter((k) => k !== doorKey);
       sfx.play('magic');
       this.vfx.spawnArcaneImpact(nx, ny, '130, 220, 255');
@@ -15115,7 +17262,7 @@ export class GameController {
     const matchingDoorKey = this.getMatchingKeyForLock(floor, 'door');
     if ((explicitMethod === 'key' || (!explicitMethod && (!thief || isJammed))) && matchingDoorKey) {
       const key = matchingDoorKey;
-      floor.tiles[ny][nx] = 'door_open';
+      this.setDoorWithDoublePair(floor, nx, ny, 'door_open');
       if (floor.jammedDoors) floor.jammedDoors = floor.jammedDoors.filter((k) => k !== doorKey);
       sfx.play('lockpick');
       this.spawnFloat(nx, ny, 'KEY UNLOCK!', '#ffd859');
@@ -15131,7 +17278,7 @@ export class GameController {
       const skills = getThiefSkills(thief, hasTools, leader?.id === thief.id);
       const roll = rollDie(100);
       if (roll <= skills.openLocksPct) {
-        floor.tiles[ny][nx] = 'door_open';
+        this.setDoorWithDoublePair(floor, nx, ny, 'door_open');
         this.state.delveMonsterXp += 15;
         sfx.play('lockpick');
         this.vfx.spawnBurst(nx, ny, 12, ['#ffd859', '#62e5ff', '#ffffff'], 70, 260);
@@ -15173,7 +17320,7 @@ export class GameController {
     const roll = rollDie(20) + strMod + crowbarBonus;
     floor.turnClock = (floor.turnClock ?? 0) + (hasCrowbar ? 3 : 5);
     if (roll >= 13) {
-      floor.tiles[ny][nx] = 'door_open';
+      this.setDoorWithDoublePair(floor, nx, ny, 'door_open');
       if (floor.jammedDoors) floor.jammedDoors = floor.jammedDoors.filter((k) => k !== doorKey);
       sfx.play('door');
       this.vfx.triggerShake(hasCrowbar ? 3 : 5, 160);
@@ -15269,9 +17416,11 @@ export class GameController {
     forceMode?: 'crowbar' | 'smash'
   ): void {
     let forcedKind: 'crowbar' | 'smash' | null = forceMode ?? null;
-    const thief = combatActor
-      ? combatActor.heroClass === 'thief'
-        ? combatActor
+    const soloScout = combatActor ? null : this.getSoloScout();
+    const actingHero = combatActor ?? soloScout;
+    const thief = actingHero
+      ? actingHero.heroClass === 'thief'
+        ? actingHero
         : undefined
       : this.getLivingHeroes().find((m) => m.heroClass === 'thief');
     const leader = this.getLeader();
@@ -15363,7 +17512,7 @@ export class GameController {
         }
       } else {
         const forcer =
-          combatActor ??
+          actingHero ??
           [...this.getLivingHeroes()].sort((a, b) => b.abilities.str - a.abilities.str)[0];
         const hasCrowbar = Boolean(this.state.supplies.hasCrowbar);
         const crowbarBonus = hasCrowbar ? 4 : 0;
@@ -15425,7 +17574,6 @@ export class GameController {
       }
     }
 
-    chest.opened = true;
     // B3 Palace Honor / Anti-Looting Tracker: looting Princess Argenta's personal furnishings forfeits Honor Medal!
     if (chest.royalFurnishing) {
       this.setWorldFlag('b3_palace_looted', true);
@@ -15434,40 +17582,26 @@ export class GameController {
         'warn'
       );
     }
-    this.state.delveStreak = (this.state.delveStreak ?? 0) + 1;
-    const mom = getDelveMomentum(this.state.delveStreak);
-    let boostedGold = Math.round(chest.gold * mom.goldMult);
+    const mom = chest.isGoldPile
+      ? { tier: 1, label: 'Steady', goldMult: 1, xpMult: 1, rareBonus: 0 }
+      : getDelveMomentum((this.state.delveStreak ?? 0) + 1);
+    const baseChestHaul = chest.haul ? cloneHaul(chest.haul) : haulFromGp(chest.gold);
+    const availableHaul = chest.isGoldPile ? cloneHaul(baseChestHaul) : scaleHaulByMult(baseChestHaul, mom.goldMult);
     const fragileBreakChance = forcedKind === 'smash' ? 0.5 : forcedKind === 'crowbar' ? 0.2 : 0;
-    if (forcedKind === 'smash' && boostedGold > 5) {
-      const lostGp = Math.max(1, Math.round(boostedGold * 0.15));
-      boostedGold = Math.max(1, boostedGold - lostGp);
-      this.addLog(
-        `SCATTERED COINS! Smashing the chest spilled ${lostGp} GP into dark floor cracks.`,
-        'warn'
-      );
-    }
-    this.state.carriedGp += boostedGold;
-    sfx.play('chest');
-    this.vfx.spawnGoldSparkle(chest.x, chest.y);
-    this.spawnFloat(chest.x, chest.y, `+${boostedGold} GP`, '#ffd859');
-    const extras: string[] = [];
-
-    if (chest.bonusItem === 'oil') {
-      if (fragileBreakChance > 0 && Math.random() < fragileBreakChance) {
-        this.spawnFloat(chest.x, chest.y - 0.65, 'OIL SHATTERED!', '#ff6b6b');
-        this.addLog('CRACK! Forcing the chest shattered a glass Flask of Oil inside!', 'danger');
-        chest.bonusItem = undefined;
-      } else {
-        this.state.supplies.oilFlasks += 1;
-        extras.push('1 Flask of Oil');
+    if (forcedKind === 'smash' && getHaulGpValue(availableHaul) > 5) {
+      const lostCn = Math.max(1, Math.round(getHaulWeightCn(availableHaul) * 0.15));
+      const spilled = shedHaulWeight(availableHaul, lostCn);
+      const lostGp = getHaulGpValue(spilled);
+      if (lostGp > 0) {
+        this.addLog(
+          `SCATTERED COINS! Smashing the chest spilled ${formatHaulSummary(spilled, true)} (${lostGp} GP) into dark floor cracks.`,
+          'warn'
+        );
       }
-    } else if (chest.bonusItem === 'torch') {
-      this.state.supplies.torches += 2;
-      extras.push('2 Torches');
     }
 
-    // High Delve Momentum can reveal bonus loot in chests (permanent magic items stay rare!)
-    if (!chest.lootItem && mom.rareBonus > 0 && Math.random() < mom.rareBonus) {
+    // High Delve Momentum can reveal bonus loot in unopened chests (never on player-dropped coin piles!)
+    if (!chest.lootItem && !chest.isHoard && !chest.isGoldPile && mom.rareBonus > 0 && Math.random() < mom.rareBonus) {
       chest.lootItem = createLootItem(
         new SeededRng((Date.now() ^ chest.gold) >>> 0),
         mom.tier >= 4 && Math.random() < 0.25 ? 'rare' : 'minor'
@@ -15506,40 +17640,248 @@ export class GameController {
       }
     }
 
-    const completedQuestTitles: string[] = [];
-    if (chest.lootItem) {
-      this.state.pack.push(chest.lootItem);
-      const label = chest.lootItem.identified
-        ? chest.lootItem.name
-        : `${chest.lootItem.unidentifiedName ?? 'Mysterious Relic'} (Unidentified)`;
-      extras.push(label);
+    // Hard Carry Cap (150% lift limit, accounting for Bag of Holding 10,000 cn storage!): take magic items first, then GP — leave rest behind!
+    const packHasBag = this.state.pack.some((it) => it.trait === 'bag_of_holding');
+    const encBefore = computePartyEncumbrance(this.state);
+    const soloEncBefore = soloScout
+      ? computeSoloScoutEncumbrance(soloScout, this.state.soloHaulCn ?? 0, packHasBag)
+      : null;
+    let freeCn = soloEncBefore
+      ? Math.min(soloEncBefore.freeCn, encBefore.lootHeadroomCn)
+      : encBefore.lootHeadroomCn;
 
-      // Update retrieve_relic quests if this item is a quest relic!
-      for (const q of Object.values(this.state.world.quests)) {
-        if (
-          (q.status === 'active' || q.status === 'available') &&
-          q.objectiveType === 'retrieve_relic' &&
-          (q.targetId === chest.lootItem.templateId || q.id === chest.lootItem.questId)
-        ) {
-          q.progress = q.targetCount;
-          if (q.status === 'active') {
-            q.status = 'completed';
-            completedQuestTitles.push(q.title);
-            this.addLog(`QUEST OBJECTIVE COMPLETE: Recovered ${chest.lootItem.name}! Return to turn it in.`, 'gold');
+    const extras: string[] = [];
+    let supplyAddedCn = 0;
+    if (chest.bonusItem === 'oil') {
+      if (fragileBreakChance > 0 && Math.random() < fragileBreakChance) {
+        this.spawnFloat(chest.x, chest.y - 0.65, 'OIL SHATTERED!', '#ff6b6b');
+        this.addLog('CRACK! Forcing the chest shattered a glass Flask of Oil inside!', 'danger');
+        chest.bonusItem = undefined;
+      } else if (freeCn >= 10) {
+        this.state.supplies.oilFlasks += 1;
+        freeCn -= 10;
+        supplyAddedCn += 10;
+        extras.push('1 Flask of Oil');
+        chest.bonusItem = undefined;
+      }
+    } else if (chest.bonusItem === 'torch' && freeCn >= 60) {
+      this.state.supplies.torches += 2;
+      freeCn -= 60;
+      supplyAddedCn += 60;
+      extras.push('2 Torches');
+      chest.bonusItem = undefined;
+    }
+
+    const carriedHaul = getEffectiveCarriedHaul(this.state);
+    const completedQuestTitles: string[] = [];
+    const awardedItems: InventoryItem[] = [];
+    const leftoverItems: InventoryItem[] = [];
+    let itemsAddedCn = 0;
+    let swappedCoinsCnTotal = 0;
+    const allChestItems: InventoryItem[] = [
+      ...(chest.lootItem ? [chest.lootItem] : []),
+      ...(chest.extraLootItems ?? []),
+    ];
+    for (const item of allChestItems) {
+      let canFit = Boolean(item.questId) || item.weightCn <= freeCn;
+      // Smart Coin-for-Item Swap: if pockets are full of bulky coins, automatically swap lowest-density coins
+      // (cp -> sp -> ep -> gp) back into the chest/hoard to pocket higher-value magic items, scrolls, or potions!
+      if (!canFit && item.valueGp > 0) {
+        const shortfall = item.weightCn - freeCn;
+        const itemDensity = item.valueGp / Math.max(1, item.weightCn);
+        const maxSwappableCn = soloScout
+          ? Math.min(getHaulWeightCn(carriedHaul), this.state.soloHaulCn ?? 0)
+          : getHaulWeightCn(carriedHaul);
+        if (maxSwappableCn >= shortfall) {
+          const probe = cloneHaul(carriedHaul);
+          const shed = shedHaulWeight(probe, shortfall, itemDensity);
+          const shedCn = getHaulWeightCn(shed);
+          if (shedCn >= shortfall) {
+            shedHaulWeight(carriedHaul, shortfall, itemDensity);
+            addHauls(availableHaul, shed);
+            if (soloScout) {
+              this.state.soloHaulCn = Math.max(0, (this.state.soloHaulCn ?? 0) - shedCn);
+            }
+            freeCn += shedCn;
+            swappedCoinsCnTotal += shedCn;
+            canFit = true;
           }
         }
       }
+
+      if (canFit) {
+        this.state.pack.push(item);
+        awardedItems.push(item);
+        freeCn = Math.max(0, freeCn - item.weightCn);
+        itemsAddedCn += item.weightCn;
+        const label = item.identified
+          ? item.name
+          : `${item.unidentifiedName ?? 'Mysterious Relic'} (Unidentified)`;
+        extras.push(label);
+
+        // Update retrieve_relic quests if this item is a quest relic!
+        for (const q of Object.values(this.state.world.quests)) {
+          if (
+            (q.status === 'active' || q.status === 'available') &&
+            q.objectiveType === 'retrieve_relic' &&
+            (q.targetId === item.templateId || q.id === item.questId)
+          ) {
+            q.progress = q.targetCount;
+            if (q.status === 'active') {
+              q.status = 'completed';
+              completedQuestTitles.push(q.title);
+              this.addLog(`QUEST OBJECTIVE COMPLETE: Recovered ${item.name}! Return to turn it in.`, 'gold');
+            }
+          }
+        }
+      } else {
+        leftoverItems.push(item);
+      }
     }
 
-    const extraStr = extras.length > 0 ? ` and ${extras.join(', ')}` : '';
-    const streakStr = mom.tier > 1 ? ` [${mom.label} Streak!]` : '';
-    this.addLog(`Opened treasure chest: found ${boostedGold} GP${extraStr}!${streakStr}`, 'gold');
+    // Smart Treasure Upgrade Swap: if pockets hold bulky cp/sp/ep/gp and the chest/hoard has denser treasure
+    // (gems, jewelry, pp, gp, ep) that won't fit, automatically swap low-density coins back into the chest!
+    const skipLow = Boolean(this.state.skipLowCoins) && !chest.isGoldPile;
+    const upgradeTargets: Array<{ needCn: number; density: number }> = [];
+    if (availableHaul.gemsCount > 0) {
+      upgradeTargets.push({ needCn: availableHaul.gemsCount, density: availableHaul.gemsGp / availableHaul.gemsCount });
+    }
+    if (availableHaul.jewelryCount > 0) {
+      upgradeTargets.push({
+        needCn: availableHaul.jewelryCount * 10,
+        density: availableHaul.jewelryGp / (availableHaul.jewelryCount * 10),
+      });
+    }
+    if (availableHaul.pp > 0) upgradeTargets.push({ needCn: availableHaul.pp, density: 5 });
+    if (availableHaul.gp > 0) upgradeTargets.push({ needCn: availableHaul.gp, density: 1 });
+    if (availableHaul.ep > 0) upgradeTargets.push({ needCn: availableHaul.ep, density: 0.5 });
+    if (!skipLow && availableHaul.sp > 0) upgradeTargets.push({ needCn: availableHaul.sp, density: 0.1 });
 
-    // Only show the Treasure Acquired modal for notable chests (item/relic/quest) — plain gold chests stay snappy!
-    if (chest.lootItem || completedQuestTitles.length > 0) {
+    let projectedFree = freeCn;
+    for (const ut of upgradeTargets) {
+      if (ut.needCn <= projectedFree) {
+        projectedFree -= ut.needCn;
+        continue;
+      }
+      const needSwap = ut.needCn - projectedFree;
+      const maxSoloSwappable = soloScout
+        ? Math.min(getHaulWeightCn(carriedHaul), this.state.soloHaulCn ?? 0)
+        : getHaulWeightCn(carriedHaul);
+      const swapCap = Math.min(needSwap, maxSoloSwappable);
+      if (swapCap > 0) {
+        const shed = shedHaulWeight(carriedHaul, swapCap, ut.density);
+        const shedCn = getHaulWeightCn(shed);
+        if (shedCn > 0) {
+          addHauls(availableHaul, shed);
+          if (soloScout) {
+            this.state.soloHaulCn = Math.max(0, (this.state.soloHaulCn ?? 0) - shedCn);
+          }
+          freeCn += shedCn;
+          projectedFree += shedCn;
+          swappedCoinsCnTotal += shedCn;
+        }
+      }
+      projectedFree = Math.max(0, projectedFree - ut.needCn);
+    }
+
+    if (swappedCoinsCnTotal > 0) {
+      this.addLog(
+        `SMART SWAP: Set ${swappedCoinsCnTotal.toLocaleString()} cn of bulky coins into the ${chest.isHoard ? 'hoard' : 'chest'} to pocket denser treasure/items (nothing lost)!`,
+        'magic'
+      );
+    }
+
+    // Scoop treasure in strict value-density order (Gems -> Jewelry -> PP -> GP -> EP -> SP -> CP) up to hard lift cap!
+    const takenHaul = takeHaulByDensity(availableHaul, freeCn, { skipLowCoins: skipLow });
+    const takenGold = getHaulGpValue(takenHaul);
+    const takenCn = getHaulWeightCn(takenHaul);
+    const leftoverHaul =
+      !chest.isGoldPile && mom.goldMult > 1
+        ? {
+            cp: Math.floor(availableHaul.cp / mom.goldMult),
+            sp: Math.floor(availableHaul.sp / mom.goldMult),
+            ep: Math.floor(availableHaul.ep / mom.goldMult),
+            gp: Math.floor(availableHaul.gp / mom.goldMult),
+            pp: Math.floor(availableHaul.pp / mom.goldMult),
+            gemsCount: availableHaul.gemsCount,
+            gemsGp: Math.floor(availableHaul.gemsGp / mom.goldMult),
+            jewelryCount: availableHaul.jewelryCount,
+            jewelryGp: Math.floor(availableHaul.jewelryGp / mom.goldMult),
+          }
+        : availableHaul;
+    const leftoverGold = getHaulGpValue(leftoverHaul);
+    const leftoverCn = getHaulWeightCn(leftoverHaul);
+
+    if (takenCn === 0 && awardedItems.length === 0 && extras.length === 0) {
+      sfx.play('miss');
+      const onlySkippedLow = skipLow && isHaulEmpty({ ...availableHaul, cp: 0, sp: 0 }) && !isHaulEmpty(availableHaul);
+      this.spawnFloat(chest.x, chest.y, onlySkippedLow ? 'SKIPPED CP/SP' : 'MAX CARRY CAP!', '#ff9447');
+      if (onlySkippedLow) {
+        this.addLog(
+          `Skipped ${formatHaulSummary(availableHaul, true)} (Skip CP/SP is active in [I] Pack → Supplies).`,
+          'normal'
+        );
+      } else {
+        const who = soloScout ? `${soloScout.name} is` : 'Your party is';
+        this.addLog(
+          `PACK FULL (150% HARD LIFT LIMIT)! ${who} cannot lift another coin — ${formatHaulSummary(leftoverHaul, true)}${leftoverItems.length > 0 ? ` & ${leftoverItems.length} item(s)` : ''} remain safely behind. Drop bulky cp/sp or Stash Coins in [I] Pack!`,
+          'warn'
+        );
+      }
+      return;
+    }
+
+    addHauls(carriedHaul, takenHaul);
+    this.state.carriedHaul = carriedHaul;
+    this.state.carriedGp = getHaulGpValue(carriedHaul);
+    if (soloScout) {
+      this.state.soloHaulCn = (this.state.soloHaulCn ?? 0) + takenCn + itemsAddedCn + supplyAddedCn;
+    }
+    chest.haul = leftoverHaul;
+    chest.gold = leftoverGold;
+    chest.lootItem = leftoverItems[0];
+    chest.extraLootItems = leftoverItems.length > 1 ? leftoverItems.slice(1) : undefined;
+    const fullyCleared = isHaulEmpty(leftoverHaul) && leftoverItems.length === 0 && !chest.bonusItem;
+    chest.opened = fullyCleared;
+
+    if (fullyCleared && !chest.isGoldPile) {
+      this.state.delveStreak = (this.state.delveStreak ?? 0) + 1;
+    }
+    sfx.play('chest');
+    this.vfx.spawnGoldSparkle(chest.x, chest.y);
+    this.spawnFloat(
+      chest.x,
+      chest.y,
+      takenGold > 0 ? `+${takenGold.toLocaleString()} GP` : `+${awardedItems.length} ITEM!`,
+      '#ffd859'
+    );
+
+    const extraStr = extras.length > 0 ? ` and ${extras.join(', ')}` : '';
+    const streakStr = fullyCleared && mom.tier > 1 ? ` [${mom.label} Streak!]` : '';
+    const takenBreakdown = takenCn > 0 ? ` (${formatHaulSummary(takenHaul, true)} · ${takenCn.toLocaleString()} cn)` : '';
+    const leftNote = !fullyCleared
+      ? ` — ${leftoverCn > 0 ? `${formatHaulSummary(leftoverHaul, true)} (${leftoverGold.toLocaleString()} GP · ${leftoverCn.toLocaleString()} cn)` : ''}${leftoverCn > 0 && leftoverItems.length > 0 ? ' & ' : ''}${leftoverItems.length > 0 ? `${leftoverItems.length} heavy item(s)` : ''} left behind in the ${chest.isHoard ? 'hoard' : 'chest'}!`
+      : '';
+    if (chest.isHoard) {
+      this.addLog(
+        `${fullyCleared ? 'TREASURE HOARD CLAIMED!!' : 'HOARD SKIMMED!!'} ${soloScout ? `${soloScout.name} grabs` : 'Collected'} ${takenGold.toLocaleString()} GP${takenBreakdown}${extraStr} from ${chest.hoardName || 'Dragon Hoard'}${chest.treasureType ? ` (BECMI Type ${chest.treasureType})` : ''}!${streakStr}${leftNote}`,
+        'gold'
+      );
+      if (chest.hoardBreakdown && fullyCleared) {
+        this.addLog(chest.hoardBreakdown, 'normal');
+      }
+    } else {
+      this.addLog(
+        `${fullyCleared ? 'Opened treasure chest' : 'Partially looted chest'}: took ${takenGold.toLocaleString()} GP${takenBreakdown}${extraStr}!${streakStr}${leftNote}`,
+        'gold'
+      );
+    }
+
+    // Show the Treasure Acquired modal for notable chests (item/relic/quest) or any 2×2 Treasure Hoard!
+    if (chest.isHoard || awardedItems.length > 0 || completedQuestTitles.length > 0) {
       const supplyList: string[] = [];
-      if (chest.bonusItem === 'oil') supplyList.push('1 Flask of Oil');
-      else if (chest.bonusItem === 'torch') supplyList.push('2 Torches');
+      if (extras.includes('1 Flask of Oil')) supplyList.push('1 Flask of Oil');
+      if (extras.includes('2 Torches')) supplyList.push('2 Torches');
       if (this.state.combat.active) {
         this.pendingBattleSpoils ??= {
           bossNames: [],
@@ -15549,23 +17891,31 @@ export class GameController {
           supplies: [],
           questCompletedTitles: [],
         };
-        this.pendingBattleSpoils.gold += boostedGold;
+        this.pendingBattleSpoils.gold += takenGold;
         this.pendingBattleSpoils.supplies.push(...supplyList);
-        if (chest.lootItem) this.pendingBattleSpoils.items.push(chest.lootItem);
+        this.pendingBattleSpoils.items.push(...awardedItems);
         this.pendingBattleSpoils.questCompletedTitles.push(...completedQuestTitles);
       } else {
         this.onLootAcquired?.({
           kind: 'chest',
-          title: chest.lootItem?.questId
-            ? 'Quest Relic Discovered!'
-            : chest.lootItem && !chest.lootItem.identified
-              ? 'Mysterious Treasure Found!'
-              : 'Treasure Chest Spoils!',
-          subtitle: 'Recovered from dungeon vault',
-          gold: boostedGold,
-          streakLabel: mom.tier > 1 ? mom.label : undefined,
+          title: chest.isHoard
+            ? fullyCleared
+              ? `${chest.hoardName || 'Treasure Hoard'} Claimed!`
+              : `${chest.hoardName || 'Treasure Hoard'} Skimmed!`
+            : awardedItems[0]?.questId
+              ? 'Quest Relic Discovered!'
+              : awardedItems[0] && !awardedItems[0].identified
+                ? 'Mysterious Treasure Found!'
+                : 'Treasure Chest Spoils!',
+          subtitle: !fullyCleared
+            ? `${leftoverGold.toLocaleString()} GP${leftoverItems.length > 0 ? ` & ${leftoverItems.length} item(s)` : ''} left behind at max carry cap`
+            : chest.isHoard
+              ? (chest.hoardBreakdown ?? `BECMI Type ${chest.treasureType ?? 'H'} Lair Hoard`)
+              : 'Recovered from dungeon vault',
+          gold: takenGold,
+          streakLabel: fullyCleared && mom.tier > 1 ? mom.label : undefined,
           supplies: supplyList,
-          items: chest.lootItem ? [chest.lootItem] : [],
+          items: awardedItems,
           questCompletedTitles: completedQuestTitles,
         });
       }
@@ -15643,21 +17993,32 @@ export class GameController {
     if (this.state.world.currentLocation.kind !== 'dungeon') return;
     const enc = computePartyEncumbrance(this.state);
     const excess = Math.max(0, enc.loadCn - enc.capacityCn);
-    const totalCoins = this.state.carriedGp + this.state.treasuryGp;
-    if (excess <= 0 || totalCoins <= 0) {
+    const carried = getEffectiveCarriedHaul(this.state);
+    const availCarriedCn = getHaulWeightCn(carried);
+    const availTreasury = Math.max(0, Math.round(this.state.treasuryGp || 0));
+    if (excess <= 0 || availCarriedCn + availTreasury <= 0) {
       this.addLog('No excess coins to shed.', 'normal');
       this.emit();
       return;
     }
-    const fromHaul = Math.min(this.state.carriedGp, excess);
-    this.state.carriedGp -= fromHaul;
-    const rem = excess - fromHaul;
-    const fromPurse = Math.min(this.state.treasuryGp, rem);
-    this.state.treasuryGp -= fromPurse;
-    const dropped = fromHaul + fromPurse;
+    // Shed lowest value-per-weight coins first (cp -> sp -> ep -> gp -> pp) onto a floor Coin Stash!
+    const droppedHaul = shedHaulWeight(carried, Math.min(availCarriedCn, excess));
+    const shedCarriedCn = getHaulWeightCn(droppedHaul);
+    this.state.carriedHaul = carried;
+    this.state.carriedGp = getHaulGpValue(carried);
+    const rem = Math.max(0, excess - shedCarriedCn);
+    if (rem > 0 && availTreasury > 0) {
+      const fromPurse = Math.min(availTreasury, rem);
+      this.state.treasuryGp -= fromPurse;
+      droppedHaul.gp += fromPurse;
+    }
+    const droppedCn = getHaulWeightCn(droppedHaul);
+    const droppedGp = getHaulGpValue(droppedHaul);
+    this.depositHaulToCurrentFloor(droppedHaul);
     const after = computePartyEncumbrance(this.state);
+    sfx.play('chest');
     this.addLog(
-      `Left ${dropped} heavy GP behind to lighten the load (${after.loadCn}/${after.capacityCn} cn — ${after.tier.toUpperCase()}).`,
+      `Stashed ${formatHaulSummary(droppedHaul, true)} (${droppedGp.toLocaleString()} GP · ${droppedCn.toLocaleString()} cn) on the floor to lighten the load (${after.loadCn}/${after.capacityCn} cn — ${after.tier.toUpperCase()}).`,
       'warn'
     );
     this.emit();
@@ -15836,6 +18197,8 @@ export class GameController {
   }
 
   public isPartyInvisible(): boolean {
+    const scout = this.getSoloScout();
+    if (scout) return Boolean(scout.invisible);
     const livingHeroes = this.getLivingHeroes();
     if (livingHeroes.length === 0) return false;
     if (livingHeroes.every((h) => Boolean(h.invisible))) return true;
@@ -15849,6 +18212,10 @@ export class GameController {
     if (this.state.combat.active) {
       return this.getLivingHeroes().some((h) => Boolean(h.stealthed || h.invisible));
     }
+    const scout = this.getSoloScout();
+    if (scout) {
+      return Boolean(this.state.partySneaking || scout.stealthed || scout.invisible);
+    }
     return (
       Boolean(this.state.partySneaking) ||
       this.getLivingHeroes().some((h) => Boolean(h.stealthed)) ||
@@ -15860,20 +18227,62 @@ export class GameController {
     if (!m.alive || m.fleeing || m.disposition === 'truce' || m.disposition === 'surrendered') {
       return 0;
     }
+    const soloScout = this.getSoloScout();
     const sneaking = this.isPartyStealthActive();
-    const silentStep = this.hasPartyTrait('silent_step');
-    const hasPlate = this.getLivingHeroes().some((h) => h.armorId === 'plate');
+    const silentStep = soloScout
+      ? soloScout.trinketTrait === 'silent_step' ||
+        soloScout.ringTrait === 'silent_step' ||
+        soloScout.weaponTrait === 'silent_step' ||
+        soloScout.armorTrait === 'silent_step'
+      : this.hasPartyTrait('silent_step');
+    const hasPlate = soloScout
+      ? soloScout.armorId === 'plate'
+      : this.getLivingHeroes().some((h) => h.armorId === 'plate');
+    const hasChain = soloScout
+      ? soloScout.armorId === 'chain'
+      : !hasPlate && this.getLivingHeroes().some((h) => h.armorId === 'chain');
+    const packHasBag = this.state.pack.some((it) => it.trait === 'bag_of_holding');
+    const overloaded = soloScout
+      ? computeSoloScoutEncumbrance(soloScout, this.state.soloHaulCn ?? 0, packHasBag).tier === 'overloaded'
+      : computePartyEncumbrance(this.state).tier === 'overloaded';
+    const inDark = soloScout
+      ? !this.isSoloScoutInLight(undefined, soloScout)
+      : this.isPartyInDarkness();
+    const undergroundLit = !this.isFloorSunlit() && !inDark;
+    const brightBlaze = soloScout
+      ? soloScout.weaponTrait === 'glowing_light'
+      : this.hasActiveTorchbearer() || this.hasPartyTrait('glowing_light');
+    const keen = Boolean(m.keenSenses || MONSTER_TEMPLATES[m.kind]?.keenSenses);
+    const stealthedThief = soloScout
+      ? soloScout.heroClass === 'thief' && Boolean(soloScout.stealthed)
+      : this.getLivingHeroes().some((h) => h.heroClass === 'thief' && h.stealthed);
 
     if (m.asleep) {
-      // Naturally slumbering foes only wake if you step right beside them (slightly wider in clanking Plate!)
-      return m.naturalSleep && !sneaking && hasPlate && !silentStep ? 2.2 : 1.45;
+      // Naturally slumbering foes only wake if you brush beside them (wider if clanking in Plate without Silent Step!)
+      if (m.naturalSleep && hasPlate && !silentStep) {
+        return sneaking ? 2.0 : 2.4;
+      }
+      return 1.45;
     }
     if ((m.baitedTurns ?? 0) > 0) {
       // Occupied feeding on tossed rations!
       return 1.45;
     }
     if (this.isPartyInvisible()) {
-      return m.boss || m.undead ? 2.2 : 1.35;
+      // Invisible heroes still produce SOUND (Plate/Chain/Overload), TORCHLIGHT GLARE, and SCENT (Dragons have Keen Smell!)
+      let r = keen ? 3.8 : m.boss || m.undead ? 2.2 : 1.35;
+      if (undergroundLit) {
+        r += brightBlaze ? 2.0 : 1.6;
+      }
+      if (!silentStep) {
+        if (hasPlate) r += 1.4;
+        else if (hasChain) r += 0.5;
+      } else {
+        r -= 0.8;
+      }
+      if (overloaded) r += 1.0;
+      if (stealthedThief) r -= 0.5;
+      return Math.max(1.35, Math.min(8.5, Number(r.toFixed(2))));
     }
     if (!sneaking && !m.distracted) {
       return 99;
@@ -15881,10 +18290,10 @@ export class GameController {
 
     let r = sneaking ? 4.2 : 5.2;
     if (m.boss || m.undead) r += 0.9;
+    if (keen) r += 1.4;
     if (m.distracted) r -= 1.6;
     if (sneaking) {
       const leader = this.getLeader();
-      const stealthedThief = this.getLivingHeroes().some((h) => h.heroClass === 'thief' && h.stealthed);
       if (stealthedThief) {
         r -= 1.8;
       } else if (
@@ -15894,15 +18303,20 @@ export class GameController {
         r -= 0.8;
       }
       if (silentStep) r -= 1.0;
-      if (this.isPartyInDarkness()) r -= 1.1;
-      if (!silentStep) {
-        if (hasPlate) r += 1.2;
-        else if (this.getLivingHeroes().some((h) => h.armorId === 'chain')) r += 0.4;
+      if (inDark) {
+        r -= 1.3;
+      } else if (undergroundLit) {
+        // Open torchlight / Light spell underground gives away your shadow!
+        r += brightBlaze ? 1.3 : 0.9;
       }
-      if (computePartyEncumbrance(this.state).tier === 'overloaded') r += 1.2;
+      if (!silentStep) {
+        if (hasPlate) r += 1.4;
+        else if (hasChain) r += 0.5;
+      }
+      if (overloaded) r += 1.2;
     }
     if ((m.suspiciousTurns ?? 0) > 0) r += 0.9;
-    return Math.max(1.4, Math.min(6.8, Number(r.toFixed(2))));
+    return Math.max(1.4, Math.min(9.0, Number(r.toFixed(2))));
   }
 
   public toggleThiefStealth(): void {
@@ -15959,7 +18373,12 @@ export class GameController {
 
     const leader = this.getLeader();
     if (!leader) return;
-    const thief = this.getLivingHeroes().find((m) => m.heroClass === 'thief');
+    const soloScout = this.getSoloScout();
+    const thief = soloScout
+      ? soloScout.heroClass === 'thief'
+        ? soloScout
+        : undefined
+      : this.getLivingHeroes().find((m) => m.heroClass === 'thief');
 
     if (this.state.partySneaking || thief?.stealthed) {
       this.state.partySneaking = false;
@@ -16059,7 +18478,7 @@ export class GameController {
         this.state.pack.push({
           id: makeId('item'),
           category: 'potion',
-          templateId: 'potion_healing',
+          templateId: 'potion_heal',
           name: 'Potion of Healing',
           identified: true,
           weightCn: 10,
@@ -16606,6 +19025,52 @@ export class GameController {
       });
       this.advanceExplorationTurn(floor);
       this.recomputeVisibility();
+      this.emit();
+      return;
+    }
+
+    if (prop.kind === 'alcove_bank') {
+      const count = prop.alcoveCount ?? 40;
+      const livingN = Math.max(1, this.getLivingParty().length);
+      const turnsSpent = Math.max(1, Math.min(4, Math.ceil(count / (livingN * 18))));
+      prop.used = true;
+      floor.turnClock = (floor.turnClock ?? 0) + turnsSpent;
+      const gp = prop.alcoveGold ?? 0;
+      if (gp > 0) this.state.carriedGp += gp;
+      const foundItem = prop.alcoveLootItemId ? instantiateNamedItem(prop.alcoveLootItemId) : undefined;
+      if (foundItem) {
+        this.state.pack.push(foundItem);
+      }
+      let ambushText = '';
+      if (prop.alcoveMonsterKind && (prop.alcoveMonsterCount ?? 0) > 0) {
+        const rng = new SeededRng(hashSeed(floor.seed, `alcove:${prop.x}:${prop.y}`));
+        const cnt = prop.alcoveMonsterCount ?? 1;
+        for (let i = 0; i < cnt; i++) {
+          const spot = this.findNearestFreeDungeonTile(floor, prop.x, prop.y);
+          floor.monsters.push(spawnMonster(prop.alcoveMonsterKind, spot.x, spot.y, rng, cnt > 1 ? i + 1 : undefined));
+        }
+        ambushText = ` The disturbed niches rattle — undead claw out of the stonework!`;
+      }
+      sfx.play(gp > 0 || foundItem ? 'chest' : 'door');
+      this.spawnFloat(
+        prop.x,
+        prop.y,
+        foundItem ? 'GRAVE GOODS!' : gp > 0 ? `+${gp} GP` : 'EMPTY',
+        foundItem || gp > 0 ? '#ffe07d' : '#9aa7b8'
+      );
+      const lootDesc = [gp > 0 ? `${gp} GP in ancient coin` : '', foundItem ? foundItem.name : '']
+        .filter(Boolean)
+        .join(' & ');
+      this.addLog(
+        `${prop.name} (${count} niches · ${turnsSpent}T searched): ${lootDesc ? `Recovered ${lootDesc}!` : 'Only cobwebs, brittle bones, and plundered urns.'}${ambushText}`,
+        ambushText ? 'danger' : lootDesc ? 'gold' : 'normal'
+      );
+      for (let i = 0; i < turnsSpent; i++) {
+        this.advanceExplorationTurn(floor);
+      }
+      if (ambushText) {
+        this.checkForCombatTrigger();
+      }
       this.emit();
       return;
     }
@@ -17283,10 +19748,85 @@ export class GameController {
     this.emit();
   }
 
+  /** Synchronizes paired adjacent double-door leaves (horizontal or vertical) so both leaves open, unlock, close & spike as one entity! */
+  private setDoorWithDoublePair(
+    floor: DungeonFloor,
+    x: number,
+    y: number,
+    newTile: 'door_open' | 'door_closed' | 'door_spiked'
+  ): boolean {
+    const isPairedLeaf = (t?: string): boolean =>
+      t === 'door_closed' || t === 'door_locked' || t === 'door_open' || t === 'door_spiked';
+    floor.tiles[y][x] = newTile;
+    let paired = false;
+    for (const [dx, dy] of [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ]) {
+      const px = x + dx;
+      const py = y + dy;
+      const pt = floor.tiles[py]?.[px];
+      if (!isPairedLeaf(pt)) continue;
+      // Never slam/spike a paired leaf onto an occupied creature tile
+      if (newTile !== 'door_open') {
+        const occupied =
+          this.getLivingParty().some((m) => m.x === px && m.y === py) ||
+          floor.monsters.some((m) => m.alive && m.x === px && m.y === py);
+        if (occupied) continue;
+      }
+      floor.tiles[py][px] = newTile;
+      if (newTile === 'door_open' && floor.jammedDoors) {
+        floor.jammedDoors = floor.jammedDoors.filter((k) => k !== `${px},${py}`);
+      }
+      paired = true;
+    }
+    return paired;
+  }
+
+  private findNearestFreeDungeonTile(
+    floor: DungeonFloor,
+    ox: number,
+    oy: number
+  ): { x: number; y: number } {
+    const occupied = new Set<string>();
+    for (const p of this.getLivingParty()) occupied.add(`${p.x},${p.y}`);
+    for (const m of floor.monsters) if (m.alive) occupied.add(`${m.x},${m.y}`);
+    for (let rad = 1; rad <= 4; rad++) {
+      for (let dy = -rad; dy <= rad; dy++) {
+        for (let dx = -rad; dx <= rad; dx++) {
+          const tx = ox + dx;
+          const ty = oy + dy;
+          if (tx < 0 || ty < 0 || tx >= floor.width || ty >= floor.height) continue;
+          if (isWalkableTile(floor.tiles[ty][tx]) && !occupied.has(`${tx},${ty}`)) {
+            return { x: tx, y: ty };
+          }
+        }
+      }
+    }
+    return { x: ox, y: oy };
+  }
+
   public castExplorationUtilitySpell(
     spellId:
       | 'light'
       | 'cure-light-wounds'
+      | 'cure-serious-wounds'
+      | 'cure-critical-wounds'
+      | 'neutralize-poison'
+      | 'prot-evil-10'
+      | 'resist-fire'
+      | 'stoneskin'
+      | 'raise-dead'
+      | 'heal'
+      | 'resurrection'
+      | 'true-resurrection'
+      | 'mass-heal'
+      | 'mind-blank'
+      | 'miracle'
+      | 'prayer'
+      | 'cure-blindness'
       | 'floating-disc'
       | 'detect-magic'
       | 'knock'
@@ -17300,20 +19840,94 @@ export class GameController {
     if (this.state.combat.active) return;
     const floor = getCurrentFloor(this.state);
     const leader = this.getLeader();
-    const spellSchool = SPELLS[spellId]?.school;
     const hasPackScroll = this.state.pack.some((i) => i.category === 'scroll' && i.spellId === spellId);
-    const canCastSchool = (m: PartyMember): boolean =>
-      spellSchool === 'arcane'
-        ? m.heroClass === 'magic-user' || m.heroClass === 'elf'
-        : spellSchool === 'divine'
-          ? m.heroClass === 'cleric'
-          : false;
     const caster =
-      this.getLivingHeroes().find((m) => m.spellsRemaining.includes(spellId)) ??
-      this.getLivingHeroes().find((m) => m.scrolls.includes(spellId)) ??
-      (hasPackScroll ? this.getLivingHeroes().find((m) => canCastSchool(m)) : undefined);
+      this.getLivingHeroes().find((m) => canHeroCastSpell(m, spellId) && m.spellsRemaining.includes(spellId)) ??
+      this.getLivingHeroes().find((m) => canHeroCastSpell(m, spellId) && m.scrolls.includes(spellId)) ??
+      (hasPackScroll ? this.getLivingHeroes().find((m) => canHeroCastSpell(m, spellId)) : undefined);
     if (!caster) {
-      this.addLog(`No living hero can cast ${SPELLS[spellId].name} (requires memorized slot or matching scroll).`, 'warn');
+      const potential = this.getLivingHeroes().find(
+        (m) => m.spellsRemaining.includes(spellId) || m.scrolls.includes(spellId)
+      );
+      const reason = potential ? getSpellCastBlockReason(potential, spellId) : null;
+      this.addLog(
+        reason ??
+          `No living hero knows ${SPELLS[spellId].name} and has Circle ${SPELLS[spellId].level} slots to cast it!`,
+        'warn'
+      );
+      this.emit();
+      return;
+    }
+
+    if (spellId === 'prayer') {
+      this.performCastPrayer(caster);
+      return;
+    }
+    if (spellId === 'resist-fire') {
+      this.performCastResistFire(caster);
+      return;
+    }
+    if (spellId === 'prot-evil-10') {
+      this.performCastProtEvil10(caster);
+      return;
+    }
+    if (spellId === 'stoneskin') {
+      const target =
+        (targetMemberId ? this.getLivingParty().find((m) => m.id === targetMemberId) : undefined) ??
+        leader ??
+        caster;
+      this.performCastStoneskin(caster, target);
+      return;
+    }
+    if (spellId === 'cure-critical-wounds') {
+      const preferred = targetMemberId
+        ? this.getLivingParty().find((m) => m.id === targetMemberId)
+        : undefined;
+      const wounded =
+        preferred ??
+        [...this.getLivingParty()]
+          .filter((m) => m.hp < m.maxHp || m.poisoned || (m.paralyzedRounds ?? 0) > 0 || (m.blindedRounds ?? 0) > 0)
+          .sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp)[0];
+      if (!wounded) {
+        this.addLog('Everyone is already healthy and clear of ailments.', 'normal');
+        this.emit();
+        return;
+      }
+      this.performCastCureCritical(caster, wounded);
+      return;
+    }
+    if (spellId === 'true-resurrection') {
+      this.performCastTrueResurrection(caster);
+      return;
+    }
+
+    if (spellId === 'cure-blindness') {
+      const afflicted =
+        (targetMemberId ? this.getLivingParty().find((m) => m.id === targetMemberId) : undefined) ??
+        this.getLivingParty().find(
+          (m) => (m.blindedRounds ?? 0) > 0 || (m.silencedRounds ?? 0) > 0 || (m.stenchedRounds ?? 0) > 0 || (m.paralyzedRounds ?? 0) > 0
+        ) ??
+        [...this.getLivingParty()].filter((m) => m.hp < m.maxHp).sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp)[0];
+      if (!afflicted) {
+        this.addLog('No party member is blinded, silenced, paralyzed, or wounded.', 'normal');
+        this.emit();
+        return;
+      }
+      const src = this.consumeSpellOrScroll(caster, 'cure-blindness', true);
+      if (!src) return;
+      const before = afflicted.hp;
+      afflicted.hp = Math.min(afflicted.maxHp, afflicted.hp + rollDice(2, 6));
+      afflicted.blindedRounds = 0;
+      afflicted.silencedRounds = 0;
+      afflicted.stenchedRounds = 0;
+      afflicted.paralyzedRounds = 0;
+      sfx.play('heal');
+      this.vfx.spawnHealCrosses(afflicted.x, afflicted.y);
+      this.spawnFloat(afflicted.x, afflicted.y, 'RESTORED!', '#58c96b');
+      this.addLog(
+        `${caster.name} casts CURE BLINDNESS${src === 'scroll' ? ' (Scroll)' : ''} on ${afflicted.name} — restored senses & +${afflicted.hp - before} HP!`,
+        'magic'
+      );
       this.emit();
       return;
     }
@@ -17419,6 +20033,248 @@ export class GameController {
       return;
     }
 
+    if (spellId === 'cure-serious-wounds') {
+      const preferred = targetMemberId
+        ? this.getLivingParty().find((m) => m.id === targetMemberId && (m.hp < m.maxHp || m.poisoned || (m.paralyzedRounds ?? 0) > 0))
+        : undefined;
+      const wounded =
+        preferred ??
+        [...this.getLivingParty()]
+          .filter((m) => m.hp < m.maxHp || m.poisoned || (m.paralyzedRounds ?? 0) > 0)
+          .sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp)[0];
+      if (!wounded) {
+        this.addLog('Everyone is already healthy and unpoisoned.', 'normal');
+        this.emit();
+        return;
+      }
+      const src = this.consumeSpellOrScroll(caster, 'cure-serious-wounds', true);
+      if (!src) return;
+      const celHeal = getCelestialAlignment(this.state.world.day)?.healBonus ?? 0;
+      const heal = rollDice(2, 6) + 2 + celHeal;
+      const before = wounded.hp;
+      wounded.hp = Math.min(wounded.maxHp, wounded.hp + heal);
+      wounded.paralyzedRounds = 0;
+      wounded.poisoned = false;
+      sfx.play('heal');
+      this.vfx.spawnHealCrosses(wounded.x, wounded.y);
+      this.spawnFloat(wounded.x, wounded.y, `+${wounded.hp - before} HP`, '#58c96b');
+      this.addLog(
+        `${caster.name} casts CURE SERIOUS WOUNDS${src === 'scroll' ? ' (Scroll)' : ''} on ${wounded.name} (+${wounded.hp - before} HP & purged poison/paralysis)!`,
+        'magic'
+      );
+      this.emit();
+      return;
+    }
+
+    if (spellId === 'neutralize-poison') {
+      const afflicted =
+        (targetMemberId ? this.getLivingParty().find((m) => m.id === targetMemberId) : undefined) ??
+        this.getLivingParty().find((m) => m.poisoned || m.diseased) ??
+        this.getLivingParty().find((m) => m.hp < m.maxHp);
+      if (!afflicted) {
+        this.addLog('No party member suffers from poison, disease, or wounds.', 'normal');
+        this.emit();
+        return;
+      }
+      const src = this.consumeSpellOrScroll(caster, 'neutralize-poison', true);
+      if (!src) return;
+      afflicted.poisoned = false;
+      afflicted.diseased = false;
+      const before = afflicted.hp;
+      afflicted.hp = Math.min(afflicted.maxHp, afflicted.hp + rollDie(6) + 2);
+      sfx.play('heal');
+      this.vfx.spawnHealCrosses(afflicted.x, afflicted.y);
+      this.spawnFloat(afflicted.x, afflicted.y, 'PURGED!', '#58c96b');
+      this.addLog(
+        `${caster.name} casts NEUTRALIZE POISON${src === 'scroll' ? ' (Scroll)' : ''} on ${afflicted.name} — purged poison/disease & restored +${afflicted.hp - before} HP!`,
+        'magic'
+      );
+      this.emit();
+      return;
+    }
+
+    if (spellId === 'raise-dead') {
+      const downed = this.state.party.find((m) => m.kind === 'hero' && (!m.alive || m.unconscious));
+      if (!downed) {
+        this.addLog('No fallen or unconscious hero needs Raise Dead (in combat, you may also smite adjacent Undead for 5d6!).', 'normal');
+        this.emit();
+        return;
+      }
+      const src = this.consumeSpellOrScroll(caster, 'raise-dead', true);
+      if (!src) return;
+      downed.alive = true;
+      downed.unconscious = false;
+      downed.hp = Math.max(1, Math.ceil(downed.maxHp / 2));
+      downed.poisoned = false;
+      downed.diseased = false;
+      downed.paralyzedRounds = 0;
+      downed.pitCursed = false;
+      sfx.play('turn');
+      this.vfx.spawnHolyWave(downed.x, downed.y);
+      this.spawnFloat(downed.x, downed.y, 'RAISED!', '#ffe98a');
+      this.addLog(
+        `RAISE DEAD!! ${caster.name} calls ${downed.name} back from the brink of death (${downed.hp}/${downed.maxHp} HP)!`,
+        'gold'
+      );
+      this.emit();
+      return;
+    }
+
+    if (spellId === 'heal') {
+      const preferred = targetMemberId
+        ? this.getLivingParty().find((m) => m.id === targetMemberId)
+        : undefined;
+      const target =
+        preferred ??
+        [...this.getLivingParty()]
+          .filter((m) => m.hp < m.maxHp || m.poisoned || m.diseased || (m.paralyzedRounds ?? 0) > 0 || this.isMemberCursed(m))
+          .sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp)[0];
+      if (!target) {
+        this.addLog('Every party member is already at full health and free of ailments.', 'normal');
+        this.emit();
+        return;
+      }
+      const src = this.consumeSpellOrScroll(caster, 'heal', true);
+      if (!src) return;
+      const before = target.hp;
+      target.hp = target.maxHp;
+      target.poisoned = false;
+      target.diseased = false;
+      target.paralyzedRounds = 0;
+      target.blindedRounds = 0;
+      target.silencedRounds = 0;
+      this.purifyMemberCurses(target);
+      sfx.play('heal');
+      this.vfx.spawnHolyWave(target.x, target.y);
+      this.vfx.spawnHealCrosses(target.x, target.y);
+      this.spawnFloat(target.x, target.y, 'FULL HEAL!', '#58c96b');
+      this.addLog(
+        `HEAL!! ${caster.name} casts Heal${src === 'scroll' ? ' (Scroll)' : ''} on ${target.name} — restored to FULL HP (+${target.hp - before}) & purged all ailments and curses!`,
+        'gold'
+      );
+      this.emit();
+      return;
+    }
+
+    if (spellId === 'resurrection') {
+      const downed = this.state.party.find((m) => m.kind === 'hero' && (!m.alive || m.unconscious));
+      if (!downed) {
+        this.addLog('No fallen or unconscious hero needs Resurrection (in combat, you may also smite adjacent Undead for 8d6!).', 'normal');
+        this.emit();
+        return;
+      }
+      const src = this.consumeSpellOrScroll(caster, 'resurrection', true);
+      if (!src) return;
+      downed.alive = true;
+      downed.unconscious = false;
+      downed.hp = downed.maxHp;
+      downed.poisoned = false;
+      downed.diseased = false;
+      downed.paralyzedRounds = 0;
+      downed.blindedRounds = 0;
+      downed.pitCursed = false;
+      this.purifyMemberCurses(downed);
+      sfx.play('turn');
+      this.vfx.spawnHolyWave(downed.x, downed.y);
+      this.spawnFloat(downed.x, downed.y, 'RESURRECTED!', '#ffe98a');
+      this.addLog(
+        `RESURRECTION!! ${caster.name} restores ${downed.name} completely to FULL HP (${downed.hp}/${downed.maxHp}) and purges all dark afflictions!`,
+        'gold'
+      );
+      this.emit();
+      return;
+    }
+
+    if (spellId === 'mass-heal') {
+      const livingAll = this.getLivingParty();
+      const needsHelp = livingAll.some((m) => m.hp < m.maxHp || m.poisoned || m.diseased || (m.paralyzedRounds ?? 0) > 0);
+      if (!needsHelp) {
+        this.addLog('Every living party member is already at full health.', 'normal');
+        this.emit();
+        return;
+      }
+      const src = this.consumeSpellOrScroll(caster, 'mass-heal', true);
+      if (!src) return;
+      const healAmt = rollDice(4, 8) + 12;
+      for (const m of livingAll) {
+        m.hp = Math.min(m.maxHp, m.hp + healAmt);
+        m.poisoned = false;
+        m.diseased = false;
+        m.paralyzedRounds = 0;
+        m.blindedRounds = 0;
+        this.vfx.spawnHealCrosses(m.x, m.y);
+      }
+      sfx.play('heal');
+      this.vfx.spawnHolyWave(caster.x, caster.y);
+      this.spawnFloat(caster.x, caster.y, 'MASS HEAL!', '#58c96b');
+      this.addLog(
+        `MASS HEAL!! ${caster.name} bathes the entire company in golden light (+${healAmt} HP & purged ailments for all ${livingAll.length} allies)!`,
+        'gold'
+      );
+      this.emit();
+      return;
+    }
+
+    if (spellId === 'mind-blank') {
+      const src = this.consumeSpellOrScroll(caster, 'mind-blank', true);
+      if (!src) return;
+      for (const m of this.getLivingParty()) {
+        m.shieldBuffRounds = Math.max(m.shieldBuffRounds ?? 0, 99);
+        m.protEvilRounds = Math.max(m.protEvilRounds ?? 0, 99);
+        m.fearWardRounds = Math.max(m.fearWardRounds ?? 0, 99);
+        m.paralyzedRounds = 0;
+        m.blindedRounds = 0;
+        m.silencedRounds = 0;
+        m.laughingRounds = 0;
+        m.fleeing = false;
+      }
+      sfx.play('magic');
+      this.vfx.spawnHolyWave(caster.x, caster.y);
+      this.spawnFloat(caster.x, caster.y, 'MIND BLANK!', '#c89bff');
+      this.addLog(
+        `MIND BLANK!! ${caster.name} cloaks the entire company in impenetrable arcane wards (+4 AC, +3 Saves & mind-warding for the upcoming battle)!`,
+        'magic'
+      );
+      this.emit();
+      return;
+    }
+
+    if (spellId === 'miracle') {
+      const src = this.consumeSpellOrScroll(caster, 'miracle', true);
+      if (!src) return;
+      for (const m of this.state.party) {
+        if (m.kind === 'hero' && (!m.alive || m.unconscious)) {
+          m.alive = true;
+          m.unconscious = false;
+          m.hp = Math.max(1, Math.ceil(m.maxHp / 2));
+        } else if (m.alive) {
+          m.hp = m.maxHp;
+        }
+        if (m.alive) {
+          m.poisoned = false;
+          m.diseased = false;
+          m.paralyzedRounds = 0;
+          m.blindedRounds = 0;
+          m.silencedRounds = 0;
+          m.pitCursed = false;
+          this.purifyMemberCurses(m);
+          m.protEvilRounds = Math.max(m.protEvilRounds ?? 0, 99);
+          m.blessCombatRounds = Math.max(m.blessCombatRounds ?? 0, 99);
+          m.fearWardRounds = Math.max(m.fearWardRounds ?? 0, 99);
+          this.vfx.spawnHealCrosses(m.x, m.y);
+        }
+      }
+      sfx.play('turn');
+      this.vfx.spawnHolyWave(caster.x, caster.y);
+      this.spawnFloat(caster.x, caster.y, 'MIRACLE!!', '#ffe98a');
+      this.addLog(
+        `MIRACLE!! ${caster.name} invokes ultimate divine grace — every living ally restored to FULL HP, fallen heroes revived, curses shattered & blessed for battle!`,
+        'gold'
+      );
+      this.emit();
+      return;
+    }
+
     if (spellId === 'cure-light-wounds') {
       const preferred = targetMemberId
         ? this.getLivingParty().find((m) => m.id === targetMemberId && m.hp < m.maxHp)
@@ -17452,7 +20308,7 @@ export class GameController {
 
     if (spellId === 'floating-disc') {
       if (this.state.supplies.floatingDiscActive) {
-        this.addLog('A Floating Disc is already trailing the party (+2000 cn capacity)!', 'normal');
+        this.addLog('A Floating Disc is already trailing the party (carries up to 5,000 cn weightlessly)!', 'normal');
         this.emit();
         return;
       }
@@ -17461,9 +20317,9 @@ export class GameController {
       this.state.supplies.floatingDiscActive = true;
       sfx.play('magic');
       this.vfx.spawnArcaneImpact(caster.x, caster.y, '103, 220, 255');
-      this.spawnFloat(caster.x, caster.y, 'DISC +2000cn!', '#67dcff');
+      this.spawnFloat(caster.x, caster.y, 'DISC 5000cn!', '#67dcff');
       this.addLog(
-        `${caster.name} conjures a FLOATING DISC${src === 'scroll' ? ' (Scroll)' : ''} — +2000 cn carrying capacity for this delve!`,
+        `${caster.name} conjures a FLOATING DISC${src === 'scroll' ? ' (Scroll)' : ''} — carries up to 5,000 cn of loot & supplies weightlessly (0 cn on party) for this delve!`,
         'magic'
       );
       this.emit();
@@ -17678,10 +20534,13 @@ export class GameController {
       return;
     }
 
-    floor.tiles[door.y][door.x] = 'door_closed';
+    const isDouble = this.setDoorWithDoublePair(floor, door.x, door.y, 'door_closed');
     sfx.play('door');
     this.spawnFloat(door.x, door.y, 'CLOSED!', '#c9d6ea');
-    this.addLog(`${actor.name} swings the door shut (blocks line of sight — use [K] to spike it!).`, 'good');
+    this.addLog(
+      `${actor.name} swings the ${isDouble ? 'double doors' : 'door'} shut (blocks line of sight — use [K] to spike it!).`,
+      'good'
+    );
     this.recomputeVisibility();
 
     if (this.state.combat.active) {
@@ -17719,12 +20578,15 @@ export class GameController {
           floor.monsters.some((m) => m.alive && m.x === tx && m.y === ty);
         if (occupied) continue;
 
-        floor.tiles[ty][tx] = 'door_spiked';
+        const isDouble = this.setDoorWithDoublePair(floor, tx, ty, 'door_spiked');
         this.state.supplies.ironSpikes -= 1;
         sfx.play('spike');
         this.vfx.spawnBurst(tx, ty, 10, ['#dbe4f0', '#67dcff', '#ffd859'], 80, 300);
         this.spawnFloat(tx, ty, 'SPIKED!', '#7fd4ff');
-        this.addLog(`${actor.name} slams the door shut and drives an Iron Spike home!`, 'good');
+        this.addLog(
+          `${actor.name} slams the ${isDouble ? 'double doors' : 'door'} shut and drives an Iron Spike home!`,
+          'good'
+        );
         this.recomputeVisibility();
         if (this.state.combat.active) {
           this.markMemberActed(actor);
@@ -17742,6 +20604,11 @@ export class GameController {
   public makeFieldCamp(): void {
     if (this.state.combat.active) {
       this.addLog('Cannot make camp while locked in combat!', 'warn');
+      this.emit();
+      return;
+    }
+    if (this.isSoloScouting()) {
+      this.addLog('Rejoin your waiting party first before making Field Camp!', 'warn');
       this.emit();
       return;
     }
@@ -18401,6 +21268,7 @@ export class GameController {
   }
 
   private spawnWanderingPatrol(floor: DungeonFloor): void {
+    if (floor.wanderingPoolMax === 0) return;
     const leader = this.getLeader();
     if (!leader) return;
     const dungeon = getCurrentDungeon(this.state);
@@ -18482,6 +21350,7 @@ export class GameController {
       actionMode: 'move_or_attack',
       firstMonsterKilledThisCombat: false,
       initialMonsterCount: 0,
+      turnUndeadUsed: false,
     };
   }
 
@@ -18489,10 +21358,13 @@ export class GameController {
     const living = this.getLivingParty();
     if (living.length === 0) return false;
     const partySet = new Set(living.map((p) => `${p.x},${p.y}`));
-    const visited = new Set<string>([`${monster.x},${monster.y}`]);
-    const queue: Array<{ x: number; y: number; dist: number }> = [
-      { x: monster.x, y: monster.y, dist: 0 },
-    ];
+    const startCells = getMonsterCells(monster);
+    const visited = new Set<string>(startCells.map((c) => `${c.x},${c.y}`));
+    const queue: Array<{ x: number; y: number; dist: number }> = startCells.map((c) => ({
+      x: c.x,
+      y: c.y,
+      dist: 0,
+    }));
 
     while (queue.length > 0) {
       const curr = queue.shift()!;
@@ -18840,7 +21712,7 @@ export class GameController {
     return floor.monsters.filter((m) => {
       if (!m.alive || !m.alerted || m.fleeing) return false;
       if (m.disposition && m.disposition !== 'hostile') return false;
-      const visible = this.visibility.visible.has(`${m.x},${m.y}`);
+      const visible = getMonsterCells(m).some((c) => this.visibility.visible.has(`${c.x},${c.y}`));
       // Don't lock combat for an asleep monster hidden in the dark!
       if (m.asleep && !visible) return false;
       // Require an actual walkable path within 12 tiles, OR ranged LOS (e.g. archer shooting through bars)
@@ -18889,13 +21761,13 @@ export class GameController {
     const spotted = floor.monsters.filter((m) => {
       if (!m.alive || m.fleeing) return false;
       if (m.id === forcedTarget?.id) return true;
-      if (!this.visibility.visible.has(`${m.x},${m.y}`)) return false;
+      if (!getMonsterCells(m).some((c) => this.visibility.visible.has(`${c.x},${c.y}`))) return false;
       if (!(this.hasWalkablePathToParty(floor, m, 12) || m.range > 1)) return false;
 
       if (!m.alerted && partyLeader) {
         const detectRange = this.getMonsterDetectionRadius(m);
         if (detectRange < 90) {
-          const dist = Math.hypot(m.x - partyLeader.x, m.y - partyLeader.y);
+          const dist = monsterEuclidDist(m, partyLeader.x, partyLeader.y);
           if (dist > detectRange) {
             // Two-stage ? Suspicious grace rim when creeping near an awake, un-baited hostile!
             if (
@@ -19134,6 +22006,7 @@ export class GameController {
     this.state.combat.round = 0;
     this.state.combat.firstMonsterKilledThisCombat = false;
     this.state.combat.initialMonsterCount = engaged.length;
+    this.state.combat.turnUndeadUsed = false;
 
     // Initialize tactical facing for all combatants toward nearest opponent!
     const livingNow = this.getLivingParty();
@@ -19209,12 +22082,13 @@ export class GameController {
       this.state.combat.round === 1 && leader?.heroClass === 'thief' ? 1 : 0;
     const silentBonus =
       this.state.combat.round === 1 && this.hasPartyTrait('silent_step') ? 1 : 0;
+    const shInitBonus = this.getStrongholdBonuses().initBonus;
     const inDark = this.isPartyInDarkness();
     const darkInitPenalty = inDark ? 2 : 0;
     const rawPInit = rollDie(6);
     const pInit = Math.max(
       1,
-      Math.min(6, rawPInit + thiefPointBonus + silentBonus - enc.initPenalty - darkInitPenalty)
+      Math.min(6, rawPInit + thiefPointBonus + silentBonus + shInitBonus - enc.initPenalty - darkInitPenalty)
     );
     const mInit = rollDie(6);
     this.state.combat.partyInitiative = pInit;
@@ -19837,43 +22711,56 @@ export class GameController {
 
     if (entry.kind === 'move') {
       const floor = getCurrentFloor(this.state);
-      member.x = entry.prevX;
-      member.y = entry.prevY;
-      member.facing = entry.prevFacing;
-      member.movesRemaining = entry.prevMovesRemaining;
-      member.hasMoved = entry.prevHasMoved;
-
-      if (entry.swappedUnit && floor) {
-        if (entry.swappedUnit.kind === 'party') {
-          const ally = this.state.party.find((p) => p.id === entry.swappedUnit!.id);
-          if (ally) {
-            ally.x = entry.swappedUnit.prevX;
-            ally.y = entry.swappedUnit.prevY;
-          }
+      // Unwind ALL consecutive movement steps for this hero's current turn so Undo restores their exact turn-start state!
+      const toUnwind: typeof entry[] = [entry];
+      while (this.combatUndoStack.length > 0) {
+        const top = this.combatUndoStack[this.combatUndoStack.length - 1];
+        if (top.kind === 'move' && top.memberId === entry.memberId) {
+          toUnwind.push(this.combatUndoStack.pop() as typeof entry);
         } else {
-          const mon = floor.monsters.find((m) => m.id === entry.swappedUnit!.id);
-          if (mon) {
-            mon.x = entry.swappedUnit.prevX;
-            mon.y = entry.swappedUnit.prevY;
-          }
+          break;
         }
       }
 
-      if (entry.pushedObject && floor) {
-        if (entry.pushedObject.kind === 'prop' && entry.pushedObject.id) {
-          const prop = (floor.props ?? []).find((p) => p.id === entry.pushedObject!.id);
-          if (prop) {
-            prop.x = entry.pushedObject.prevX;
-            prop.y = entry.pushedObject.prevY;
+      for (const step of toUnwind) {
+        member.x = step.prevX;
+        member.y = step.prevY;
+        member.facing = step.prevFacing;
+        member.movesRemaining = step.prevMovesRemaining;
+        member.hasMoved = step.prevHasMoved;
+
+        if (step.swappedUnit && floor) {
+          if (step.swappedUnit.kind === 'party') {
+            const ally = this.state.party.find((p) => p.id === step.swappedUnit!.id);
+            if (ally) {
+              ally.x = step.swappedUnit.prevX;
+              ally.y = step.swappedUnit.prevY;
+            }
+          } else {
+            const mon = floor.monsters.find((m) => m.id === step.swappedUnit!.id);
+            if (mon) {
+              mon.x = step.swappedUnit.prevX;
+              mon.y = step.swappedUnit.prevY;
+            }
           }
-        } else if (
-          entry.pushedObject.kind === 'brazier' &&
-          entry.pushedObject.brazierIndex !== undefined
-        ) {
-          const br = floor.braziers[entry.pushedObject.brazierIndex];
-          if (br) {
-            br.x = entry.pushedObject.prevX;
-            br.y = entry.pushedObject.prevY;
+        }
+
+        if (step.pushedObject && floor) {
+          if (step.pushedObject.kind === 'prop' && step.pushedObject.id) {
+            const prop = (floor.props ?? []).find((p) => p.id === step.pushedObject!.id);
+            if (prop) {
+              prop.x = step.pushedObject.prevX;
+              prop.y = step.pushedObject.prevY;
+            }
+          } else if (
+            step.pushedObject.kind === 'brazier' &&
+            step.pushedObject.brazierIndex !== undefined
+          ) {
+            const br = floor.braziers[step.pushedObject.brazierIndex];
+            if (br) {
+              br.x = step.pushedObject.prevX;
+              br.y = step.pushedObject.prevY;
+            }
           }
         }
       }
@@ -19882,7 +22769,7 @@ export class GameController {
       this.state.combat.actionMode = 'move_or_attack';
       this.recomputeVisibility();
       this.addLog(
-        `Undid move — ${member.name} steps back (${member.movesRemaining} MV left).`,
+        `Undid ${toUnwind.length > 1 ? `all ${toUnwind.length} moves` : 'move'} — ${member.name} returns to turn start (${member.movesRemaining}/${member.maxMoves} MV).`,
         'good'
       );
       this.emit();
@@ -19916,6 +22803,14 @@ export class GameController {
     if (!this.state.combat.active || this.state.combat.phase !== 'party') return;
     const m = this.state.party.find((p) => p.id === memberId && p.alive && !p.fleeing);
     if (!m) return;
+    if (this.isMemberGuardingCartUnderground(m)) {
+      this.addLog(
+        `${m.name} is stationed outside guarding your Expedition Cart and is not in this underground battle!`,
+        'normal'
+      );
+      this.emit();
+      return;
+    }
     if (m.movesRemaining <= 0 && m.hasActed) {
       if (this.canUndoEndedTurnForMember(m.id)) {
         this.undoEndedTurn(m.id);
@@ -19974,6 +22869,42 @@ export class GameController {
     }
     if (mode === 'cast_remove_fear') {
       this.performCastRemoveFear(actor);
+      return;
+    }
+    if (mode === 'cast_prayer') {
+      this.performCastPrayer(actor);
+      return;
+    }
+    if (mode === 'cast_resist_fire') {
+      this.performCastResistFire(actor);
+      return;
+    }
+    if (mode === 'cast_prot_evil_10') {
+      this.performCastProtEvil10(actor);
+      return;
+    }
+    if (mode === 'cast_true_resurrection') {
+      this.performCastTrueResurrection(actor);
+      return;
+    }
+    if (mode === 'cast_holy_word') {
+      this.performCastHolyWord(actor);
+      return;
+    }
+    if (mode === 'cast_mind_blank') {
+      this.performCastMindBlank(actor);
+      return;
+    }
+    if (mode === 'cast_mass_heal') {
+      this.performCastMassHeal(actor);
+      return;
+    }
+    if (mode === 'cast_time_stop') {
+      this.performCastTimeStop(actor);
+      return;
+    }
+    if (mode === 'cast_miracle') {
+      this.performCastMiracle(actor);
       return;
     }
 
@@ -20256,7 +23187,7 @@ export class GameController {
     const blockedMonsters = new Set([
       ...floor.monsters
         .filter((m) => m.alive && m.disposition !== 'truce' && m.disposition !== 'surrendered')
-        .map((m) => `${m.x},${m.y}`),
+        .flatMap((m) => getMonsterCells(m).map((c) => `${c.x},${c.y}`)),
       ...(floor.props ?? [])
         .filter((p) => !p.used && p.kind === 'oil_barrel')
         .map((p) => `${p.x},${p.y}`),
@@ -20267,7 +23198,7 @@ export class GameController {
         .map((p) => `${p.x},${p.y}`),
       ...floor.monsters
         .filter((m) => m.alive && (m.disposition === 'truce' || m.disposition === 'surrendered'))
-        .map((m) => `${m.x},${m.y}`),
+        .flatMap((m) => getMonsterCells(m).map((c) => `${c.x},${c.y}`)),
     ]);
 
     const visited = new Map<string, number>();
@@ -20306,16 +23237,17 @@ export class GameController {
     return { tiles };
   }
 
-  public getFireballBlastTiles(
+  public getAreaBlastTiles(
     floor: DungeonFloor,
     cx: number,
-    cy: number
+    cy: number,
+    radius = 1
   ): { tiles: Array<{ x: number; y: number }>; hitsAlly: boolean } {
     const tiles: Array<{ x: number; y: number }> = [];
     const living = this.getLivingParty();
     let hitsAlly = false;
-    for (let dy = -1; dy <= 1; dy++) {
-      for (let dx = -1; dx <= 1; dx++) {
+    for (let dy = -radius; dy <= radius; dy++) {
+      for (let dx = -radius; dx <= radius; dx++) {
         const bx = cx + dx;
         const by = cy + dy;
         const t = floor.tiles[by]?.[bx];
@@ -20327,6 +23259,14 @@ export class GameController {
       }
     }
     return { tiles, hitsAlly };
+  }
+
+  public getFireballBlastTiles(
+    floor: DungeonFloor,
+    cx: number,
+    cy: number
+  ): { tiles: Array<{ x: number; y: number }>; hitsAlly: boolean } {
+    return this.getAreaBlastTiles(floor, cx, cy, 1);
   }
 
   public getLightningLineTiles(
@@ -20585,7 +23525,7 @@ export class GameController {
       const leader = this.getLeader();
       if (leader) this.spawnFloat(leader.x, leader.y, 'DARKENED', '#7b8fb8');
       this.addLog(
-        'You bank your torch into pitch darkness (-1.1 detection while Creeping! Dwarves & Elves rely on Infravision; press [T] to relight).',
+        'You bank your torch into pitch darkness (-1.3 detection & removes +0.8/+1.2 torch glare while Creeping or Invisible! Dwarves & Elves rely on Infravision; press [T] to relight).',
         'magic'
       );
       this.recomputeVisibility();
@@ -20607,15 +23547,44 @@ export class GameController {
     }
 
     const caster = this.getLivingHeroes().find(
-      (h) => h.spellsRemaining.includes(spellId) || h.scrolls.includes(spellId)
+      (h) =>
+        canHeroCastSpell(h, spellId) &&
+        (h.spellsRemaining.includes(spellId) || h.scrolls.includes(spellId))
     );
     if (!caster) {
-      this.addLog(`No living hero has ${SPELLS[spellId]?.name ?? spellId} memorized or on a scroll!`, 'warn');
+      const ineligible = this.getLivingHeroes().find(
+        (h) => h.spellsRemaining.includes(spellId) || h.scrolls.includes(spellId)
+      );
+      const reason = ineligible ? getSpellCastBlockReason(ineligible, spellId) : null;
+      this.addLog(
+        reason ?? `No living hero knows ${SPELLS[spellId]?.name ?? spellId} and has the spell level to cast it!`,
+        'warn'
+      );
       this.emit();
       return;
     }
 
     // Instant pre-combat buff spells
+    if (spellId === 'prayer') {
+      this.exploreSpellAim = null;
+      this.performCastPrayer(caster);
+      return;
+    }
+    if (spellId === 'resist-fire') {
+      this.exploreSpellAim = null;
+      this.performCastResistFire(caster);
+      return;
+    }
+    if (spellId === 'prot-evil-10') {
+      this.exploreSpellAim = null;
+      this.performCastProtEvil10(caster);
+      return;
+    }
+    if (spellId === 'stoneskin') {
+      this.exploreSpellAim = null;
+      this.performCastStoneskin(caster, leader);
+      return;
+    }
     if (spellId === 'shield') {
       this.exploreSpellAim = null;
       this.performCastShield(caster);
@@ -20658,6 +23627,31 @@ export class GameController {
       web: 'cast_web',
       fireball: 'cast_fireball',
       'lightning-bolt': 'cast_lightning',
+      'ice-storm': 'cast_ice_storm',
+      'wall-of-fire': 'cast_wall_of_fire',
+      confusion: 'cast_confusion',
+      cloudkill: 'cast_cloudkill',
+      'cone-of-cold': 'cast_cone_of_cold',
+      'hold-monster': 'cast_hold_monster',
+      'flame-strike': 'cast_flame_strike',
+      'dispel-evil': 'cast_dispel_evil',
+      'insect-plague': 'cast_insect_plague',
+      'silence-15': 'cast_silence_15',
+      'chain-lightning': 'cast_chain_lightning',
+      disintegrate: 'cast_disintegrate',
+      'death-spell': 'cast_death_spell',
+      'blade-barrier': 'cast_blade_barrier',
+      'delayed-blast-fireball': 'cast_delayed_fireball',
+      'power-word-stun': 'cast_power_word_stun',
+      'prismatic-spray': 'cast_prismatic_spray',
+      destruction: 'cast_destruction',
+      'horrid-wilting': 'cast_horrid_wilting',
+      'power-word-blind': 'cast_power_word_blind',
+      sunburst: 'cast_sunburst',
+      'fire-storm': 'cast_fire_storm',
+      'meteor-swarm': 'cast_meteor_swarm',
+      'power-word-kill': 'cast_power_word_kill',
+      'storm-of-vengeance': 'cast_storm_of_vengeance',
       'charm-person': 'cast_charm',
       'hold-person': 'cast_hold',
       'dispel-magic': 'cast_dispel',
@@ -20716,16 +23710,37 @@ export class GameController {
 
     if (
       mode === 'cast_cure' ||
+      mode === 'cast_cure_serious' ||
+      mode === 'cast_cure_critical' ||
+      mode === 'cast_neutralize_poison' ||
+      mode === 'cast_heal' ||
+      mode === 'cast_stoneskin' ||
       mode === 'cast_prot_evil' ||
       mode === 'cast_invis' ||
       mode === 'cast_prot_missiles' ||
       mode === 'cast_striking' ||
       mode === 'cast_cure_disease' ||
+      mode === 'cast_cure_blindness' ||
       mode === 'cast_remove_curse'
     ) {
       for (const ally of this.getLivingParty()) {
         const d = Math.abs(ally.x - actor.x) + Math.abs(ally.y - actor.y);
         if (d <= 1) targets.add(`${ally.x},${ally.y}`);
+      }
+      return targets;
+    }
+
+    if (mode === 'cast_raise_dead' || mode === 'cast_resurrection') {
+      for (const ally of this.state.party) {
+        if (ally.kind === 'hero' && (!ally.alive || ally.unconscious)) {
+          targets.add(`${ally.x},${ally.y}`);
+        }
+      }
+      for (const m of floor.monsters) {
+        if (!m.alive || (!m.undead && !m.unholy)) continue;
+        if (monsterManhattanDist(m, actor.x, actor.y) <= 1) {
+          for (const c of getMonsterCells(m)) targets.add(`${c.x},${c.y}`);
+        }
       }
       return targets;
     }
@@ -20753,7 +23768,14 @@ export class GameController {
       return false;
     };
 
-    if (mode === 'cast_fireball') {
+    if (
+      mode === 'cast_fireball' ||
+      mode === 'cast_ice_storm' ||
+      mode === 'cast_cloudkill' ||
+      mode === 'cast_flame_strike' ||
+      mode === 'cast_blade_barrier' ||
+      mode === 'cast_delayed_fireball'
+    ) {
       for (let y = 0; y < floor.height; y++) {
         for (let x = 0; x < floor.width; x++) {
           if (isWalkableTile(floor.tiles[y][x]) && canSpellReach(x, y)) {
@@ -20767,7 +23789,45 @@ export class GameController {
       return targets;
     }
 
-    if (mode === 'cast_lightning') {
+    if (
+      mode === 'cast_horrid_wilting' ||
+      mode === 'cast_sunburst' ||
+      mode === 'cast_meteor_swarm' ||
+      mode === 'cast_storm_of_vengeance' ||
+      mode === 'cast_silence_15' ||
+      mode === 'cast_wall_of_fire' ||
+      mode === 'cast_confusion' ||
+      mode === 'cast_insect_plague' ||
+      mode === 'cast_death_spell' ||
+      mode === 'cast_prismatic_spray' ||
+      mode === 'cast_power_word_blind' ||
+      mode === 'cast_fire_storm'
+    ) {
+      for (let y = 0; y < floor.height; y++) {
+        for (let x = 0; x < floor.width; x++) {
+          if (isWalkableTile(floor.tiles[y][x]) && canSpellReach(x, y)) {
+            targets.add(`${x},${y}`);
+          }
+        }
+      }
+      return targets;
+    }
+
+    if (mode === 'cast_dimension_door') {
+      const occupied = new Set<string>();
+      for (const p of this.getLivingParty()) occupied.add(`${p.x},${p.y}`);
+      for (const m of floor.monsters) if (m.alive) occupied.add(`${m.x},${m.y}`);
+      for (let y = 0; y < floor.height; y++) {
+        for (let x = 0; x < floor.width; x++) {
+          if (isWalkableTile(floor.tiles[y][x]) && !occupied.has(`${x},${y}`) && canSpellReach(x, y)) {
+            targets.add(`${x},${y}`);
+          }
+        }
+      }
+      return targets;
+    }
+
+    if (mode === 'cast_lightning' || mode === 'cast_cone_of_cold') {
       const origin = isExploreAim && leader ? leader : actor;
       for (let y = 0; y < floor.height; y++) {
         for (let x = 0; x < floor.width; x++) {
@@ -20794,16 +23854,31 @@ export class GameController {
       return targets;
     }
 
-    if (mode === 'cast_mm' || mode === 'cast_hold' || mode === 'cast_charm' || mode === 'cast_continual_light') {
+    if (
+      mode === 'cast_mm' ||
+      mode === 'cast_hold' ||
+      mode === 'cast_hold_monster' ||
+      mode === 'cast_charm' ||
+      mode === 'cast_continual_light' ||
+      mode === 'cast_dispel_evil' ||
+      mode === 'cast_chain_lightning' ||
+      mode === 'cast_disintegrate' ||
+      mode === 'cast_harm' ||
+      mode === 'cast_power_word_stun' ||
+      mode === 'cast_destruction' ||
+      mode === 'cast_power_word_kill'
+    ) {
       for (const m of floor.monsters) {
         if (!m.alive || m.disposition === 'truce' || m.disposition === 'surrendered') continue;
-        if (mode === 'cast_hold' && m.undead) continue;
+        if ((mode === 'cast_hold' || mode === 'cast_hold_monster') && m.undead) continue;
+        if (mode === 'cast_harm' && monsterManhattanDist(m, actor.x, actor.y) > 1) continue;
         if (mode === 'cast_charm') {
           const fac = this.getMonsterFaction(m);
           if (m.undead || m.boss || (fac !== 'goblinoid' && fac !== 'giant' && fac !== 'humanoid')) continue;
         }
-        if (canSpellReach(m.x, m.y)) {
-          targets.add(`${m.x},${m.y}`);
+        const cells = getMonsterCells(m);
+        if (mode === 'cast_harm' || cells.some((c) => canSpellReach(c.x, c.y))) {
+          for (const c of cells) targets.add(`${c.x},${c.y}`);
         }
       }
       if (mode === 'cast_mm') {
@@ -20858,18 +23933,20 @@ export class GameController {
     const weapon = getMemberWeapon(actor);
     for (const m of floor.monsters) {
       if (!m.alive || m.disposition === 'truce' || m.disposition === 'surrendered') continue;
+      const cells = getMonsterCells(m);
       if (weapon.range === 1) {
-        if (Math.abs(m.x - actor.x) + Math.abs(m.y - actor.y) === 1) {
-          targets.add(`${m.x},${m.y}`);
+        if (monsterManhattanDist(m, actor.x, actor.y) === 1) {
+          for (const c of cells) targets.add(`${c.x},${c.y}`);
         }
       } else {
-        const dist = Math.hypot(m.x - actor.x, m.y - actor.y);
-        if (
-          dist <= weapon.range &&
-          this.visibility.visible.has(`${m.x},${m.y}`) &&
-          hasLineOfSight(floor, actor.x, actor.y, m.x, m.y)
-        ) {
-          targets.add(`${m.x},${m.y}`);
+        const hitCell = cells.some(
+          (c) =>
+            Math.hypot(c.x - actor.x, c.y - actor.y) <= weapon.range &&
+            this.visibility.visible.has(`${c.x},${c.y}`) &&
+            hasLineOfSight(floor, actor.x, actor.y, c.x, c.y)
+        );
+        if (hitCell) {
+          for (const c of cells) targets.add(`${c.x},${c.y}`);
         }
       }
     }
@@ -20942,12 +24019,48 @@ export class GameController {
           this.performCastWeb(caster, tx, ty);
         } else if (aim.mode === 'cast_fireball') {
           this.performCastFireball(caster, tx, ty);
+        } else if (aim.mode === 'cast_ice_storm') {
+          this.performCastIceStorm(caster, tx, ty);
+        } else if (aim.mode === 'cast_cloudkill') {
+          this.performCastCloudkill(caster, tx, ty);
+        } else if (aim.mode === 'cast_flame_strike') {
+          this.performCastFlameStrike(caster, tx, ty);
+        } else if (aim.mode === 'cast_blade_barrier') {
+          this.performCastBladeBarrier(caster, tx, ty);
+        } else if (aim.mode === 'cast_delayed_fireball') {
+          this.performCastDelayedFireball(caster, tx, ty);
+        } else if (aim.mode === 'cast_horrid_wilting') {
+          this.performCastHorridWilting(caster, tx, ty);
+        } else if (aim.mode === 'cast_sunburst') {
+          this.performCastSunburst(caster, tx, ty);
+        } else if (aim.mode === 'cast_meteor_swarm') {
+          this.performCastMeteorSwarm(caster, tx, ty);
+        } else if (aim.mode === 'cast_storm_of_vengeance') {
+          this.performCastStormOfVengeance(caster, tx, ty);
+        } else if (aim.mode === 'cast_silence_15') {
+          this.performCastSilence15(caster, tx, ty);
+        } else if (aim.mode === 'cast_wall_of_fire') {
+          this.performCastWallOfFire(caster, tx, ty);
+        } else if (aim.mode === 'cast_confusion') {
+          this.performCastConfusion(caster, tx, ty);
+        } else if (aim.mode === 'cast_insect_plague') {
+          this.performCastInsectPlague(caster, tx, ty);
+        } else if (aim.mode === 'cast_death_spell') {
+          this.performCastDeathSpell(caster, tx, ty);
+        } else if (aim.mode === 'cast_prismatic_spray') {
+          this.performCastPrismaticSpray(caster, tx, ty);
+        } else if (aim.mode === 'cast_power_word_blind') {
+          this.performCastPowerWordBlind(caster, tx, ty);
+        } else if (aim.mode === 'cast_fire_storm') {
+          this.performCastFireStorm(caster, tx, ty);
         } else if (aim.mode === 'cast_lightning') {
           this.performCastLightningBolt(caster, tx, ty);
+        } else if (aim.mode === 'cast_cone_of_cold') {
+          this.performCastConeOfCold(caster, tx, ty);
         } else if (aim.mode === 'cast_dispel') {
           this.performCastDispelMagic(caster, tx, ty);
         } else {
-          const mon = floor.monsters.find((m) => m.alive && m.x === tx && m.y === ty);
+          const mon = floor.monsters.find((m) => m.alive && monsterOccupies(m, tx, ty));
           if (aim.mode === 'cast_mm') {
             if (mon) {
               this.performCastMagicMissile(caster, mon);
@@ -20965,6 +24078,20 @@ export class GameController {
             this.performCastCharmPerson(caster, mon);
           } else if (aim.mode === 'cast_hold' && mon) {
             this.performCastHoldPerson(caster, mon);
+          } else if (aim.mode === 'cast_chain_lightning' && mon) {
+            this.performCastChainLightning(caster, mon);
+          } else if (aim.mode === 'cast_disintegrate' && mon) {
+            this.performCastDisintegrate(caster, mon);
+          } else if (aim.mode === 'cast_power_word_stun' && mon) {
+            this.performCastPowerWordStun(caster, mon);
+          } else if (aim.mode === 'cast_hold_monster' && mon) {
+            this.performCastHoldMonster(caster, mon);
+          } else if (aim.mode === 'cast_dispel_evil' && mon) {
+            this.performCastDispelEvil(caster, mon);
+          } else if (aim.mode === 'cast_destruction' && mon) {
+            this.performCastDestruction(caster, mon);
+          } else if (aim.mode === 'cast_power_word_kill' && mon) {
+            this.performCastPowerWordKill(caster, mon);
           }
         }
         // Alert surviving foes near the spell impact & start combat if any remain hostile!
@@ -21085,30 +24212,65 @@ export class GameController {
 
     if (
       (mode === 'cast_cure' ||
+        mode === 'cast_cure_serious' ||
+        mode === 'cast_cure_critical' ||
+        mode === 'cast_neutralize_poison' ||
+        mode === 'cast_heal' ||
+        mode === 'cast_stoneskin' ||
         mode === 'cast_prot_evil' ||
         mode === 'cast_invis' ||
         mode === 'cast_prot_missiles' ||
         mode === 'cast_striking' ||
         mode === 'cast_cure_disease' ||
+        mode === 'cast_cure_blindness' ||
         mode === 'cast_remove_curse') &&
       targetables.has(key)
     ) {
       const ally = this.getLivingParty().find((p) => p.x === tx && p.y === ty);
       if (ally) {
         if (mode === 'cast_cure') this.performCastCure(actor, ally);
+        else if (mode === 'cast_cure_serious') this.performCastCureSerious(actor, ally);
+        else if (mode === 'cast_cure_critical') this.performCastCureCritical(actor, ally);
+        else if (mode === 'cast_neutralize_poison') this.performCastNeutralizePoison(actor, ally);
+        else if (mode === 'cast_heal') this.performCastHeal(actor, ally);
+        else if (mode === 'cast_stoneskin') this.performCastStoneskin(actor, ally);
         else if (mode === 'cast_prot_evil') this.performCastProtEvil(actor, ally);
         else if (mode === 'cast_invis') this.performCastInvisibility(actor, ally);
         else if (mode === 'cast_prot_missiles') this.performCastProtNormalMissiles(actor, ally);
         else if (mode === 'cast_striking') this.performCastStriking(actor, ally);
         else if (mode === 'cast_cure_disease') this.performCastCureDisease(actor, ally);
+        else if (mode === 'cast_cure_blindness') this.performCastCureBlindness(actor, ally);
         else this.performCastRemoveCurse(actor, ally);
         return;
       }
     }
 
-    if (mode === 'cast_fireball') {
+    if ((mode === 'cast_raise_dead' || mode === 'cast_resurrection') && targetables.has(key)) {
+      if (mode === 'cast_raise_dead') this.performCastRaiseDead(actor, tx, ty);
+      else this.performCastResurrection(actor, tx, ty);
+      return;
+    }
+
+    if (mode === 'cast_dimension_door' && targetables.has(key)) {
+      this.performCastDimensionDoor(actor, tx, ty);
+      return;
+    }
+
+    if (
+      mode === 'cast_fireball' ||
+      mode === 'cast_ice_storm' ||
+      mode === 'cast_cloudkill' ||
+      mode === 'cast_flame_strike' ||
+      mode === 'cast_blade_barrier' ||
+      mode === 'cast_delayed_fireball'
+    ) {
       if (targetables.has(key)) {
-        this.performCastFireball(actor, tx, ty);
+        if (mode === 'cast_fireball') this.performCastFireball(actor, tx, ty);
+        else if (mode === 'cast_ice_storm') this.performCastIceStorm(actor, tx, ty);
+        else if (mode === 'cast_cloudkill') this.performCastCloudkill(actor, tx, ty);
+        else if (mode === 'cast_flame_strike') this.performCastFlameStrike(actor, tx, ty);
+        else if (mode === 'cast_blade_barrier') this.performCastBladeBarrier(actor, tx, ty);
+        else this.performCastDelayedFireball(actor, tx, ty);
         return;
       }
       if (
@@ -21117,15 +24279,46 @@ export class GameController {
         isWalkableTile(floor.tiles[ty]?.[tx] ?? 'wall') &&
         this.getFireballBlastTiles(floor, tx, ty).hitsAlly
       ) {
-        this.addLog('FIREBALL BLOCKED — an ally is inside the 3×3 blast radius! Aim away from your party.', 'warn');
+        this.addLog('AREA SPELL BLOCKED — an ally is inside the 3×3 blast radius! Aim away from your party.', 'warn');
         this.emit();
         return;
       }
     }
 
-    if (mode === 'cast_lightning') {
+    if (
+      (mode === 'cast_horrid_wilting' ||
+        mode === 'cast_sunburst' ||
+        mode === 'cast_meteor_swarm' ||
+        mode === 'cast_storm_of_vengeance' ||
+        mode === 'cast_silence_15' ||
+        mode === 'cast_wall_of_fire' ||
+        mode === 'cast_confusion' ||
+        mode === 'cast_insect_plague' ||
+        mode === 'cast_death_spell' ||
+        mode === 'cast_prismatic_spray' ||
+        mode === 'cast_power_word_blind' ||
+        mode === 'cast_fire_storm') &&
+      targetables.has(key)
+    ) {
+      if (mode === 'cast_horrid_wilting') this.performCastHorridWilting(actor, tx, ty);
+      else if (mode === 'cast_sunburst') this.performCastSunburst(actor, tx, ty);
+      else if (mode === 'cast_meteor_swarm') this.performCastMeteorSwarm(actor, tx, ty);
+      else if (mode === 'cast_storm_of_vengeance') this.performCastStormOfVengeance(actor, tx, ty);
+      else if (mode === 'cast_silence_15') this.performCastSilence15(actor, tx, ty);
+      else if (mode === 'cast_wall_of_fire') this.performCastWallOfFire(actor, tx, ty);
+      else if (mode === 'cast_confusion') this.performCastConfusion(actor, tx, ty);
+      else if (mode === 'cast_insect_plague') this.performCastInsectPlague(actor, tx, ty);
+      else if (mode === 'cast_death_spell') this.performCastDeathSpell(actor, tx, ty);
+      else if (mode === 'cast_prismatic_spray') this.performCastPrismaticSpray(actor, tx, ty);
+      else if (mode === 'cast_power_word_blind') this.performCastPowerWordBlind(actor, tx, ty);
+      else this.performCastFireStorm(actor, tx, ty);
+      return;
+    }
+
+    if (mode === 'cast_lightning' || mode === 'cast_cone_of_cold') {
       if (targetables.has(key)) {
-        this.performCastLightningBolt(actor, tx, ty);
+        if (mode === 'cast_lightning') this.performCastLightningBolt(actor, tx, ty);
+        else this.performCastConeOfCold(actor, tx, ty);
         return;
       }
       if (
@@ -21135,7 +24328,7 @@ export class GameController {
         isWalkableTile(floor.tiles[ty]?.[tx] ?? 'wall') &&
         this.getLightningLineTiles(floor, actor.x, actor.y, tx, ty).hitsAlly
       ) {
-        this.addLog('LIGHTNING BOLT BLOCKED — an ally stands in the bolt’s path! Aim along a clear line.', 'warn');
+        this.addLog('LINE SPELL BLOCKED — an ally stands in the beam’s path! Aim along a clear line.', 'warn');
         this.emit();
         return;
       }
@@ -21187,8 +24380,12 @@ export class GameController {
       return;
     }
 
-    // Clicking an adjacent (or underfoot) unopened chest in combat opens it using your action!
-    const clickedChest = floor.chests.find((c) => !c.opened && c.x === tx && c.y === ty);
+    // Clicking an adjacent (or underfoot) unopened chest / 2×2 hoard in combat opens it using your action!
+    const clickedChest = floor.chests.find((c) => {
+      if (c.opened) return false;
+      const sz = c.size === 2 || c.isHoard ? 2 : 1;
+      return tx >= c.x && tx < c.x + sz && ty >= c.y && ty < c.y + sz;
+    });
     if (
       clickedChest &&
       !actor.hasActed &&
@@ -21201,7 +24398,7 @@ export class GameController {
       return;
     }
 
-    const clickedMonster = floor.monsters.find((m) => m.alive && m.x === tx && m.y === ty);
+    const clickedMonster = floor.monsters.find((m) => m.alive && monsterOccupies(m, tx, ty));
     if (clickedMonster && targetables.has(key)) {
       if (mode === 'charge') {
         this.performCharge(actor, clickedMonster);
@@ -21221,6 +24418,38 @@ export class GameController {
       }
       if (mode === 'cast_continual_light') {
         this.performCastContinualLightCombat(actor, clickedMonster);
+        return;
+      }
+      if (mode === 'cast_chain_lightning') {
+        this.performCastChainLightning(actor, clickedMonster);
+        return;
+      }
+      if (mode === 'cast_disintegrate') {
+        this.performCastDisintegrate(actor, clickedMonster);
+        return;
+      }
+      if (mode === 'cast_power_word_stun') {
+        this.performCastPowerWordStun(actor, clickedMonster);
+        return;
+      }
+      if (mode === 'cast_hold_monster') {
+        this.performCastHoldMonster(actor, clickedMonster);
+        return;
+      }
+      if (mode === 'cast_dispel_evil') {
+        this.performCastDispelEvil(actor, clickedMonster);
+        return;
+      }
+      if (mode === 'cast_harm') {
+        this.performCastHarm(actor, clickedMonster);
+        return;
+      }
+      if (mode === 'cast_destruction') {
+        this.performCastDestruction(actor, clickedMonster);
+        return;
+      }
+      if (mode === 'cast_power_word_kill') {
+        this.performCastPowerWordKill(actor, clickedMonster);
         return;
       }
       if (mode === 'throw_oil') {
@@ -21297,6 +24526,7 @@ export class GameController {
       mode === 'cast_prot_missiles' ||
       mode === 'cast_striking' ||
       mode === 'cast_cure_disease' ||
+      mode === 'cast_cure_blindness' ||
       mode === 'cast_remove_curse'
     ) {
       this.addLog('Select an adjacent living ally (within 1 tile) for this spell.', 'warn');
@@ -21440,8 +24670,7 @@ export class GameController {
     const monster = floor.monsters.find(
       (m) =>
         m.alive &&
-        m.x === nx &&
-        m.y === ny &&
+        monsterOccupies(m, nx, ny) &&
         m.disposition !== 'truce' &&
         m.disposition !== 'surrendered'
     );
@@ -21450,7 +24679,11 @@ export class GameController {
       return;
     }
 
-    const chestAtTarget = floor.chests.find((c) => !c.opened && c.x === nx && c.y === ny);
+    const chestAtTarget = floor.chests.find((c) => {
+      if (c.opened) return false;
+      const sz = c.size === 2 || c.isHoard ? 2 : 1;
+      return nx >= c.x && nx < c.x + sz && ny >= c.y && ny < c.y + sz;
+    });
     if (chestAtTarget && !actor.hasActed) {
       this.tryOpenChest(floor, chestAtTarget, actor);
       this.markMemberActed(actor);
@@ -21461,7 +24694,7 @@ export class GameController {
 
     const tile = floor.tiles[ny]?.[nx];
     if (tile === 'door_closed' && !actor.hasActed) {
-      floor.tiles[ny][nx] = 'door_open';
+      this.setDoorWithDoublePair(floor, nx, ny, 'door_open');
       this.markMemberActed(actor);
       this.addLog(`${actor.name} flings open the door!`, 'normal');
       this.recomputeVisibility();
@@ -21739,13 +24972,17 @@ export class GameController {
     targetX: number,
     targetY: number,
     attackerIsParty: boolean,
-    floor: DungeonFloor | null
+    floor: DungeonFloor | null,
+    targetMonster?: MonsterEntity
   ): number {
     if (attackerIsParty) {
       let count = 0;
       for (const ally of this.getLivingParty()) {
         if (ally.id === attackerId) continue;
-        if (Math.abs(ally.x - targetX) + Math.abs(ally.y - targetY) === 1) {
+        const adj = targetMonster
+          ? monsterManhattanDist(targetMonster, ally.x, ally.y) === 1
+          : Math.abs(ally.x - targetX) + Math.abs(ally.y - targetY) === 1;
+        if (adj) {
           count += 1;
         }
       }
@@ -21756,7 +24993,7 @@ export class GameController {
     for (const m of floor.monsters) {
       if (!m.alive || m.id === attackerId || m.asleep || (m.heldRounds ?? 0) > 0) continue;
       if (m.disposition === 'truce' || m.disposition === 'surrendered') continue;
-      if (Math.abs(m.x - targetX) + Math.abs(m.y - targetY) === 1) {
+      if (monsterManhattanDist(m, targetX, targetY) === 1) {
         count += 1;
       }
     }
@@ -21770,7 +25007,7 @@ export class GameController {
   ): void {
     const floor = getCurrentFloor(this.state);
     const weapon = getMemberWeapon(actor);
-    const manhattan = Math.abs(actor.x - target.x) + Math.abs(actor.y - target.y);
+    const manhattan = monsterManhattanDist(target, actor.x, actor.y);
     const isMeleeStrike = weapon.range === 1 || manhattan === 1;
     const isCharge = Boolean(opts?.isCharge && isMeleeStrike);
     if (!isMeleeStrike && this.isPartyInDarkness()) {
@@ -21781,7 +25018,14 @@ export class GameController {
       this.emit();
       return;
     }
-    actor.facing = this.computeFacing(actor.x, actor.y, target.x, target.y, actor.facing);
+    const targetHalf = (getMonsterSize(target) - 1) / 2;
+    actor.facing = this.computeFacing(
+      actor.x,
+      actor.y,
+      Math.round(target.x + targetHalf),
+      Math.round(target.y + targetHalf),
+      actor.facing
+    );
     const holdingTorch = this.isMemberHoldingOffhandTorch(actor);
     let bonus = getMemberAttackBonus(actor, isMeleeStrike, holdingTorch);
     const starveDaysAtk = this.state.world.overworld?.starvationDays ?? 0;
@@ -21794,7 +25038,9 @@ export class GameController {
     const isRearAttack =
       isMeleeStrike &&
       manhattan === 1 &&
-      this.isAttackingFromBehind(actor.x, actor.y, target.x, target.y, target.facing);
+      getMonsterCells(target).some((c) =>
+        this.isAttackingFromBehind(actor.x, actor.y, c.x, c.y, target.facing)
+      );
     if (isRearAttack) {
       bonus += 2;
       tacticalTags.push('REAR +2');
@@ -21802,7 +25048,7 @@ export class GameController {
 
     const adjAllies =
       isMeleeStrike && manhattan === 1
-        ? this.countAdjacentAlliesAroundTarget(actor.id, target.x, target.y, true, floor)
+        ? this.countAdjacentAlliesAroundTarget(actor.id, target.x, target.y, true, floor, target)
         : 0;
     if (adjAllies > 0) {
       bonus += adjAllies;
@@ -21829,13 +25075,24 @@ export class GameController {
       tacticalTags.push(wasStealthed ? `SHADOW BACKSTAB +4 · ×${backstabMult}` : `BACKSTAB +2 · ×${backstabMult}`);
     }
     const isDragonBane = actor.weaponTrait === 'dragon_bane' || weapon.trait === 'dragon_bane';
-    if (isDragonBane && (target.kind === 'red_dragon' || target.kind === 'black_dragon')) {
+    if (
+      isDragonBane &&
+      (target.kind === 'red_dragon' ||
+        target.kind === 'adult_red_dragon' ||
+        target.kind === 'black_dragon' ||
+        target.kind === 'green_dragon')
+    ) {
       bonus += 2; // +1 weapon +2 extra = +3 vs Dragons!
     }
     if (actor.weaponTrait === 'undead_bane' && target.undead) {
       bonus += 1; // +1 sword becomes +2 vs Undead!
     }
 
+    const shAtkBonuses = actor.kind === 'hero' ? this.getStrongholdBonuses() : null;
+    if (shAtkBonuses) {
+      bonus += shAtkBonuses.atkBonus;
+      if (!isMeleeStrike) bonus += shAtkBonuses.rangedAtkBonus;
+    }
     const mastery = actor.kind === 'hero' ? getMasteryBonuses(actor) : null;
     const d20 = rollDie(20);
     const total = d20 + bonus;
@@ -21908,7 +25165,13 @@ export class GameController {
       if (isPitBane && (target.faction === 'cult' || target.faction === 'aberration' || target.kind === 'mindless_ghost')) {
         dmg += 2;
       }
-      if (isDragonBane && target.kind === 'red_dragon') {
+      if (
+        isDragonBane &&
+        (target.kind === 'red_dragon' ||
+          target.kind === 'adult_red_dragon' ||
+          target.kind === 'black_dragon' ||
+          target.kind === 'green_dragon')
+      ) {
         dmg += 2;
         resistNote += ' [DRAGONSLAYER +3!]';
       }
@@ -22060,18 +25323,20 @@ export class GameController {
               if (!m.alive || cleavedIds.has(m.id)) return false;
               if (m.disposition === 'truce' || m.disposition === 'surrendered') return false;
               // Adjacent to both the hero's swing arc and the previous slain foe (covers both side-by-side ranks & corner flankers!)
-              const nearActor =
-                Math.max(Math.abs(m.x - actor.x), Math.abs(m.y - actor.y)) <= 1;
-              const nearPrev =
-                Math.max(Math.abs(m.x - lastX), Math.abs(m.y - lastY)) <= 1;
+              const nearActor = getMonsterCells(m).some(
+                (c) => Math.max(Math.abs(c.x - actor.x), Math.abs(c.y - actor.y)) <= 1
+              );
+              const nearPrev = getMonsterCells(m).some(
+                (c) => Math.max(Math.abs(c.x - lastX), Math.abs(c.y - lastY)) <= 1
+              );
               if (!nearActor || !nearPrev) return false;
               const wouldHit =
                 m.asleep || (m.heldRounds ?? 0) > 0 || rolledCrit || (d20 !== 1 && total >= m.ac);
               return wouldHit;
             })
             .sort((a, b) => {
-              const aOrth = Math.abs(a.x - actor.x) + Math.abs(a.y - actor.y);
-              const bOrth = Math.abs(b.x - actor.x) + Math.abs(b.y - actor.y);
+              const aOrth = monsterManhattanDist(a, actor.x, actor.y);
+              const bOrth = monsterManhattanDist(b, actor.x, actor.y);
               if (aOrth !== bOrth) return aOrth - bOrth;
               return a.hp - b.hp;
             });
@@ -22153,6 +25418,11 @@ export class GameController {
       this.addLog(`SILENCED! ${actor.name} cannot speak arcane or divine words (${actor.silencedRounds} turn(s) remaining)!`, 'warn');
       return null;
     }
+    if (!canHeroCastSpell(actor, spellId)) {
+      const reason = getSpellCastBlockReason(actor, spellId);
+      if (reason) this.addLog(reason, 'warn');
+      return null;
+    }
     const slotIdx = actor.spellsRemaining.indexOf(spellId);
     if (slotIdx !== -1) {
       actor.spellsRemaining.splice(slotIdx, 1);
@@ -22164,19 +25434,10 @@ export class GameController {
       return 'scroll';
     }
     if (allowPackScroll) {
-      const spSchool = SPELLS[spellId]?.school;
-      const schoolOk =
-        spSchool === 'arcane'
-          ? actor.heroClass === 'magic-user' || actor.heroClass === 'elf'
-          : spSchool === 'divine'
-            ? actor.heroClass === 'cleric'
-            : false;
-      if (schoolOk) {
-        const packIdx = this.state.pack.findIndex((i) => i.category === 'scroll' && i.spellId === spellId);
-        if (packIdx !== -1) {
-          this.state.pack.splice(packIdx, 1);
-          return 'scroll';
-        }
+      const packIdx = this.state.pack.findIndex((i) => i.category === 'scroll' && i.spellId === spellId);
+      if (packIdx !== -1) {
+        this.state.pack.splice(packIdx, 1);
+        return 'scroll';
       }
     }
     return null;
@@ -22444,7 +25705,7 @@ export class GameController {
 
     let trapped = 0;
     for (const m of floor.monsters) {
-      if (!m.alive || Math.abs(m.x - tx) > 1 || Math.abs(m.y - ty) > 1) continue;
+      if (!m.alive || !getMonsterCells(m).some((c) => Math.abs(c.x - tx) <= 1 && Math.abs(c.y - ty) <= 1)) continue;
       m.heldRounds = Math.max(m.heldRounds ?? 0, m.boss ? 2 : 3);
       trapped += 1;
       this.spawnFloat(m.x, m.y, 'WEBBED!', '#e8f1ff');
@@ -22489,7 +25750,7 @@ export class GameController {
     const diceCount = Math.max(5, actor.level);
     const rawDmg = rollDice(diceCount, 6);
     const targets = floor.monsters.filter(
-      (m) => m.alive && blastKeys.has(`${m.x},${m.y}`)
+      (m) => m.alive && getMonsterCells(m).some((c) => blastKeys.has(`${c.x},${c.y}`))
     );
 
     const celFireMult = getCelestialAlignment(this.state.world.day)?.fireDmgMult ?? 1.0;
@@ -22533,6 +25794,1353 @@ export class GameController {
     this.emit();
   }
 
+  private performCastIceStorm(actor: PartyMember, tx: number, ty: number): void {
+    const floor = getCurrentFloor(this.state);
+    if (!floor) return;
+    const blast = this.getFireballBlastTiles(floor, tx, ty);
+    if (blast.hitsAlly) return;
+    const src = this.consumeSpellOrScroll(actor, 'ice-storm');
+    if (!src) return;
+    actor.invisible = false;
+    this.markMemberActed(actor);
+    this.state.combat.actionMode = 'move_or_attack';
+    sfx.play('magic');
+    this.spawnEffect('spell_arc', actor.x, actor.y, tx, ty, '#62e5ff', 280);
+    this.vfx.spawnArcaneImpact(tx, ty, '98, 229, 255');
+    const blastKeys = new Set(blast.tiles.map((pt) => `${pt.x},${pt.y}`));
+    const dmg = rollDice(3, 8);
+    const targets = floor.monsters.filter(
+      (m) => m.alive && getMonsterCells(m).some((c) => blastKeys.has(`${c.x},${c.y}`))
+    );
+    let slain = 0;
+    for (const m of targets) {
+      m.asleep = false;
+      this.spawnFloat(m.x, m.y, `ICE -${dmg}!`, '#62e5ff');
+      this.damageMonster(m, dmg, true, false);
+      if (!m.alive) slain += 1;
+    }
+    this.addLog(
+      `ICE STORM!! ${actor.name} calls down crushing hail (${dmg} cold dmg, no save) across ${targets.length} foe(s)${slain > 0 ? `, shattering ${slain}` : ''}!`,
+      'magic'
+    );
+    this.checkCombatEndOrAdvance();
+    this.emit();
+  }
+
+  private performCastDimensionDoor(actor: PartyMember, tx: number, ty: number): void {
+    const src = this.consumeSpellOrScroll(actor, 'dimension-door');
+    if (!src) return;
+    this.markMemberActed(actor);
+    this.state.combat.actionMode = 'move_or_attack';
+    this.vfx.spawnArcaneImpact(actor.x, actor.y, '198, 155, 255');
+    actor.x = tx;
+    actor.y = ty;
+    sfx.play('magic');
+    this.vfx.spawnHolyWave(tx, ty);
+    this.spawnFloat(tx, ty, 'BLINK!', '#c89bff');
+    this.addLog(`${actor.name} steps through a DIMENSION DOOR to (${tx}, ${ty})!`, 'magic');
+    this.recomputeVisibility();
+    this.checkCombatEndOrAdvance();
+    this.emit();
+  }
+
+  private performCastCloudkill(actor: PartyMember, tx: number, ty: number): void {
+    const floor = getCurrentFloor(this.state);
+    if (!floor) return;
+    const blast = this.getFireballBlastTiles(floor, tx, ty);
+    if (blast.hitsAlly) return;
+    const src = this.consumeSpellOrScroll(actor, 'cloudkill');
+    if (!src) return;
+    actor.invisible = false;
+    this.markMemberActed(actor);
+    this.state.combat.actionMode = 'move_or_attack';
+    sfx.play('magic');
+    this.spawnEffect('spell_arc', actor.x, actor.y, tx, ty, '#62d96b', 300);
+    const blastKeys = new Set(blast.tiles.map((pt) => `${pt.x},${pt.y}`));
+    const targets = floor.monsters.filter(
+      (m) => m.alive && getMonsterCells(m).some((c) => blastKeys.has(`${c.x},${c.y}`))
+    );
+    let slain = 0;
+    for (const m of targets) {
+      m.asleep = false;
+      if (!m.undead && m.hitDice <= 4 && rollDie(20) < 15) {
+        this.spawnFloat(m.x, m.y, 'SLAY!', '#8fff6b');
+        this.damageMonster(m, m.hp, true, false);
+        slain += 1;
+      } else {
+        const dmg = rollDice(3, 6);
+        this.spawnFloat(m.x, m.y, `GAS -${dmg}`, '#8fff6b');
+        this.damageMonster(m, dmg, true, false);
+        if (!m.alive) slain += 1;
+      }
+    }
+    floor.hazards ??= [];
+    for (const pt of blast.tiles) {
+      floor.hazards.push({ x: pt.x, y: pt.y, kind: 'gas', roundsLeft: 3 });
+    }
+    this.addLog(
+      `CLOUDKILL!! ${actor.name} unleashes a billowing toxic cloud over ${targets.length} foe(s)${slain > 0 ? `, felling ${slain}` : ''}!`,
+      'magic'
+    );
+    this.checkCombatEndOrAdvance();
+    this.emit();
+  }
+
+  private performCastConeOfCold(actor: PartyMember, tx: number, ty: number): void {
+    const floor = getCurrentFloor(this.state);
+    if (!floor) return;
+    const bolt = this.getLightningLineTiles(floor, actor.x, actor.y, tx, ty);
+    if (bolt.hitsAlly || bolt.tiles.length === 0) return;
+    const src = this.consumeSpellOrScroll(actor, 'cone-of-cold');
+    if (!src) return;
+    actor.invisible = false;
+    this.markMemberActed(actor);
+    this.state.combat.actionMode = 'move_or_attack';
+    sfx.play('magic');
+    const last = bolt.tiles[bolt.tiles.length - 1];
+    this.spawnEffect('spell_arc', actor.x, actor.y, last.x, last.y, '#9beeff', 320);
+    const lineKeys = new Set(bolt.tiles.map((pt) => `${pt.x},${pt.y}`));
+    const raw = rollDice(6, 6);
+    const targets = floor.monsters.filter(
+      (m) => m.alive && getMonsterCells(m).some((c) => lineKeys.has(`${c.x},${c.y}`))
+    );
+    let slain = 0;
+    for (const m of targets) {
+      const saved = rollDie(20) >= Math.max(6, 16 - Math.floor(m.hitDice / 2));
+      const dmg = saved ? Math.max(1, Math.floor(raw / 2)) : raw;
+      m.asleep = false;
+      this.spawnFloat(m.x, m.y, saved ? `FROST -${dmg} (½)` : `FROST -${dmg}!`, '#9beeff');
+      this.damageMonster(m, dmg, true, false);
+      if (!m.alive) slain += 1;
+    }
+    this.addLog(
+      `CONE OF COLD!! ${actor.name} blasts arctic frost (6d6 = ${raw}) through ${targets.length} foe(s)${slain > 0 ? `, freezing ${slain}` : ''}!`,
+      'magic'
+    );
+    this.checkCombatEndOrAdvance();
+    this.emit();
+  }
+
+  private performCastCureSerious(actor: PartyMember, ally: PartyMember): void {
+    const src = this.consumeSpellOrScroll(actor, 'cure-serious-wounds');
+    if (!src) return;
+    this.markMemberActed(actor);
+    this.state.combat.actionMode = 'move_or_attack';
+    const celHeal = getCelestialAlignment(this.state.world.day)?.healBonus ?? 0;
+    const heal = rollDice(2, 6) + 2 + celHeal;
+    const before = ally.hp;
+    ally.hp = Math.min(ally.maxHp, ally.hp + heal);
+    ally.paralyzedRounds = 0;
+    ally.poisoned = false;
+    sfx.play('heal');
+    this.vfx.spawnHealCrosses(ally.x, ally.y);
+    this.spawnFloat(ally.x, ally.y, `+${ally.hp - before} HP`, '#58c96b');
+    this.addLog(`${actor.name} casts CURE SERIOUS WOUNDS on ${ally.name} (+${ally.hp - before} HP)!`, 'magic');
+    this.checkCombatEndOrAdvance();
+    this.emit();
+  }
+
+  private performCastNeutralizePoison(actor: PartyMember, ally: PartyMember): void {
+    const src = this.consumeSpellOrScroll(actor, 'neutralize-poison');
+    if (!src) return;
+    this.markMemberActed(actor);
+    this.state.combat.actionMode = 'move_or_attack';
+    ally.poisoned = false;
+    ally.diseased = false;
+    const before = ally.hp;
+    ally.hp = Math.min(ally.maxHp, ally.hp + rollDie(6) + 2);
+    sfx.play('heal');
+    this.vfx.spawnHealCrosses(ally.x, ally.y);
+    this.spawnFloat(ally.x, ally.y, 'PURGED!', '#58c96b');
+    this.addLog(`${actor.name} casts NEUTRALIZE POISON on ${ally.name} (+${ally.hp - before} HP)!`, 'magic');
+    this.checkCombatEndOrAdvance();
+    this.emit();
+  }
+
+  private performCastFlameStrike(actor: PartyMember, tx: number, ty: number): void {
+    const floor = getCurrentFloor(this.state);
+    if (!floor) return;
+    const blast = this.getFireballBlastTiles(floor, tx, ty);
+    if (blast.hitsAlly) return;
+    const src = this.consumeSpellOrScroll(actor, 'flame-strike');
+    if (!src) return;
+    actor.invisible = false;
+    this.markMemberActed(actor);
+    this.state.combat.actionMode = 'move_or_attack';
+    sfx.play('fireball');
+    this.vfx.spawnHolyWave(tx, ty);
+    this.vfx.spawnFireballNova(tx, ty);
+    const blastKeys = new Set(blast.tiles.map((pt) => `${pt.x},${pt.y}`));
+    const baseDmg = rollDice(6, 6);
+    const targets = floor.monsters.filter(
+      (m) => m.alive && getMonsterCells(m).some((c) => blastKeys.has(`${c.x},${c.y}`))
+    );
+    let slain = 0;
+    for (const m of targets) {
+      const undeadBonus = m.undead || m.unholy ? rollDice(2, 6) : 0;
+      const saved = rollDie(20) >= Math.max(6, 16 - Math.floor(m.hitDice / 2));
+      const dmg = saved ? Math.max(1, Math.floor((baseDmg + undeadBonus) / 2)) : baseDmg + undeadBonus;
+      m.asleep = false;
+      if ((m.regenPerRound ?? 0) > 0) m.fireSuppressedRounds = 3;
+      this.spawnFloat(m.x, m.y, `HOLY -${dmg}!`, '#ffe98a');
+      this.damageMonster(m, dmg, true, false);
+      if (!m.alive) slain += 1;
+    }
+    this.addLog(
+      `FLAME STRIKE!! ${actor.name} calls down sacred fire across ${targets.length} foe(s)${slain > 0 ? `, smiting ${slain}` : ''}!`,
+      'gold'
+    );
+    this.checkCombatEndOrAdvance();
+    this.emit();
+  }
+
+  private performCastRaiseDead(actor: PartyMember, tx: number, ty: number): void {
+    const floor = getCurrentFloor(this.state);
+    if (!floor) return;
+    const downed = this.state.party.find((m) => m.kind === 'hero' && (!m.alive || m.unconscious) && m.x === tx && m.y === ty);
+    if (downed) {
+      const src = this.consumeSpellOrScroll(actor, 'raise-dead');
+      if (!src) return;
+      this.markMemberActed(actor);
+      this.state.combat.actionMode = 'move_or_attack';
+      downed.alive = true;
+      downed.unconscious = false;
+      downed.hp = Math.max(1, Math.ceil(downed.maxHp / 2));
+      downed.poisoned = false;
+      downed.diseased = false;
+      downed.paralyzedRounds = 0;
+      sfx.play('turn');
+      this.vfx.spawnHolyWave(downed.x, downed.y);
+      this.spawnFloat(downed.x, downed.y, 'RAISED!', '#ffe98a');
+      this.addLog(`RAISE DEAD!! ${actor.name} revives ${downed.name} in the thick of battle (${downed.hp}/${downed.maxHp} HP)!`, 'gold');
+      this.checkCombatEndOrAdvance();
+      this.emit();
+      return;
+    }
+    const undead = floor.monsters.find((m) => m.alive && (m.undead || m.unholy) && monsterOccupies(m, tx, ty));
+    if (undead) {
+      const src = this.consumeSpellOrScroll(actor, 'raise-dead');
+      if (!src) return;
+      this.markMemberActed(actor);
+      this.state.combat.actionMode = 'move_or_attack';
+      const dmg = rollDice(5, 6);
+      sfx.play('turn');
+      this.vfx.spawnHolyWave(undead.x, undead.y);
+      this.spawnFloat(undead.x, undead.y, `SMITE -${dmg}!`, '#ffe98a');
+      this.damageMonster(undead, dmg, true, false);
+      this.addLog(`REVERSED RAISE DEAD! ${actor.name} sears ${undead.name} with radiant life energy (-${dmg} dmg)!`, 'gold');
+      this.checkCombatEndOrAdvance();
+      this.emit();
+    }
+  }
+
+  // ---- Circle 6–9 Spells (BECMI Companion / Master Magic!) ----
+
+  private performCastChainLightning(actor: PartyMember, primary: MonsterEntity): void {
+    const floor = getCurrentFloor(this.state);
+    if (!floor) return;
+    const src = this.consumeSpellOrScroll(actor, 'chain-lightning');
+    if (!src) return;
+    actor.invisible = false;
+    this.markMemberActed(actor);
+    this.state.combat.actionMode = 'move_or_attack';
+    sfx.play('magic');
+    this.vfx.triggerShake(5, 220);
+    this.spawnEffect('spell_arc', actor.x, actor.y, primary.x, primary.y, '#7ce2ff', 300);
+    const primRaw = rollDice(8, 6);
+    const primSaved = rollDie(20) >= Math.max(6, 16 - Math.floor(primary.hitDice / 2));
+    const primDmg = primSaved ? Math.max(1, Math.floor(primRaw / 2)) : primRaw;
+    primary.asleep = false;
+    this.spawnFloat(primary.x, primary.y, `ZAP -${primDmg}!`, '#7ce2ff');
+    this.damageMonster(primary, primDmg, true, false);
+    let slain = primary.alive ? 0 : 1;
+
+    const chained = floor.monsters
+      .filter((m) => m.alive && m.id !== primary.id && monsterEuclidDist(m, primary.x, primary.y) <= 3.5)
+      .sort((a, b) => monsterEuclidDist(a, primary.x, primary.y) - monsterEuclidDist(b, primary.x, primary.y))
+      .slice(0, 4);
+    for (const m of chained) {
+      this.spawnEffect('spell_arc', primary.x, primary.y, m.x, m.y, '#a4ecff', 260);
+      const raw = rollDice(6, 6);
+      const saved = rollDie(20) >= Math.max(6, 16 - Math.floor(m.hitDice / 2));
+      const dmg = saved ? Math.max(1, Math.floor(raw / 2)) : raw;
+      m.asleep = false;
+      this.spawnFloat(m.x, m.y, `ARC -${dmg}!`, '#a4ecff');
+      this.damageMonster(m, dmg, true, false);
+      if (!m.alive) slain += 1;
+    }
+    this.addLog(
+      `CHAIN LIGHTNING!! ${actor.name} arcs crackling thunderbolts into ${primary.name} (-${primDmg}) and ${chained.length} nearby foe(s)${slain > 0 ? `, obliterating ${slain}` : ''}!`,
+      'magic'
+    );
+    this.checkCombatEndOrAdvance();
+    this.emit();
+  }
+
+  private performCastDisintegrate(actor: PartyMember, target: MonsterEntity): void {
+    const src = this.consumeSpellOrScroll(actor, 'disintegrate');
+    if (!src) return;
+    actor.invisible = false;
+    this.markMemberActed(actor);
+    this.state.combat.actionMode = 'move_or_attack';
+    sfx.play('magic');
+    this.vfx.triggerShake(6, 240);
+    this.spawnEffect('spell_arc', actor.x, actor.y, target.x, target.y, '#5eff8a', 320);
+    this.vfx.spawnArcaneImpact(target.x, target.y, '94, 255, 138');
+    const saved = rollDie(20) >= Math.max(6, 16 - Math.floor(target.hitDice / 2));
+    target.asleep = false;
+    if (!saved && !target.boss && target.hitDice <= 6) {
+      this.spawnFloat(target.x, target.y, 'VAPORIZED!', '#5eff8a');
+      this.damageMonster(target, target.hp, true, false);
+      this.addLog(`DISINTEGRATE!! ${actor.name} reduces ${target.name} to a heap of fine green ash!`, 'magic');
+    } else {
+      const raw = rollDice(10, 8);
+      const dmg = saved ? Math.max(1, Math.floor(raw / 2)) : raw;
+      this.spawnFloat(target.x, target.y, saved ? `ASH -${dmg} (½)` : `ASH -${dmg}!`, '#5eff8a');
+      this.damageMonster(target, dmg, true, false);
+      this.addLog(
+        `DISINTEGRATE!! ${actor.name} sears ${target.name} with an emerald beam for ${dmg} dmg${saved ? ' (saved for half)' : ''}!`,
+        'magic'
+      );
+    }
+    this.checkCombatEndOrAdvance();
+    this.emit();
+  }
+
+  private performCastHeal(actor: PartyMember, ally: PartyMember): void {
+    const src = this.consumeSpellOrScroll(actor, 'heal');
+    if (!src) return;
+    this.markMemberActed(actor);
+    this.state.combat.actionMode = 'move_or_attack';
+    const before = ally.hp;
+    ally.hp = ally.maxHp;
+    ally.poisoned = false;
+    ally.diseased = false;
+    ally.paralyzedRounds = 0;
+    ally.blindedRounds = 0;
+    ally.silencedRounds = 0;
+    this.purifyMemberCurses(ally);
+    sfx.play('heal');
+    this.vfx.spawnHolyWave(ally.x, ally.y);
+    this.vfx.spawnHealCrosses(ally.x, ally.y);
+    this.spawnFloat(ally.x, ally.y, 'FULL HEAL!', '#58c96b');
+    this.addLog(`HEAL!! ${actor.name} restores ${ally.name} to FULL HP (+${ally.hp - before}) and cures every affliction!`, 'gold');
+    this.checkCombatEndOrAdvance();
+    this.emit();
+  }
+
+  private performCastBladeBarrier(actor: PartyMember, tx: number, ty: number): void {
+    const floor = getCurrentFloor(this.state);
+    if (!floor) return;
+    const blast = this.getFireballBlastTiles(floor, tx, ty);
+    if (blast.hitsAlly) return;
+    const src = this.consumeSpellOrScroll(actor, 'blade-barrier');
+    if (!src) return;
+    actor.invisible = false;
+    this.markMemberActed(actor);
+    this.state.combat.actionMode = 'move_or_attack';
+    sfx.play('turn');
+    this.vfx.spawnHolyWave(tx, ty);
+    const blastKeys = new Set(blast.tiles.map((pt) => `${pt.x},${pt.y}`));
+    const raw = rollDice(7, 8);
+    const targets = floor.monsters.filter(
+      (m) => m.alive && getMonsterCells(m).some((c) => blastKeys.has(`${c.x},${c.y}`))
+    );
+    let slain = 0;
+    for (const m of targets) {
+      const saved = rollDie(20) >= Math.max(6, 16 - Math.floor(m.hitDice / 2));
+      const dmg = saved ? Math.max(1, Math.floor(raw / 2)) : raw;
+      m.asleep = false;
+      this.spawnFloat(m.x, m.y, `BLADES -${dmg}!`, '#ffe98a');
+      this.damageMonster(m, dmg, true, false);
+      if (!m.alive) slain += 1;
+    }
+    this.addLog(
+      `BLADE BARRIER!! ${actor.name} conjures whirling sacred steel (7d8=${raw}) shredding ${targets.length} foe(s)${slain > 0 ? `, felling ${slain}` : ''}!`,
+      'gold'
+    );
+    this.checkCombatEndOrAdvance();
+    this.emit();
+  }
+
+  private performCastDelayedFireball(actor: PartyMember, tx: number, ty: number): void {
+    const floor = getCurrentFloor(this.state);
+    if (!floor) return;
+    const blast = this.getFireballBlastTiles(floor, tx, ty);
+    if (blast.hitsAlly) return;
+    const src = this.consumeSpellOrScroll(actor, 'delayed-blast-fireball');
+    if (!src) return;
+    actor.invisible = false;
+    this.markMemberActed(actor);
+    this.state.combat.actionMode = 'move_or_attack';
+    sfx.play('fireball');
+    this.vfx.triggerShake(7, 280);
+    this.spawnEffect('spell_arc', actor.x, actor.y, tx, ty, '#ff6838', 280);
+    this.vfx.spawnFireballNova(tx, ty);
+    const blastKeys = new Set(blast.tiles.map((pt) => `${pt.x},${pt.y}`));
+    const raw = rollDice(10, 6) + 10;
+    const targets = floor.monsters.filter(
+      (m) => m.alive && getMonsterCells(m).some((c) => blastKeys.has(`${c.x},${c.y}`))
+    );
+    let slain = 0;
+    for (const m of targets) {
+      const saved = rollDie(20) >= Math.max(6, 16 - Math.floor(m.hitDice / 2));
+      const base = saved ? Math.max(1, Math.floor(raw / 2)) : raw;
+      const dmg = m.fireImmune ? 0 : m.weakFire ? base * 2 : base;
+      m.asleep = false;
+      if ((m.regenPerRound ?? 0) > 0) m.fireSuppressedRounds = 3;
+      this.spawnFloat(m.x, m.y, dmg === 0 ? 'FIRE IMMUNE' : `INFERNO -${dmg}!`, '#ff8a4c');
+      if (dmg > 0) this.damageMonster(m, dmg, true, false);
+      if (!m.alive) slain += 1;
+    }
+    this.addLog(
+      `DELAYED BLAST FIREBALL!! ${actor.name} detonates a white-hot 3×3 inferno (10d6+10=${raw}) across ${targets.length} foe(s)${slain > 0 ? `, incinerating ${slain}` : ''}!`,
+      'magic'
+    );
+    this.checkCombatEndOrAdvance();
+    this.emit();
+  }
+
+  private performCastPowerWordStun(actor: PartyMember, target: MonsterEntity): void {
+    const src = this.consumeSpellOrScroll(actor, 'power-word-stun');
+    if (!src) return;
+    actor.invisible = false;
+    this.markMemberActed(actor);
+    this.state.combat.actionMode = 'move_or_attack';
+    sfx.play('magic');
+    this.vfx.triggerShake(5, 200);
+    this.spawnEffect('spell_arc', actor.x, actor.y, target.x, target.y, '#e49bff', 260);
+    const dmg = rollDice(3, 6);
+    const rounds = target.boss ? 2 : 3;
+    target.asleep = false;
+    target.heldRounds = Math.max(target.heldRounds ?? 0, rounds);
+    this.spawnFloat(target.x, target.y, `STUNNED ${rounds}r!`, '#e49bff');
+    this.damageMonster(target, dmg, true, false);
+    this.addLog(
+      `POWER WORD STUN!! ${actor.name} speaks a syllable of pure command — ${target.name} takes ${dmg} shock dmg and is STUNNED for ${rounds} rounds (no save)!`,
+      'magic'
+    );
+    this.checkCombatEndOrAdvance();
+    this.emit();
+  }
+
+  private performCastResurrection(actor: PartyMember, tx: number, ty: number): void {
+    const floor = getCurrentFloor(this.state);
+    if (!floor) return;
+    const downed = this.state.party.find((m) => m.kind === 'hero' && (!m.alive || m.unconscious) && m.x === tx && m.y === ty);
+    if (downed) {
+      const src = this.consumeSpellOrScroll(actor, 'resurrection');
+      if (!src) return;
+      this.markMemberActed(actor);
+      this.state.combat.actionMode = 'move_or_attack';
+      downed.alive = true;
+      downed.unconscious = false;
+      downed.hp = downed.maxHp;
+      downed.poisoned = false;
+      downed.diseased = false;
+      downed.paralyzedRounds = 0;
+      downed.pitCursed = false;
+      this.purifyMemberCurses(downed);
+      sfx.play('turn');
+      this.vfx.spawnHolyWave(downed.x, downed.y);
+      this.spawnFloat(downed.x, downed.y, 'RESURRECTED!', '#ffe98a');
+      this.addLog(`RESURRECTION!! ${actor.name} restores ${downed.name} to FULL HP (${downed.hp}/${downed.maxHp}) right in combat!`, 'gold');
+      this.checkCombatEndOrAdvance();
+      this.emit();
+      return;
+    }
+    const undead = floor.monsters.find((m) => m.alive && (m.undead || m.unholy) && monsterOccupies(m, tx, ty));
+    if (undead) {
+      const src = this.consumeSpellOrScroll(actor, 'resurrection');
+      if (!src) return;
+      this.markMemberActed(actor);
+      this.state.combat.actionMode = 'move_or_attack';
+      const dmg = rollDice(8, 6);
+      sfx.play('turn');
+      this.vfx.spawnHolyWave(undead.x, undead.y);
+      this.spawnFloat(undead.x, undead.y, `SMITE -${dmg}!`, '#ffe98a');
+      this.damageMonster(undead, dmg, true, false);
+      this.addLog(`REVERSED RESURRECTION!! ${actor.name} blasts ${undead.name} with blinding life-fire (-${dmg} dmg)!`, 'gold');
+      this.checkCombatEndOrAdvance();
+      this.emit();
+    }
+  }
+
+  private performCastHolyWord(actor: PartyMember): void {
+    const floor = getCurrentFloor(this.state);
+    if (!floor) return;
+    const src = this.consumeSpellOrScroll(actor, 'holy-word');
+    if (!src) return;
+    actor.invisible = false;
+    this.markMemberActed(actor);
+    this.state.combat.actionMode = 'move_or_attack';
+    sfx.play('turn');
+    this.vfx.triggerShake(6, 260);
+    this.vfx.spawnHolyWave(actor.x, actor.y);
+    const targets = floor.monsters.filter((m) => m.alive && monsterEuclidDist(m, actor.x, actor.y) <= 4.5);
+    let slain = 0;
+    for (const m of targets) {
+      const dmg = rollDice(6, 8) + (m.undead || m.unholy ? rollDice(3, 8) : 0);
+      m.asleep = false;
+      if (!m.boss) m.heldRounds = Math.max(m.heldRounds ?? 0, 2);
+      this.spawnFloat(m.x, m.y, `HOLY -${dmg}!`, '#ffe98a');
+      this.damageMonster(m, dmg, true, false);
+      if (!m.alive) slain += 1;
+    }
+    for (const p of this.getLivingParty()) {
+      p.fleeing = false;
+      p.fearWardRounds = Math.max(p.fearWardRounds ?? 0, 99);
+    }
+    this.addLog(
+      `HOLY WORD!! ${actor.name} thunders a divine decree — striking ${targets.length} foe(s) within 4 tiles${slain > 0 ? `, vanquishing ${slain}` : ''}, stunning survivors & rallying the party!`,
+      'gold'
+    );
+    this.checkCombatEndOrAdvance();
+    this.emit();
+  }
+
+  private performCastHorridWilting(actor: PartyMember, tx: number, ty: number): void {
+    const floor = getCurrentFloor(this.state);
+    if (!floor) return;
+    const src = this.consumeSpellOrScroll(actor, 'horrid-wilting');
+    if (!src) return;
+    actor.invisible = false;
+    this.markMemberActed(actor);
+    this.state.combat.actionMode = 'move_or_attack';
+    sfx.play('magic');
+    this.vfx.triggerShake(6, 260);
+    this.spawnEffect('spell_arc', actor.x, actor.y, tx, ty, '#b66bff', 300);
+    this.vfx.spawnArcaneImpact(tx, ty, '182, 107, 255');
+    const blast = this.getAreaBlastTiles(floor, tx, ty, 1);
+    const blastKeys = new Set(blast.tiles.map((pt) => `${pt.x},${pt.y}`));
+    const raw = rollDice(12, 6);
+    const targets = floor.monsters.filter(
+      (m) => m.alive && getMonsterCells(m).some((c) => blastKeys.has(`${c.x},${c.y}`))
+    );
+    let slain = 0;
+    for (const m of targets) {
+      const saved = rollDie(20) >= Math.max(6, 16 - Math.floor(m.hitDice / 2));
+      const dmg = saved ? Math.max(1, Math.floor(raw / 2)) : raw;
+      m.asleep = false;
+      this.spawnFloat(m.x, m.y, `WILT -${dmg}!`, '#c89bff');
+      this.damageMonster(m, dmg, true, false);
+      if (!m.alive) slain += 1;
+    }
+    this.addLog(
+      `HORRID WILTING!! ${actor.name} desiccates ${targets.length} foe(s) (12d6=${raw}, allies unharmed)${slain > 0 ? `, withering ${slain}` : ''}!`,
+      'magic'
+    );
+    this.checkCombatEndOrAdvance();
+    this.emit();
+  }
+
+  private performCastMindBlank(actor: PartyMember): void {
+    const src = this.consumeSpellOrScroll(actor, 'mind-blank');
+    if (!src) return;
+    this.markMemberActed(actor);
+    this.state.combat.actionMode = 'move_or_attack';
+    for (const m of this.getLivingParty()) {
+      m.shieldBuffRounds = Math.max(m.shieldBuffRounds ?? 0, 99);
+      m.protEvilRounds = Math.max(m.protEvilRounds ?? 0, 99);
+      m.fearWardRounds = Math.max(m.fearWardRounds ?? 0, 99);
+      m.paralyzedRounds = 0;
+      m.blindedRounds = 0;
+      m.silencedRounds = 0;
+      m.laughingRounds = 0;
+      m.fleeing = false;
+    }
+    sfx.play('magic');
+    this.vfx.spawnHolyWave(actor.x, actor.y);
+    this.spawnFloat(actor.x, actor.y, 'MIND BLANK!', '#c89bff');
+    this.addLog(
+      `MIND BLANK!! ${actor.name} shields the entire party with 8th-circle wards (+4 AC, +3 Saves, paralysis & mind-control immunity)!`,
+      'magic'
+    );
+    this.checkCombatEndOrAdvance();
+    this.emit();
+  }
+
+  private performCastSunburst(actor: PartyMember, tx: number, ty: number): void {
+    const floor = getCurrentFloor(this.state);
+    if (!floor) return;
+    const src = this.consumeSpellOrScroll(actor, 'sunburst');
+    if (!src) return;
+    actor.invisible = false;
+    this.markMemberActed(actor);
+    this.state.combat.actionMode = 'move_or_attack';
+    sfx.play('turn');
+    this.vfx.triggerShake(7, 280);
+    this.vfx.spawnHolyWave(tx, ty);
+    this.vfx.spawnFireballNova(tx, ty);
+    this.state.supplies.lightSpellTurns = Math.max(this.state.supplies.lightSpellTurns ?? 0, 60);
+    this.state.supplies.torchTurnsLeft = Math.max(this.state.supplies.torchTurnsLeft, 60);
+    const blast = this.getAreaBlastTiles(floor, tx, ty, 1);
+    const blastKeys = new Set(blast.tiles.map((pt) => `${pt.x},${pt.y}`));
+    const targets = floor.monsters.filter(
+      (m) => m.alive && getMonsterCells(m).some((c) => blastKeys.has(`${c.x},${c.y}`))
+    );
+    let slain = 0;
+    for (const m of targets) {
+      const raw = m.undead || m.unholy ? rollDice(14, 6) : rollDice(10, 6);
+      const saved = rollDie(20) >= Math.max(6, 16 - Math.floor(m.hitDice / 2));
+      const dmg = saved ? Math.max(1, Math.floor(raw / 2)) : raw;
+      m.asleep = false;
+      if (!saved) m.blindedRounds = Math.max(m.blindedRounds ?? 0, 3);
+      if ((m.regenPerRound ?? 0) > 0) m.fireSuppressedRounds = 3;
+      this.spawnFloat(m.x, m.y, `SUN -${dmg}!`, '#fff29c');
+      this.damageMonster(m, dmg, true, false);
+      if (!m.alive) slain += 1;
+    }
+    this.recomputeVisibility();
+    this.addLog(
+      `SUNBURST!! ${actor.name} unleashes a blinding solar flare across ${targets.length} foe(s)${slain > 0 ? `, vaporizing ${slain}` : ''} and flooding the hall with daylight!`,
+      'gold'
+    );
+    this.checkCombatEndOrAdvance();
+    this.emit();
+  }
+
+  private performCastMassHeal(actor: PartyMember): void {
+    const src = this.consumeSpellOrScroll(actor, 'mass-heal');
+    if (!src) return;
+    this.markMemberActed(actor);
+    this.state.combat.actionMode = 'move_or_attack';
+    const healAmt = rollDice(4, 8) + 12;
+    const livingAll = this.getLivingParty();
+    for (const m of livingAll) {
+      m.hp = Math.min(m.maxHp, m.hp + healAmt);
+      m.poisoned = false;
+      m.diseased = false;
+      m.paralyzedRounds = 0;
+      m.blindedRounds = 0;
+      this.vfx.spawnHealCrosses(m.x, m.y);
+    }
+    sfx.play('heal');
+    this.vfx.spawnHolyWave(actor.x, actor.y);
+    this.spawnFloat(actor.x, actor.y, 'MASS HEAL!', '#58c96b');
+    this.addLog(`MASS HEAL!! ${actor.name} heals every living ally for +${healAmt} HP and purges all ailments!`, 'gold');
+    this.checkCombatEndOrAdvance();
+    this.emit();
+  }
+
+  private performCastMeteorSwarm(actor: PartyMember, tx: number, ty: number): void {
+    const floor = getCurrentFloor(this.state);
+    if (!floor) return;
+    const src = this.consumeSpellOrScroll(actor, 'meteor-swarm');
+    if (!src) return;
+    actor.invisible = false;
+    this.markMemberActed(actor);
+    this.state.combat.actionMode = 'move_or_attack';
+    sfx.play('fireball');
+    this.vfx.triggerShake(10, 380);
+    this.spawnEffect('spell_arc', actor.x, actor.y, tx, ty, '#ff5522', 340);
+    this.vfx.spawnFireballNova(tx, ty);
+    const blast = this.getAreaBlastTiles(floor, tx, ty, 2);
+    const blastKeys = new Set(blast.tiles.map((pt) => `${pt.x},${pt.y}`));
+    const raw = rollDice(16, 6);
+    const targets = floor.monsters.filter(
+      (m) => m.alive && getMonsterCells(m).some((c) => blastKeys.has(`${c.x},${c.y}`))
+    );
+    let slain = 0;
+    for (const m of targets) {
+      const saved = rollDie(20) >= Math.max(6, 16 - Math.floor(m.hitDice / 2));
+      const base = saved ? Math.max(1, Math.floor(raw / 2)) : raw;
+      const dmg = m.fireImmune ? Math.floor(base / 2) : m.weakFire ? Math.round(base * 1.5) : base;
+      m.asleep = false;
+      if ((m.regenPerRound ?? 0) > 0) m.fireSuppressedRounds = 4;
+      this.spawnFloat(m.x, m.y, `METEOR -${dmg}!`, '#ff6a33');
+      this.damageMonster(m, dmg, true, false);
+      if (!m.alive) slain += 1;
+    }
+    this.addLog(
+      `METEOR SWARM!! ${actor.name} rains 9th-circle blazing meteors (16d6=${raw}) across a 5×5 zone, striking ${targets.length} foe(s)${slain > 0 ? ` and annihilating ${slain}` : ''}!`,
+      'magic'
+    );
+    this.checkCombatEndOrAdvance();
+    this.emit();
+  }
+
+  private performCastTimeStop(actor: PartyMember): void {
+    const floor = getCurrentFloor(this.state);
+    if (!floor) return;
+    const src = this.consumeSpellOrScroll(actor, 'time-stop');
+    if (!src) return;
+    this.markMemberActed(actor);
+    actor.movesRemaining = actor.maxMoves;
+    actor.hasMoved = false;
+    this.state.combat.actionMode = 'move_or_attack';
+    sfx.play('magic');
+    this.vfx.triggerShake(6, 260);
+    this.vfx.spawnHolyWave(actor.x, actor.y);
+    this.spawnFloat(actor.x, actor.y, 'TIME STOP!!', '#7ce2ff');
+    const engaged = floor.monsters.filter((m) => m.alive && (m.alerted || this.visibility.visible.has(`${m.x},${m.y}`)));
+    for (const m of engaged) {
+      const rounds = m.boss ? 1 : 2;
+      m.heldRounds = Math.max(m.heldRounds ?? 0, rounds);
+      this.spawnFloat(m.x, m.y, `FROZEN ${rounds}r`, '#7ce2ff');
+    }
+    this.addLog(
+      `TIME STOP!! ${actor.name} freezes time itself — ${engaged.length} foe(s) locked in temporal stasis while ${actor.name} regains full movement!`,
+      'magic'
+    );
+    this.checkCombatEndOrAdvance();
+    this.emit();
+  }
+
+  private performCastMiracle(actor: PartyMember): void {
+    const src = this.consumeSpellOrScroll(actor, 'miracle');
+    if (!src) return;
+    this.markMemberActed(actor);
+    this.state.combat.actionMode = 'move_or_attack';
+    for (const m of this.state.party) {
+      if (m.kind === 'hero' && (!m.alive || m.unconscious)) {
+        m.alive = true;
+        m.unconscious = false;
+        m.hp = Math.max(1, Math.ceil(m.maxHp / 2));
+      } else if (m.alive) {
+        m.hp = m.maxHp;
+      }
+      if (m.alive) {
+        m.poisoned = false;
+        m.diseased = false;
+        m.paralyzedRounds = 0;
+        m.blindedRounds = 0;
+        m.silencedRounds = 0;
+        m.pitCursed = false;
+        this.purifyMemberCurses(m);
+        m.protEvilRounds = Math.max(m.protEvilRounds ?? 0, 99);
+        m.blessCombatRounds = Math.max(m.blessCombatRounds ?? 0, 99);
+        m.fearWardRounds = Math.max(m.fearWardRounds ?? 0, 99);
+        this.vfx.spawnHealCrosses(m.x, m.y);
+      }
+    }
+    sfx.play('turn');
+    this.vfx.spawnHolyWave(actor.x, actor.y);
+    this.spawnFloat(actor.x, actor.y, 'MIRACLE!!', '#ffe98a');
+    this.addLog(
+      `MIRACLE!! ${actor.name} calls upon the heavens — ALL living allies restored to FULL HP, fallen heroes revived, curses purged & divine battle blessings granted!`,
+      'gold'
+    );
+    this.checkCombatEndOrAdvance();
+    this.emit();
+  }
+
+  private performCastPrayer(actor: PartyMember): void {
+    const floor = getCurrentFloor(this.state);
+    const src = this.consumeSpellOrScroll(actor, 'prayer');
+    if (!src) return;
+    if (this.state.combat.active) {
+      this.markMemberActed(actor);
+      this.state.combat.actionMode = 'move_or_attack';
+    }
+    for (const p of this.getLivingParty()) {
+      p.blessCombatRounds = Math.max(p.blessCombatRounds ?? 0, 99);
+      p.protEvilRounds = Math.max(p.protEvilRounds ?? 0, 99);
+      p.fleeing = false;
+    }
+    let seared = 0;
+    if (floor) {
+      for (const m of floor.monsters) {
+        if (!m.alive || (!m.undead && !m.unholy)) continue;
+        if (Math.hypot(m.x - actor.x, m.y - actor.y) <= 5.5 && this.visibility.visible.has(`${m.x},${m.y}`)) {
+          const dmg = rollDie(6);
+          this.spawnFloat(m.x, m.y, `HYMN -${dmg}`, '#ffe98a');
+          this.damageMonster(m, dmg, true, false);
+          seared += 1;
+        }
+      }
+    }
+    sfx.play('turn');
+    this.vfx.spawnHolyWave(actor.x, actor.y);
+    this.spawnFloat(actor.x, actor.y, 'PRAYER!', '#ffe98a');
+    this.addLog(
+      `PRAYER!! ${actor.name} chants a Circle 3 war-hymn (+1 ATK, +2 AC & +2 Saves for the entire party${seared > 0 ? `, searing ${seared} nearby undead` : ''})!`,
+      'gold'
+    );
+    if (this.state.combat.active) this.checkCombatEndOrAdvance();
+    this.emit();
+  }
+
+  private performCastCureBlindness(actor: PartyMember, ally: PartyMember): void {
+    const src = this.consumeSpellOrScroll(actor, 'cure-blindness');
+    if (!src) return;
+    this.markMemberActed(actor);
+    this.state.combat.actionMode = 'move_or_attack';
+    const before = ally.hp;
+    ally.hp = Math.min(ally.maxHp, ally.hp + rollDice(2, 6));
+    ally.blindedRounds = 0;
+    ally.silencedRounds = 0;
+    ally.stenchedRounds = 0;
+    ally.paralyzedRounds = 0;
+    sfx.play('heal');
+    this.vfx.spawnHealCrosses(ally.x, ally.y);
+    this.spawnFloat(ally.x, ally.y, 'SIGHT RESTORED!', '#58c96b');
+    this.addLog(
+      `${actor.name} casts CURE BLINDNESS on ${ally.name} — restored senses & +${ally.hp - before} HP!`,
+      'magic'
+    );
+    this.checkCombatEndOrAdvance();
+    this.emit();
+  }
+
+  private performCastSilence15(actor: PartyMember, tx: number, ty: number): void {
+    const floor = getCurrentFloor(this.state);
+    if (!floor) return;
+    const src = this.consumeSpellOrScroll(actor, 'silence-15');
+    if (!src) return;
+    actor.invisible = false;
+    this.markMemberActed(actor);
+    this.state.combat.actionMode = 'move_or_attack';
+    sfx.play('magic');
+    this.spawnEffect('spell_arc', actor.x, actor.y, tx, ty, '#9ab5ff', 260);
+    const blast = this.getAreaBlastTiles(floor, tx, ty, 1);
+    const keys = new Set(blast.tiles.map((pt) => `${pt.x},${pt.y}`));
+    const targets = floor.monsters.filter(
+      (m) => m.alive && getMonsterCells(m).some((c) => keys.has(`${c.x},${c.y}`))
+    );
+    let hushed = 0;
+    for (const m of targets) {
+      const saved = rollDie(20) >= Math.max(6, 16 - Math.floor(m.hitDice / 2));
+      if (!saved) {
+        m.heldRounds = Math.max(m.heldRounds ?? 0, m.boss ? 1 : 2);
+        m.blindedRounds = Math.max(m.blindedRounds ?? 0, 3);
+        this.spawnFloat(m.x, m.y, 'SILENCED!', '#9ab5ff');
+        hushed += 1;
+      } else {
+        this.spawnFloat(m.x, m.y, 'SAVED', '#9aa7b8');
+      }
+    }
+    this.addLog(
+      `SILENCE 15’!! ${actor.name} blankets a 3×3 zone in absolute silence — stifling ${hushed}/${targets.length} foe(s)!`,
+      'magic'
+    );
+    this.checkCombatEndOrAdvance();
+    this.emit();
+  }
+
+  private performCastResistFire(actor: PartyMember): void {
+    const src = this.consumeSpellOrScroll(actor, 'resist-fire', true);
+    if (!src) return;
+    if (this.state.combat.active) {
+      this.markMemberActed(actor);
+      this.state.combat.actionMode = 'move_or_attack';
+    }
+    for (const p of this.getLivingParty()) {
+      p.protEvilRounds = Math.max(p.protEvilRounds ?? 0, 99);
+      p.fearWardRounds = Math.max(p.fearWardRounds ?? 0, 99);
+    }
+    sfx.play('magic');
+    this.vfx.spawnHolyWave(actor.x, actor.y);
+    this.spawnFloat(actor.x, actor.y, 'RESIST FIRE!', '#ff9447');
+    this.addLog(`RESIST FIRE! ${actor.name} shields the entire party against flames & dragon breath (+2 AC, +3 Saves)!`, 'magic');
+    if (this.state.combat.active) this.checkCombatEndOrAdvance();
+    this.emit();
+  }
+
+  private performCastWallOfFire(actor: PartyMember, tx: number, ty: number): void {
+    const floor = getCurrentFloor(this.state);
+    if (!floor) return;
+    const src = this.consumeSpellOrScroll(actor, 'wall-of-fire');
+    if (!src) return;
+    actor.invisible = false;
+    this.markMemberActed(actor);
+    this.state.combat.actionMode = 'move_or_attack';
+    sfx.play('fireball');
+    this.vfx.spawnFireballNova(tx, ty);
+    const blast = this.getAreaBlastTiles(floor, tx, ty, 1);
+    const keys = new Set(blast.tiles.map((pt) => `${pt.x},${pt.y}`));
+    floor.hazards ??= [];
+    for (const pt of blast.tiles) {
+      floor.hazards.push({ x: pt.x, y: pt.y, kind: 'fire', roundsLeft: 4 });
+    }
+    const targets = floor.monsters.filter(
+      (m) => m.alive && getMonsterCells(m).some((c) => keys.has(`${c.x},${c.y}`))
+    );
+    let slain = 0;
+    for (const m of targets) {
+      const base = rollDice(4, 6) + (m.undead ? rollDice(2, 6) : 0);
+      const dmg = m.fireImmune ? 0 : m.weakFire ? base * 2 : base;
+      m.asleep = false;
+      if ((m.regenPerRound ?? 0) > 0) m.fireSuppressedRounds = 4;
+      this.spawnFloat(m.x, m.y, dmg === 0 ? 'FIRE IMMUNE' : `WALL -${dmg}!`, '#ff8a4c');
+      if (dmg > 0) this.damageMonster(m, dmg, true, false);
+      if (!m.alive) slain += 1;
+    }
+    this.addLog(
+      `WALL OF FIRE!! ${actor.name} raises a roaring 3×3 flame curtain scorching ${targets.length} foe(s)${slain > 0 ? `, burning ${slain} to ash` : ''} (lingers 4r)!`,
+      'magic'
+    );
+    this.checkCombatEndOrAdvance();
+    this.emit();
+  }
+
+  private performCastConfusion(actor: PartyMember, tx: number, ty: number): void {
+    const floor = getCurrentFloor(this.state);
+    if (!floor) return;
+    const src = this.consumeSpellOrScroll(actor, 'confusion');
+    if (!src) return;
+    actor.invisible = false;
+    this.markMemberActed(actor);
+    this.state.combat.actionMode = 'move_or_attack';
+    sfx.play('magic');
+    this.spawnEffect('spell_arc', actor.x, actor.y, tx, ty, '#e49bff', 280);
+    const blast = this.getAreaBlastTiles(floor, tx, ty, 1);
+    const keys = new Set(blast.tiles.map((pt) => `${pt.x},${pt.y}`));
+    const targets = floor.monsters.filter(
+      (m) => m.alive && !m.undead && getMonsterCells(m).some((c) => keys.has(`${c.x},${c.y}`))
+    );
+    let affected = 0;
+    for (const m of targets) {
+      const saved = rollDie(20) >= Math.max(6, 16 - Math.floor(m.hitDice / 2));
+      if (!saved) {
+        affected += 1;
+        if (rollDie(2) === 1 || m.boss) {
+          m.heldRounds = Math.max(m.heldRounds ?? 0, m.boss ? 1 : 2);
+          this.spawnFloat(m.x, m.y, 'CONFUSED!', '#e49bff');
+        } else {
+          m.fleeing = true;
+          this.spawnFloat(m.x, m.y, 'PANICKED!', '#e49bff');
+        }
+      } else {
+        this.spawnFloat(m.x, m.y, 'SAVED', '#9aa7b8');
+      }
+    }
+    this.addLog(`CONFUSION!! ${actor.name} scrambles the minds of ${affected}/${targets.length} living foe(s)!`, 'magic');
+    this.checkCombatEndOrAdvance();
+    this.emit();
+  }
+
+  private performCastHoldMonster(actor: PartyMember, target: MonsterEntity): void {
+    const src = this.consumeSpellOrScroll(actor, 'hold-monster');
+    if (!src) return;
+    actor.invisible = false;
+    this.markMemberActed(actor);
+    this.state.combat.actionMode = 'move_or_attack';
+    sfx.play('magic');
+    this.spawnEffect('spell_arc', actor.x, actor.y, target.x, target.y, '#c89bff', 260);
+    const saved = rollDie(20) >= Math.max(6, 16 - Math.floor(target.hitDice / 2));
+    if (saved) {
+      this.spawnFloat(target.x, target.y, 'SAVED', '#9aa7b8');
+      this.addLog(`${actor.name} casts HOLD MONSTER on ${target.name} — it resists!`, 'warn');
+    } else {
+      const rounds = target.boss ? 2 : 3;
+      target.heldRounds = Math.max(target.heldRounds ?? 0, rounds);
+      this.spawnFloat(target.x, target.y, `HELD ${rounds}r!`, '#c89bff');
+      this.addLog(`HOLD MONSTER!! ${actor.name} freezes ${target.name} solid for ${rounds} rounds!`, 'magic');
+    }
+    this.checkCombatEndOrAdvance();
+    this.emit();
+  }
+
+  private performCastStoneskin(actor: PartyMember, ally: PartyMember): void {
+    const src = this.consumeSpellOrScroll(actor, 'stoneskin', true);
+    if (!src) return;
+    if (this.state.combat.active) {
+      this.markMemberActed(actor);
+      this.state.combat.actionMode = 'move_or_attack';
+    }
+    ally.shieldBuffRounds = Math.max(ally.shieldBuffRounds ?? 0, 99);
+    ally.mirrorImages = Math.max(ally.mirrorImages ?? 0, 4);
+    sfx.play('magic');
+    this.vfx.spawnArcaneImpact(ally.x, ally.y, '180, 195, 220');
+    this.spawnFloat(ally.x, ally.y, 'STONESKIN!', '#c8d6eb');
+    this.addLog(`STONESKIN!! ${actor.name} turns ${ally.name}’s flesh to living granite (+4 AC & 4 strike-absorbing stone wards)!`, 'magic');
+    if (this.state.combat.active) this.checkCombatEndOrAdvance();
+    this.emit();
+  }
+
+  private performCastProtEvil10(actor: PartyMember): void {
+    const src = this.consumeSpellOrScroll(actor, 'prot-evil-10', true);
+    if (!src) return;
+    if (this.state.combat.active) {
+      this.markMemberActed(actor);
+      this.state.combat.actionMode = 'move_or_attack';
+    }
+    for (const p of this.getLivingParty()) {
+      p.protEvilRounds = Math.max(p.protEvilRounds ?? 0, 99);
+    }
+    sfx.play('turn');
+    this.vfx.spawnHolyWave(actor.x, actor.y);
+    this.spawnFloat(actor.x, actor.y, 'WARD 10’!', '#ffe98a');
+    this.addLog(`PROTECTION FROM EVIL 10’! ${actor.name} wards the entire company (+2 AC, +1 Saves & paralysis immunity)!`, 'gold');
+    if (this.state.combat.active) this.checkCombatEndOrAdvance();
+    this.emit();
+  }
+
+  private performCastCureCritical(actor: PartyMember, ally: PartyMember): void {
+    const src = this.consumeSpellOrScroll(actor, 'cure-critical-wounds', true);
+    if (!src) return;
+    if (this.state.combat.active) {
+      this.markMemberActed(actor);
+      this.state.combat.actionMode = 'move_or_attack';
+    }
+    const celHeal = getCelestialAlignment(this.state.world.day)?.healBonus ?? 0;
+    const heal = rollDice(3, 6) + 3 + celHeal;
+    const before = ally.hp;
+    ally.hp = Math.min(ally.maxHp, ally.hp + heal);
+    ally.poisoned = false;
+    ally.paralyzedRounds = 0;
+    ally.blindedRounds = 0;
+    sfx.play('heal');
+    this.vfx.spawnHealCrosses(ally.x, ally.y);
+    this.spawnFloat(ally.x, ally.y, `+${ally.hp - before} HP`, '#58c96b');
+    this.addLog(`${actor.name} casts CURE CRITICAL WOUNDS on ${ally.name} (+${ally.hp - before} HP & purged ailments)!`, 'magic');
+    if (this.state.combat.active) this.checkCombatEndOrAdvance();
+    this.emit();
+  }
+
+  private performCastDispelEvil(actor: PartyMember, target: MonsterEntity): void {
+    const src = this.consumeSpellOrScroll(actor, 'dispel-evil');
+    if (!src) return;
+    actor.invisible = false;
+    this.markMemberActed(actor);
+    this.state.combat.actionMode = 'move_or_attack';
+    sfx.play('turn');
+    this.vfx.spawnHolyWave(target.x, target.y);
+    const dmg = target.undead || target.unholy ? rollDice(7, 6) : rollDice(4, 6);
+    const stun = target.boss ? 1 : 2;
+    target.asleep = false;
+    target.heldRounds = Math.max(target.heldRounds ?? 0, stun);
+    this.spawnFloat(target.x, target.y, `BANISH -${dmg}!`, '#ffe98a');
+    this.damageMonster(target, dmg, true, false);
+    this.addLog(
+      `DISPEL EVIL!! ${actor.name} blasts ${target.name} with sacred banishment (-${dmg} dmg, staggered ${stun}r)!`,
+      'gold'
+    );
+    this.checkCombatEndOrAdvance();
+    this.emit();
+  }
+
+  private performCastInsectPlague(actor: PartyMember, tx: number, ty: number): void {
+    const floor = getCurrentFloor(this.state);
+    if (!floor) return;
+    const src = this.consumeSpellOrScroll(actor, 'insect-plague');
+    if (!src) return;
+    actor.invisible = false;
+    this.markMemberActed(actor);
+    this.state.combat.actionMode = 'move_or_attack';
+    sfx.play('magic');
+    this.spawnEffect('spell_arc', actor.x, actor.y, tx, ty, '#c9b355', 300);
+    const blast = this.getAreaBlastTiles(floor, tx, ty, 1);
+    const keys = new Set(blast.tiles.map((pt) => `${pt.x},${pt.y}`));
+    floor.hazards ??= [];
+    for (const pt of blast.tiles) {
+      floor.hazards.push({ x: pt.x, y: pt.y, kind: 'gas', roundsLeft: 3 });
+    }
+    const targets = floor.monsters.filter(
+      (m) => m.alive && getMonsterCells(m).some((c) => keys.has(`${c.x},${c.y}`))
+    );
+    let slain = 0;
+    for (const m of targets) {
+      const dmg = rollDice(4, 6);
+      m.asleep = false;
+      if (!m.boss && !m.undead) m.blindedRounds = Math.max(m.blindedRounds ?? 0, 2);
+      this.spawnFloat(m.x, m.y, `SWARM -${dmg}`, '#d9c566');
+      this.damageMonster(m, dmg, true, false);
+      if (!m.alive) slain += 1;
+    }
+    this.addLog(
+      `INSECT PLAGUE!! ${actor.name} unleashes a chittering locust swarm across ${targets.length} foe(s)${slain > 0 ? `, devouring ${slain}` : ''}!`,
+      'gold'
+    );
+    this.checkCombatEndOrAdvance();
+    this.emit();
+  }
+
+  private performCastDeathSpell(actor: PartyMember, tx: number, ty: number): void {
+    const floor = getCurrentFloor(this.state);
+    if (!floor) return;
+    const src = this.consumeSpellOrScroll(actor, 'death-spell');
+    if (!src) return;
+    actor.invisible = false;
+    this.markMemberActed(actor);
+    this.state.combat.actionMode = 'move_or_attack';
+    sfx.play('magic');
+    this.vfx.triggerShake(7, 260);
+    this.vfx.spawnArcaneImpact(tx, ty, '165, 92, 255');
+    const blast = this.getAreaBlastTiles(floor, tx, ty, 1);
+    const keys = new Set(blast.tiles.map((pt) => `${pt.x},${pt.y}`));
+    const targets = floor.monsters.filter(
+      (m) => m.alive && getMonsterCells(m).some((c) => keys.has(`${c.x},${c.y}`))
+    );
+    let slain = 0;
+    for (const m of targets) {
+      const saved = rollDie(20) >= Math.max(6, 16 - Math.floor(m.hitDice / 2));
+      m.asleep = false;
+      if (!saved && !m.boss && !m.undead && m.hitDice <= 7) {
+        this.spawnFloat(m.x, m.y, 'SLAIN!', '#c89bff');
+        this.damageMonster(m, m.hp, true, false);
+        slain += 1;
+      } else {
+        const dmg = rollDice(6, 6);
+        this.spawnFloat(m.x, m.y, `DEATH -${dmg}`, '#c89bff');
+        this.damageMonster(m, dmg, true, false);
+        if (!m.alive) slain += 1;
+      }
+    }
+    this.addLog(
+      `DEATH SPELL!! ${actor.name} sweeps a Circle 6 wave of doom across ${targets.length} foe(s), snuffing out ${slain}!`,
+      'magic'
+    );
+    this.checkCombatEndOrAdvance();
+    this.emit();
+  }
+
+  private performCastHarm(actor: PartyMember, target: MonsterEntity): void {
+    const src = this.consumeSpellOrScroll(actor, 'harm');
+    if (!src) return;
+    actor.invisible = false;
+    this.markMemberActed(actor);
+    this.state.combat.actionMode = 'move_or_attack';
+    sfx.play('turn');
+    this.vfx.triggerShake(6, 220);
+    this.vfx.spawnArcaneImpact(target.x, target.y, '220, 75, 115');
+    const saved = rollDie(20) >= Math.max(6, 16 - Math.floor(target.hitDice / 2));
+    let dmg: number;
+    if (!saved && !target.boss && !target.undead) {
+      dmg = Math.max(1, target.hp - rollDie(4));
+    } else {
+      const raw = rollDice(10, 6);
+      dmg = saved ? Math.max(1, Math.floor(raw / 2)) : raw;
+    }
+    this.spawnFloat(target.x, target.y, `HARM -${dmg}!`, '#ff5c7a');
+    this.damageMonster(target, dmg, true, false);
+    this.addLog(`HARM!! ${actor.name} channels reversed life energy into ${target.name} for ${dmg} dmg!`, 'gold');
+    this.checkCombatEndOrAdvance();
+    this.emit();
+  }
+
+  private performCastPrismaticSpray(actor: PartyMember, tx: number, ty: number): void {
+    const floor = getCurrentFloor(this.state);
+    if (!floor) return;
+    const src = this.consumeSpellOrScroll(actor, 'prismatic-spray');
+    if (!src) return;
+    actor.invisible = false;
+    this.markMemberActed(actor);
+    this.state.combat.actionMode = 'move_or_attack';
+    sfx.play('magic');
+    this.vfx.triggerShake(7, 280);
+    this.vfx.spawnHolyWave(tx, ty);
+    this.vfx.spawnArcaneImpact(tx, ty, '255, 140, 235');
+    const blast = this.getAreaBlastTiles(floor, tx, ty, 1);
+    const keys = new Set(blast.tiles.map((pt) => `${pt.x},${pt.y}`));
+    const targets = floor.monsters.filter(
+      (m) => m.alive && getMonsterCells(m).some((c) => keys.has(`${c.x},${c.y}`))
+    );
+    let slain = 0;
+    for (const m of targets) {
+      const dmg = rollDice(8, 8);
+      const ray = rollDie(3);
+      m.asleep = false;
+      if (ray === 1) m.blindedRounds = Math.max(m.blindedRounds ?? 0, 3);
+      else if (ray === 2 && !m.boss) m.heldRounds = Math.max(m.heldRounds ?? 0, 2);
+      else if ((m.regenPerRound ?? 0) > 0) m.fireSuppressedRounds = 3;
+      this.spawnFloat(m.x, m.y, `PRISM -${dmg}!`, '#ff9ef0');
+      this.damageMonster(m, dmg, true, false);
+      if (!m.alive) slain += 1;
+    }
+    this.addLog(
+      `PRISMATIC SPRAY!! ${actor.name} unleashes seven shimmering rays across ${targets.length} foe(s)${slain > 0 ? `, shattering ${slain}` : ''}!`,
+      'magic'
+    );
+    this.checkCombatEndOrAdvance();
+    this.emit();
+  }
+
+  private performCastDestruction(actor: PartyMember, target: MonsterEntity): void {
+    const src = this.consumeSpellOrScroll(actor, 'destruction');
+    if (!src) return;
+    actor.invisible = false;
+    this.markMemberActed(actor);
+    this.state.combat.actionMode = 'move_or_attack';
+    sfx.play('turn');
+    this.vfx.triggerShake(7, 260);
+    this.vfx.spawnHolyWave(target.x, target.y);
+    const saved = rollDie(20) >= Math.max(6, 16 - Math.floor(target.hitDice / 2));
+    if (!saved && !target.boss && target.hitDice <= 8) {
+      this.spawnFloat(target.x, target.y, 'OBLITERATED!', '#ffe98a');
+      this.damageMonster(target, target.hp, true, false);
+      this.addLog(`DESTRUCTION!! ${actor.name} reduces ${target.name} to consecrated ash!`, 'gold');
+    } else {
+      const raw = rollDice(12, 6) + (target.undead || target.unholy ? rollDice(3, 6) : 0);
+      const dmg = saved ? Math.max(1, Math.floor(raw / 2)) : raw;
+      this.spawnFloat(target.x, target.y, `SMITE -${dmg}!`, '#ffe98a');
+      this.damageMonster(target, dmg, true, false);
+      this.addLog(`DESTRUCTION!! ${actor.name} sears ${target.name} for ${dmg} sacred dmg!`, 'gold');
+    }
+    this.checkCombatEndOrAdvance();
+    this.emit();
+  }
+
+  private performCastPowerWordBlind(actor: PartyMember, tx: number, ty: number): void {
+    const floor = getCurrentFloor(this.state);
+    if (!floor) return;
+    const src = this.consumeSpellOrScroll(actor, 'power-word-blind');
+    if (!src) return;
+    actor.invisible = false;
+    this.markMemberActed(actor);
+    this.state.combat.actionMode = 'move_or_attack';
+    sfx.play('magic');
+    this.vfx.triggerShake(6, 220);
+    this.vfx.spawnArcaneImpact(tx, ty, '230, 175, 255');
+    const blast = this.getAreaBlastTiles(floor, tx, ty, 1);
+    const keys = new Set(blast.tiles.map((pt) => `${pt.x},${pt.y}`));
+    const targets = floor.monsters.filter(
+      (m) => m.alive && getMonsterCells(m).some((c) => keys.has(`${c.x},${c.y}`))
+    );
+    for (const m of targets) {
+      const dmg = rollDice(4, 6);
+      m.asleep = false;
+      m.blindedRounds = Math.max(m.blindedRounds ?? 0, 4);
+      this.spawnFloat(m.x, m.y, 'BLIND 4r!', '#e49bff');
+      this.damageMonster(m, dmg, true, false);
+    }
+    this.addLog(`POWER WORD BLIND!! ${actor.name} strikes ${targets.length} foe(s) stone-blind for 4 rounds (no save)!`, 'magic');
+    this.checkCombatEndOrAdvance();
+    this.emit();
+  }
+
+  private performCastFireStorm(actor: PartyMember, tx: number, ty: number): void {
+    const floor = getCurrentFloor(this.state);
+    if (!floor) return;
+    const src = this.consumeSpellOrScroll(actor, 'fire-storm');
+    if (!src) return;
+    actor.invisible = false;
+    this.markMemberActed(actor);
+    this.state.combat.actionMode = 'move_or_attack';
+    sfx.play('fireball');
+    this.vfx.triggerShake(9, 320);
+    this.vfx.spawnFireballNova(tx, ty);
+    this.vfx.spawnHolyWave(tx, ty);
+    const blast = this.getAreaBlastTiles(floor, tx, ty, 2);
+    const keys = new Set(blast.tiles.map((pt) => `${pt.x},${pt.y}`));
+    floor.hazards ??= [];
+    for (const pt of blast.tiles) {
+      floor.hazards.push({ x: pt.x, y: pt.y, kind: 'fire', roundsLeft: 2 });
+    }
+    const raw = rollDice(12, 6);
+    const targets = floor.monsters.filter(
+      (m) => m.alive && getMonsterCells(m).some((c) => keys.has(`${c.x},${c.y}`))
+    );
+    let slain = 0;
+    for (const m of targets) {
+      const saved = rollDie(20) >= Math.max(6, 16 - Math.floor(m.hitDice / 2));
+      const base = saved ? Math.max(1, Math.floor(raw / 2)) : raw;
+      const dmg = m.fireImmune ? Math.floor(base / 2) : m.weakFire ? Math.round(base * 1.5) : base;
+      m.asleep = false;
+      if ((m.regenPerRound ?? 0) > 0) m.fireSuppressedRounds = 4;
+      this.spawnFloat(m.x, m.y, `FLAME -${dmg}!`, '#ff8a4c');
+      this.damageMonster(m, dmg, true, false);
+      if (!m.alive) slain += 1;
+    }
+    this.addLog(
+      `FIRE STORM!! ${actor.name} calls a 5×5 sacred inferno (12d6=${raw}) across ${targets.length} foe(s)${slain > 0 ? `, incinerating ${slain}` : ''}!`,
+      'gold'
+    );
+    this.checkCombatEndOrAdvance();
+    this.emit();
+  }
+
+  private performCastPowerWordKill(actor: PartyMember, target: MonsterEntity): void {
+    const src = this.consumeSpellOrScroll(actor, 'power-word-kill');
+    if (!src) return;
+    actor.invisible = false;
+    this.markMemberActed(actor);
+    this.state.combat.actionMode = 'move_or_attack';
+    sfx.play('magic');
+    this.vfx.triggerShake(9, 320);
+    this.spawnEffect('spell_arc', actor.x, actor.y, target.x, target.y, '#ff3b6b', 340);
+    this.vfx.spawnArcaneImpact(target.x, target.y, '255, 59, 107');
+    if (target.hp <= 60) {
+      this.spawnFloat(target.x, target.y, 'DEATH WORD!!', '#ff3b6b');
+      this.damageMonster(target, target.hp, true, false);
+      this.addLog(`POWER WORD KILL!! ${actor.name} speaks the 9th-circle Word of Death — ${target.name} drops lifeless on the spot!`, 'magic');
+    } else {
+      const dmg = rollDice(14, 8);
+      this.spawnFloat(target.x, target.y, `KILL -${dmg}!`, '#ff3b6b');
+      this.damageMonster(target, dmg, true, false);
+      this.addLog(`POWER WORD KILL!! ${actor.name} hammers ${target.name} with lethal force (-${dmg} dmg, no save)!`, 'magic');
+    }
+    this.checkCombatEndOrAdvance();
+    this.emit();
+  }
+
+  private performCastTrueResurrection(actor: PartyMember): void {
+    const src = this.consumeSpellOrScroll(actor, 'true-resurrection', true);
+    if (!src) return;
+    if (this.state.combat.active) {
+      this.markMemberActed(actor);
+      this.state.combat.actionMode = 'move_or_attack';
+    }
+    const bonusHeal = rollDice(4, 8);
+    let revived = 0;
+    for (const m of this.state.party) {
+      if (m.kind === 'hero' && (!m.alive || m.unconscious)) {
+        m.alive = true;
+        m.unconscious = false;
+        m.hp = m.maxHp;
+        revived += 1;
+      } else if (m.alive) {
+        m.hp = Math.min(m.maxHp, m.hp + bonusHeal);
+      }
+      if (m.alive) {
+        m.poisoned = false;
+        m.diseased = false;
+        m.paralyzedRounds = 0;
+        m.blindedRounds = 0;
+        m.silencedRounds = 0;
+        m.pitCursed = false;
+        this.purifyMemberCurses(m);
+        this.vfx.spawnHealCrosses(m.x, m.y);
+      }
+    }
+    sfx.play('turn');
+    this.vfx.spawnHolyWave(actor.x, actor.y);
+    this.spawnFloat(actor.x, actor.y, 'TRUE RESURRECTION!!', '#ffe98a');
+    this.addLog(
+      `TRUE RESURRECTION!! ${actor.name} invokes 9th-circle renewal — ${revived > 0 ? `revived ${revived} fallen hero(es) to FULL HP, ` : ''}purged every curse & healed all living allies (+${bonusHeal} HP)!`,
+      'gold'
+    );
+    if (this.state.combat.active) this.checkCombatEndOrAdvance();
+    this.emit();
+  }
+
+  private performCastStormOfVengeance(actor: PartyMember, tx: number, ty: number): void {
+    const floor = getCurrentFloor(this.state);
+    if (!floor) return;
+    const src = this.consumeSpellOrScroll(actor, 'storm-of-vengeance');
+    if (!src) return;
+    actor.invisible = false;
+    this.markMemberActed(actor);
+    this.state.combat.actionMode = 'move_or_attack';
+    sfx.play('turn');
+    this.vfx.triggerShake(9, 340);
+    this.vfx.spawnHolyWave(tx, ty);
+    this.vfx.spawnArcaneImpact(tx, ty, '124, 226, 255');
+    const blast = this.getAreaBlastTiles(floor, tx, ty, 2);
+    const blastKeys = new Set(blast.tiles.map((pt) => `${pt.x},${pt.y}`));
+    const targets = floor.monsters.filter(
+      (m) => m.alive && getMonsterCells(m).some((c) => blastKeys.has(`${c.x},${c.y}`))
+    );
+    let slain = 0;
+    for (const m of targets) {
+      const raw = rollDice(14, 6) + (m.undead || m.unholy ? rollDice(4, 6) : 0);
+      const saved = rollDie(20) >= Math.max(6, 16 - Math.floor(m.hitDice / 2));
+      const dmg = saved ? Math.max(1, Math.floor(raw / 2)) : raw;
+      m.asleep = false;
+      if (!m.boss && !saved) m.heldRounds = Math.max(m.heldRounds ?? 0, 1);
+      this.spawnFloat(m.x, m.y, `STORM -${dmg}!`, '#7ce2ff');
+      this.damageMonster(m, dmg, true, false);
+      if (!m.alive) slain += 1;
+    }
+    this.addLog(
+      `STORM OF VENGEANCE!! ${actor.name} unleashes a 9th-circle divine tempest across a 5×5 zone, hammering ${targets.length} foe(s)${slain > 0 ? ` and smiting ${slain}` : ''}!`,
+      'gold'
+    );
+    this.checkCombatEndOrAdvance();
+    this.emit();
+  }
+
   private performCastLightningBolt(actor: PartyMember, tx: number, ty: number): void {
     const floor = getCurrentFloor(this.state);
     if (!floor) return;
@@ -22559,7 +27167,7 @@ export class GameController {
     const diceCount = Math.max(5, actor.level);
     const rawDmg = rollDice(diceCount, 6);
     const targets = floor.monsters.filter(
-      (m) => m.alive && lineKeys.has(`${m.x},${m.y}`)
+      (m) => m.alive && getMonsterCells(m).some((c) => lineKeys.has(`${c.x},${c.y}`))
     );
 
     const celFireMult = getCelestialAlignment(this.state.world.day)?.fireDmgMult ?? 1.0;
@@ -22816,7 +27424,7 @@ export class GameController {
 
     const candidates = floor.monsters
       .filter((m) => m.alive && !m.undead && !m.asleep && m.hitDice <= 4)
-      .filter((m) => Math.hypot(m.x - tx, m.y - ty) <= 2.4)
+      .filter((m) => monsterEuclidDist(m, tx, ty) <= 2.4)
       .sort((a, b) => a.hitDice - b.hitDice);
 
     for (const m of candidates) {
@@ -22866,6 +27474,11 @@ export class GameController {
 
   private performTurnUndead(actor: PartyMember): void {
     if (actor.heroClass !== 'cleric') return;
+    if (this.state.combat.turnUndeadUsed) {
+      this.addLog('Turn Undead has already been invoked in this combat encounter (1x per combat limit)!', 'warn');
+      this.emit();
+      return;
+    }
     const floor = getCurrentFloor(this.state);
     if (!floor) return;
 
@@ -22884,6 +27497,7 @@ export class GameController {
       return;
     }
 
+    this.state.combat.turnUndeadUsed = true;
     this.markMemberActed(actor);
     this.state.combat.actionMode = 'move_or_attack';
     sfx.play('turn');
@@ -22902,8 +27516,15 @@ export class GameController {
     let immuneBossName = '';
     const notes: string[] = [];
 
+    const activeDungeon = getCurrentDungeon(this.state);
+    const turnPenalty =
+      activeDungeon?.turnUndeadPenalty &&
+      (!activeDungeon.turnUndeadClearFlag || !this.getWorldFlag(activeDungeon.turnUndeadClearFlag))
+        ? activeDungeon.turnUndeadPenalty
+        : 0;
+
     for (const u of undeadTargets) {
-      const req = getTurnUndeadRequirement(actor.level, u);
+      const req = getTurnUndeadRequirement(actor.level, u, turnPenalty);
       if (req === 'immune') {
         resistedCount += 1;
         if (u.boss) immuneBossName = u.name;
@@ -22911,7 +27532,9 @@ export class GameController {
         continue;
       }
 
-      const celTurnBonus = getCelestialAlignment(this.state.world.day)?.turnUndeadBonus ?? 0;
+      const celTurnBonus =
+        (getCelestialAlignment(this.state.world.day)?.turnUndeadBonus ?? 0) +
+        this.getStrongholdBonuses().turnUndeadBonus;
       const succeeded = req === 'auto_turn' || req === 'auto_destroy' || roll + celTurnBonus >= req;
       if (!succeeded) {
         resistedCount += 1;
@@ -23093,6 +27716,7 @@ export class GameController {
     if (subdued) return 'subdued';
     if (
       monster.kind === 'red_dragon' ||
+      monster.kind === 'adult_red_dragon' ||
       monster.kind === 'lava_lizard' ||
       monster.kind === 'zargon'
     ) {
@@ -24697,6 +29321,73 @@ export class GameController {
         continue;
       }
 
+      // Adult Red Dragon (1981 B/X 10** HD): authentic 3×/encounter 90' Cone of Fire (damage = current HP, no attack roll!) OR full 3-attack Claw/Claw/Bite routine!
+      if (m.special === 'adult_red_dragon_breath') {
+        const breathLeft = m.breathUsesLeft ?? 3;
+        const getBreathTargets = () =>
+          targetPool.filter(
+            (p) =>
+              p.alive &&
+              monsterManhattanDist(m, p.x, p.y) <= 5 &&
+              getMonsterCells(m).some((c) => hasLineOfSight(floor, c.x, c.y, p.x, p.y))
+          );
+
+        let breathTargets = getBreathTargets();
+        if (breathTargets.length === 0) {
+          for (let step = 0; step < 3; step++) {
+            if (monsterManhattanDist(m, target.x, target.y) <= 1) break;
+            if (!this.stepMonsterToward(floor, m, target.x, target.y)) break;
+          }
+          breathTargets = getBreathTargets();
+        }
+
+        const adjHeroNow = targetPool.find((p) => p.alive && monsterManhattanDist(m, p.x, p.y) <= 1);
+        const shouldBreathe =
+          breathLeft > 0 &&
+          breathTargets.length > 0 &&
+          (!adjHeroNow || rollDie(2) === 1);
+
+        if (shouldBreathe) {
+          m.breathUsesLeft = breathLeft - 1;
+          m.facing = this.computeFacing(m.x, m.y, breathTargets[0].x, breathTargets[0].y, m.facing);
+          const rawBreath = Math.max(8, m.hp);
+          sfx.play('fireball');
+          this.vfx.triggerShake(10, 420);
+          this.addLog(
+            `CATACLYSMIC ROAR!! ${m.name} unleashes a 90' CONE OF DRAGONFIRE across ${breathTargets.length} adventurer(s) (base ${rawBreath} Fire dmg = current HP — Save vs Breath halves; ${m.breathUsesLeft}/3 breaths left)!`,
+            'danger'
+          );
+          for (const p of breathTargets) {
+            this.spawnEffect('spell_arc', m.x, m.y, p.x, p.y, '#ff4b2b', 320);
+            const save = this.rollSavingThrow(p, 'breath');
+            const breathDmg = save.passed ? Math.max(1, Math.floor(rawBreath / 2)) : rawBreath;
+            this.vfx.spawnBurst(p.x, p.y, 16, ['#ff2a1f', '#ff7b29', '#fff078'], 105, 420);
+            this.spawnFloat(
+              p.x,
+              p.y,
+              save.passed ? `SAVED -${breathDmg}` : `INFERNO -${breathDmg}!`,
+              '#ff4b3a'
+            );
+            this.damagePartyMember(p, breathDmg, 'Adult Red Dragon Fire Breath');
+          }
+          continue;
+        }
+
+        // Move into melee if not yet adjacent, then unleash full Claw / Claw / Bite (1d8 / 1d8 / 4d8)!
+        for (let step = 0; step < 3; step++) {
+          if (monsterManhattanDist(m, target.x, target.y) <= 1) break;
+          if (!this.stepMonsterToward(floor, m, target.x, target.y)) break;
+        }
+        const meleeTarget =
+          monsterManhattanDist(m, target.x, target.y) <= 1 && target.alive
+            ? target
+            : targetPool.find((p) => p.alive && monsterManhattanDist(m, p.x, p.y) <= 1);
+        if (meleeTarget) {
+          this.executeDragonMultiAttack(floor, m, meleeTarget, targetPool);
+        }
+        continue;
+      }
+
       // Check if a Rival-Faction monster is closer in LOS (3-way dungeon melee!)
       const myFac = this.getMonsterFaction(m);
       let rivalTarget: MonsterEntity | null = null;
@@ -24752,13 +29443,13 @@ export class GameController {
 
       // Melee / positioning step toward chosen target (or flanking square)
       for (let step = 0; step < 3; step++) {
-        const distToTarget = Math.abs(target.x - m.x) + Math.abs(target.y - m.y);
+        const distToTarget = monsterManhattanDist(m, target.x, target.y);
         if (flankGoal && m.x === flankGoal.x && m.y === flankGoal.y) break;
         if (!flankGoal && distToTarget <= 1) break;
         if (
           m.range > 1 &&
-          Math.hypot(target.x - m.x, target.y - m.y) <= m.range &&
-          hasLineOfSight(floor, m.x, m.y, target.x, target.y)
+          monsterEuclidDist(m, target.x, target.y) <= m.range &&
+          getMonsterCells(m).some((c) => hasLineOfSight(floor, c.x, c.y, target.x, target.y))
         ) {
           break;
         }
@@ -24773,18 +29464,18 @@ export class GameController {
         }
       }
 
-      if (Math.abs(target.x - m.x) + Math.abs(target.y - m.y) === 1 && target.alive) {
+      if (monsterManhattanDist(m, target.x, target.y) === 1 && target.alive) {
         this.executeMonsterAttack(m, target, false);
       } else if (
         m.range > 1 &&
-        Math.hypot(target.x - m.x, target.y - m.y) <= m.range &&
-        hasLineOfSight(floor, m.x, m.y, target.x, target.y) &&
+        monsterEuclidDist(m, target.x, target.y) <= m.range &&
+        getMonsterCells(m).some((c) => hasLineOfSight(floor, c.x, c.y, target.x, target.y)) &&
         target.alive
       ) {
         this.executeMonsterAttack(m, target, true);
       } else {
         // Fallback: if our preferred target was unreachable, swing at any adjacent hero!
-        const adjHero = targetPool.find((p) => p.alive && Math.abs(p.x - m.x) + Math.abs(p.y - m.y) === 1);
+        const adjHero = targetPool.find((p) => p.alive && monsterManhattanDist(m, p.x, p.y) === 1);
         if (adjHero) {
           this.executeMonsterAttack(m, adjHero, false);
         }
@@ -25036,6 +29727,79 @@ export class GameController {
     return best ? { x: best.x, y: best.y } : null;
   }
 
+  /** Authentic 1981 B/X Adult Red Dragon full melee routine: Left Claw (1d8), Right Claw (1d8), Bite (4d8)! */
+  private executeDragonMultiAttack(
+    floor: DungeonFloor,
+    m: MonsterEntity,
+    initialTarget: PartyMember,
+    targetPool: PartyMember[]
+  ): void {
+    const strikes: Array<{ label: string; dice: number; sides: number }> = [
+      { label: 'Left Claw', dice: 1, sides: 8 },
+      { label: 'Right Claw', dice: 1, sides: 8 },
+      { label: 'Crushing Bite', dice: 4, sides: 8 },
+    ];
+    const enc = computePartyEncumbrance(this.state);
+    const darkAcPen = this.isPartyInDarkness() ? -2 : 0;
+    const outnumberedBonus = this.isPartyOutnumbered(floor) ? 1 : 0;
+    const blindPenalty = (m.blindedRounds ?? 0) > 0 ? -4 : 0;
+
+    let currentTarget: PartyMember | undefined = initialTarget;
+    for (const strike of strikes) {
+      if (!m.alive) break;
+      if (!currentTarget || !currentTarget.alive || monsterManhattanDist(m, currentTarget.x, currentTarget.y) > 1) {
+        currentTarget = targetPool.find((p) => p.alive && monsterManhattanDist(m, p.x, p.y) <= 1);
+      }
+      if (!currentTarget) break;
+
+      m.facing = this.computeFacing(m.x, m.y, currentTarget.x, currentTarget.y, m.facing);
+      const d20 = rollDie(20);
+      const atk = m.attackBonus + outnumberedBonus + blindPenalty;
+      const targetAc =
+        getMemberAc(
+          currentTarget,
+          true,
+          enc.acPenalty + darkAcPen,
+          this.isMemberHoldingOffhandTorch(currentTarget)
+        ) + this.getStrongholdBonuses().acBonus;
+      const hit = d20 === 20 || (d20 !== 1 && d20 + atk >= targetAc);
+      this.vfx.addEntityBump(m.id, m.x, m.y, currentTarget.x, currentTarget.y, 7);
+
+      if (!hit) {
+        sfx.play('miss');
+        this.spawnFloat(currentTarget.x, currentTarget.y, `${strike.label.toUpperCase()} MISS`, '#9aa7b8');
+        this.addLog(
+          `${m.name}'s ${strike.label} misses ${currentTarget.name} (${d20}+${atk} vs AC ${targetAc}).`,
+          'normal'
+        );
+        continue;
+      }
+
+      if ((currentTarget.mirrorImages ?? 0) > 0) {
+        currentTarget.mirrorImages = (currentTarget.mirrorImages ?? 1) - 1;
+        sfx.play('magic');
+        this.vfx.spawnBurst(currentTarget.x, currentTarget.y, 10, ['#67dcff', '#ffffff'], 65, 280);
+        this.spawnFloat(currentTarget.x, currentTarget.y, 'IMAGE POP!', '#67dcff');
+        this.addLog(
+          `${m.name}'s ${strike.label} shatters a MIRROR IMAGE of ${currentTarget.name} (${currentTarget.mirrorImages} left)!`,
+          'magic'
+        );
+        continue;
+      }
+
+      const dmg = rollDice(strike.dice, strike.sides);
+      sfx.play(strike.dice >= 4 ? 'crit' : 'hit');
+      this.vfx.triggerShake(strike.dice >= 4 ? 7 : 4, 200);
+      this.spawnEffect('hit_flash', currentTarget.x, currentTarget.y, currentTarget.x, currentTarget.y, '#ff4d4d', 220);
+      this.spawnFloat(currentTarget.x, currentTarget.y, `${strike.label.toUpperCase()} -${dmg}`, '#ff5c5c');
+      this.addLog(
+        `${m.name} lands ${strike.label} (${strike.dice}d${strike.sides}) on ${currentTarget.name} for ${dmg} dmg (${d20}+${atk} vs AC ${targetAc})!`,
+        'danger'
+      );
+      this.damagePartyMember(currentTarget, dmg, `${m.name} (${strike.label})`);
+    }
+  }
+
   private executeMonsterAttack(m: MonsterEntity, target: PartyMember, ranged: boolean): void {
     const floor = getCurrentFloor(this.state);
     m.facing = this.computeFacing(m.x, m.y, target.x, target.y, m.facing);
@@ -25067,7 +29831,9 @@ export class GameController {
     const enc = computePartyEncumbrance(this.state);
     const darkAcPen = this.isPartyInDarkness() ? -2 : 0;
     const targetHoldingTorch = this.isMemberHoldingOffhandTorch(target);
-    const targetAc = getMemberAc(target, m.large, enc.acPenalty + darkAcPen, targetHoldingTorch);
+    const targetAc =
+      getMemberAc(target, m.large, enc.acPenalty + darkAcPen, targetHoldingTorch) +
+      this.getStrongholdBonuses().acBonus;
     const hit = d20 === 20 || (d20 !== 1 && d20 + atk >= targetAc);
 
     this.vfx.addEntityBump(m.id, m.x, m.y, target.x, target.y, 6);
@@ -25083,6 +29849,7 @@ export class GameController {
         m.kind === 'crone_of_chaos' ||
         m.kind === 'banshee' ||
         m.kind === 'red_dragon' ||
+        m.kind === 'adult_red_dragon' ||
         m.kind === 'green_dragon' ||
         m.kind === 'black_dragon';
       if ((target.protNormalMissilesRounds ?? 0) > 0 && !isMagicalRanged) {
@@ -25535,10 +30302,10 @@ export class GameController {
         this.damagePartyMember(target, burn, 'Lava Lizard Fire');
       }
     } else if (m.special === 'dragon_fire_breath') {
-      // Iconic B/X Red Dragon Cone of Fire! Hits all living party members within 4 tiles (Save vs Breath halves; Ring of Fire Resistance halves again!)
+      // Iconic B/X Young Red Dragon Cone of Fire! Hits all living party members within 4 tiles (Save vs Breath halves; Ring of Fire Resistance halves again!)
       const rawBreath = Math.min(22, Math.max(8, Math.floor(m.hp * 0.55)));
       const targets = this.getLivingParty().filter(
-        (p) => Math.abs(p.x - m.x) + Math.abs(p.y - m.y) <= 4
+        (p) => monsterManhattanDist(m, p.x, p.y) <= 4
       );
       if (targets.length > 0) {
         sfx.play('magic');
@@ -25765,12 +30532,34 @@ export class GameController {
       [0, 1],
       [0, -1],
     ];
+    const sz = getMonsterSize(monster);
     const occupiedMonsters = new Set(
       floor.monsters
         .filter((o) => o.alive && o.id !== monster.id)
-        .map((o) => `${o.x},${o.y}`)
+        .flatMap((o) => getMonsterCells(o).map((c) => `${c.x},${c.y}`))
     );
     const occupiedParty = new Set(this.getLivingParty().map((p) => `${p.x},${p.y}`));
+
+    const canFitAt = (ax: number, ay: number, checkParty = true): boolean => {
+      for (let oy = 0; oy < sz; oy++) {
+        for (let ox = 0; ox < sz; ox++) {
+          const cx = ax + ox;
+          const cy = ay + oy;
+          const t = floor.tiles[cy]?.[cx];
+          if (!t) return false;
+          if (!isWalkableTile(t) && !(allowOpenClosedDoor && sz === 1 && t === 'door_closed')) return false;
+          const ck = `${cx},${cy}`;
+          if (occupiedMonsters.has(ck)) return false;
+          if (checkParty && occupiedParty.has(ck)) return false;
+        }
+      }
+      return true;
+    };
+    const distFromAnchor = (ax: number, ay: number): number => {
+      const cx = Math.max(ax, Math.min(ax + sz - 1, tx));
+      const cy = Math.max(ay, Math.min(ay + sz - 1, ty));
+      return Math.abs(cx - tx) + Math.abs(cy - ty);
+    };
 
     // True BFS first-step pathfinder (up to 16 tiles) so monsters smoothly round corners & doorways instead of getting stuck!
     const startKey = `${monster.x},${monster.y}`;
@@ -25779,8 +30568,8 @@ export class GameController {
 
     // Seed immediate neighbors sorted by heuristic distance to target
     const sortedDirs = [...dirs].sort((a, b) => {
-      const da = Math.abs(monster.x + a[0] - tx) + Math.abs(monster.y + a[1] - ty);
-      const db = Math.abs(monster.x + b[0] - tx) + Math.abs(monster.y + b[1] - ty);
+      const da = distFromAnchor(monster.x + a[0], monster.y + a[1]);
+      const db = distFromAnchor(monster.x + b[0], monster.y + b[1]);
       return da - db;
     });
 
@@ -25788,13 +30577,9 @@ export class GameController {
       const nx = monster.x + dx;
       const ny = monster.y + dy;
       const key = `${nx},${ny}`;
+      if (!canFitAt(nx, ny, true)) continue;
       const tile = floor.tiles[ny]?.[nx];
-      if (!tile) continue;
-      if (!isWalkableTile(tile) && !(allowOpenClosedDoor && tile === 'door_closed')) continue;
-      if (occupiedMonsters.has(key) || occupiedParty.has(key)) continue;
-      const goalReached = exactTile
-        ? nx === tx && ny === ty
-        : Math.abs(nx - tx) + Math.abs(ny - ty) <= 1;
+      const goalReached = exactTile ? nx === tx && ny === ty : distFromAnchor(nx, ny) <= 1;
       if (goalReached) {
         if (allowOpenClosedDoor && tile === 'door_closed') floor.tiles[ny][nx] = 'door_open';
         monster.facing = this.computeFacing(monster.x, monster.y, nx, ny, monster.facing);
@@ -25815,15 +30600,12 @@ export class GameController {
         const nx = curr.x + dx;
         const ny = curr.y + dy;
         const key = `${nx},${ny}`;
-        if (nx === tx && ny === ty) {
+        if (distFromAnchor(nx, ny) <= (exactTile ? 0 : 1) && canFitAt(nx, ny, false)) {
           chosenStep = [curr.firstDx, curr.firstDy];
           break;
         }
         if (visited.has(key)) continue;
-        const tile = floor.tiles[ny]?.[nx];
-        if (!tile) continue;
-        if (!isWalkableTile(tile) && !(allowOpenClosedDoor && tile === 'door_closed')) continue;
-        if (occupiedMonsters.has(key)) continue;
+        if (!canFitAt(nx, ny, false)) continue;
         visited.add(key);
         queue.push({ x: nx, y: ny, firstDx: curr.firstDx, firstDy: curr.firstDy, dist: curr.dist + 1 });
       }
@@ -25844,19 +30626,15 @@ export class GameController {
     }
 
     // Fallback greedy step if target is slightly beyond BFS cap
-    const currDist = Math.abs(monster.x - tx) + Math.abs(monster.y - ty);
+    const currDist = distFromAnchor(monster.x, monster.y);
     for (const [dx, dy] of sortedDirs) {
       const nx = monster.x + dx;
       const ny = monster.y + dy;
-      if (Math.abs(nx - tx) + Math.abs(ny - ty) > currDist) continue;
-      const tile = floor.tiles[ny]?.[nx];
-      if (!tile) continue;
-      if (allowOpenClosedDoor && tile === 'door_closed') {
+      if (distFromAnchor(nx, ny) > currDist) continue;
+      if (!canFitAt(nx, ny, true)) continue;
+      if (allowOpenClosedDoor && floor.tiles[ny]?.[nx] === 'door_closed') {
         floor.tiles[ny][nx] = 'door_open';
-      } else if (!isWalkableTile(tile)) {
-        continue;
       }
-      if (occupiedMonsters.has(`${nx},${ny}`) || occupiedParty.has(`${nx},${ny}`)) continue;
       monster.facing = this.computeFacing(monster.x, monster.y, nx, ny, monster.facing);
       monster.x = nx;
       monster.y = ny;
@@ -27820,7 +32598,7 @@ export class GameController {
       sfx.play('chest');
       this.spawnFloat(cx, cy, 'OWAH TAGOO SIAM!', '#ffe98a');
       this.addLog(
-        'COFFIN #7 OPENED!! Inside lie a Treasure Map (500 GP behind Room 1’s west secret wall!), a Scroll of Floating Disc (+2000 cn carry activated!), and the Escape Riddle Scroll: "To exit from this awful place, the eastern corridor you must pace, and chant the magic words: OWAH TAGOO SIAM!"',
+        'COFFIN #7 OPENED!! Inside lie a Treasure Map (500 GP behind Room 1’s west secret wall!), a Scroll of Floating Disc (+5000 cn carry activated!), and the Escape Riddle Scroll: "To exit from this awful place, the eastern corridor you must pace, and chant the magic words: OWAH TAGOO SIAM!"',
         'gold'
       );
     } else if (coffin === 3) {

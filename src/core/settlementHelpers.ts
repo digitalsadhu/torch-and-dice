@@ -385,7 +385,7 @@ export function makeStandardTownBuildings(
       buildCost: 260,
       buildDays: 2,
       description:
-        'Outfits a Pack Mule (+350 cn carry & +2 torch cap), protects trade routes, and runs Express Stagecoaches.',
+        'Outfits a Pack Mule (carries up to 2,000 cn off-encumbrance & +2 torch cap), protects trade routes, and runs Express Stagecoaches.',
       upgradeCosts: [580, 1200],
       upgradeDays: [2, 3],
       upgradeNotes: [

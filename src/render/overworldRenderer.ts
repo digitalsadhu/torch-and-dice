@@ -1,5 +1,5 @@
 import { GameController } from '../engine/gameController';
-import { HexTerrain, OverworldPoiDef, TimeOfDay, TownState, WeatherId } from '../engine/types';
+import { HexTerrain, OverworldPoiDef, StrongholdState, TimeOfDay, TownState, WeatherId } from '../engine/types';
 import {
   findDungeonAtHex,
   findOverworldPath,
@@ -652,6 +652,139 @@ export class OverworldRenderer {
       ctx.arc((3 + Math.sin(now * 0.002 + q) * 3) * sc, (-13 - smokePhase * 12) * sc, (2.2 + smokePhase * 3) * sc, 0, Math.PI * 2);
       ctx.fill();
     }
+    ctx.restore();
+  }
+
+  private drawStrongholdLandmark(
+    ctx: CanvasRenderingContext2D,
+    tx: number,
+    ty: number,
+    r: number,
+    sh: StrongholdState,
+    tod: TimeOfDay,
+    now: number
+  ): void {
+    const sc = Math.max(0.9, Math.min(1.75, r / 34));
+    const isNight = tod === 'night' || tod === 'dusk';
+    const tier = sh.tier ?? 1;
+    const wave = Math.sin(now * 0.006) * 2 * sc;
+
+    ctx.save();
+    ctx.translate(tx, ty);
+
+    // Golden Dominion hex halo
+    const pulse = 0.55 + 0.3 * Math.sin(now * 0.004);
+    ctx.strokeStyle = `rgba(255, 216, 89, ${pulse.toFixed(2)})`;
+    ctx.lineWidth = tier >= 3 ? 2.6 : 2;
+    ctx.beginPath();
+    for (let i = 0; i < 6; i++) {
+      const ang = (Math.PI / 3) * i - Math.PI / 6;
+      const hx = Math.cos(ang) * (r * 0.86);
+      const hy = Math.sin(ang) * (r * 0.86);
+      if (i === 0) ctx.moveTo(hx, hy);
+      else ctx.lineTo(hx, hy);
+    }
+    ctx.closePath();
+    ctx.stroke();
+
+    // Ground shadow
+    ctx.fillStyle = 'rgba(8, 12, 20, 0.44)';
+    ctx.beginPath();
+    ctx.ellipse(0, 8 * sc, (15 + tier * 2) * sc, 6.5 * sc, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Fortress body scaling by Tier 1..4
+    const wallFill =
+      tier === 1 ? '#8a623c' : tier === 2 ? '#798599' : tier === 3 ? '#98a6bd' : '#d6deeb';
+    const trimFill =
+      tier === 1 ? '#5c3d22' : tier === 2 ? '#4d586b' : tier === 3 ? '#5e6f8c' : '#ffd859';
+    const roofFill =
+      tier === 1 ? '#a84432' : tier === 2 ? '#34588a' : tier === 3 ? '#26467a' : '#2f5ba6';
+
+    const halfW = (11 + tier * 1.4) * sc;
+    const wallH = (11 + tier * 1.1) * sc;
+    ctx.fillStyle = wallFill;
+    ctx.fillRect(-halfW, 7 * sc - wallH, halfW * 2, wallH);
+
+    // Side turrets (Tier 2+)
+    if (tier >= 2) {
+      const tw = 5.5 * sc;
+      const th = (14 + tier * 1.5) * sc;
+      ctx.fillStyle = wallFill;
+      ctx.fillRect(-halfW - 1.5 * sc, 7 * sc - th, tw, th);
+      ctx.fillRect(halfW - tw + 1.5 * sc, 7 * sc - th, tw, th);
+      // Turret caps
+      ctx.fillStyle = roofFill;
+      ctx.beginPath();
+      ctx.moveTo(-halfW - 2 * sc, 7 * sc - th);
+      ctx.lineTo(-halfW + tw / 2 - 1.5 * sc, 7 * sc - th - 5 * sc);
+      ctx.lineTo(-halfW + tw - 1 * sc, 7 * sc - th);
+      ctx.closePath();
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(halfW - tw + 1 * sc, 7 * sc - th);
+      ctx.lineTo(halfW - tw / 2 + 1.5 * sc, 7 * sc - th - 5 * sc);
+      ctx.lineTo(halfW + 2 * sc, 7 * sc - th);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Central keep / donjon tower
+    const keepW = (tier >= 3 ? 11 : 8) * sc;
+    const keepH = (14 + tier * 2.4) * sc;
+    ctx.fillStyle = tier === 4 ? '#edf2fa' : wallFill;
+    ctx.fillRect(-keepW / 2, 7 * sc - keepH, keepW, keepH);
+    ctx.fillStyle = trimFill;
+    for (let cx = -keepW / 2; cx < keepW / 2 - 1; cx += 3.2 * sc) {
+      ctx.fillRect(cx, 7 * sc - keepH - 2.4 * sc, 2 * sc, 2.4 * sc);
+    }
+
+    // Tier 4 golden spire
+    if (tier === 4) {
+      ctx.fillStyle = '#ffd859';
+      ctx.beginPath();
+      ctx.moveTo(-4 * sc, 7 * sc - keepH - 2 * sc);
+      ctx.lineTo(0, 7 * sc - keepH - 9 * sc);
+      ctx.lineTo(4 * sc, 7 * sc - keepH - 2 * sc);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Arched gatehouse & torchlit windows
+    ctx.fillStyle = '#1b1612';
+    ctx.beginPath();
+    ctx.arc(0, 7 * sc, 3.6 * sc, Math.PI, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = isNight ? '#ffcf66' : '#ffe399';
+    ctx.fillRect(-2.5 * sc, 7 * sc - keepH + 4 * sc, 1.8 * sc, 2.6 * sc);
+    ctx.fillRect(0.8 * sc, 7 * sc - keepH + 4 * sc, 1.8 * sc, 2.6 * sc);
+
+    // Royal crest flagpole & fluttering crimson-gold banner
+    const flagTopY = 7 * sc - keepH - (tier === 4 ? 14 : 9) * sc;
+    ctx.strokeStyle = '#ffd859';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(0, 7 * sc - keepH - 2 * sc);
+    ctx.lineTo(0, flagTopY);
+    ctx.stroke();
+
+    ctx.fillStyle = '#d9383a';
+    ctx.beginPath();
+    ctx.moveTo(0, flagTopY);
+    ctx.lineTo(9 * sc, flagTopY + 2 * sc + wave * 0.4);
+    ctx.lineTo(0, flagTopY + 4.8 * sc);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#ffd859';
+    ctx.lineWidth = 0.9;
+    ctx.stroke();
+
+    // Outer gold border highlight
+    ctx.strokeStyle = '#ffd859';
+    ctx.lineWidth = 1.3;
+    ctx.strokeRect(-halfW, 7 * sc - wallH, halfW * 2, wallH);
+
     ctx.restore();
   }
 
@@ -1310,6 +1443,20 @@ export class OverworldRenderer {
       );
     }
 
+    // 6a. Player's Domain Stronghold Landmark (when founded on an Overworld hex)
+    const sh = world.stronghold;
+    if (sh?.claimed && sh.hex) {
+      const { x: sx, y: sy } = this.hexToPixel(sh.hex.q, sh.hex.r, r, ox, oy);
+      this.drawStrongholdLandmark(ctx, sx, sy, r, sh, world.timeOfDay ?? 'day', now);
+      this.drawPill(
+        ctx,
+        sx,
+        sy + Math.max(19, r * 0.6),
+        `🏰 ${sh.name}`,
+        '#ffd859'
+      );
+    }
+
     // 6b. Parked Expedition Cart / Wagon Marker
     const expCart = controller.state.cart;
     if (expCart && !expCart.attached && expCart.parkedHex) {
@@ -1492,6 +1639,13 @@ export class OverworldRenderer {
     const tId = findTownAtHex(inspectHex.q, inspectHex.r);
     const dId = findDungeonAtHex(inspectHex.q, inspectHex.r);
     const poi = findPoiAtHex(inspectHex.q, inspectHex.r);
+    const shHere =
+      world.stronghold?.claimed &&
+      world.stronghold.hex &&
+      world.stronghold.hex.q === inspectHex.q &&
+      world.stronghold.hex.r === inspectHex.r
+        ? world.stronghold
+        : null;
     const inspectQuests = this.collectHexQuestHints(
       world,
       ow,
@@ -1522,7 +1676,7 @@ export class OverworldRenderer {
         hexDistance(ow.partyHex.q, ow.partyHex.r, hoverHex.q, hoverHex.r),
         isExp,
         t,
-        tId ? world.towns[tId]?.name ?? null : null,
+        shHere ? `🏰 ${shHere.name} (Tier ${shHere.tier}/4)` : tId ? world.towns[tId]?.name ?? null : null,
         dId && discoveredSet.has(dId) ? world.dungeons[dId]?.name ?? null : null,
         isExp && poi ? `${poi.name}${visitedPoiSet.has(poi.id) ? ' (Visited)' : ''}` : null,
         isExp ? (ow.surveyedLandmarks ?? []).find((l) => l.q === hoverHex.q && l.r === hoverHex.r)?.name ?? null : null,
@@ -1546,17 +1700,19 @@ export class OverworldRenderer {
       const surveyedLm = (ow.surveyedLandmarks ?? []).find((l) => l.q === inspectHex.q && l.r === inspectHex.r);
       const customPin = (ow.mapPins ?? []).find((p) => p.q === inspectHex.q && p.r === inspectHex.r);
       const isSurveyed = Boolean(ow.surveyedHexes?.includes(inspectKey));
-      const feature = tId
-        ? `Settlement: ${world.towns[tId]?.name}`
-        : dId && discoveredSet.has(dId)
-          ? `Dungeon: ${world.dungeons[dId]?.name}`
-          : poi
-            ? `Landmark: ${poi.name}${visitedPoiSet.has(poi.id) ? ' (Visited)' : ''}`
-            : surveyedLm
-              ? `Surveyed: ${surveyedLm.name} (${surveyedLm.summary})`
-              : isSurveyed
-                ? `${meta.flavor} (Surveyed)`
-                : meta.flavor;
+      const feature = shHere
+        ? `Stronghold: 🏰 ${shHere.name} (Tier ${shHere.tier}/4)`
+        : tId
+          ? `Settlement: ${world.towns[tId]?.name}`
+          : dId && discoveredSet.has(dId)
+            ? `Dungeon: ${world.dungeons[dId]?.name}`
+            : poi
+              ? `Landmark: ${poi.name}${visitedPoiSet.has(poi.id) ? ' (Visited)' : ''}`
+              : surveyedLm
+                ? `Surveyed: ${surveyedLm.name} (${surveyedLm.summary})`
+                : isSurveyed
+                  ? `${meta.flavor} (Surveyed)`
+                  : meta.flavor;
       const pinNote = customPin ? ` · 📌 ${customPin.label}` : '';
       const boatTag = meta.requiresBoat && !meta.impassable ? (ow.hasBoat ? ' · Sailing by Boat!' : ' · Needs River Skiff!') : '';
       stripText = `Hex (${inspectHex.q},${inspectHex.r}) · ${meta.label} (${meta.baseDays}d/hex${meta.lostChance > 0 ? ` · ${Math.round(meta.lostChance * 100)}% Lost` : ''}${boatTag}) — ${feature}${pinNote}${questSummary}`;

@@ -30,7 +30,7 @@ import {
 export const BORDERLANDS_CAMPAIGN: CampaignPack = {
   id: 'borderlands',
   title: 'The Oakhaven Borderlands',
-  subtitle: 'Classic B/X Frontier Sandbox · 7 Towns & 16+ Handcrafted Modules',
+  subtitle: 'Classic B/X Frontier Sandbox · 8 Towns, 16+ Modules & Barrowmaze Megadungeon',
   badge: 'FLAGSHIP CAMPAIGN',
   icon: '🏰',
   description:

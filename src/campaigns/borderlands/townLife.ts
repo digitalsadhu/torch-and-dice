@@ -1,6 +1,7 @@
 import type { CampaignState, TimeOfDay, TownState, WeatherId } from '../../engine/types';
 import { getCalendarDate } from '../../core/calendar';
 import { getTownEconomy } from './worldPack';
+import { getHelixStreetBarks } from './modules/barrowmazeData';
 
 /**
  * Generates contextual, reactive 1-line street barks & Town Crier calls
@@ -16,6 +17,11 @@ export function getTownStreetBarks(
   const cal = getCalendarDate(state.world.day);
   const eco = getTownEconomy(town.id);
   const leader = state.party.find((m) => m.alive && m.kind === 'hero');
+
+  // 0b. Helix (Barrowmaze) Reactive Frontier Village Atmosphere!
+  if (town.id === 'helix') {
+    return getHelixStreetBarks(state, tod, weather);
+  }
 
   // 0. Orlane (N1) Reactive Village Atmosphere: Paranoid Cult Infiltration vs. Post-Liberation Joy!
   if (town.id === 'orlane') {

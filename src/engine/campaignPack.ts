@@ -523,20 +523,28 @@ export function spawnNamedBoss(bossId: string, x: number, y: number): MonsterEnt
   return spawnNamedBossFromRecord(getActiveCampaign().bosses, bossId, x, y);
 }
 
+export function getFloorBlueprint(blueprintId: string): FloorBlueprint | undefined {
+  return getActiveCampaign().blueprints[blueprintId];
+}
+
 export function compileBlueprintFloor(
   blueprintId: string,
   dungeonSeed: number,
   depth: number,
   overrideBossId?: string,
-  overrideRelicId?: string
+  overrideRelicId?: string,
+  opts?: {
+    blueprint?: FloorBlueprint;
+    spawnBoss?: (bossId: string, x: number, y: number) => MonsterEntity | null;
+  }
 ): DungeonFloor | null {
   const pack = getActiveCampaign();
-  const bp = pack.blueprints[blueprintId];
+  const bp = opts?.blueprint ?? pack.blueprints[blueprintId];
   if (!bp) return null;
   return compileBlueprintCore(blueprintId, dungeonSeed, depth, overrideBossId, overrideRelicId, {
     blueprint: bp,
     instantiateItem: instantiateNamedItem,
-    spawnBoss: spawnNamedBoss,
+    spawnBoss: opts?.spawnBoss ?? spawnNamedBoss,
   });
 }
 

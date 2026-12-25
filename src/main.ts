@@ -9,6 +9,7 @@ import { FeedbackReporter, installGlobalErrorBuffer } from './ui/feedbackReporte
 import { music } from './audio/music';
 import { ambience } from './audio/ambience';
 import { CombatActionMode, SpellId } from './engine/types';
+import { loadPlaytestPayload } from './editor/playtestBridge';
 
 function spellToMode(spell: SpellId): CombatActionMode | null {
   switch (spell) {
@@ -67,14 +68,21 @@ async function bootstrap(): Promise<void> {
   const canvas = document.getElementById('game-canvas') as HTMLCanvasElement | null;
   if (!canvas) throw new Error('Missing #game-canvas');
 
+  const isPlaytest = new URLSearchParams(window.location.search).get('playtest') === '1';
+  const playtestPayload = isPlaytest ? loadPlaytestPayload() : null;
+
   // Initialize IndexedDB Multi-Slot Save Store & auto-migrate legacy localStorage save into Slot 1
   await saveStore.init();
 
   const controller = new GameController();
-  const activeSlot = saveStore.getActiveSlot();
-  const existingSlots = await saveStore.listSlots();
-  if (existingSlots[activeSlot]) {
-    await controller.loadFromSlot(activeSlot, { silent: true });
+  if (playtestPayload) {
+    controller.launchPlaytestSession(playtestPayload);
+  } else {
+    const activeSlot = saveStore.getActiveSlot();
+    const existingSlots = await saveStore.listSlots();
+    if (existingSlots[activeSlot]) {
+      await controller.loadFromSlot(activeSlot, { silent: true });
+    }
   }
 
   let hudRef: HudController | null = null;
@@ -179,6 +187,10 @@ async function bootstrap(): Promise<void> {
     }
   };
 
+  controller.onOpenStrongholdTab = (tab) => {
+    hudRef?.openStrongholdDialog(tab);
+  };
+
   controller.subscribe(() => {
     hud.render();
     music.syncToGameState(controller.state);
@@ -189,7 +201,45 @@ async function bootstrap(): Promise<void> {
   music.syncToGameState(controller.state);
   ambience.syncToGameState(controller.state);
   renderer.start();
-  await titleScreen.show('main');
+
+  if (playtestPayload) {
+    titleScreen.hide();
+    const bar = document.createElement('div');
+    bar.id = 'playtest-sandbox-bar';
+    const viewportArea = document.querySelector('.viewport-area') as HTMLElement | null;
+    bar.style.cssText = viewportArea
+      ? 'position:absolute;top:8px;left:50%;transform:translateX(-50%);z-index:40;display:flex;align-items:center;gap:8px;padding:4px 10px;background:rgba(13,22,18,0.92);border:1.5px solid #3dc975;border-radius:6px;box-shadow:0 4px 16px rgba(0,0,0,0.65);font:700 11px ui-monospace,SFMono-Regular,Menlo,monospace;color:#8dffb8;letter-spacing:0.03em;white-space:nowrap;'
+      : 'position:fixed;bottom:8px;right:12px;z-index:9999;display:flex;align-items:center;gap:8px;padding:4px 10px;background:rgba(13,22,18,0.92);border:1.5px solid #3dc975;border-radius:6px;box-shadow:0 4px 16px rgba(0,0,0,0.65);font:700 11px ui-monospace,SFMono-Regular,Menlo,monospace;color:#8dffb8;letter-spacing:0.03em;white-space:nowrap;';
+    const titleSpan = document.createElement('span');
+    titleSpan.textContent = `🧪 PLAYTEST: ${playtestPayload.dungeonName} (Fl ${playtestPayload.startDepth}) · Saves Off`;
+
+    const mkBtn = (label: string, onClick: () => void) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = label;
+      btn.style.cssText =
+        'padding:3px 8px;background:#1c3d2a;color:#e6fff0;border:1px solid #3dc975;border-radius:4px;font:inherit;cursor:pointer;';
+      btn.addEventListener('click', onClick);
+      return btn;
+    };
+
+    const reloadBtn = mkBtn('↻ Reload Draft', () => {
+      const fresh = loadPlaytestPayload();
+      if (fresh) {
+        titleSpan.textContent = `🧪 PLAYTEST: ${fresh.dungeonName} (Fl ${fresh.startDepth}) · Saves Off`;
+        controller.launchPlaytestSession(fresh);
+      }
+    });
+    const editorBtn = mkBtn('⚒ Editor', () => {
+      const edUrl = new URL('./editor.html', window.location.href).toString();
+      window.open(edUrl, 'torch_and_dice_editor') || (window.location.href = edUrl);
+    });
+
+    bar.append(titleSpan, reloadBtn, editorBtn);
+    (viewportArea ?? document.body).appendChild(bar);
+  } else {
+    await titleScreen.show('main');
+  }
 
   // Smooth held-key directional walk loop (eliminates OS key-repeat stall while keeping 1-tile-per-press precision!)
   type DirId = 'up' | 'down' | 'left' | 'right';
@@ -597,7 +647,7 @@ async function bootstrap(): Promise<void> {
           );
           return;
         }
-        if (controller.getCurrentBuildingId()) {
+        if (controller.getCurrentBuildingId() || controller.isInsideStronghold()) {
           controller.exitTownBuilding();
           return;
         }

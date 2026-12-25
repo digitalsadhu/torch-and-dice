@@ -1,6 +1,7 @@
 import { NpcDefinition } from '../../engine/types';
 import { CLASSIC_6_NPCS } from './modules/classicNpcs';
 import { WOLF_PRINCESS_NPCS } from './modules/wolfPrincessData';
+import { BARROWMAZE_NPCS } from './modules/barrowmazeData';
 
 /**
  * Declarative OSR NPC & Dialogue Registry.
@@ -10260,6 +10261,7 @@ export const NPCS: Record<string, NpcDefinition> = {
   },
   ...CLASSIC_6_NPCS,
   ...WOLF_PRINCESS_NPCS,
+  ...BARROWMAZE_NPCS,
 };
 
 export const ALL_NPCS: NpcDefinition[] = Object.values(NPCS);

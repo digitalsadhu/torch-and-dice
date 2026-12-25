@@ -13,7 +13,7 @@ import {
   TrapEntity,
 } from './types';
 import { hashSeed, SeededRng } from './rng';
-import { createLootItem, makeId, spawnMonster } from './bxRules';
+import { createLootItem, generateTieredChestHaul, getHaulGpValue, makeId, spawnMonster } from './bxRules';
 import { instantiateNamedItem, spawnNamedBoss } from './campaignPack';
 import { getOdditiesForBiome } from '../core/dungeonOddities';
 
@@ -842,6 +842,15 @@ export function generateDungeonFloor(
       used: false,
     });
     occupied.add(`${entryNoteSpot.x},${entryNoteSpot.y}`);
+  }
+
+  // Populate authentic multi-denomination B/X–BECMI coin/gem/jewelry hauls for every procedural chest
+  const procTier = Math.min(8, Math.max(1, depth));
+  for (const c of chests) {
+    if (!c.haul && c.gold > 0) {
+      c.haul = generateTieredChestHaul(c.gold, procTier, rng);
+      c.gold = getHaulGpValue(c.haul);
+    }
   }
 
   return {

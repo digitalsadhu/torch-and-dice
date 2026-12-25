@@ -54,7 +54,12 @@ export type ItemTrait =
   | 'rock_sword'
   | 'undead_bane'
   | 'life_drain'
-  | 'spell_storing';
+  | 'spell_storing'
+  | 'wand_mm'
+  | 'wand_fireball'
+  | 'wand_lightning'
+  | 'wand_cold'
+  | 'bag_of_holding';
 
 export interface WeaponDef {
   id: string;
@@ -106,10 +111,54 @@ export type SpellId =
   | 'hold-person'
   | 'bless'
   | 'find-traps'
+  | 'silence-15'
+  | 'resist-fire'
   | 'striking'
   | 'cure-disease'
   | 'continual-light'
-  | 'remove-curse';
+  | 'remove-curse'
+  | 'prayer'
+  | 'cure-blindness'
+  | 'ice-storm'
+  | 'dimension-door'
+  | 'wall-of-fire'
+  | 'confusion'
+  | 'cloudkill'
+  | 'cone-of-cold'
+  | 'hold-monster'
+  | 'stoneskin'
+  | 'cure-serious-wounds'
+  | 'neutralize-poison'
+  | 'prot-evil-10'
+  | 'cure-critical-wounds'
+  | 'flame-strike'
+  | 'raise-dead'
+  | 'dispel-evil'
+  | 'insect-plague'
+  | 'chain-lightning'
+  | 'disintegrate'
+  | 'death-spell'
+  | 'heal'
+  | 'blade-barrier'
+  | 'harm'
+  | 'delayed-blast-fireball'
+  | 'power-word-stun'
+  | 'prismatic-spray'
+  | 'resurrection'
+  | 'holy-word'
+  | 'destruction'
+  | 'horrid-wilting'
+  | 'mind-blank'
+  | 'power-word-blind'
+  | 'sunburst'
+  | 'mass-heal'
+  | 'fire-storm'
+  | 'meteor-swarm'
+  | 'time-stop'
+  | 'power-word-kill'
+  | 'miracle'
+  | 'storm-of-vengeance'
+  | 'true-resurrection';
 
 export interface SpellDef {
   id: SpellId;
@@ -141,6 +190,7 @@ export interface InventoryItem {
   spellbookSpells?: SpellId[];
   potionEffect?:
     | 'heal'
+    | 'extra_heal'
     | 'antidote'
     | 'silvery_elixir'
     | 'control_tentacle'
@@ -154,9 +204,15 @@ export interface InventoryItem {
     | 'tower_wine_good'
     | 'tower_wine_sour'
     | 'troll_regen'
-    | 'venom_haste';
+    | 'venom_haste'
+    | 'fire_resist'
+    | 'giant_strength'
+    | 'heroism'
+    | 'invulnerability';
   charges?: number;
   questId?: string;
+  /** Barrowmaze Runic Tablet: one-use arcane mystery relic (reads on Table 6 when used from Pack!). */
+  runicTablet?: boolean;
 }
 
 export type FacingDir = 'N' | 'S' | 'E' | 'W';
@@ -303,7 +359,7 @@ export interface PartySupplies {
   torchTurnsLeft: number;
   /** Remaining exploration turns of active magical Light spell (prevents pitch darkness!) */
   lightSpellTurns?: number;
-  /** Tenser's / B/X Floating Disc active for this delve (+2000 cn carrying capacity!) */
+  /** Tenser's / B/X Floating Disc active for this delve (offloads up to 5,000 cn at 0 cn on party!) */
   floatingDiscActive?: boolean;
   oilFlasks: number;
   holyWaterVials?: number;
@@ -311,6 +367,10 @@ export interface PartySupplies {
   hasTenFootPole: boolean;
   hasThievesTools?: boolean;
   hasCrowbar?: boolean;
+  /** Heavy mason's sledgehammer: rapidly breaches Bricked-Up Walls & Sealed Barrow coverstones! */
+  hasSledgehammer?: boolean;
+  /** Iron-shod excavation shovel: digs out earth-Covered Barrow Mounds in half the time! */
+  hasShovel?: boolean;
   rations: number;
   /** Bakery Hearty Trail Rations: used first on [C] Field Camp for 1d6+1 HP healing! */
   heartyRations?: number;
@@ -318,7 +378,7 @@ export interface PartySupplies {
   waterproofPitchCharges?: number;
   /** Bakery Campfire Ale charges: rallies hireling morale & spirits! */
   campfireAleCharges?: number;
-  /** Stables Pack Mule: permanent +350 cn carrying capacity & +2 torch carry cap! */
+  /** Stables Pack Mule: offloads up to 2,000 cn at 0 cn on party & +2 torch carry cap! */
   hasPackMule?: boolean;
 }
 
@@ -363,11 +423,34 @@ export interface TrapEntity {
   damageSides: number;
 }
 
+export type CoinDenom = 'cp' | 'sp' | 'ep' | 'gp' | 'pp';
+
+/**
+ * Authentic 1981 B/X / BECMI multi-denomination delve treasure pouch.
+ * - Every coin (cp, sp, ep, gp, pp) weighs 1 cn.
+ * - Values: 100 cp = 1 GP, 10 sp = 1 GP, 2 ep = 1 GP, 1 gp = 1 GP, 1 pp = 5 GP.
+ * - Every Gem weighs 1 cn (total GP value stored in gemsGp).
+ * - Every Jewelry piece weighs 10 cn (total GP value stored in jewelryGp).
+ */
+export interface TreasureHaul {
+  cp: number;
+  sp: number;
+  ep: number;
+  gp: number;
+  pp: number;
+  gemsCount: number;
+  gemsGp: number;
+  jewelryCount: number;
+  jewelryGp: number;
+}
+
 export interface ChestEntity {
   id: string;
   x: number;
   y: number;
   gold: number;
+  /** Optional authentic multi-denomination breakdown (cp/sp/ep/gp/pp/gems/jewelry); synced with `gold`. */
+  haul?: TreasureHaul;
   opened: boolean;
   locked?: boolean;
   /** True once a Thief failed to pick this chest's lock (cannot pick again; must Pry/Smash, Key, or Knock). */
@@ -380,6 +463,16 @@ export interface ChestEntity {
   trapDisarmFailed?: boolean;
   bonusItem?: 'oil' | 'torch' | 'scroll_mm';
   lootItem?: InventoryItem;
+  /** Additional magic items / scrolls / potions inside a 2×2 Treasure Hoard! */
+  extraLootItems?: InventoryItem[];
+  /** True for a sprawling 2×2 (4-square) Treasure Hoard pile of gold & gems. */
+  isHoard?: boolean;
+  /** True for a player-dropped floor Coin Stash (never loses coins; no delve streak exploit on pickup). */
+  isGoldPile?: boolean;
+  size?: 1 | 2;
+  hoardName?: string;
+  treasureType?: string;
+  hoardBreakdown?: string;
   /** B1 Area VII: Permanent illusionary hoard that vanishes the instant it's touched! */
   illusionary?: boolean;
   /** B1 Area LIV: Animated guardians (e.g., Wax Berserkers) that awaken when treasure is touched! */
@@ -471,7 +564,8 @@ export type PropKind =
   | 'library'
   | 'vault_seal'
   | 'shortcut_shaft'
-  | 'oddity';
+  | 'oddity'
+  | 'alcove_bank';
 
 export interface PropEntity {
   id: string;
@@ -502,6 +596,12 @@ export interface PropEntity {
   oddityVariant?: number;
   /** True once the party safely tested/probed this oddity (e.g., 10' Pole, Detect Magic, dropped Torch). */
   oddityProbed?: boolean;
+  /** For `alcove_bank` props (Burial Alcoves / Sarcophagi): count of niches, hidden coin, optional relic, or lurking undead! */
+  alcoveCount?: number;
+  alcoveGold?: number;
+  alcoveLootItemId?: string;
+  alcoveMonsterKind?: MonsterKind;
+  alcoveMonsterCount?: number;
 }
 
 export interface PortalDestination {
@@ -519,11 +619,17 @@ export interface PortalEntity {
   id: string;
   x: number;
   y: number;
-  kind: 'elevator' | 'egg_portal' | 'pattern_portal' | 'altar_portal' | 'chasm_drop' | 'cave_mouth';
+  kind: 'elevator' | 'egg_portal' | 'pattern_portal' | 'altar_portal' | 'chasm_drop' | 'cave_mouth' | 'passage' | 'mound_entrance';
   name: string;
   shortLabel?: string;
   requiredKeyId?: string;
   requiredKeyName?: string;
+  /** Optional physical access state for sealed/covered/collapsed dungeon entrances (e.g. Barrow Mounds!). */
+  lockState?: 'open' | 'sealed' | 'covered' | 'collapsed';
+  /** Optional flavor/hint note shown when inspecting a sealed/covered/collapsed entrance. */
+  lockNote?: string;
+  /** Optional matching portal ID on the destination floor so breaching from either side unlocks both! */
+  linkedPortalId?: string;
   destinations: PortalDestination[];
 }
 
@@ -598,6 +704,7 @@ export type MonsterKind =
   | 'lava_lizard'
   | 'robber_fly'
   | 'red_dragon'
+  | 'adult_red_dragon'
   | 'sirenflower'
   | 'siswa'
   | 'siswa_guard'
@@ -620,7 +727,16 @@ export type MonsterKind =
   | 'wolf'
   | 'giant_shrew'
   | 'wood_golem'
-  | 'black_dragon';
+  | 'black_dragon'
+  | 'coffer_corpse'
+  | 'ravenous_zombie'
+  | 'sapphire_skeleton'
+  | 'huecuva'
+  | 'mongrelman'
+  | 'barrow_harpy'
+  | 'tomb_robber'
+  | 'wraith'
+  | 'crypt_knight';
 
 export type MonsterFaction =
   | 'goblinoid'
@@ -678,6 +794,7 @@ export type MonsterSpecial =
   | 'steam_burn'
   | 'lava_bite'
   | 'dragon_fire_breath'
+  | 'adult_red_dragon_breath'
   | 'siren_snare'
   | 'drown_grab'
   | 'bone_flurry'
@@ -755,6 +872,10 @@ export interface MonsterEntity {
   /** Active channeling countdown for ritual summoning / spells (interruptible by damage!). */
   channelingRounds?: number;
   large?: boolean;
+  /** Multi-tile footprint in squares per side (`2` = Huge 2×2 / 4 squares, anchored at top-left `x, y`). */
+  size?: 1 | 2;
+  /** Acute smell & hearing (Dragons): wide detection radius even against Invisible or sneaking intruders. */
+  keenSenses?: boolean;
   boss?: boolean;
   special?: MonsterSpecial;
   hitDice: number;
@@ -765,6 +886,8 @@ export interface MonsterEntity {
   tauntedById?: string;
   tauntedRounds?: number;
   blindedRounds?: number;
+  /** Remaining uses of a dragon's breath weapon (authentic 1981 B/X: 3× per encounter/day). */
+  breathUsesLeft?: number;
   heldRounds?: number;
   fleeing: boolean;
   /** Remaining rounds this undead/unholy creature is held at bay by Cleric Turn Undead (cowers when cornered instead of fighting!). */
@@ -953,6 +1076,8 @@ export interface DungeonFloor {
   ghostedStairsAwarded?: boolean;
   /** Room indices already narrated by the DM boxed-text narrator on this floor. */
   visitedRooms?: number[];
+  /** Optional human-readable Area/Sector name (for horizontal megadungeons like Barrowmaze). */
+  sectorName?: string;
 }
 
 export interface DungeonState {
@@ -975,6 +1100,14 @@ export interface DungeonState {
   floors: Record<number, DungeonFloor>;
   /** Deeper floor depths whose vertical shortcut shafts have been unbolted for fast-descent from Floor 1 / Clearing. */
   unlockedShortcutDepths?: number[];
+  /** True for horizontal megadungeons whose floors represent contiguous lateral Areas rather than vertical depths. */
+  horizontalMegadungeon?: boolean;
+  /** Optional display labels per floor depth (e.g. 0: 'The Barrow Mounds', 1: 'Area 1: Forbidden Antechamber'). */
+  floorLabels?: Record<number, string>;
+  /** Optional Cleric Turn Undead penalty inside this dungeon (e.g. +1 from dark relic aura). */
+  turnUndeadPenalty?: number;
+  /** Optional world flag that clears `turnUndeadPenalty` once set (e.g. Tablet of Chaos destroyed). */
+  turnUndeadClearFlag?: string;
 }
 
 export type BuildingId =
@@ -1299,7 +1432,11 @@ export type InteriorStationId =
   | 'mage_study'
   | 'market_counter'
   | 'walls_battlement'
-  | 'cellar_trapdoor';
+  | 'cellar_trapdoor'
+  | 'sh_domain'
+  | 'sh_wings'
+  | 'sh_forge'
+  | 'sh_research';
 
 export interface InteriorProp {
   x: number;
@@ -1383,6 +1520,10 @@ export interface TownState {
   lastTaxDay?: number;
   /** True for fully established ancient cities where players cannot construct or upgrade buildings. */
   noConstruction?: boolean;
+  /** Daily apothecary/merchant potion stock tracking (1 Healing + 1 Antidote per town per day). */
+  potionStockDay?: number;
+  healPotionsBoughtToday?: number;
+  antidotePotionsBoughtToday?: number;
 }
 
 export type HexTerrain =
@@ -1545,10 +1686,12 @@ export interface OverworldState {
   dugTreasureMaps?: string[];
   /** Consecutive days marching overland without rations (1 = Famished, 2 = Starving, 3+ = Lethal Exhaustion!). */
   starvationDays?: number;
+  /** Hex keys ("q,r") -> world day last foraged (prevents infinite spam-foraging on one hex!). */
+  foragedHexes?: Record<string, number>;
 }
 
 export type LocationRef =
-  | { kind: 'town'; townId: string; buildingId?: BuildingId }
+  | { kind: 'town'; townId: string; buildingId?: BuildingId; insideStronghold?: boolean; returnToOverworld?: boolean }
   | { kind: 'dungeon'; dungeonId: string; depth: number }
   | { kind: 'overworld'; q: number; r: number };
 
@@ -1594,12 +1737,26 @@ export interface ChronicleEntry {
 export interface StrongholdState {
   claimed: boolean;
   name: string;
-  tier: 1 | 2 | 3;
+  tier: 1 | 2 | 3 | 4;
+  /** Overworld hex coordinates where this Stronghold was founded. */
+  hex?: { q: number; r: number };
   garrisonCount: number;
   lastTaxDay: number;
   lastPatrolDay: number;
   /** Pacified Dungeon Lord trophies mounted in the Trophy Hall (unlocks passive campaign auras!). */
   trophies: string[];
+  /** Built class-specific Stronghold Wings (level 1–3 per HeroClass). */
+  wings?: Partial<Record<HeroClass, number>>;
+  /** Settler families residing in the Dominion (drives weekly tax revenue & growth). */
+  families?: number;
+  /** Dominion Confidence (0–100): high confidence attracts settlers; low confidence causes flight. */
+  confidence?: number;
+  /** Weekly taxation policy (low 5% / standard 10% / heavy 15% / harsh 20%). */
+  taxRate?: 'low' | 'standard' | 'heavy' | 'harsh';
+  /** Number of surrounding Overworld frontier hexes cleared & settled into the Dominion. */
+  clearedHexes?: number;
+  /** Last ledger summary from weekly BECMI domain accounting. */
+  lastLedgerSummary?: string;
 }
 
 export interface WorldState {
@@ -1652,7 +1809,7 @@ export interface DialogueCondition {
   hasKey?: string;
   hasItem?: string;
   minItemCount?: { itemId: string; count: number };
-  hasSupply?: 'torches' | 'oilFlasks' | 'ironSpikes' | 'hasTenFootPole' | 'hasCrowbar' | 'hasThievesTools';
+  hasSupply?: 'torches' | 'oilFlasks' | 'ironSpikes' | 'hasTenFootPole' | 'hasCrowbar' | 'hasThievesTools' | 'hasSledgehammer' | 'hasShovel';
   hasOpenHeroSlot?: boolean;
   hasOpenHirelingSlot?: boolean;
   /** True when at least one living Magic-User or Elf in the party does NOT yet know this arcane spell. */
@@ -1807,10 +1964,54 @@ export type CombatActionMode =
   | 'cast_bless'
   | 'cast_cure'
   | 'cast_hold'
+  | 'cast_silence_15'
+  | 'cast_resist_fire'
   | 'cast_striking'
   | 'cast_cure_disease'
   | 'cast_continual_light'
   | 'cast_remove_curse'
+  | 'cast_prayer'
+  | 'cast_cure_blindness'
+  | 'cast_ice_storm'
+  | 'cast_dimension_door'
+  | 'cast_wall_of_fire'
+  | 'cast_confusion'
+  | 'cast_cloudkill'
+  | 'cast_cone_of_cold'
+  | 'cast_hold_monster'
+  | 'cast_stoneskin'
+  | 'cast_cure_serious'
+  | 'cast_neutralize_poison'
+  | 'cast_prot_evil_10'
+  | 'cast_cure_critical'
+  | 'cast_flame_strike'
+  | 'cast_raise_dead'
+  | 'cast_dispel_evil'
+  | 'cast_insect_plague'
+  | 'cast_chain_lightning'
+  | 'cast_disintegrate'
+  | 'cast_death_spell'
+  | 'cast_heal'
+  | 'cast_blade_barrier'
+  | 'cast_harm'
+  | 'cast_delayed_fireball'
+  | 'cast_power_word_stun'
+  | 'cast_prismatic_spray'
+  | 'cast_resurrection'
+  | 'cast_holy_word'
+  | 'cast_destruction'
+  | 'cast_horrid_wilting'
+  | 'cast_mind_blank'
+  | 'cast_power_word_blind'
+  | 'cast_sunburst'
+  | 'cast_mass_heal'
+  | 'cast_fire_storm'
+  | 'cast_meteor_swarm'
+  | 'cast_time_stop'
+  | 'cast_power_word_kill'
+  | 'cast_miracle'
+  | 'cast_storm_of_vengeance'
+  | 'cast_true_resurrection'
   | 'turn_undead'
   | 'throw_oil'
   | 'throw_holy_water';
@@ -1827,6 +2028,8 @@ export interface CombatState {
   subdueMode?: boolean;
   firstMonsterKilledThisCombat: boolean;
   initialMonsterCount: number;
+  /** Enforces 1x Turn Undead attempt per combat encounter. */
+  turnUndeadUsed?: boolean;
 }
 
 export type LogTone = 'normal' | 'good' | 'warn' | 'danger' | 'magic' | 'gold';
@@ -1869,6 +2072,8 @@ export interface ExpeditionCartState {
   parkedTownId?: string | null;
   /** Dungeon treasure haul stashed in the cart (converts 1:1 to GP + Party XP when rolled into Town!). */
   haulGp: number;
+  /** Optional multi-denomination breakdown of cart's dungeon haul (synced with haulGp). */
+  haul?: TreasureHaul;
   /** Already-banked/town purse GP stored in the cart. */
   goldGp: number;
   /** Bulky loot items stashed in the cart bed. */
@@ -1955,6 +2160,10 @@ export interface CampaignState {
   bankedGp?: number;
   lastBankInterestDay?: number;
   carriedGp: number;
+  /** Authentic multi-denomination delve pouch (cp/sp/ep/gp/pp/gems/jewelry); synced with `carriedGp`. */
+  carriedHaul?: TreasureHaul;
+  /** When true, auto-looting skips bulky copper & silver coins (cp/sp) and leaves them behind in chests/hoards. */
+  skipLowCoins?: boolean;
   delveMonsterXp: number;
   /** Push-your-luck streak counter within the current delve (rooms/chests/floors) */
   delveStreak?: number;
@@ -1978,10 +2187,16 @@ export interface CampaignState {
   partyDisguise?: string | null;
   /** Party-wide Stealth / Creep exploration posture (usable by any party to slip past foes). */
   partySneaking?: boolean;
+  /** When set, this single living hero is detached and scouting ahead alone while the rest of the party holds position! */
+  soloScoutId?: string | null;
+  /** Weight in cn of coins & items scooped up by the Solo Scout during the current solo excursion (resets on regroup). */
+  soloHaulCn?: number;
   /** Current walkable town position (remembered per town so you don't snap back unexpectedly). */
   townPos?: { townId: string; x: number; y: number };
   /** Current position inside an entered building interior (cleared on exit). */
   townInteriorPos?: { townId: string; buildingId: BuildingId; x: number; y: number };
+  /** Current position inside the party's walkable Domain Stronghold interior (cleared on exit). */
+  strongholdPos?: { x: number; y: number };
   fallen: FallenRecord[];
   /** Employer reputation for hiring retainers (hazard pay, morale & unpaid funeral wergild). */
   employerRep?: EmployerReputationState;

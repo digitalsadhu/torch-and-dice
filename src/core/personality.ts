@@ -5,6 +5,7 @@ export function pickBossEpithet(monsterName: string, monsterKind: MonsterKind, d
   const low = monsterName.toLowerCase();
   if (
     monsterKind === 'red_dragon' ||
+    monsterKind === 'adult_red_dragon' ||
     monsterKind === 'green_dragon' ||
     monsterKind === 'black_dragon' ||
     low.includes('dragon')

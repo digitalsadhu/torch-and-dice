@@ -183,6 +183,81 @@ export class FeedbackReporter {
       this.testerName = '';
     }
     this.bindEvents();
+    this.installModalBugReportButtons();
+  }
+
+  /**
+   * Automatically injects a compact `🐞 Report` button into every open `<dialog>` modal
+   * (Inventory/Sheet, Cart, Shops, Quests, Codex, Atlas, Level-Up, Dialogue, Field Manual, etc.)
+   * so playtesters can file bug reports while viewing ANY modal window!
+   */
+  private installModalBugReportButtons(): void {
+    const injectIntoDialog = (dlg: HTMLDialogElement) => {
+      if (dlg.id === 'feedback-dialog') return;
+      if (dlg.querySelector('[data-modal-feedback-btn]')) return;
+      const head = dlg.querySelector<HTMLElement>(
+        '.panel-header, .dialog-header, .service-header, .modal-head, .building-panel-header'
+      );
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn btn-sm';
+      btn.dataset.modalFeedbackBtn = '1';
+      btn.title = 'Report a bug or suggestion while viewing this window';
+      btn.textContent = '🐞 Report';
+      btn.style.flexShrink = '0';
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        void this.open('bug');
+      });
+
+      if (!head) {
+        // Fallback: place neatly at top-right of any dialog without a standard header bar
+        btn.style.position = 'sticky';
+        btn.style.top = '6px';
+        btn.style.float = 'right';
+        btn.style.margin = '6px 8px 0 0';
+        btn.style.zIndex = '20';
+        dlg.prepend(btn);
+        return;
+      }
+
+      const actionsTray = head.querySelector<HTMLElement>(
+        '.sheet-header-right, .service-header-actions'
+      );
+      const closeBtn = (actionsTray ?? head).querySelector<HTMLElement>(
+        'button[data-action*="close"], .modal-close, button:last-of-type'
+      );
+      if (actionsTray && closeBtn) {
+        actionsTray.insertBefore(btn, closeBtn);
+      } else if (closeBtn && closeBtn.parentElement) {
+        const parent = closeBtn.parentElement;
+        if (parent === head) {
+          const wrap = document.createElement('div');
+          wrap.style.display = 'inline-flex';
+          wrap.style.alignItems = 'center';
+          wrap.style.gap = '6px';
+          wrap.style.flexShrink = '0';
+          head.insertBefore(wrap, closeBtn);
+          wrap.appendChild(btn);
+          wrap.appendChild(closeBtn);
+        } else {
+          parent.insertBefore(btn, closeBtn);
+        }
+      } else {
+        head.appendChild(btn);
+      }
+    };
+
+    const scanAll = () => {
+      document.querySelectorAll<HTMLDialogElement>('dialog').forEach((d) => injectIntoDialog(d));
+    };
+    scanAll();
+
+    const observer = new MutationObserver(() => scanAll());
+    document.querySelectorAll<HTMLDialogElement>('dialog').forEach((d) => {
+      if (d.id === 'feedback-dialog') return;
+      observer.observe(d, { childList: true, subtree: true, attributes: true, attributeFilter: ['open'] });
+    });
   }
 
   public isOpen(): boolean {

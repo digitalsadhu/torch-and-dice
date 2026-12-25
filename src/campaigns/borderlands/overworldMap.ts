@@ -12,7 +12,7 @@ import {
 import { makeId, spawnMonster } from '../../engine/bxRules';
 import { hashSeed, SeededRng } from '../../engine/rng';
 
-export const OVERWORLD_WIDTH = 22;
+export const OVERWORLD_WIDTH = 26;
 export const OVERWORLD_HEIGHT = 16;
 
 export interface HexTerrainInfo {
@@ -134,26 +134,26 @@ const CHAR_TO_TERRAIN: Record<string, HexTerrain> = {
 };
 
 /**
- * Handcrafted 22x16 BECMI Hex Map of the Oakhaven Borderlands & Bay of Specularum.
- * Every row is strictly 22 characters wide.
+ * Handcrafted 26x16 BECMI Hex Map of the Oakhaven Borderlands, Bay of Specularum & Eastern Barrowmoor Frontier.
+ * Every row is strictly 26 characters wide (cols 0..21 preserved verbatim for backwards-compatible saves).
  */
 const OVERWORLD_ROWS: string[] = [
-  '^^^ff^^fff^^hhh^^^hhhh', // r=0  Northern Mountain Rim & Gray Mountain
-  '^^h~fffff^h^hhh^^hhhhh', // r=1  Forbidden City (6,1) · Temple of Gray Mountain (10,1)
-  '^hh~====ff~fhhhhh^hhhh', // r=2  Guido's Fort (3,2) == North Highway == Kota-Hutan (8,2)
-  '^h~~f.=ff~ffhhhhhh^hhh', // r=3  Horror on the Hill (1,3) across River Shrill
-  'hh~ff.=f~fffhhhhhh^hhh', // r=4  Night's Dark Terror (16,4)
-  'ff~ff.=f~ffhhhhhh^hhhh', // r=5  Sunken Barrow (14,5) · Pit of Palimdybis (17,5)
-  'ff~ff.=f~hhhhhhhhhsshh', // r=6  King's Festival (4,6) · Ravine of Chaos (9,6) · Queen's Harvest (15,6) · Reptile God (19,6)
-  'hf~f..==========.fssss', // r=7  Quasqueton (3,7) · Ironford (13,7) == Orlane (15,7) · Plains · Dim Forest · Rushmoors Lair (20,7)
-  'h.f~~===~..=..====sss^', // r=8  Journey to Rock (1,8) · Oakhaven (5,8) · Orlane <-> Borderlands Road · Wilds (19,8)
-  'h.ff~..=~..=....==sss^', // r=9  Crypt (5,9) · Underkeep (11,9) · Borderlands Keep (17,9) · Caves (20,9)
-  'hhff~..=~..=..h.h.dddh', // r=10 Palace of Silver Princess (14,10)
-  'hhf.~..=~.=..hhhdddddh', // r=11 Castle Amber (2,11) · Cynidicean Desert frontier
-  'hh..~..====..h..ddddd^', // r=12 South Imperial Highway -> Specularum · Castle Caldwell (16,12) · Lost City (18,12)
-  'ccc~~...~~=.cccdccccc^', // r=13 Specularum (10,13) on Bay of Specularum
-  'WWcccccccccccccccccccW', // r=14 Bay of Specularum & Coastal Trade Lanes
-  'WWWWWWWWWWWWWWWWWWWWWW', // r=15 Sea of Dread
+  '^^^ff^^fff^^hhh^^^hhhh^^^h', // r=0  Northern Mountain Rim, Gray Mountain & Moon Peaks
+  '^^h~fffff^h^hhh^^hhhhhff^h', // r=1  Forbidden City (6,1) · Temple of Gray Mountain (10,1) · Blackened Forest
+  '^hh~====ff~fhhhhh^hhhhffff', // r=2  Guido's Fort (3,2) == North Highway == Kota-Hutan (8,2) · Blackened Forest
+  '^h~~f.=ff~ffhhhhhh^hh===ff', // r=3  Horror on the Hill (1,3) · Frontier Highway -> Helix (23,3)!
+  'hh~ff.=f~fffhhhhhh^h==fss~', // r=4  Night's Dark Terror (16,4) · Frontier Road · Old Dwarf Bridge (25,4)
+  'ff~ff.=f~ffhhhhhh^==hhssss', // r=5  Sunken Barrow (14,5) · Pit of Palimdybis (17,5) · BARROWMAZE (23,5)!
+  'ff~ff.=f~hhhhhhhh==shhssss', // r=6  King's Festival (4,6) · Ravine (9,6) · Queen's Harvest (15,6) · Barrowmoor Stones (24,6)
+  'hf~f..===========fssssss~f', // r=7  Quasqueton (3,7) · Ironford (13,7) == Orlane (15,7) == East Highway · Rushmoors (20,7)
+  'h.f~~===~..=..====sss^ff~^', // r=8  Journey to Rock (1,8) · Oakhaven (5,8) · Wilds (19,8) · Wyrdwood
+  'h.ff~..=~..=....==sss^ff^^', // r=9  Crypt (5,9) · Underkeep (11,9) · Borderlands Keep (17,9) · Caves (20,9) · Moon Peaks
+  'hhff~..=~..=..h.h.dddhh^^^', // r=10 Palace of Silver Princess (14,10) · Moon Peaks
+  'hhf.~..=~.=..hhhdddddhhh^^', // r=11 Castle Amber (2,11) · Cynidicean Desert frontier
+  'hh..~..====..h..ddddd^dhh^', // r=12 South Imperial Highway -> Specularum · Castle Caldwell (16,12) · Lost City (18,12)
+  'ccc~~...~~=.cccdccccc^cccc', // r=13 Specularum (10,13) on Bay of Specularum
+  'WWcccccccccccccccccccWcccW', // r=14 Bay of Specularum & Coastal Trade Lanes
+  'WWWWWWWWWWWWWWWWWWWWWWWWWW', // r=15 Sea of Dread
 ];
 
 export const OVERWORLD_GRID: HexTerrain[][] = OVERWORLD_ROWS.map((row) =>
@@ -168,6 +168,7 @@ export const TOWN_HEXES: Record<string, { q: number; r: number; isPort?: boolean
   specularum: { q: 10, r: 13, isPort: true },
   kota_hutan: { q: 8, r: 2 },
   orlane: { q: 15, r: 7 },
+  helix: { q: 23, r: 3 },
 };
 
 export const DUNGEON_HEXES: Record<string, { q: number; r: number }> = {
@@ -198,6 +199,8 @@ export const DUNGEON_HEXES: Record<string, { q: number; r: number }> = {
   // Winter and the Wolf Princess (Two Linked Sandbox Hexes NW of Oakhaven)
   wolf_princess_mountain: { q: 3, r: 6 },
   wolf_princess_fae: { q: 3, r: 5 },
+  // Barrowmaze Megadungeon (Eastern Barrowmoor Frontier)
+  barrowmaze: { q: 23, r: 5 },
 };
 
 /** Starter dungeons visible from Day 1; deeper frontier dungeons sit under Fog of War until scouted! */
@@ -207,6 +210,7 @@ export const STARTER_REVEALED_DUNGEONS: string[] = [
   'ravine_of_chaos',
   'borderlands_wilds',
   'kings_festival',
+  'barrowmaze',
 ];
 
 export const OVERWORLD_POIS: OverworldPoiDef[] = [
@@ -351,6 +355,25 @@ export const OVERWORLD_POIS: OverworldPoiDef[] = [
     kind: 'sea_coral_vault',
     name: 'Sunken Coral Vault',
     description: 'Barnacle-crusted sea-elf ruins guarded by reef lizard-warriors — clear the vault for 420 GP & a guaranteed enchanted relic!',
+  },
+  // Eastern Barrowmoor Frontier POIs (Duchy of Aerik)
+  {
+    id: 'poi_old_dwarf_bridge',
+    q: 25,
+    r: 4,
+    kind: 'bandit_toll',
+    name: 'The Old Dwarf Bridge (“The Auld Brig”)',
+    description: 'Ancient dwarven stone span across the peat-black Moorwash River — tomb-robbers and bog brigands often ambush Silver Standard caravans here!',
+    relatedDungeonId: 'barrowmaze',
+  },
+  {
+    id: 'poi_barrowmoor_stones',
+    q: 24,
+    r: 6,
+    kind: 'standing_stones',
+    name: 'Standing Stones of the Barrowmoor',
+    description: 'Moss-covered Anganach monoliths sacred to Herne & Silvanus rising out of the misty bog — ancient wards against the restless dead of Barrowmaze.',
+    relatedDungeonId: 'barrowmaze',
   },
 ];
 

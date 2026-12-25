@@ -10,6 +10,13 @@ import {
   WorldState,
 } from '../../engine/types';
 import { hashSeed, SeededRng } from '../../engine/rng';
+import {
+  buildBarrowmazeDungeon,
+  buildBarrowmazeQuests,
+  HELIX_ECONOMY_META,
+  HELIX_MAGE_ARCHIVE,
+  HELIX_QUEST_LEVELS,
+} from './modules/barrowmazeData';
 import { rollTavernRecruits } from '../../engine/world';
 import { setCampaignBackstoryRegistry } from '../../engine/backstoryRegistry';
 import { BORDERLANDS_BACKSTORY_REGISTRY } from './backstories';
@@ -60,28 +67,80 @@ export const REGIONAL_MAGE_ARCHIVES: Record<string, { title: string; spells: Spe
   },
   ironford_keep: {
     title: 'Ironford Battle-Mage Vault',
-    spells: ['magic-missile', 'shield', 'detect-magic', 'web', 'knock', 'fireball', 'haste'],
+    spells: ['magic-missile', 'shield', 'detect-magic', 'web', 'knock', 'fireball', 'haste', 'wall-of-fire', 'stoneskin', 'chain-lightning', 'delayed-blast-fireball'],
   },
   borderlands_keep: {
     title: 'Borderlands Warden Archive',
-    spells: ['sleep', 'charm-person', 'protection-from-evil', 'invisibility', 'web', 'lightning-bolt', 'dispel-magic'],
+    spells: ['sleep', 'charm-person', 'protection-from-evil', 'invisibility', 'web', 'lightning-bolt', 'dispel-magic', 'confusion', 'hold-monster'],
   },
   guidos_fort: {
     title: 'River Shrill Field Library',
-    spells: ['light', 'floating-disc', 'detect-magic', 'mirror-image', 'knock', 'fireball'],
+    spells: ['light', 'floating-disc', 'detect-magic', 'mirror-image', 'knock', 'fireball', 'wall-of-fire'],
   },
   specularum: {
     title: 'Grand Ducal Library of Specularum',
-    spells: ['charm-person', 'detect-magic', 'floating-disc', 'mirror-image', 'invisibility', 'web', 'fireball', 'lightning-bolt', 'dispel-magic'],
+    spells: [
+      'charm-person',
+      'detect-magic',
+      'floating-disc',
+      'mirror-image',
+      'invisibility',
+      'web',
+      'fireball',
+      'lightning-bolt',
+      'dispel-magic',
+      'ice-storm',
+      'dimension-door',
+      'wall-of-fire',
+      'confusion',
+      'cloudkill',
+      'cone-of-cold',
+      'hold-monster',
+      'stoneskin',
+      'chain-lightning',
+      'disintegrate',
+      'death-spell',
+      'delayed-blast-fireball',
+      'power-word-stun',
+      'prismatic-spray',
+      'horrid-wilting',
+      'mind-blank',
+      'power-word-blind',
+      'meteor-swarm',
+      'time-stop',
+      'power-word-kill',
+    ],
   },
   kota_hutan: {
     title: 'Sylvan Elven Star-Archive',
-    spells: ['sleep', 'light', 'charm-person', 'invisibility', 'mirror-image', 'haste', 'prot-normal-missiles', 'dispel-magic'],
+    spells: [
+      'sleep',
+      'light',
+      'charm-person',
+      'invisibility',
+      'mirror-image',
+      'haste',
+      'prot-normal-missiles',
+      'dispel-magic',
+      'ice-storm',
+      'dimension-door',
+      'confusion',
+      'cone-of-cold',
+      'hold-monster',
+      'stoneskin',
+      'chain-lightning',
+      'power-word-stun',
+      'prismatic-spray',
+      'mind-blank',
+      'power-word-blind',
+      'time-stop',
+    ],
   },
   orlane: {
     title: 'Ramne’s Elm-Grove Grimoire',
     spells: ['sleep', 'detect-magic', 'light', 'protection-from-evil', 'invisibility', 'web', 'dispel-magic'],
   },
+  helix: HELIX_MAGE_ARCHIVE,
 };
 
 export function getTownMageArchive(townId: string): { title: string; spells: SpellId[] } {
@@ -145,6 +204,7 @@ export const TOWN_ECONOMY_META: Record<string, TownEconomyMeta> = {
     desc: 'Fertile frontier farm-village bordering the Rushmoors — -15% Outfitter supplies & sturdy livery provisions.',
     outfitterMult: 0.85,
   },
+  helix: HELIX_ECONOMY_META,
 };
 
 export function getTownEconomy(townId: string): TownEconomyMeta {
@@ -163,6 +223,7 @@ export const QUEST_RECOMMENDED_LEVELS: Record<string, number> = {
   quest_clear_ravine: 1,
   quest_b11_kings_festival: 1,
   quest_b9_clear_castle: 1,
+  ...HELIX_QUEST_LEVELS,
   quest_quasqueton_journal: 1,
   // Level 2 Journeyman Contracts
   quest_amulet_of_dawn: 2,
@@ -546,7 +607,7 @@ function makeTownBuildings(
       buildCost: 260,
       buildDays: 2,
       description:
-        'Outfits a Borderland Pack Mule (+350 cn carry & +2 torch cap), protects highways, and runs Express Stagecoaches.',
+        'Outfits a Borderland Pack Mule (carries up to 2,000 cn off-encumbrance & +2 torch cap), protects highways, and runs Express Stagecoaches.',
       upgradeCosts: [580, 1200],
       upgradeDays: [2, 3],
       upgradeNotes: [
@@ -758,7 +819,7 @@ export function buildBorderlandsWorld(worldSeed: number): WorldState {
     style: 'village',
     mapX: 0.78,
     mapY: 0.44,
-    connectedTownIds: ['ironford_keep', 'borderlands_keep'],
+    connectedTownIds: ['ironford_keep', 'borderlands_keep', 'helix'],
     connectedDungeonIds: ['orlane_cult_hq', 'reptile_god_cult'],
     buildings: orlaneBuildings,
     tavernRecruits: rollTavernRecruits(hashSeed(worldSeed, 'tavern:orlane:d1'), 6, 1),
@@ -766,6 +827,56 @@ export function buildBorderlandsWorld(worldSeed: number): WorldState {
     houseStash: [],
     houseRoster: [],
   };
+
+  const helixBuildings = makeTownBuildings(
+    'The Brazen Strumpet',
+    'Turgen’s Trade Goods',
+    'Shrine of St. Ygg',
+    2,
+    2,
+    2,
+    2,
+    1,
+    1,
+    0,
+    0,
+    2,
+    1,
+    [0, 0, 0, 0],
+    { stables: 1, mageTower: 0, marketHall: 1, walls: 1 }
+  );
+  helixBuildings.bank.name = 'The Rosy Quartz (Huffnpuff)';
+  helixBuildings.bank.level = 2;
+  helixBuildings.bank.unlocked = true;
+  helixBuildings.watch.name = 'Helix Mercenary Guild';
+  helixBuildings.apothecary.name = 'The Foul Pheasant';
+  helixBuildings.blacksmith.name = 'The Axe & Anvil';
+  helixBuildings.stables.name = 'Silver Standard Caravan Yard';
+  helixBuildings.market_hall.name = 'Silver Standard Depot';
+  helixBuildings.bakery.name = 'Peat-Hearth Mill';
+  helixBuildings.house.name = 'Barrow-Delver’s Lodge';
+  helixBuildings.house.level = 1;
+  helixBuildings.house.unlocked = true;
+  helixBuildings.graveyard.name = 'Helix Boneyard';
+
+  const helix: TownState = {
+    id: 'helix',
+    name: 'Helix',
+    description:
+      'An isolated frontier village perched between the Blackened Forest and the mist-swept Barrowmoor — swarming with tomb-robbers, mercenaries, and delvers staging expeditions into Barrowmaze.',
+    style: 'village',
+    mapX: 0.9,
+    mapY: 0.22,
+    connectedTownIds: ['orlane', 'ironford_keep'],
+    connectedDungeonIds: ['barrowmaze'],
+    buildings: helixBuildings,
+    tavernRecruits: rollTavernRecruits(hashSeed(worldSeed, 'tavern:helix:d1'), 7, 2),
+    emporiumStock: rollTownEmporiumStock(worldSeed, 'helix'),
+    houseStash: [],
+    houseRoster: [],
+  };
+
+  const barrowmaze = buildBarrowmazeDungeon(worldSeed);
 
   const rustyTorchCellar: DungeonState = {
     id: 'rusty_torch_cellar',
@@ -2279,6 +2390,7 @@ export function buildBorderlandsWorld(worldSeed: number): WorldState {
       rewardSupplies: { holyWaterVials: 3 },
       recommendedLevel: 4,
     },
+    ...buildBarrowmazeQuests(),
   };
 
   return {
@@ -2294,6 +2406,7 @@ export function buildBorderlandsWorld(worldSeed: number): WorldState {
       [specularum.id]: specularum,
       [kotaHutan.id]: kotaHutan,
       [orlane.id]: orlane,
+      [helix.id]: helix,
     },
     dungeons: {
       [rustyTorchCellar.id]: rustyTorchCellar,
@@ -2323,6 +2436,7 @@ export function buildBorderlandsWorld(worldSeed: number): WorldState {
       [forbiddenCity.id]: forbiddenCity,
       [wolfPrincessMountain.id]: wolfPrincessMountain,
       [wolfPrincessFae.id]: wolfPrincessFae,
+      [barrowmaze.id]: barrowmaze,
     },
     quests,
     events: [],

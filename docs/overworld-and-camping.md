@@ -56,14 +56,15 @@
 
 ## Rations, Starvation & Foraging
 
-- **Daily Ration Burn** (each full day on the overworld):
-  - `rationNeed = livingHeroes.length + extraWeatherRation` (`+1` during Blizzard, Heatwave in Desert, or Summer in Desert — negated for 2 days after eating Hearty Camp Stew).
+- **Daily Ration Burn & Nightly Trail Bivouac** (each full day on the overworld):
+  - `rationNeed = Math.max(1, Math.ceil(livingHeroes.length / 2)) + extraWeatherRation` (`2` rations/day for a 4-hero party; `+1` during Blizzard, Heatwave in Desert, or Summer in Desert — negated for 2 days after eating Hearty Camp Stew).
   - Auto-draws shortfalls from an attached Cart's `supplies.rations` first, then party Standard Rations, then Hearty Rations.
-- **Escalating Starvation (`ow.starvationDays`)** — reset to `0` on eating, foraging, camping, or entering Town:
+  - **Nightly Trail Bivouac**: When a full march day completes while fed, the party pitches a light evening bivouac (`+1 HP` to living wounded heroes and `+1` spent memorized spell slot recovered per caster). Pitching a full Wilderness Camp (`overworldCamp`) resets `ow.dayProgress = 0` so camping does not double-charge daily rations on the very next hex step.
+- **Escalating Starvation (`ow.starvationDays`)** — reset to `0` on eating, successful foraging, camping, or entering Town:
   - **Day 1 (Famished)**: `1d3` non-lethal HP dmg (min 1 HP), `+45%` march time, `-1 ATK`.
   - **Day 2 (Starving)**: `1d4` non-lethal HP dmg (min 1 HP), `-2 ATK`, humanoid hirelings roll morale (`2d6 > morale`) or desert permanently.
   - **Day 3+ (Critical)**: `1d6` **lethal** HP dmg (`damagePartyMember`), `-2 ATK`, `+45%` march time.
-- **Foraging (`overworldForage` `[F]`)**: Unavailable on `desert`/`deep_sea`. Costs `0.5` days, yields `1d4 + 1 + (Elf/Halfling ? 2 : 0) + rangerForageBonus` rations, clears `starvationDays`.
+- **Foraging (`overworldForage` `[F]`)**: Unavailable on `desert`/`deep_sea` or within **3 days** of already foraging the same hex (`ow.foragedHexes`). Costs `0.5` days (consuming evening rations if crossing a full day boundary) and rolls a **B/X `1d6` foraging check** (base `2-in-6`, modified by terrain, Elf/Halfling/Woodcraft/Poacher/Rangers' Lodge standing, and Winter). Success yields `1d3 + woodcraft/Ranger` rations and clears `starvationDays`; failure yields `0` rations. Off-trail foraging also carries a **`20%` wandering ambush check** (non-town hexes).
 
 ---
 
@@ -110,7 +111,7 @@
 
 ## Expedition Carts, Wagons & Raid Risk
 
-- **Mule Cart** (`150 GP`, Stables Lv 1, `2,500 cn`, `16` supply cap) → **Ironbound Wagon** (`600 GP` / `450 GP` upgrade, Stables Lv 2, `6,000 cn`, `32` supply cap, **Lockbox** + **Camp Shelter**). Summoning a parked cart at any town Stables costs `25 GP` base (`stablesSummonParkedCart`).
+- **Mule Cart** (`150 GP`, Stables Lv 1, `8,000 cn`, `24` supply cap) → **Ironbound Wagon** (`1,500 GP` / `1,350 GP` upgrade, Stables Lv 2, `25,000 cn`, `48` supply cap, **Lockbox** + **Camp Shelter**). Summoning a parked cart at any town Stables costs `25 GP` base (`stablesSummonParkedCart`).
 - **Unattended Cart Raid Risk (`tickParkedCartWatch`)**:
   - While delving underground (`depth >= 1`) in an overland dungeon with loot/gold in an attached cart:
   - **With Cart Guard (`setCartGuard`)**: Assigned hireling/warhound stays on Floor 0 (`0%` raid risk; drives cart safely back to Town on party wipe).

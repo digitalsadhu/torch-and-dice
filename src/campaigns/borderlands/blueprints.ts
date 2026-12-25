@@ -13,16 +13,29 @@ import {
   RoomRect,
   SpellId,
   TileKind,
+  TilesetId,
   TrapEntity,
   TriggerEntity,
 } from '../../engine/types';
-import { createLootItem, makeId, spawnMonster } from '../../engine/bxRules';
+import {
+  addHauls,
+  createLootItem,
+  fitMonsterFootprint,
+  formatHaulSummary,
+  generateTieredChestHaul,
+  getHaulGpValue,
+  makeId,
+  SPELLS,
+  spawnMonster,
+} from '../../engine/bxRules';
 import { hashSeed, SeededRng } from '../../engine/rng';
+import { rollBecmiTreasure, type RolledLootSpec, type TreasureTypeCode } from '../../core/treasureTables';
 import { instantiateNamedItem } from './items';
 import { spawnNamedBoss } from './bosses';
 import { B10_B11_B12_BLUEPRINTS } from './modules/b10_b11_b12_blueprints';
 import { N1_X2_I1_BLUEPRINTS } from './modules/n1_x2_i1_blueprints';
 import { WOLF_PRINCESS_BLUEPRINTS } from './modules/wolfPrincessBlueprints';
+import { BARROWMAZE_BLUEPRINTS } from './modules/barrowmazeBlueprints';
 
 export interface BlueprintPortalSpec {
   id: string;
@@ -31,7 +44,20 @@ export interface BlueprintPortalSpec {
   shortLabel?: string;
   requiredKeyId?: string;
   requiredKeyName?: string;
+  lockState?: PortalEntity['lockState'];
+  lockNote?: string;
+  linkedPortalId?: string;
   destinations: PortalDestination[];
+}
+
+export interface BlueprintAlcoveSpec {
+  name: string;
+  count: number;
+  gold: number;
+  itemId?: string;
+  monsterKind?: MonsterKind;
+  monsterCount?: number;
+  text?: string;
 }
 
 export interface BlueprintNpcSpec {
@@ -129,6 +155,29 @@ export interface FloorBlueprint {
   royalChestIndices?: number[];
   /** Optional per-blueprint ASCII glyph overrides for specialized monsters (e.g., B4 Shadows, Gargoyles, Trolls, Mummies!). */
   customMonsters?: Record<string, MonsterKind>;
+  /** Optional Burial Alcove / Sarcophagus banks placed via '§' glyphs. */
+  alcoves?: BlueprintAlcoveSpec[];
+  /** Optional tileset override (e.g. 'wilderness_forest' for open-sky Barrow Mounds Floor 0!). */
+  tileset?: TilesetId;
+  /** Optional open-sky lighting (uses Day/Night sunlight rather than underground darkness). */
+  openSky?: boolean;
+  /** True for custom Floor 0 exterior staging clearings (allows Cart parking via cartPad!). */
+  isExteriorClearing?: boolean;
+  /** Explicit Expedition Cart hitching pad coordinates on custom Floor 0 exterior blueprints. */
+  cartPad?: { x: number; y: number };
+  /** Hide default '<' stairs_up tile when floor uses custom portals/exits instead. */
+  hideStairsUp?: boolean;
+  /** Optional human-readable Area/Sector label for horizontal megadungeons. */
+  sectorName?: string;
+  /** Optional treasure tier (1–10, roughly intended hero level) for exponential BECMI chest gold scaling. */
+  treasureTier?: number;
+  /** Optional 2×2 BECMI Treasure Hoard upgrades indexed by 0-based '*' chest order on this floor. */
+  starHoards?: Array<{
+    starIndex: number;
+    treasureType: TreasureTypeCode;
+    name: string;
+    minGold?: number;
+  }>;
   rows: string[];
 }
 
@@ -4315,6 +4364,7 @@ export const FLOOR_BLUEPRINTS: Record<string, FloorBlueprint> = {
   ...B10_B11_B12_BLUEPRINTS,
   ...N1_X2_I1_BLUEPRINTS,
   ...WOLF_PRINCESS_BLUEPRINTS,
+  ...BARROWMAZE_BLUEPRINTS,
 };
 
 export function compileBlueprintFloor(
@@ -4373,6 +4423,7 @@ export function compileBlueprintFloor(
   let bossIdx = 0;
   let leverIdx = 0;
   let normalChestIdx = 0;
+  let alcoveIdx = 0;
 
   const monsterMap: Record<string, MonsterKind> = {
     g: 'goblin',
@@ -4503,8 +4554,9 @@ export function compileBlueprintFloor(
         continue;
       }
       if (ch === '<') {
-        // On Pit Floor 4 & Caves of Chaos interiors (which use dedicated 'TO RAVINE' cave mouths), '<' stays normal floor as spawn/retreat anchor!
+        // On Pit Floor 4, Caves of Chaos interiors, or blueprints with hideStairsUp, '<' stays normal floor as spawn/retreat anchor!
         const hideStairsUp =
+          Boolean(bp.hideStairsUp) ||
           blueprintId === 'pit_f4' ||
           blueprintId === 'caves_of_chaos_f1' ||
           blueprintId === 'caves_of_chaos_f2' ||
@@ -4582,6 +4634,25 @@ export function compileBlueprintFloor(
             triggerPairs[spec.pairId].push(ent);
           }
         }
+      } else if (ch === '§') {
+        const alc = bp.alcoves?.[alcoveIdx];
+        alcoveIdx += 1;
+        props.push({
+          id: makeId('alcove'),
+          x,
+          y,
+          kind: 'alcove_bank',
+          name: alc?.name ?? 'Burial Alcoves',
+          text:
+            alc?.text ??
+            `Rows of dusty stone burial niches (${alc?.count ?? 40} alcoves) holding ancient bones and possible grave goods.`,
+          alcoveCount: alc?.count ?? 40,
+          alcoveGold: alc?.gold ?? 95,
+          alcoveLootItemId: alc?.itemId,
+          alcoveMonsterKind: alc?.monsterKind,
+          alcoveMonsterCount: alc?.monsterCount,
+          used: false,
+        });
       } else if (ch === '@') {
         const spec = bp.elevators?.[elevIdx];
         elevIdx += 1;
@@ -4595,6 +4666,9 @@ export function compileBlueprintFloor(
             shortLabel: spec.shortLabel,
             requiredKeyId: spec.requiredKeyId,
             requiredKeyName: spec.requiredKeyName,
+            lockState: spec.lockState,
+            lockNote: spec.lockNote,
+            linkedPortalId: spec.linkedPortalId,
             destinations: spec.destinations.map((d) => ({ ...d })),
           });
         }
@@ -4611,6 +4685,9 @@ export function compileBlueprintFloor(
             shortLabel: spec.shortLabel,
             requiredKeyId: spec.requiredKeyId,
             requiredKeyName: spec.requiredKeyName,
+            lockState: spec.lockState,
+            lockNote: spec.lockNote,
+            linkedPortalId: spec.linkedPortalId,
             destinations: spec.destinations.map((d) => ({ ...d })),
           });
         }
@@ -4751,6 +4828,7 @@ export function compileBlueprintFloor(
       } else if (ch === 'C' || ch === 'K' || ch === '*') {
         let relicId: string | undefined;
         let isRoyalFurnishing = false;
+        let currentStarIndex = -1;
         if (ch === 'C') {
           if (bp.royalChestIndices?.includes(normalChestIdx)) {
             isRoyalFurnishing = true;
@@ -4758,6 +4836,7 @@ export function compileBlueprintFloor(
           normalChestIdx += 1;
         }
         if (ch === '*') {
+          currentStarIndex = starChestIdx;
           if (starChestIdx === 0) {
             relicId = overrideRelicId ?? bp.defaultRelicId;
           } else {
@@ -4772,7 +4851,13 @@ export function compileBlueprintFloor(
             : ch === 'K'
               ? createLootItem(rng, 'minor')
               : undefined;
-        const isLocked = ch === 'K' || ch === '*' || (!isRoyalFurnishing && rng.next() < 0.45);
+        const starHoardSpec =
+          ch === '*' && bp.starHoards
+            ? bp.starHoards.find((h) => h.starIndex === currentStarIndex)
+            : undefined;
+        const isLocked = starHoardSpec
+          ? false
+          : ch === 'K' || ch === '*' || (!isRoyalFurnishing && rng.next() < 0.45);
         const trapPool: Array<'poison_needle' | 'gas_blister' | 'spring_dart'> = [
           'poison_needle',
           'gas_blister',
@@ -4780,23 +4865,131 @@ export function compileBlueprintFloor(
         ];
         const chestTrap =
           isLocked && !isRoyalFurnishing && rng.next() < 0.42 ? rng.pick(trapPool) : undefined;
-        chests.push({
-          id: makeId('chest'),
-          x,
-          y,
-          gold: isRoyalFurnishing
-            ? 450
+
+        const TIER_GOLD_TABLE: Record<number, { c: number; k: number; star: number }> = {
+          1: { c: 180, k: 340, star: 550 },
+          2: { c: 320, k: 620, star: 1050 },
+          3: { c: 550, k: 1100, star: 1900 },
+          4: { c: 950, k: 1900, star: 3400 },
+          5: { c: 1600, k: 3200, star: 5800 },
+          6: { c: 2600, k: 5200, star: 9500 },
+          7: { c: 4200, k: 8200, star: 15000 },
+          8: { c: 6500, k: 12500, star: 22000 },
+          9: { c: 9500, k: 18000, star: 32000 },
+          10: { c: 13000, k: 24000, star: 45000 },
+        };
+        const tierKey = bp.treasureTier ? Math.max(1, Math.min(10, Math.round(bp.treasureTier))) : 0;
+        const tierRow = tierKey > 0 ? TIER_GOLD_TABLE[tierKey] : undefined;
+        let chestGold = isRoyalFurnishing
+          ? 450
+          : tierRow
+            ? Math.round(
+                (ch === '*' ? tierRow.star : ch === 'K' ? tierRow.k : tierRow.c) *
+                  (0.88 + rng.next() * 0.24)
+              )
             : ch === '*'
               ? 380 + depth * 80
               : ch === 'K'
                 ? 220 + depth * 40
-                : 140,
-          opened: false,
-          locked: isLocked,
-          trapped: chestTrap,
-          lootItem,
-          royalFurnishing: isRoyalFurnishing || undefined,
-        });
+                : 140;
+
+        if (starHoardSpec) {
+          const rolled = rollBecmiTreasure(starHoardSpec.treasureType, true, rng);
+          const hoardHaul = {
+            cp: rolled.cp,
+            sp: rolled.sp,
+            ep: rolled.ep,
+            gp: rolled.gp,
+            pp: rolled.pp,
+            gemsCount: rolled.gemCount,
+            gemsGp: rolled.gemValueGp,
+            jewelryCount: rolled.jewelryCount,
+            jewelryGp: rolled.jewelryValueGp,
+          };
+          const minGold = starHoardSpec.minGold ?? 0;
+          const rolledVal = getHaulGpValue(hoardHaul);
+          if (minGold > rolledVal) {
+            addHauls(hoardHaul, generateTieredChestHaul(minGold - rolledVal, Math.max(6, tierKey || 7), rng));
+          }
+          chestGold = getHaulGpValue(hoardHaul);
+          const buildRolledItem = (spec: RolledLootSpec): InventoryItem | undefined => {
+            if (spec.mode === 'potion_heal') {
+              return {
+                id: makeId('item'),
+                category: 'potion',
+                templateId: 'potion_heal',
+                name: 'Potion of Healing',
+                identified: true,
+                weightCn: 5,
+                valueGp: 100,
+              };
+            }
+            if (spec.mode === 'potion_antidote') {
+              return {
+                id: makeId('item'),
+                category: 'potion',
+                templateId: 'potion_antidote',
+                name: 'Antitoxin Vial',
+                identified: true,
+                weightCn: 5,
+                valueGp: 80,
+              };
+            }
+            if (spec.mode === 'scroll' && spec.spellId && SPELLS[spec.spellId]) {
+              const spDef = SPELLS[spec.spellId];
+              return {
+                id: makeId('item'),
+                category: 'scroll',
+                templateId: `scroll_${spec.spellId}`,
+                name: `Scroll of ${spDef.name}`,
+                identified: true,
+                weightCn: 5,
+                valueGp: Math.max(60, spDef.level * 140),
+                spellId: spec.spellId,
+              };
+            }
+            if (spec.mode === 'named_item' && spec.namedItemId) {
+              return resolveItem(spec.namedItemId);
+            }
+            return undefined;
+          };
+          const rolledItems = rolled.items
+            .map(buildRolledItem)
+            .filter((it): it is InventoryItem => Boolean(it));
+          const allHoardItems = lootItem ? [lootItem, ...rolledItems] : rolledItems;
+
+          chests.push({
+            id: makeId('chest'),
+            x,
+            y,
+            gold: chestGold,
+            haul: hoardHaul,
+            opened: false,
+            locked: false,
+            lootItem: allHoardItems[0],
+            extraLootItems: allHoardItems.length > 1 ? allHoardItems.slice(1) : undefined,
+            isHoard: true,
+            size: 2,
+            treasureType: starHoardSpec.treasureType,
+            hoardName: starHoardSpec.name,
+            hoardBreakdown: `Type ${starHoardSpec.treasureType}: ${formatHaulSummary(hoardHaul)}`,
+          });
+        } else {
+          const chestTier = tierKey > 0 ? tierKey : Math.min(8, Math.max(1, depth));
+          const chestHaul = generateTieredChestHaul(chestGold, chestTier, rng);
+          chests.push({
+            id: makeId('chest'),
+            x,
+            y,
+            gold: getHaulGpValue(chestHaul),
+            haul: chestHaul,
+            opened: false,
+            locked: isLocked,
+            trapped: chestTrap,
+            lootItem,
+            royalFurnishing: isRoyalFurnishing || undefined,
+          });
+        }
       } else if (ch === 'X') {
         const bossId =
           bossIdx === 0
@@ -5123,10 +5316,60 @@ export function compileBlueprintFloor(
     let toLock = targetTotal - existingLockedDoors;
     for (const d of candidateDoors) {
       if (toLock <= 0) break;
+      if (tiles[d.y][d.x] !== 'door_closed') continue;
       if (d.nearChest || rng.next() < 0.45) {
         tiles[d.y][d.x] = 'door_locked';
+        // Synchronize paired adjacent double-door leaf so double doors never lock half-and-half!
+        for (const [ddx, ddy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          if (tiles[d.y + ddy]?.[d.x + ddx] === 'door_closed') {
+            tiles[d.y + ddy][d.x + ddx] = 'door_locked';
+          }
+        }
         toLock -= 1;
       }
+    }
+  }
+
+  // Fit Huge 2×2 monsters (Adult Dragons, Zargon, Colossi) cleanly onto 4 walkable room tiles
+  for (const m of monsters) {
+    fitMonsterFootprint(tiles, m);
+  }
+
+  // Fit 2×2 BECMI Treasure Hoards cleanly onto 4 open walkable floor tiles (fallback to 1×1 if cramped)
+  const okHoardTile = (hx: number, hy: number): boolean => {
+    const t = tiles[hy]?.[hx];
+    return Boolean(
+      t &&
+        t !== 'void' &&
+        t !== 'wall' &&
+        t !== 'rubble_wall' &&
+        t !== 'chasm' &&
+        t !== 'door_false' &&
+        t !== 'door_closed' &&
+        t !== 'door_locked'
+    );
+  };
+  for (const c of chests) {
+    if (!c.isHoard) continue;
+    let fitted = false;
+    for (const [dx, dy] of [
+      [0, 0],
+      [-1, 0],
+      [0, -1],
+      [-1, -1],
+    ]) {
+      const ax = c.x + dx;
+      const ay = c.y + dy;
+      if (okHoardTile(ax, ay) && okHoardTile(ax + 1, ay) && okHoardTile(ax, ay + 1) && okHoardTile(ax + 1, ay + 1)) {
+        c.x = ax;
+        c.y = ay;
+        c.size = 2;
+        fitted = true;
+        break;
+      }
+    }
+    if (!fitted) {
+      c.size = 1;
     }
   }
 
@@ -5150,6 +5393,11 @@ export function compileBlueprintFloor(
     npcs,
     monsters,
     blueprintId,
+    tileset: bp.tileset,
+    openSky: bp.openSky,
+    isExteriorClearing: bp.isExteriorClearing,
+    cartPad: bp.cartPad,
+    sectorName: bp.sectorName,
     turnClock: 0,
     handcrafted: true,
   };

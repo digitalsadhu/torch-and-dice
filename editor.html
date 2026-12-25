@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%23101622'/%3E%3Cpath d='M8 2c2 2 3 3.5 3 5.2A3 3 0 0 1 5 7.2C5 5.5 6 4 8 2z' fill='%23ff8a2b'/%3E%3Cpath d='M8 4.2c1 1.1 1.5 2 1.5 3A1.5 1.5 0 0 1 6.5 7.2c0-1 .5-1.9 1.5-3z' fill='%23ffe37d'/%3E%3Crect x='6.5' y='9.5' width='3' height='4.5' fill='%239b6633'/%3E%3C/svg%3E"
+    />
+    <title>Torch &amp; Dice — Standalone Dungeon Editor</title>
+  </head>
+  <body>
+    <div id="editor-root" class="editor-shell">
+      <header id="editor-topbar" class="ed-topbar"></header>
+      <div class="ed-workspace">
+        <aside id="editor-palette" class="ed-palette"></aside>
+        <main class="ed-stage">
+          <canvas id="editor-canvas" class="ed-canvas"></canvas>
+          <div id="editor-hud" class="ed-canvas-hud"></div>
+          <div id="editor-toast" class="ed-toast" hidden></div>
+        </main>
+        <aside id="editor-inspector" class="ed-inspector"></aside>
+      </div>
+      <footer id="editor-floors" class="ed-floorbar"></footer>
+    </div>
+    <input id="editor-import-input" type="file" accept=".json,application/json" hidden />
+    <script type="module" src="/src/editor/main.ts"></script>
+  </body>
+</html>

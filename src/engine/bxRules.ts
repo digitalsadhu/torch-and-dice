@@ -3,6 +3,7 @@ import {
   ArmorDef,
   CampaignState,
   CartTier,
+  CoinDenom,
   ExpeditionCartState,
   HeroClass,
   HirelingRole,
@@ -15,6 +16,7 @@ import {
   SavingThrows,
   SpellDef,
   SpellId,
+  TreasureHaul,
   WeaponDef,
 } from './types';
 import { rollDie, SeededRng } from './rng';
@@ -58,6 +60,8 @@ export const ALL_HERO_CLASSES: HeroClass[] = [
   'halfling',
 ];
 
+export const MAX_HERO_LEVEL = 18;
+
 export const CLASS_META: Record<HeroClass, ClassMeta> = {
   fighter: {
     id: 'fighter',
@@ -65,8 +69,8 @@ export const CLASS_META: Record<HeroClass, ClassMeta> = {
     shortLabel: 'FTR',
     hitDie: 8,
     primeReq: 'str',
-    xpTable: [0, 0, 2000, 4000, 8000, 16000, 32000],
-    titles: ['', 'Veteran', 'Warrior', 'Swordmaster', 'Hero', 'Swashbuckler', 'Myrmidon'],
+    xpTable: [0, 0, 2000, 4000, 8000, 16000, 32000, 64000, 120000, 240000, 360000, 480000, 600000, 720000, 840000, 960000, 1080000, 1200000, 1320000],
+    titles: ['', 'Veteran', 'Warrior', 'Swordmaster', 'Hero', 'Swashbuckler', 'Myrmidon', 'Champion', 'Superhero', 'Lord', 'High Lord', 'Warlord', 'Paladin-Lord', 'Grand Marshal', 'Banneret', 'Overlord', 'Master of Arms', 'Sovereign Blade', 'Immortal Champion'],
     canUseShield: true,
     hasInfravision: false,
     spellSchool: 'none',
@@ -78,12 +82,12 @@ export const CLASS_META: Record<HeroClass, ClassMeta> = {
     shortLabel: 'CLR',
     hitDie: 6,
     primeReq: 'wis',
-    xpTable: [0, 0, 1500, 3000, 6000, 12000, 25000],
-    titles: ['', 'Acolyte', 'Adept', 'Priest', 'Vicar', 'Curate', 'Elder'],
+    xpTable: [0, 0, 1500, 3000, 6000, 12000, 25000, 50000, 100000, 200000, 300000, 400000, 500000, 600000, 700000, 800000, 900000, 1000000, 1100000],
+    titles: ['', 'Acolyte', 'Adept', 'Priest', 'Vicar', 'Curate', 'Elder', 'Bishop', 'Lama', 'Patriarch', 'High Patriarch', 'Arch-Prelate', 'Hierophant', 'Exarch', 'Cardinal', 'Prophet', 'Saint-Militant', 'Voice of Light', 'Chosen of Heaven'],
     canUseShield: true,
     hasInfravision: false,
     spellSchool: 'divine',
-    signatureSummary: 'Blunt weapons, armor, Turn Undead & divine spells at Lv 2.',
+    signatureSummary: 'Blunt weapons, armor, Turn Undead & divine spells up to 9th circle.',
   },
   thief: {
     id: 'thief',
@@ -91,12 +95,12 @@ export const CLASS_META: Record<HeroClass, ClassMeta> = {
     shortLabel: 'THF',
     hitDie: 4,
     primeReq: 'dex',
-    xpTable: [0, 0, 1200, 2400, 4800, 9600, 20000],
-    titles: ['', 'Apprentice', 'Footpad', 'Robber', 'Burglar', 'Cutpurse', 'Sharper'],
+    xpTable: [0, 0, 1200, 2400, 4800, 9600, 20000, 40000, 80000, 160000, 280000, 400000, 520000, 640000, 760000, 880000, 1000000, 1120000, 1240000],
+    titles: ['', 'Apprentice', 'Footpad', 'Robber', 'Burglar', 'Cutpurse', 'Sharper', 'Pilferer', 'Thief', 'Master Thief', 'Shadowlord', 'Guildmaster', 'Nightblade', 'Phantom', 'Grandmaster', 'Veil-Walker', 'Prince of Thieves', 'Eclipse', 'Unseen Legend'],
     canUseShield: false,
     hasInfravision: false,
     spellSchool: 'none',
-    signatureSummary: 'Open Locks, Find Traps, Nimble Step (5 MV) & x2 Backstab.',
+    signatureSummary: 'Open Locks, Find Traps, Nimble Step (5 MV) & up to x5 Backstab.',
   },
   'magic-user': {
     id: 'magic-user',
@@ -104,12 +108,12 @@ export const CLASS_META: Record<HeroClass, ClassMeta> = {
     shortLabel: 'M-U',
     hitDie: 4,
     primeReq: 'int',
-    xpTable: [0, 0, 2500, 5000, 10000, 20000, 40000],
-    titles: ['', 'Medium', 'Seer', 'Conjurer', 'Magician', 'Enchanter', 'Warlock'],
+    xpTable: [0, 0, 2500, 5000, 10000, 20000, 40000, 80000, 150000, 300000, 450000, 600000, 750000, 900000, 1050000, 1200000, 1350000, 1500000, 1650000],
+    titles: ['', 'Medium', 'Seer', 'Conjurer', 'Magician', 'Enchanter', 'Warlock', 'Sorcerer', 'Necromancer', 'Wizard', 'Archmage', 'Magus', 'High Magus', 'Sage-Lord', 'Grand Sorcerer', 'Astral Master', 'Spell-Weave Lord', 'Prime Archmage', 'Master of the Ninth Circle'],
     canUseShield: false,
     hasInfravision: false,
     spellSchool: 'arcane',
-    signatureSummary: 'Vancian arcane spells: Sleep, Magic Missile, Shield & Light.',
+    signatureSummary: 'Vancian arcane spells up to 9th circle: Fireball, Disintegrate, Time Stop & Meteor Swarm.',
   },
   dwarf: {
     id: 'dwarf',
@@ -117,8 +121,8 @@ export const CLASS_META: Record<HeroClass, ClassMeta> = {
     shortLabel: 'DWF',
     hitDie: 8,
     primeReq: 'str',
-    xpTable: [0, 0, 2200, 4400, 8800, 17000, 35000],
-    titles: ['', 'Dwarf Veteran', 'Dwarf Warrior', 'Swordmaster', 'Dwarf Hero', 'Kinsman', 'Lord'],
+    xpTable: [0, 0, 2200, 4400, 8800, 17000, 35000, 70000, 140000, 270000, 400000, 530000, 660000, 790000, 920000, 1050000, 1180000, 1310000, 1440000],
+    titles: ['', 'Dwarf Veteran', 'Dwarf Warrior', 'Swordmaster', 'Dwarf Hero', 'Kinsman', 'Dwarf Lord', 'Thane', 'High Thane', 'Rune-Lord', 'Mountain King', 'Iron-Crown', 'Deep-Delver Lord', 'Hammer-Saint', 'Anvil-King', 'Stone-Warden', 'Earth-Shaker', 'Ancestral King', 'Immortal Thane'],
     canUseShield: true,
     hasInfravision: true,
     spellSchool: 'none',
@@ -130,12 +134,12 @@ export const CLASS_META: Record<HeroClass, ClassMeta> = {
     shortLabel: 'ELF',
     hitDie: 6,
     primeReq: 'int',
-    xpTable: [0, 0, 4000, 8000, 16000, 32000, 64000],
-    titles: ['', 'Medium/Veteran', 'Seer/Warrior', 'Conjurer/Master', 'Elf Hero', 'Elf Enchanter', 'Elf Lord'],
+    xpTable: [0, 0, 4000, 8000, 16000, 32000, 64000, 120000, 250000, 400000, 600000, 800000, 1000000, 1200000, 1400000, 1600000, 1800000, 2000000, 2200000],
+    titles: ['', 'Medium/Veteran', 'Seer/Warrior', 'Conjurer/Master', 'Elf Hero', 'Elf Enchanter', 'Elf Lord', 'Spellblade', 'Star-Warden', 'High Elf Lord', 'Arch-Spellsinger', 'Moon-Blade', 'Sylvan Magus', 'Star-Lord', 'Dawn-Sovereign', 'High Arcanist', 'Astral Blade', 'Eternal Spellsinger', 'Star-Crown Archmage'],
     canUseShield: true,
     hasInfravision: true,
     spellSchool: 'arcane',
-    signatureSummary: 'Fighter/Mage hybrid: Infravision, secret door sense, immune to ghoul paralysis.',
+    signatureSummary: 'Fighter/Mage hybrid up to 9th-circle arcane magic: Infravision & secret door sense.',
   },
   halfling: {
     id: 'halfling',
@@ -143,8 +147,8 @@ export const CLASS_META: Record<HeroClass, ClassMeta> = {
     shortLabel: 'HLF',
     hitDie: 6,
     primeReq: 'dex',
-    xpTable: [0, 0, 2000, 4000, 8000, 16000, 32000],
-    titles: ['', 'Halfling Veteran', 'Halfling Warrior', 'Shirriff', 'Hero', 'Thain', 'Elder'],
+    xpTable: [0, 0, 2000, 4000, 8000, 16000, 32000, 64000, 120000, 240000, 360000, 480000, 600000, 720000, 840000, 960000, 1080000, 1200000, 1320000],
+    titles: ['', 'Halfling Veteran', 'Halfling Warrior', 'Shirriff', 'Hero', 'Thain', 'Elder', 'Bounder-Captain', 'Sheriff-Lord', 'Master Thain', 'Grand Thain', 'Shire-Warden', 'Hearth-Champion', 'Shadow-Slinger', 'High Bounder', 'Luck-Lord', 'Golden Thain', 'Banner-Warden', 'Legend of the Shire'],
     canUseShield: true,
     hasInfravision: false,
     spellSchool: 'none',
@@ -152,10 +156,10 @@ export const CLASS_META: Record<HeroClass, ClassMeta> = {
   },
 };
 
-/** Authentic 1981 B/X 5 Saving Throws (roll d20 >= target number to save!) */
+/** Authentic B/X & BECMI 5 Saving Throws across Levels 1–18 (roll d20 >= target number to save!) */
 export function getSavingThrows(member: PartyMember): SavingThrows {
   const lv = Math.max(1, member.level);
-  const tier = lv >= 4 ? 1 : 0; // B/X saves improve at Lv4+
+  const tier = lv >= 16 ? 5 : lv >= 13 ? 4 : lv >= 10 ? 3 : lv >= 7 ? 2 : lv >= 4 ? 1 : 0;
 
   if (member.kind === 'hireling') {
     return { deathPoison: 14, wands: 15, paralysisStone: 16, breath: 17, spells: 18 };
@@ -164,30 +168,48 @@ export function getSavingThrows(member: PartyMember): SavingThrows {
   switch (member.heroClass) {
     case 'dwarf':
     case 'halfling':
-      return tier === 0
-        ? { deathPoison: 8, wands: 9, paralysisStone: 10, breath: 13, spells: 12 }
-        : { deathPoison: 6, wands: 7, paralysisStone: 8, breath: 10, spells: 10 };
+      if (tier === 0) return { deathPoison: 8, wands: 9, paralysisStone: 10, breath: 13, spells: 12 };
+      if (tier === 1) return { deathPoison: 6, wands: 7, paralysisStone: 8, breath: 10, spells: 10 };
+      if (tier === 2) return { deathPoison: 4, wands: 5, paralysisStone: 6, breath: 7, spells: 8 };
+      if (tier === 3) return { deathPoison: 2, wands: 3, paralysisStone: 4, breath: 4, spells: 6 };
+      if (tier === 4) return { deathPoison: 2, wands: 2, paralysisStone: 3, breath: 3, spells: 5 };
+      return { deathPoison: 2, wands: 2, paralysisStone: 2, breath: 2, spells: 4 };
     case 'elf':
-      return tier === 0
-        ? { deathPoison: 12, wands: 13, paralysisStone: 13, breath: 15, spells: 15 }
-        : { deathPoison: 10, wands: 11, paralysisStone: 11, breath: 13, spells: 12 };
+      if (tier === 0) return { deathPoison: 12, wands: 13, paralysisStone: 13, breath: 15, spells: 15 };
+      if (tier === 1) return { deathPoison: 10, wands: 11, paralysisStone: 11, breath: 13, spells: 12 };
+      if (tier === 2) return { deathPoison: 8, wands: 9, paralysisStone: 9, breath: 10, spells: 10 };
+      if (tier === 3) return { deathPoison: 6, wands: 7, paralysisStone: 8, breath: 8, spells: 8 };
+      if (tier === 4) return { deathPoison: 5, wands: 6, paralysisStone: 6, breath: 6, spells: 6 };
+      return { deathPoison: 4, wands: 5, paralysisStone: 5, breath: 5, spells: 5 };
     case 'cleric':
-      return tier === 0
-        ? { deathPoison: 11, wands: 12, paralysisStone: 14, breath: 16, spells: 15 }
-        : { deathPoison: 9, wands: 10, paralysisStone: 12, breath: 14, spells: 12 };
+      if (tier === 0) return { deathPoison: 11, wands: 12, paralysisStone: 14, breath: 16, spells: 15 };
+      if (tier === 1) return { deathPoison: 9, wands: 10, paralysisStone: 12, breath: 14, spells: 12 };
+      if (tier === 2) return { deathPoison: 6, wands: 7, paralysisStone: 9, breath: 11, spells: 9 };
+      if (tier === 3) return { deathPoison: 4, wands: 5, paralysisStone: 7, breath: 9, spells: 7 };
+      if (tier === 4) return { deathPoison: 3, wands: 4, paralysisStone: 6, breath: 7, spells: 6 };
+      return { deathPoison: 2, wands: 3, paralysisStone: 5, breath: 6, spells: 5 };
     case 'magic-user':
-      return tier === 0
-        ? { deathPoison: 13, wands: 14, paralysisStone: 13, breath: 16, spells: 15 }
-        : { deathPoison: 11, wands: 12, paralysisStone: 11, breath: 14, spells: 12 };
+      if (tier === 0) return { deathPoison: 13, wands: 14, paralysisStone: 13, breath: 16, spells: 15 };
+      if (tier === 1) return { deathPoison: 11, wands: 12, paralysisStone: 11, breath: 14, spells: 12 };
+      if (tier === 2) return { deathPoison: 9, wands: 10, paralysisStone: 9, breath: 12, spells: 9 };
+      if (tier === 3) return { deathPoison: 8, wands: 9, paralysisStone: 8, breath: 11, spells: 8 };
+      if (tier === 4) return { deathPoison: 6, wands: 7, paralysisStone: 6, breath: 9, spells: 6 };
+      return { deathPoison: 5, wands: 6, paralysisStone: 5, breath: 8, spells: 5 };
     case 'thief':
-      return tier === 0
-        ? { deathPoison: 13, wands: 14, paralysisStone: 13, breath: 16, spells: 15 }
-        : { deathPoison: 12, wands: 13, paralysisStone: 11, breath: 14, spells: 13 };
+      if (tier === 0) return { deathPoison: 13, wands: 14, paralysisStone: 13, breath: 16, spells: 15 };
+      if (tier === 1) return { deathPoison: 12, wands: 13, paralysisStone: 11, breath: 14, spells: 13 };
+      if (tier === 2) return { deathPoison: 10, wands: 11, paralysisStone: 9, breath: 12, spells: 10 };
+      if (tier === 3) return { deathPoison: 8, wands: 9, paralysisStone: 7, breath: 10, spells: 8 };
+      if (tier === 4) return { deathPoison: 6, wands: 7, paralysisStone: 6, breath: 8, spells: 6 };
+      return { deathPoison: 5, wands: 6, paralysisStone: 5, breath: 7, spells: 5 };
     case 'fighter':
     default:
-      return tier === 0
-        ? { deathPoison: 12, wands: 13, paralysisStone: 14, breath: 15, spells: 16 }
-        : { deathPoison: 10, wands: 11, paralysisStone: 12, breath: 13, spells: 14 };
+      if (tier === 0) return { deathPoison: 12, wands: 13, paralysisStone: 14, breath: 15, spells: 16 };
+      if (tier === 1) return { deathPoison: 10, wands: 11, paralysisStone: 12, breath: 13, spells: 14 };
+      if (tier === 2) return { deathPoison: 8, wands: 9, paralysisStone: 10, breath: 10, spells: 12 };
+      if (tier === 3) return { deathPoison: 6, wands: 7, paralysisStone: 8, breath: 8, spells: 10 };
+      if (tier === 4) return { deathPoison: 5, wands: 6, paralysisStone: 7, breath: 7, spells: 8 };
+      return { deathPoison: 4, wands: 5, paralysisStone: 6, breath: 6, spells: 7 };
   }
 }
 
@@ -476,7 +498,7 @@ export const SPELLS: Record<SpellId, SpellDef> = {
     school: 'arcane',
     level: 1,
     range: 0,
-    description: 'Conjures a floating force disc adding +2000 cn carrying capacity for this entire delve.',
+    description: 'Conjures a floating force disc that carries up to 5,000 cn of loot & supplies weightlessly (0 cn on party) for this delve.',
   },
   'protection-from-evil': {
     id: 'protection-from-evil',
@@ -610,6 +632,22 @@ export const SPELLS: Record<SpellId, SpellDef> = {
     range: 0,
     description: 'Instantly reveals every concealed trap within 6 tiles of the party!',
   },
+  'silence-15': {
+    id: 'silence-15',
+    name: 'Silence 15’',
+    school: 'divine',
+    level: 2,
+    range: 6,
+    description: '3×3 zone of absolute silence: halts enemy spells, harpy songs & banshee wails for 3 rounds (Save negates; skips allies)!',
+  },
+  'resist-fire': {
+    id: 'resist-fire',
+    name: 'Resist Fire',
+    school: 'divine',
+    level: 2,
+    range: 0,
+    description: 'Wards the entire party against flame & dragon breath (+2 AC, +3 Saves for the battle)!',
+  },
   // Level 3 Divine (Unlocks at Cleric Level 6!)
   striking: {
     id: 'striking',
@@ -643,6 +681,354 @@ export const SPELLS: Record<SpellId, SpellDef> = {
     range: 1,
     description: 'Uncurses cursed weapons/gear on an ally and lifts dark afflictions (Doom of Palimdybis / Petrification).',
   },
+  prayer: {
+    id: 'prayer',
+    name: 'Prayer',
+    school: 'divine',
+    level: 3,
+    range: 0,
+    description: 'Sacred battle hymn granting the entire party +1 ATK, +2 AC & +2 Saves while searing nearby Undead for 1d6 radiant dmg!',
+  },
+  'cure-blindness': {
+    id: 'cure-blindness',
+    name: 'Cure Blindness',
+    school: 'divine',
+    level: 3,
+    range: 1,
+    description: 'Restores sight & senses — cures Blindness, Silence, Stench & Paralysis on an ally and heals 2d6 HP (in or out of combat)!',
+  },
+  // Level 4 Arcane (Unlocks at Magic-User / Elf Level 7!)
+  'ice-storm': {
+    id: 'ice-storm',
+    name: 'Ice Storm',
+    school: 'arcane',
+    level: 4,
+    range: 6,
+    description: '3×3 hailstorm dealing 3d8 freezing cold damage to all foes in the zone (no save; bypasses fire immunity!).',
+  },
+  'dimension-door': {
+    id: 'dimension-door',
+    name: 'Dimension Door',
+    school: 'arcane',
+    level: 4,
+    range: 6,
+    description: 'Instantly teleports the caster onto any visible open tile within 6 squares — escape encirclement or flank!',
+  },
+  'wall-of-fire': {
+    id: 'wall-of-fire',
+    name: 'Wall of Fire',
+    school: 'arcane',
+    level: 4,
+    range: 6,
+    description: '3×3 roaring flame curtain dealing 4d6 fire dmg (+2d6 vs Undead) & leaving burning fire tiles for 4 rounds (skips allies)!',
+  },
+  confusion: {
+    id: 'confusion',
+    name: 'Confusion',
+    school: 'arcane',
+    level: 4,
+    range: 6,
+    description: '3×3 psychic bewilderment: living foes fail Save vs Spells and either stand dazed 2r or flee in panic (skips allies)!',
+  },
+  // Level 5 Arcane (Unlocks at Magic-User / Elf Level 9!)
+  cloudkill: {
+    id: 'cloudkill',
+    name: 'Cloudkill',
+    school: 'arcane',
+    level: 5,
+    range: 6,
+    description: '3×3 toxic cloud dealing 3d6 dmg (slays ≤4 HD living foes on failed Save vs Poison) & lingers 3 rounds!',
+  },
+  'cone-of-cold': {
+    id: 'cone-of-cold',
+    name: 'Cone of Cold',
+    school: 'arcane',
+    level: 5,
+    range: 6,
+    description: 'Piercing 6-tile beam of arctic frost dealing 6d6 cold damage to every foe in its path (Save for half!).',
+  },
+  'hold-monster': {
+    id: 'hold-monster',
+    name: 'Hold Monster',
+    school: 'arcane',
+    level: 5,
+    range: 6,
+    description: 'Paralyzes ANY non-undead creature (giants, dragons, beasts, gargoyles) for 3 rounds (2r vs Bosses; Save negates)!',
+  },
+  stoneskin: {
+    id: 'stoneskin',
+    name: 'Stoneskin',
+    school: 'arcane',
+    level: 5,
+    range: 1,
+    description: 'Hardens self or an adjacent ally’s flesh to granite: +4 AC & 4 stone wards that absorb incoming strikes!',
+  },
+  // Level 4 Divine (Unlocks at Cleric Level 8!)
+  'cure-serious-wounds': {
+    id: 'cure-serious-wounds',
+    name: 'Cure Serious Wounds',
+    school: 'divine',
+    level: 4,
+    range: 1,
+    description: 'Heals self or an adjacent ally for 2d6+2 HP and clears paralysis & poison (in or out of combat).',
+  },
+  'neutralize-poison': {
+    id: 'neutralize-poison',
+    name: 'Neutralize Poison',
+    school: 'divine',
+    level: 4,
+    range: 1,
+    description: 'Instantly purges lethal poison & disease from an ally and restores 1d6+2 HP (in or out of combat).',
+  },
+  'prot-evil-10': {
+    id: 'prot-evil-10',
+    name: 'Prot. from Evil 10’',
+    school: 'divine',
+    level: 4,
+    range: 0,
+    description: 'Wards the ENTIRE party for combat (+2 AC, +1 Saves & Ghoul paralysis immunity — works in or out of combat)!',
+  },
+  'cure-critical-wounds': {
+    id: 'cure-critical-wounds',
+    name: 'Cure Critical Wounds',
+    school: 'divine',
+    level: 4,
+    range: 1,
+    description: 'Heals self or an adjacent ally for 3d6+3 HP and purges Poison, Paralysis & Blindness (in or out of combat)!',
+  },
+  // Level 5 Divine (Unlocks at Cleric Level 10!)
+  'flame-strike': {
+    id: 'flame-strike',
+    name: 'Flame Strike',
+    school: 'divine',
+    level: 5,
+    range: 6,
+    description: 'Calls down a 3×3 pillar of sacred fire dealing 6d6 dmg (+2d6 vs Undead! Save vs Spells for half).',
+  },
+  'raise-dead': {
+    id: 'raise-dead',
+    name: 'Raise Dead',
+    school: 'divine',
+    level: 5,
+    range: 1,
+    description: 'Revives a fallen/unconscious ally to half HP & purges curses, OR smites an adjacent Undead foe for 5d6 holy dmg!',
+  },
+  'dispel-evil': {
+    id: 'dispel-evil',
+    name: 'Dispel Evil',
+    school: 'divine',
+    level: 5,
+    range: 6,
+    description: 'Blinding banishment dealing 7d6 radiant dmg to Undead/Unholy foes (4d6 to others) and staggering them 2r (1r vs Bosses)!',
+  },
+  'insect-plague': {
+    id: 'insect-plague',
+    name: 'Insect Plague',
+    school: 'divine',
+    level: 5,
+    range: 6,
+    description: '3×3 biting locust swarm dealing 4d6 dmg, blinding living non-bosses 2r & lingering as a hazard 3 rounds (skips allies)!',
+  },
+  // Level 6 Arcane (Unlocks at Magic-User / Elf Level 11!)
+  'chain-lightning': {
+    id: 'chain-lightning',
+    name: 'Chain Lightning',
+    school: 'arcane',
+    level: 6,
+    range: 6,
+    description: 'Strikes a foe for 8d6 lightning dmg and arcs to up to 4 enemies within 3 tiles for 6d6 (Save for half; skips allies!).',
+  },
+  disintegrate: {
+    id: 'disintegrate',
+    name: 'Disintegrate',
+    school: 'arcane',
+    level: 6,
+    range: 6,
+    description: 'Emerald beam dealing 10d8 disintegration dmg to one foe (Save for half; vaporizes non-bosses ≤6 HD on failed save!).',
+  },
+  'death-spell': {
+    id: 'death-spell',
+    name: 'Death Spell',
+    school: 'arcane',
+    level: 6,
+    range: 6,
+    description: '3×3 necrotic wave instantly slaying living non-boss foes ≤7 HD on failed Save vs Death, or dealing 6d6 dmg to survivors (skips allies)!',
+  },
+  // Level 6 Divine (Unlocks at Cleric Level 12!)
+  heal: {
+    id: 'heal',
+    name: 'Heal',
+    school: 'divine',
+    level: 6,
+    range: 1,
+    description: 'Restores self or an adjacent ally to FULL max HP and purges Poison, Disease, Paralysis, Blindness & Curses!',
+  },
+  'blade-barrier': {
+    id: 'blade-barrier',
+    name: 'Blade Barrier',
+    school: 'divine',
+    level: 6,
+    range: 6,
+    description: 'Whirling 3×3 ring of sacred blades dealing 7d8 magical slashing dmg to all foes inside (Save for half; skips allies!).',
+  },
+  harm: {
+    id: 'harm',
+    name: 'Harm',
+    school: 'divine',
+    level: 6,
+    range: 1,
+    description: 'Reversed Heal touch: drops an adjacent non-boss living foe to 1d4 HP, or blasts Bosses/Undead for 10d6 dmg (Save for half)!',
+  },
+  // Level 7 Arcane (Unlocks at Magic-User / Elf Level 13!)
+  'delayed-blast-fireball': {
+    id: 'delayed-blast-fireball',
+    name: 'Delayed Blast Fireball',
+    school: 'arcane',
+    level: 7,
+    range: 6,
+    description: 'Superheated 3×3 inferno dealing 10d6+10 fire dmg to all foes in the blast (Save for half; ignites webs & oil!).',
+  },
+  'power-word-stun': {
+    id: 'power-word-stun',
+    name: 'Power Word Stun',
+    school: 'arcane',
+    level: 7,
+    range: 6,
+    description: 'No Save! Utters an arcane word dealing 3d6 shock and stunning any target foe for 3 rounds (2 rounds vs Bosses)!',
+  },
+  'prismatic-spray': {
+    id: 'prismatic-spray',
+    name: 'Prismatic Spray',
+    school: 'arcane',
+    level: 7,
+    range: 6,
+    description: '3×3 cascade of seven-colored beams dealing 8d8 elemental dmg plus random Blind, Stun, or Venom to every foe inside (skips allies)!',
+  },
+  // Level 7 Divine (Unlocks at Cleric Level 14!)
+  resurrection: {
+    id: 'resurrection',
+    name: 'Resurrection',
+    school: 'divine',
+    level: 7,
+    range: 1,
+    description: 'Restores a fallen/unconscious ally to FULL max HP & clears all curses, OR smites an adjacent Undead foe for 8d6 radiant dmg!',
+  },
+  'holy-word': {
+    id: 'holy-word',
+    name: 'Holy Word',
+    school: 'divine',
+    level: 7,
+    range: 0,
+    description: 'Thunderous 4-tile sacred decree dealing 6d8 radiant dmg (+3d8 vs Undead/Unholy), stunning non-bosses 2r & rallying allies!',
+  },
+  destruction: {
+    id: 'destruction',
+    name: 'Destruction',
+    school: 'divine',
+    level: 7,
+    range: 6,
+    description: 'Sacred annihilation dealing 12d6 radiant dmg (+3d6 vs Undead) to one foe (vaporizes non-bosses ≤8 HD on failed Save)!',
+  },
+  // Level 8 Arcane (Unlocks at Magic-User / Elf Level 15!)
+  'horrid-wilting': {
+    id: 'horrid-wilting',
+    name: 'Horrid Wilting',
+    school: 'arcane',
+    level: 8,
+    range: 6,
+    description: '3×3 necrotic desiccation dealing 12d6 dmg to every foe in the zone (Save vs Spells for half; never harms allies!).',
+  },
+  'mind-blank': {
+    id: 'mind-blank',
+    name: 'Mind Blank',
+    school: 'arcane',
+    level: 8,
+    range: 0,
+    description: 'Wards the ENTIRE party for the battle (+4 AC, +3 Saves, blocks paralysis) & clears Fear, Charm, Blindness & Silence!',
+  },
+  'power-word-blind': {
+    id: 'power-word-blind',
+    name: 'Power Word Blind',
+    school: 'arcane',
+    level: 8,
+    range: 6,
+    description: 'No Save! Blinds every enemy in a 3×3 zone for 4 rounds (-4 ATK) and deals 4d6 psychic shock (skips allies)!',
+  },
+  // Level 8 Divine (Unlocks at Cleric Level 16!)
+  sunburst: {
+    id: 'sunburst',
+    name: 'Sunburst',
+    school: 'divine',
+    level: 8,
+    range: 6,
+    description: '3×3 blinding solar blast dealing 10d6 radiant dmg (14d6 vs Undead!), blinding survivors 3r & flooding the floor with light!',
+  },
+  'mass-heal': {
+    id: 'mass-heal',
+    name: 'Mass Heal',
+    school: 'divine',
+    level: 8,
+    range: 0,
+    description: 'Heals EVERY living party member for 4d8+12 HP and purges Poison, Disease, Paralysis & Blindness (in or out of combat)!',
+  },
+  'fire-storm': {
+    id: 'fire-storm',
+    name: 'Fire Storm',
+    school: 'divine',
+    level: 8,
+    range: 6,
+    description: '5×5 sacred tempest dealing 12d6 fire & radiant dmg to all foes in the zone (Save for half; skips allies; leaves flames)!',
+  },
+  // Level 9 Arcane (Unlocks at Magic-User / Elf Level 17!)
+  'meteor-swarm': {
+    id: 'meteor-swarm',
+    name: 'Meteor Swarm',
+    school: 'arcane',
+    level: 9,
+    range: 6,
+    description: 'Cataclysmic 5×5 meteor bombardment dealing 16d6 fire & crushing dmg to all foes in the zone (Save for half; skips allies!).',
+  },
+  'time-stop': {
+    id: 'time-stop',
+    name: 'Time Stop',
+    school: 'arcane',
+    level: 9,
+    range: 0,
+    description: 'Freezes every enemy on the floor in temporal stasis for 2 full rounds (1r vs Bosses) and refreshes the caster’s movement!',
+  },
+  'power-word-kill': {
+    id: 'power-word-kill',
+    name: 'Power Word Kill',
+    school: 'arcane',
+    level: 9,
+    range: 6,
+    description: 'No Save! Utters the Word of Death: instantly slays any foe with ≤60 HP, or blasts mighty bosses above 60 HP for 14d8 dmg!',
+  },
+  // Level 9 Divine (Unlocks at Cleric Level 18!)
+  miracle: {
+    id: 'miracle',
+    name: 'Miracle',
+    school: 'divine',
+    level: 9,
+    range: 0,
+    description: 'Ultimate divine intervention: restores ALL living allies to FULL HP, revives downed heroes, purges curses & grants +2 AC/+1 ATK/+4 Saves!',
+  },
+  'storm-of-vengeance': {
+    id: 'storm-of-vengeance',
+    name: 'Storm of Vengeance',
+    school: 'divine',
+    level: 9,
+    range: 6,
+    description: '5×5 divine tempest dealing 14d6 storm/radiant dmg (+4d6 vs Undead/Unholy) and stunning surviving non-bosses for 1 round!',
+  },
+  'true-resurrection': {
+    id: 'true-resurrection',
+    name: 'True Resurrection',
+    school: 'divine',
+    level: 9,
+    range: 0,
+    description: 'Restores EVERY fallen/unconscious hero to FULL max HP, purges every curse & ailment across the whole party & heals living allies +4d8 HP!',
+  },
 };
 
 export const ARCANE_SPELLS: SpellId[] = [
@@ -663,6 +1049,26 @@ export const ARCANE_SPELLS: SpellId[] = [
   'haste',
   'prot-normal-missiles',
   'dispel-magic',
+  'ice-storm',
+  'dimension-door',
+  'wall-of-fire',
+  'confusion',
+  'cloudkill',
+  'cone-of-cold',
+  'hold-monster',
+  'stoneskin',
+  'chain-lightning',
+  'disintegrate',
+  'death-spell',
+  'delayed-blast-fireball',
+  'power-word-stun',
+  'prismatic-spray',
+  'horrid-wilting',
+  'mind-blank',
+  'power-word-blind',
+  'meteor-swarm',
+  'time-stop',
+  'power-word-kill',
 ];
 
 export const DIVINE_SPELLS: SpellId[] = [
@@ -674,17 +1080,54 @@ export const DIVINE_SPELLS: SpellId[] = [
   'hold-person',
   'bless',
   'find-traps',
+  'silence-15',
+  'resist-fire',
   'striking',
   'cure-disease',
   'continual-light',
   'remove-curse',
+  'dispel-magic',
+  'prayer',
+  'cure-blindness',
+  'cure-serious-wounds',
+  'neutralize-poison',
+  'prot-evil-10',
+  'cure-critical-wounds',
+  'flame-strike',
+  'raise-dead',
+  'dispel-evil',
+  'insect-plague',
+  'heal',
+  'blade-barrier',
+  'harm',
+  'resurrection',
+  'holy-word',
+  'destruction',
+  'sunburst',
+  'mass-heal',
+  'fire-storm',
+  'miracle',
+  'storm-of-vengeance',
+  'true-resurrection',
 ];
 
-/** Authentic 1981 B/X spell slot tiers (MU/Elf Lv5 = [1,1,2,2,3]; Cleric Lv5 = [1,1,2,2], Lv6 = [1,1,2,2,3]). */
+/** Authentic B/X + BECMI Companion/Master spell slot progression (Levels 1–18, Circles 1–9!). */
 export function getSpellSlotLevels(member: PartyMember): number[] {
   if (member.kind !== 'hero' || !member.heroClass) return [];
   if (member.heroClass === 'magic-user' || member.heroClass === 'elf') {
-    if (member.level >= 6) return [1, 1, 2, 2, 3, 3];
+    if (member.level >= 18) return [1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4, 5, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9];
+    if (member.level === 17) return [1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4, 5, 5, 6, 6, 7, 7, 8, 9];
+    if (member.level === 16) return [1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8];
+    if (member.level === 15) return [1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4, 5, 5, 6, 6, 7, 8];
+    if (member.level === 14) return [1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4, 5, 5, 6, 6, 7, 7];
+    if (member.level === 13) return [1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4, 5, 5, 6, 6, 7];
+    if (member.level === 12) return [1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4, 5, 5, 6, 6];
+    if (member.level === 11) return [1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4, 5, 5, 6];
+    if (member.level === 10) return [1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4, 5, 5];
+    if (member.level === 9) return [1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 5];
+    if (member.level === 8) return [1, 1, 1, 2, 2, 2, 3, 3, 4, 4];
+    if (member.level === 7) return [1, 1, 1, 2, 2, 3, 3, 4];
+    if (member.level === 6) return [1, 1, 2, 2, 3, 3];
     if (member.level === 5) return [1, 1, 2, 2, 3];
     if (member.level === 4) return [1, 1, 2, 2];
     if (member.level === 3) return [1, 1, 2];
@@ -692,7 +1135,18 @@ export function getSpellSlotLevels(member: PartyMember): number[] {
     return [1];
   }
   if (member.heroClass === 'cleric') {
-    if (member.level >= 7) return [1, 1, 2, 2, 3, 3];
+    if (member.level >= 18) return [1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4, 5, 5, 6, 6, 7, 7, 8, 9];
+    if (member.level === 17) return [1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4, 5, 5, 6, 6, 7, 7, 8];
+    if (member.level === 16) return [1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4, 5, 5, 6, 6, 7, 8];
+    if (member.level === 15) return [1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4, 5, 5, 6, 6, 7, 7];
+    if (member.level === 14) return [1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4, 5, 5, 6, 6, 7];
+    if (member.level === 13) return [1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4, 5, 5, 6, 6];
+    if (member.level === 12) return [1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 5, 5, 6];
+    if (member.level === 11) return [1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 5, 5];
+    if (member.level === 10) return [1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 5];
+    if (member.level === 9) return [1, 1, 1, 2, 2, 2, 3, 3, 4, 4];
+    if (member.level === 8) return [1, 1, 1, 2, 2, 3, 3, 4];
+    if (member.level === 7) return [1, 1, 2, 2, 3, 3];
     if (member.level === 6) return [1, 1, 2, 2, 3];
     if (member.level === 5) return [1, 1, 2, 2];
     if (member.level === 4) return [1, 1, 2];
@@ -715,17 +1169,66 @@ export function getMaxCastableSpellLevel(member: PartyMember): number {
 
 /** Minimum hero level required to unlock spell slots of `spellLevel` for a given class. */
 export function getRequiredHeroLevelForSpell(heroClass: HeroClass | undefined, spellLevel: number): number {
+  const clamped = Math.max(1, Math.min(9, spellLevel));
   if (heroClass === 'cleric') {
-    if (spellLevel <= 1) return 2;
-    if (spellLevel === 2) return 4;
-    return 6;
+    return clamped * 2;
   }
   if (heroClass === 'magic-user' || heroClass === 'elf') {
-    if (spellLevel <= 1) return 1;
-    if (spellLevel === 2) return 3;
-    return 5;
+    return clamped * 2 - 1;
   }
   return 99;
+}
+
+/**
+ * Strict casting rule: Magic-Users, Elves, and Clerics can ONLY cast a spell
+ * (from a memorized slot OR from a scroll) if:
+ *  1. Their class can use that spell list (ARCANE_SPELLS for MU/Elf, DIVINE_SPELLS for Cleric),
+ *  2. They KNOW the spell in their spellbook / prayer list, AND
+ *  3. They have unlocked spell slots of that spell's circle (`level <= getMaxCastableSpellLevel`).
+ */
+export function canHeroCastSpell(member: PartyMember | null | undefined, spellId: SpellId): boolean {
+  if (!member || !member.alive || member.kind !== 'hero' || !member.heroClass) return false;
+  const def = SPELLS[spellId];
+  if (!def) return false;
+  const isArcane = member.heroClass === 'magic-user' || member.heroClass === 'elf';
+  const isDivine = member.heroClass === 'cleric';
+  const classMatches =
+    (isArcane && ARCANE_SPELLS.includes(spellId)) ||
+    (isDivine && DIVINE_SPELLS.includes(spellId));
+  if (!classMatches) return false;
+  if (!member.spellbook.includes(spellId)) return false;
+  return def.level <= getMaxCastableSpellLevel(member);
+}
+
+/** Human-readable explanation when `canHeroCastSpell(member, spellId)` returns false. */
+export function getSpellCastBlockReason(
+  member: PartyMember | null | undefined,
+  spellId: SpellId
+): string | null {
+  if (canHeroCastSpell(member, spellId)) return null;
+  const def = SPELLS[spellId];
+  if (!def) return 'Unknown spell.';
+  if (!member || !member.alive || member.kind !== 'hero' || !member.heroClass) {
+    return 'Requires a living spellcaster.';
+  }
+  const isArcane = member.heroClass === 'magic-user' || member.heroClass === 'elf';
+  const isDivine = member.heroClass === 'cleric';
+  const classMatches =
+    (isArcane && ARCANE_SPELLS.includes(spellId)) ||
+    (isDivine && DIVINE_SPELLS.includes(spellId));
+  if (!classMatches) {
+    return `${member.name} cannot cast ${def.school} spells.`;
+  }
+  const knows = member.spellbook.includes(spellId);
+  const reqLv = getRequiredHeroLevelForSpell(member.heroClass, def.level);
+  const circleOk = def.level <= getMaxCastableSpellLevel(member);
+  if (!knows && !circleOk) {
+    return `${member.name} must learn ${def.name} in their Spellbook and reach Lv ${reqLv} (Circle ${def.level}) to cast it.`;
+  }
+  if (!knows) {
+    return `${member.name} does not know ${def.name} — transcribe it into their Spellbook first.`;
+  }
+  return `${member.name} must reach Lv ${reqLv} (Circle ${def.level} slots) to cast ${def.name}.`;
 }
 
 /** Authentic B/X scroll permissions: Arcane scrolls -> Magic-User/Elf; Divine scrolls -> Cleric. */
@@ -742,9 +1245,11 @@ export function isArcaneCaster(member: PartyMember): boolean {
   return member.kind === 'hero' && (member.heroClass === 'magic-user' || member.heroClass === 'elf');
 }
 
-/** Scroll Case carry cap for arcane casters: 3 at Lv 1–2, 4 at Lv 3–4, 5 at Lv 5+. */
+/** Scroll Case carry cap for arcane casters: 3 (Lv1–2), 4 (Lv3–4), 5 (Lv5–6), 6 (Lv7–8), 7 (Lv9–10). */
 export function getScrollCaseCapacity(member: PartyMember): number {
   if (!isArcaneCaster(member)) return 0;
+  if (member.level >= 9) return 7;
+  if (member.level >= 7) return 6;
   if (member.level >= 5) return 5;
   if (member.level >= 3) return 4;
   return 3;
@@ -775,13 +1280,29 @@ export function getThiefSkills(
     stealthPct: Math.min(95, 48 + (lv - 1) * 9 + dexBonus + (onPoint ? 5 : 0)),
     pickPocketsPct: Math.min(95, 42 + (lv - 1) * 9 + dexBonus),
     hearNoiseIn6: Math.min(5, (lv >= 5 ? 5 : lv >= 2 ? 4 : 3) + (onPoint ? 1 : 0)),
-    backstabMult: lv >= 5 ? 3 : 2,
+    backstabMult: lv >= 9 ? 4 : lv >= 5 ? 3 : 2,
   };
 }
 
 export interface EncumbranceSummary {
   loadCn: number;
   capacityCn: number;
+  /** Absolute hard lift limit (150% of party physical capacityCn) — loot exceeding this + aux headroom stays behind in chests/hoards! */
+  hardCapCn: number;
+  /** Total extra loot cn that can still be picked up (accounting for Floating Disc, Pack Mule & Bag of Holding!). */
+  lootHeadroomCn: number;
+  /** Floating Disc auxiliary storage (5,000 cn when active; 0 cn physical weight on party). */
+  discCapacityCn: number;
+  discStoredCn: number;
+  /** Pack Mule auxiliary storage (2,000 cn when owned; 0 cn physical weight on party). */
+  muleCapacityCn: number;
+  muleStoredCn: number;
+  /** Total Bag of Holding storage capacity (10,000 cn per bag) and currently stored cn (60→600 cn physical weight). */
+  bagCapacityCn: number;
+  bagStoredCn: number;
+  /** Combined auxiliary carrier capacity & stored load (Floating Disc + Pack Mule + Bag of Holding). */
+  auxCapacityCn: number;
+  auxStoredCn: number;
   equippedCn: number;
   packCn: number;
   suppliesCn: number;
@@ -813,27 +1334,476 @@ export const CART_TIER_META: Record<CartTier, CartTierMeta> = {
     shortName: 'Mule Cart',
     costGp: 150,
     minStablesLevel: 1,
-    capacityCn: 2500,
-    maxSupplyUnits: 16,
+    capacityCn: 8000,
+    maxSupplyUnits: 24,
     shelterBonus: false,
     lockboxProtection: false,
     description:
-      'Parks at every Dungeon Entrance Clearing. Holds 2,500 cn of treasure & bulky loot + 16 reserve supplies. Assign a Hireling or Warhound to guard it while delving!',
+      'Parks at every Dungeon Entrance Clearing. Holds 8,000 cn of treasure & bulky loot + 24 reserve supplies. Assign a Hireling or Warhound to guard it while delving!',
   },
   ironbound_wagon: {
     tier: 'ironbound_wagon',
     name: 'Ironbound Expedition Wagon',
     shortName: 'Expedition Wagon',
-    costGp: 600,
+    costGp: 1500,
     minStablesLevel: 2,
-    capacityCn: 6000,
-    maxSupplyUnits: 32,
+    capacityCn: 25000,
+    maxSupplyUnits: 48,
     shelterBonus: true,
     lockboxProtection: true,
     description:
-      'Reinforced covered wagon (6,000 cn hold + 32 reserve supplies). Ironbound lockbox strongly resists bandit raids, and canvas shelter shields overland camps from storms & halves night ambushes!',
+      'Heavy 4-horse covered wagon (25,000 cn hold + 48 reserve supplies). Ironbound lockbox strongly resists bandit raids, and canvas shelter shields overland camps from storms & halves night ambushes!',
   },
 };
+
+export function createEmptyHaul(): TreasureHaul {
+  return {
+    cp: 0,
+    sp: 0,
+    ep: 0,
+    gp: 0,
+    pp: 0,
+    gemsCount: 0,
+    gemsGp: 0,
+    jewelryCount: 0,
+    jewelryGp: 0,
+  };
+}
+
+export function cloneHaul(h?: TreasureHaul | null): TreasureHaul {
+  if (!h) return createEmptyHaul();
+  return {
+    cp: Math.max(0, Math.round(h.cp || 0)),
+    sp: Math.max(0, Math.round(h.sp || 0)),
+    ep: Math.max(0, Math.round(h.ep || 0)),
+    gp: Math.max(0, Math.round(h.gp || 0)),
+    pp: Math.max(0, Math.round(h.pp || 0)),
+    gemsCount: Math.max(0, Math.round(h.gemsCount || 0)),
+    gemsGp: Math.max(0, Math.round(h.gemsGp || 0)),
+    jewelryCount: Math.max(0, Math.round(h.jewelryCount || 0)),
+    jewelryGp: Math.max(0, Math.round(h.jewelryGp || 0)),
+  };
+}
+
+export function haulFromGp(gp: number): TreasureHaul {
+  const h = createEmptyHaul();
+  h.gp = Math.max(0, Math.round(gp));
+  return h;
+}
+
+export function getHaulGpValue(h?: TreasureHaul | null, fallbackGp = 0): number {
+  if (!h) return Math.max(0, Math.round(fallbackGp));
+  return Math.round(
+    h.cp / 100 + h.sp / 10 + h.ep / 2 + h.gp + h.pp * 5 + h.gemsGp + h.jewelryGp
+  );
+}
+
+export function getHaulWeightCn(h?: TreasureHaul | null, fallbackGp = 0): number {
+  if (!h) return Math.max(0, Math.round(fallbackGp));
+  return Math.max(
+    0,
+    Math.round(h.cp + h.sp + h.ep + h.gp + h.pp + h.gemsCount * 1 + h.jewelryCount * 10)
+  );
+}
+
+export function isHaulEmpty(h?: TreasureHaul | null): boolean {
+  if (!h) return true;
+  return (
+    h.cp <= 0 &&
+    h.sp <= 0 &&
+    h.ep <= 0 &&
+    h.gp <= 0 &&
+    h.pp <= 0 &&
+    h.gemsCount <= 0 &&
+    h.jewelryCount <= 0
+  );
+}
+
+export function addHauls(dst: TreasureHaul, src: TreasureHaul): void {
+  dst.cp += Math.max(0, Math.round(src.cp));
+  dst.sp += Math.max(0, Math.round(src.sp));
+  dst.ep += Math.max(0, Math.round(src.ep));
+  dst.gp += Math.max(0, Math.round(src.gp));
+  dst.pp += Math.max(0, Math.round(src.pp));
+  dst.gemsCount += Math.max(0, Math.round(src.gemsCount));
+  dst.gemsGp += Math.max(0, Math.round(src.gemsGp));
+  dst.jewelryCount += Math.max(0, Math.round(src.jewelryCount));
+  dst.jewelryGp += Math.max(0, Math.round(src.jewelryGp));
+}
+
+/**
+ * Returns a consistent view of the party's current carried delve haul, seamlessly absorbing
+ * any legacy `state.carriedGp` deltas added by older code paths.
+ */
+export function getEffectiveCarriedHaul(state: CampaignState): TreasureHaul {
+  const rawGp = Math.max(0, Math.round(state.carriedGp || 0));
+  if (!state.carriedHaul) {
+    return haulFromGp(rawGp);
+  }
+  const copy = cloneHaul(state.carriedHaul);
+  if (rawGp === 0) {
+    return createEmptyHaul();
+  }
+  const haulVal = getHaulGpValue(copy);
+  const diff = rawGp - haulVal;
+  if (diff > 0) {
+    copy.gp += diff;
+  } else if (diff < 0) {
+    let toCut = -diff;
+    const cutGp = Math.min(copy.gp, toCut);
+    copy.gp -= cutGp;
+    toCut -= cutGp;
+    if (toCut > 0 && copy.pp > 0) {
+      const cutPp = Math.min(copy.pp, Math.ceil(toCut / 5));
+      copy.pp -= cutPp;
+      toCut = Math.max(0, toCut - cutPp * 5);
+    }
+    if (toCut > 0 && copy.ep > 0) {
+      const cutEp = Math.min(copy.ep, toCut * 2);
+      copy.ep -= cutEp;
+      toCut = Math.max(0, toCut - Math.floor(cutEp / 2));
+    }
+    if (toCut > 0 && copy.sp > 0) {
+      const cutSp = Math.min(copy.sp, toCut * 10);
+      copy.sp -= cutSp;
+      toCut = Math.max(0, toCut - Math.floor(cutSp / 10));
+    }
+    if (toCut > 0 && copy.cp > 0) {
+      const cutCp = Math.min(copy.cp, toCut * 100);
+      copy.cp -= cutCp;
+    }
+  }
+  return copy;
+}
+
+/**
+ * Takes treasure from `src` up to `maxCn` weight in strict highest GP-per-cn order:
+ * Gems (1 cn) -> Jewelry (10 cn) -> PP (5 GP/cn) -> GP (1 GP/cn) -> EP (0.5 GP/cn) -> SP (0.1 GP/cn) -> CP (0.01 GP/cn).
+ * Mutates `src` and returns the taken haul.
+ */
+export function takeHaulByDensity(
+  src: TreasureHaul,
+  maxCn: number,
+  opts?: { skipLowCoins?: boolean }
+): TreasureHaul {
+  const taken = createEmptyHaul();
+  let rem = Math.max(0, Math.floor(maxCn));
+  if (rem <= 0) return taken;
+
+  if (src.gemsCount > 0 && rem >= 1) {
+    const n = Math.min(src.gemsCount, rem);
+    const val = n === src.gemsCount ? src.gemsGp : Math.round((src.gemsGp * n) / src.gemsCount);
+    taken.gemsCount += n;
+    taken.gemsGp += val;
+    src.gemsCount -= n;
+    src.gemsGp = Math.max(0, src.gemsGp - val);
+    rem -= n;
+  }
+  if (src.jewelryCount > 0 && rem >= 10) {
+    const n = Math.min(src.jewelryCount, Math.floor(rem / 10));
+    const val = n === src.jewelryCount ? src.jewelryGp : Math.round((src.jewelryGp * n) / src.jewelryCount);
+    taken.jewelryCount += n;
+    taken.jewelryGp += val;
+    src.jewelryCount -= n;
+    src.jewelryGp = Math.max(0, src.jewelryGp - val);
+    rem -= n * 10;
+  }
+  if (src.pp > 0 && rem > 0) {
+    const n = Math.min(src.pp, rem);
+    taken.pp += n;
+    src.pp -= n;
+    rem -= n;
+  }
+  if (src.gp > 0 && rem > 0) {
+    const n = Math.min(src.gp, rem);
+    taken.gp += n;
+    src.gp -= n;
+    rem -= n;
+  }
+  if (src.ep > 0 && rem > 0) {
+    const n = Math.min(src.ep, rem);
+    taken.ep += n;
+    src.ep -= n;
+    rem -= n;
+  }
+  if (!opts?.skipLowCoins) {
+    if (src.sp > 0 && rem > 0) {
+      const n = Math.min(src.sp, rem);
+      taken.sp += n;
+      src.sp -= n;
+      rem -= n;
+    }
+    if (src.cp > 0 && rem > 0) {
+      const n = Math.min(src.cp, rem);
+      taken.cp += n;
+      src.cp -= n;
+      rem -= n;
+    }
+  }
+  return taken;
+}
+
+/**
+ * Sheds up to `targetCn` weight from `src` in strict LOWEST value-per-weight order:
+ * CP (0.01) -> SP (0.1) -> EP (0.5) -> GP (1) -> PP (5) -> Jewelry -> Gems.
+ * If `maxDensityGpPerCn` is specified, ONLY sheds entries with GP/cn strictly less than `maxDensityGpPerCn`
+ * (used for Smart Swaps when looting higher-density items or treasure!).
+ */
+export function shedHaulWeight(
+  src: TreasureHaul,
+  targetCn: number,
+  maxDensityGpPerCn = Infinity
+): TreasureHaul {
+  const shed = createEmptyHaul();
+  let rem = Math.max(0, Math.ceil(targetCn));
+  if (rem <= 0) return shed;
+
+  if (0.01 < maxDensityGpPerCn && src.cp > 0 && rem > 0) {
+    const n = Math.min(src.cp, rem);
+    shed.cp += n;
+    src.cp -= n;
+    rem -= n;
+  }
+  if (0.1 < maxDensityGpPerCn && src.sp > 0 && rem > 0) {
+    const n = Math.min(src.sp, rem);
+    shed.sp += n;
+    src.sp -= n;
+    rem -= n;
+  }
+  if (0.5 < maxDensityGpPerCn && src.ep > 0 && rem > 0) {
+    const n = Math.min(src.ep, rem);
+    shed.ep += n;
+    src.ep -= n;
+    rem -= n;
+  }
+  if (1 < maxDensityGpPerCn && src.gp > 0 && rem > 0) {
+    const n = Math.min(src.gp, rem);
+    shed.gp += n;
+    src.gp -= n;
+    rem -= n;
+  }
+  if (5 < maxDensityGpPerCn && src.pp > 0 && rem > 0) {
+    const n = Math.min(src.pp, rem);
+    shed.pp += n;
+    src.pp -= n;
+    rem -= n;
+  }
+  if (src.jewelryCount > 0 && rem >= 10) {
+    const jewDensity = src.jewelryGp / (src.jewelryCount * 10);
+    if (jewDensity < maxDensityGpPerCn) {
+      const n = Math.min(src.jewelryCount, Math.ceil(rem / 10));
+      const val = n === src.jewelryCount ? src.jewelryGp : Math.round((src.jewelryGp * n) / src.jewelryCount);
+      shed.jewelryCount += n;
+      shed.jewelryGp += val;
+      src.jewelryCount -= n;
+      src.jewelryGp = Math.max(0, src.jewelryGp - val);
+      rem = Math.max(0, rem - n * 10);
+    }
+  }
+  if (src.gemsCount > 0 && rem >= 1) {
+    const gemDensity = src.gemsGp / src.gemsCount;
+    if (gemDensity < maxDensityGpPerCn) {
+      const n = Math.min(src.gemsCount, rem);
+      const val = n === src.gemsCount ? src.gemsGp : Math.round((src.gemsGp * n) / src.gemsCount);
+      shed.gemsCount += n;
+      shed.gemsGp += val;
+      src.gemsCount -= n;
+      src.gemsGp = Math.max(0, src.gemsGp - val);
+    }
+  }
+  return shed;
+}
+
+/**
+ * Moves bulkiest / lowest-density coins first (`cp -> sp -> ep -> gp -> pp -> jewelry -> gems`)
+ * up to `maxCn` — ideal for loading an Expedition Cart while keeping lightweight gems on heroes!
+ */
+export function takeHaulBulkFirst(src: TreasureHaul, maxCn: number): TreasureHaul {
+  const moved = createEmptyHaul();
+  let rem = Math.max(0, Math.floor(maxCn));
+  if (rem <= 0) return moved;
+
+  for (const key of ['cp', 'sp', 'ep', 'gp', 'pp'] as const) {
+    if (src[key] > 0 && rem > 0) {
+      const n = Math.min(src[key], rem);
+      moved[key] += n;
+      src[key] -= n;
+      rem -= n;
+    }
+  }
+  if (src.jewelryCount > 0 && rem >= 10) {
+    const n = Math.min(src.jewelryCount, Math.floor(rem / 10));
+    const val = n === src.jewelryCount ? src.jewelryGp : Math.round((src.jewelryGp * n) / src.jewelryCount);
+    moved.jewelryCount += n;
+    moved.jewelryGp += val;
+    src.jewelryCount -= n;
+    src.jewelryGp = Math.max(0, src.jewelryGp - val);
+    rem -= n * 10;
+  }
+  if (src.gemsCount > 0 && rem >= 1) {
+    const n = Math.min(src.gemsCount, rem);
+    const val = n === src.gemsCount ? src.gemsGp : Math.round((src.gemsGp * n) / src.gemsCount);
+    moved.gemsCount += n;
+    moved.gemsGp += val;
+    src.gemsCount -= n;
+    src.gemsGp = Math.max(0, src.gemsGp - val);
+  }
+  return moved;
+}
+
+export function dropDenomFromHaul(
+  src: TreasureHaul,
+  denom: CoinDenom | 'low_coins'
+): TreasureHaul {
+  const dropped = createEmptyHaul();
+  if (denom === 'low_coins') {
+    dropped.cp = src.cp;
+    dropped.sp = src.sp;
+    dropped.ep = src.ep;
+    src.cp = 0;
+    src.sp = 0;
+    src.ep = 0;
+    return dropped;
+  }
+  dropped[denom] = src[denom];
+  src[denom] = 0;
+  return dropped;
+}
+
+export function scaleHaulByMult(src: TreasureHaul, mult: number): TreasureHaul {
+  if (mult <= 1) return cloneHaul(src);
+  return {
+    cp: Math.round(src.cp * mult),
+    sp: Math.round(src.sp * mult),
+    ep: Math.round(src.ep * mult),
+    gp: Math.round(src.gp * mult),
+    pp: Math.round(src.pp * mult),
+    gemsCount: src.gemsCount,
+    gemsGp: Math.round(src.gemsGp * mult),
+    jewelryCount: src.jewelryCount,
+    jewelryGp: Math.round(src.jewelryGp * mult),
+  };
+}
+
+/**
+ * Splits a target GP value into an authentic B/X–BECMI mix of coins, gems & jewelry for a given dungeon tier (1–10).
+ * - Low tiers (1–2): copper/silver/gold coins + occasional modest gem.
+ * - Mid tiers (3–5): silver/electrum/gold + growing platinum & gems/jewelry.
+ * - High tiers (6–10): rich in gems (1 cn), jewelry (10 cn), platinum (5 GP/cn) + gold!
+ */
+export function generateTieredChestHaul(
+  totalGp: number,
+  tier: number,
+  rng: SeededRng
+): TreasureHaul {
+  const h = createEmptyHaul();
+  const target = Math.max(0, Math.round(totalGp));
+  if (target <= 0) return h;
+
+  const t = Math.max(1, Math.min(10, Math.round(tier)));
+  let remGp = target;
+
+  // High-tier jewelry (3d6*100 = avg 1,050 gp, 10 cn each)
+  if (t >= 4 && remGp >= 1200) {
+    const jewShare = t >= 7 ? 0.22 : t >= 5 ? 0.16 : 0.12;
+    const jewBudget = Math.floor(remGp * jewShare);
+    let spent = 0;
+    while (spent + 500 <= jewBudget) {
+      const pieceVal = (rng.int(1, 6) + rng.int(1, 6) + rng.int(1, 6)) * 100;
+      if (spent + pieceVal > jewBudget + 300) break;
+      h.jewelryCount += 1;
+      h.jewelryGp += pieceVal;
+      spent += pieceVal;
+    }
+    remGp = Math.max(0, remGp - spent);
+  }
+
+  // Gems (authentic BECMI d20: 10 / 50 / 100 / 500 / 1,000 gp, 1 cn each)
+  if (remGp >= 100 && (t >= 2 || rng.next() < 0.45)) {
+    const gemShare = t >= 7 ? 0.34 : t >= 5 ? 0.28 : t >= 3 ? 0.22 : 0.15;
+    const gemBudget = Math.floor(remGp * gemShare);
+    let spent = 0;
+    let safety = 0;
+    while (spent + 50 <= gemBudget && safety < 60) {
+      safety++;
+      const r = rng.int(1, 20);
+      const val =
+        t >= 6
+          ? r <= 4 ? 100 : r <= 14 ? 500 : 1000
+          : t >= 3
+            ? r <= 5 ? 50 : r <= 14 ? 100 : r <= 19 ? 500 : 1000
+            : r <= 8 ? 10 : r <= 16 ? 50 : 100;
+      if (spent + val > gemBudget + 100) break;
+      h.gemsCount += 1;
+      h.gemsGp += val;
+      spent += val;
+    }
+    remGp = Math.max(0, remGp - spent);
+  }
+
+  // Platinum pieces (5 GP = 1 cn)
+  if (t >= 3 && remGp >= 150) {
+    const ppShare = t >= 7 ? 0.35 : t >= 5 ? 0.28 : 0.18;
+    const ppCount = Math.floor((remGp * ppShare) / 5);
+    if (ppCount > 0) {
+      h.pp = ppCount;
+      remGp = Math.max(0, remGp - ppCount * 5);
+    }
+  }
+
+  // Electrum / Silver / Copper for authentic low-to-mid dungeon bulk!
+  if (t <= 5 && remGp >= 40) {
+    const spShare = t <= 2 ? 0.22 : t <= 4 ? 0.12 : 0.06;
+    const spGp = Math.floor(remGp * spShare);
+    if (spGp > 0) {
+      h.sp = spGp * 10;
+      remGp = Math.max(0, remGp - spGp);
+    }
+  }
+  if (t <= 4 && remGp >= 25) {
+    const cpShare = t <= 2 ? 0.05 : 0.02;
+    const cpGp = Math.max(t <= 2 ? 3 : 0, Math.floor(remGp * cpShare));
+    if (cpGp > 0 && cpGp < remGp) {
+      h.cp = cpGp * 100;
+      remGp = Math.max(0, remGp - cpGp);
+    }
+  }
+  if (t >= 3 && t <= 6 && remGp >= 100 && rng.next() < 0.45) {
+    const epGp = Math.floor(remGp * 0.12);
+    if (epGp > 0) {
+      h.ep = epGp * 2;
+      remGp = Math.max(0, remGp - epGp);
+    }
+  }
+
+  h.gp += remGp;
+  return h;
+}
+
+export function formatHaulSummary(h?: TreasureHaul | null, compact = false): string {
+  if (!h || isHaulEmpty(h)) return '0 GP';
+  const parts: string[] = [];
+  if (h.gemsCount > 0) {
+    parts.push(
+      compact
+        ? `${h.gemsCount} gem${h.gemsCount > 1 ? 's' : ''} (${h.gemsGp.toLocaleString()}g)`
+        : `${h.gemsCount} gem${h.gemsCount > 1 ? 's' : ''} (${h.gemsGp.toLocaleString()} GP · ${h.gemsCount} cn)`
+    );
+  }
+  if (h.jewelryCount > 0) {
+    parts.push(
+      compact
+        ? `${h.jewelryCount} jew (${h.jewelryGp.toLocaleString()}g)`
+        : `${h.jewelryCount} jewelry (${h.jewelryGp.toLocaleString()} GP · ${h.jewelryCount * 10} cn)`
+    );
+  }
+  if (h.pp > 0) parts.push(`${h.pp.toLocaleString()} pp`);
+  if (h.gp > 0) parts.push(`${h.gp.toLocaleString()} gp`);
+  if (h.ep > 0) parts.push(`${h.ep.toLocaleString()} ep`);
+  if (h.sp > 0) parts.push(`${h.sp.toLocaleString()} sp`);
+  if (h.cp > 0) parts.push(`${h.cp.toLocaleString()} cp`);
+  return parts.join(' · ');
+}
 
 export function computeCartCargoCn(cart: ExpeditionCartState): {
   loadCn: number;
@@ -847,7 +1817,8 @@ export function computeCartCargoCn(cart: ExpeditionCartState): {
   const meta = CART_TIER_META[cart.tier];
   let itemsCn = 0;
   for (const it of cart.items) itemsCn += it.weightCn;
-  const goldCn = Math.max(0, cart.haulGp) + Math.max(0, cart.goldGp);
+  const haulCn = cart.haul ? getHaulWeightCn(cart.haul, cart.haulGp) : Math.max(0, cart.haulGp);
+  const goldCn = haulCn + Math.max(0, cart.goldGp);
   const s = cart.supplies;
   const supplyUnits = s.torches + s.rations + s.oilFlasks + s.ironSpikes;
   const suppliesCn = s.torches * 30 + s.oilFlasks * 10 + s.ironSpikes * 5 + s.rations * 5;
@@ -870,6 +1841,7 @@ export function createInitialCart(tier: CartTier): ExpeditionCartState {
     parkedHex: null,
     parkedTownId: null,
     haulGp: 0,
+    haul: createEmptyHaul(),
     goldGp: 0,
     items: [],
     supplies: {
@@ -908,12 +1880,13 @@ export function computePartyEncumbrance(state: CampaignState): EncumbranceSummar
 
   for (const m of living) {
     if (m.kind === 'hireling') {
-      capacityCn += m.hirelingRole === 'porter' ? 800 : m.hirelingRole === 'warhound' ? 100 : 350;
+      capacityCn += m.hirelingRole === 'porter' ? 2400 : m.hirelingRole === 'warhound' ? 200 : 1200;
     } else {
       const effStr = getEffectiveStr(m);
       const ogreCarryBonus =
-        m.trinketTrait === 'ogre_strength' || m.ringTrait === 'ogre_strength' ? 300 : 0;
-      capacityCn += 420 + Math.max(0, abilityMod(effStr) * 60) + ogreCarryBonus;
+        m.trinketTrait === 'ogre_strength' || m.ringTrait === 'ogre_strength' ? 600 : 0;
+      // Authentic BECMI per-hero scale: 1,600 cn normal max (2,400 cn absolute immobilized ceiling at 150%)!
+      capacityCn += 1600 + Math.max(0, abilityMod(effStr) * 100) + ogreCarryBonus;
     }
     const w = WEAPONS[m.weaponId];
     const bw = m.backupWeaponId ? WEAPONS[m.backupWeaponId] : undefined;
@@ -922,26 +1895,31 @@ export function computePartyEncumbrance(state: CampaignState): EncumbranceSummar
     if (m.hasShield) equippedCn += 60;
   }
 
-  // Master Outfitter (Lv 3) anywhere in the Borderlands outfits the band with Masterwork Packs (+200 cn)
+  // Master Outfitter (Lv 3) outfits the band with Masterwork Packs (+400 cn)
   const hasMasterOutfitter = Object.values(state.world.towns).some(
     (t) => (t.buildings.outfitter?.level ?? 0) >= 3
   );
   if (hasMasterOutfitter && living.length > 0) {
-    capacityCn += 200;
-  }
-  if (state.supplies.floatingDiscActive && living.length > 0) {
-    capacityCn += 2000;
-  }
-  if (state.supplies.hasPackMule && living.length > 0) {
-    capacityCn += 350;
+    capacityCn += 400;
   }
 
+  let bagCount = 0;
+  for (const m of living) {
+    if (m.trinketTrait === 'bag_of_holding' || m.ringTrait === 'bag_of_holding') {
+      bagCount += 1;
+    }
+  }
   for (const item of state.pack) {
-    packCn += item.weightCn;
+    if (item.trait === 'bag_of_holding') {
+      bagCount += 1;
+    } else {
+      packCn += item.weightCn;
+    }
   }
 
-  // Supplies & unbanked coins (authentic B/X: 1 GP = 1 cn; ONLY Banked Gold weighs 0 cn!)
-  const goldCn = state.carriedGp + state.treasuryGp;
+  // Supplies & unbanked coins/gems (authentic B/X–BECMI: 1 coin = 1 cn, 1 gem = 1 cn, 1 jewelry = 10 cn; ONLY Banked Gold weighs 0 cn!)
+  const carriedHaul = getEffectiveCarriedHaul(state);
+  const goldCn = getHaulWeightCn(carriedHaul) + Math.max(0, Math.round(state.treasuryGp || 0));
   const suppliesCn =
     state.supplies.torches * 30 +
     state.supplies.oilFlasks * 10 +
@@ -949,15 +1927,58 @@ export function computePartyEncumbrance(state: CampaignState): EncumbranceSummar
     state.supplies.ironSpikes * 5 +
     (state.supplies.hasTenFootPole ? 40 : 0) +
     (state.supplies.hasThievesTools ? 10 : 0) +
-    (state.supplies.hasCrowbar ? 20 : 0);
-  const loadCn = equippedCn + packCn + suppliesCn + goldCn;
+    (state.supplies.hasCrowbar ? 20 : 0) +
+    (state.supplies.hasSledgehammer ? 35 : 0) +
+    (state.supplies.hasShovel ? 25 : 0);
 
-  capacityCn = Math.max(400, capacityCn);
+  // Auxiliary weight-carrying mechanisms offload storable pack/supplies/coins so carried weight
+  // does NOT count toward party encumbrance thresholds!
+  // Fill zero-weight carriers first (Floating Disc → Pack Mule), then Bag of Holding (60→600 cn physical):
+  const storableCn = packCn + suppliesCn + goldCn;
+  const discCapacityCn = state.supplies.floatingDiscActive && living.length > 0 ? 5000 : 0;
+  const discStoredCn = Math.min(storableCn, discCapacityCn);
+  const remAfterDisc = storableCn - discStoredCn;
+
+  const muleCapacityCn = state.supplies.hasPackMule && living.length > 0 ? 2000 : 0;
+  const muleStoredCn = Math.min(remAfterDisc, muleCapacityCn);
+  const remAfterZeroWeight = remAfterDisc - muleStoredCn;
+
+  // Classic BECMI Bag of Holding: each bag stores up to 10,000 cn, weighing 60 cn empty → 600 cn when full!
+  const bagCapacityCn = bagCount * 10000;
+  const bagStoredCn = Math.min(remAfterZeroWeight, bagCapacityCn);
+  const bagPhysicalCn =
+    bagCount > 0 ? Math.round(bagCount * 60 + (bagStoredCn / 10000) * 540) : 0;
+  const loadCn = equippedCn + (remAfterZeroWeight - bagStoredCn) + bagPhysicalCn;
+
+  const auxCapacityCn = discCapacityCn + muleCapacityCn + bagCapacityCn;
+  const auxStoredCn = discStoredCn + muleStoredCn + bagStoredCn;
+
+  capacityCn = Math.max(800, capacityCn);
+  // Authentic BECMI hard immobilized ceiling = 150% of normal party physical capacity (2,400 cn per hero)!
+  const hardCapCn = Math.round(capacityCn * 1.5);
+  const rawFreePhysical = Math.max(0, hardCapCn - loadCn);
+  const zeroWeightFreeCn = (discCapacityCn - discStoredCn) + (muleCapacityCn - muleStoredCn);
+  const bagFreeCn = Math.max(0, bagCapacityCn - bagStoredCn);
+  // Filling zero-weight aux carriers adds 0 physical cn; filling bag space adds 0.054 physical cn per stored cn; overflow adds 1:1
+  const maxBagAddable = bagFreeCn > 0 ? Math.min(bagFreeCn, Math.floor(rawFreePhysical / 0.054)) : 0;
+  const physicalAfterBag = Math.max(0, rawFreePhysical - Math.round(maxBagAddable * 0.054));
+  const lootHeadroomCn = zeroWeightFreeCn + maxBagAddable + physicalAfterBag;
+
   const ratio = loadCn / capacityCn;
   if (ratio > 1.0) {
     return {
       loadCn,
       capacityCn,
+      hardCapCn,
+      lootHeadroomCn,
+      discCapacityCn,
+      discStoredCn,
+      muleCapacityCn,
+      muleStoredCn,
+      bagCapacityCn,
+      bagStoredCn,
+      auxCapacityCn,
+      auxStoredCn,
       equippedCn,
       packCn,
       suppliesCn,
@@ -969,10 +1990,20 @@ export function computePartyEncumbrance(state: CampaignState): EncumbranceSummar
       torchMult: 2,
     };
   }
-  if (ratio > 0.7) {
+  if (ratio > 0.5) {
     return {
       loadCn,
       capacityCn,
+      hardCapCn,
+      lootHeadroomCn,
+      discCapacityCn,
+      discStoredCn,
+      muleCapacityCn,
+      muleStoredCn,
+      bagCapacityCn,
+      bagStoredCn,
+      auxCapacityCn,
+      auxStoredCn,
       equippedCn,
       packCn,
       suppliesCn,
@@ -987,6 +2018,16 @@ export function computePartyEncumbrance(state: CampaignState): EncumbranceSummar
   return {
     loadCn,
     capacityCn,
+    hardCapCn,
+    lootHeadroomCn,
+    discCapacityCn,
+    discStoredCn,
+    muleCapacityCn,
+    muleStoredCn,
+    bagCapacityCn,
+    bagStoredCn,
+    auxCapacityCn,
+    auxStoredCn,
     equippedCn,
     packCn,
     suppliesCn,
@@ -997,6 +2038,52 @@ export function computePartyEncumbrance(state: CampaignState): EncumbranceSummar
     initPenalty: 0,
     torchMult: 1,
   };
+}
+
+/** Personal carry load & hard 150% lift cap for a single detached Solo Scout (supports Bag of Holding equipped OR in pack!). */
+export function computeSoloScoutEncumbrance(
+  member: PartyMember,
+  soloHaulCn = 0,
+  packHasBag = false
+): {
+  loadCn: number;
+  capacityCn: number;
+  hardCapCn: number;
+  freeCn: number;
+  bagCapacityCn: number;
+  bagStoredCn: number;
+  tier: 'light' | 'heavy' | 'overloaded';
+} {
+  const effStr = getEffectiveStr(member);
+  const ogreCarryBonus =
+    member.trinketTrait === 'ogre_strength' || member.ringTrait === 'ogre_strength' ? 600 : 0;
+  // Authentic BECMI per-hero scale: 0–800 Light, 801–1,600 Heavy, 1,601–2,400 Overloaded, 2,400+ Immobilized!
+  const capacityCn = Math.max(1200, 1600 + Math.max(0, abilityMod(effStr) * 100) + ogreCarryBonus);
+  const hardCapCn = Math.round(capacityCn * 1.5);
+  const w = WEAPONS[member.weaponId];
+  const bw = member.backupWeaponId ? WEAPONS[member.backupWeaponId] : undefined;
+  const a = ARMORS[member.armorId];
+  const equippedCn = (w?.weightCn ?? 0) + (bw?.weightCn ?? 0) + (a?.weightCn ?? 0) + (member.hasShield ? 60 : 0);
+
+  const hasBag =
+    member.trinketTrait === 'bag_of_holding' ||
+    member.ringTrait === 'bag_of_holding' ||
+    packHasBag;
+  const bagCapacityCn = hasBag ? 10000 : 0;
+  const haul = Math.max(0, soloHaulCn);
+  const bagStoredCn = Math.min(haul, bagCapacityCn);
+  const bagPhysicalCn = hasBag ? Math.round(60 + (bagStoredCn / 10000) * 540) : 0;
+  const loadCn = equippedCn + (haul - bagStoredCn) + bagPhysicalCn;
+
+  const rawFreePhysical = Math.max(0, hardCapCn - loadCn);
+  const bagFreeCn = Math.max(0, bagCapacityCn - bagStoredCn);
+  const maxBagAddable = bagFreeCn > 0 ? Math.min(bagFreeCn, Math.floor(rawFreePhysical / 0.054)) : 0;
+  const physicalAfterBag = Math.max(0, rawFreePhysical - Math.round(maxBagAddable * 0.054));
+  const freeCn = maxBagAddable + physicalAfterBag;
+
+  const ratio = loadCn / capacityCn;
+  const tier = ratio > 1.0 ? 'overloaded' : ratio > 0.5 ? 'heavy' : 'light';
+  return { loadCn, capacityCn, hardCapCn, freeCn, bagCapacityCn, bagStoredCn, tier };
 }
 
 export function getMemberMaxMoves(member: PartyMember, encumbrancePenalty = 0): number {
@@ -1152,46 +2239,55 @@ export function getMemberAttackBonus(
 }
 
 export function getClassAttackBonus(heroClass: HeroClass, level: number): number {
-  if (heroClass === 'fighter' || heroClass === 'dwarf' || heroClass === 'elf') return level;
-  if (heroClass === 'cleric' || heroClass === 'thief' || heroClass === 'halfling') {
-    return Math.max(0, level - 1);
+  if (heroClass === 'fighter' || heroClass === 'dwarf' || heroClass === 'elf') {
+    return Math.min(14, level >= 8 ? Math.floor(level * 0.85) : level);
   }
-  return Math.floor((level - 1) / 2);
+  if (heroClass === 'cleric' || heroClass === 'thief' || heroClass === 'halfling') {
+    return Math.min(11, Math.max(0, Math.floor((level * 2) / 3)));
+  }
+  return Math.min(8, Math.floor((level - 1) / 2));
 }
 
 /**
- * Authentic 1981 B/X Cleric vs. Undead Turning Table!
+ * Authentic 1981 B/X Cleric vs. Undead Turning Table (extended cleanly through Level 10 & 9+ HD Infernal Undead!).
+ * Supports optional data-driven `penalty` (e.g. Barrowmaze's Tablet of Chaos aura adds +1 to target roll).
  * Returns:
  *  - 'immune': Cleric level is too low to turn this undead tier
- *  - number (7, 9, or 11): 2d6 roll needed to Turn
+ *  - number (4..12): 2d6 roll needed to Turn
  *  - 'auto_turn': Automatically Turned ('T')
  *  - 'auto_destroy': Automatically Destroyed ('D' — Bosses cap at Turn/Smite, never instant-destroy!)
  */
 export function getTurnUndeadRequirement(
   clericLevel: number,
-  undead: Pick<MonsterEntity, 'kind' | 'hitDice' | 'boss'>
+  undead: Pick<MonsterEntity, 'kind' | 'hitDice' | 'boss'>,
+  penalty = 0
 ): 'immune' | 'auto_turn' | 'auto_destroy' | number {
-  // Determine authentic B/X undead tier (1=Skeleton, 2=Ghoul, 3=Wight 3HD, 4=Wight Lord 4HD, 5=Lich-Lord 5HD+)
   let tier = 1;
-  if (undead.kind === 'skeleton') tier = 1;
-  else if (undead.kind === 'ghoul') tier = 2;
-  else if (undead.kind === 'wight') tier = Math.max(3, Math.min(5, Math.round(undead.hitDice)));
-  else tier = Math.max(1, Math.min(5, Math.round(undead.hitDice)));
+  if (undead.kind === 'skeleton' || undead.kind === 'sapphire_skeleton') tier = 1;
+  else if (undead.kind === 'zombie' || undead.kind === 'ravenous_zombie' || undead.kind === 'coffer_corpse') tier = 2;
+  else if (undead.kind === 'ghoul' || undead.kind === 'huecuva') tier = 2;
+  else if (undead.kind === 'wight') tier = Math.max(3, Math.min(9, Math.round(undead.hitDice)));
+  else if (undead.kind === 'wraith') tier = 4;
+  else if (undead.kind === 'mummy') tier = 5;
+  else if (undead.kind === 'crypt_knight') tier = 7;
+  else tier = Math.max(1, Math.min(9, Math.round(undead.hitDice)));
 
-  // B/X diagonal progression: delta = clericLevel - tier
-  // delta <= -2 -> immune | -1 -> 11+ | 0 -> 9+ | +1 -> 7+ | +2 -> T | +3 -> D (for non-bosses)
+  // Effective delta shifts downward by `penalty` (e.g. +1 penalty raises target roll & shifts T/D by 1 tier)
   const delta = clericLevel - tier;
-  if (tier === 1) {
-    // Skeletons (1 HD): Lv1=7+, Lv2=T, Lv3=T, Lv4+=D
+  if (tier === 1 && penalty === 0) {
     if (clericLevel <= 1) return 7;
     if (clericLevel <= 3) return 'auto_turn';
     return undead.boss ? 'auto_turn' : 'auto_destroy';
   }
   if (delta <= -2) return 'immune';
-  if (delta === -1) return 11;
-  if (delta === 0) return 9;
-  if (delta === 1) return 7;
-  if (delta === 2 || undead.boss) return 'auto_turn';
+  if (delta === -1) {
+    const req = 11 + penalty;
+    return req > 12 ? 'immune' : req;
+  }
+  if (delta === 0) return Math.min(12, 9 + penalty);
+  if (delta === 1) return Math.min(12, 7 + penalty);
+  if (delta === 2) return penalty > 0 ? Math.min(12, 5 + penalty) : 'auto_turn';
+  if (delta === 3 || undead.boss) return 'auto_turn';
   return 'auto_destroy';
 }
 
@@ -1231,7 +2327,7 @@ export function getPrimeReqXpMultiplier(member: PartyMember): number {
 
 export function canLevelUp(member: PartyMember): boolean {
   if (!member.alive || member.kind !== 'hero' || !member.heroClass) return false;
-  return member.xp >= member.nextLevelXp && member.level < 6;
+  return member.xp >= member.nextLevelXp && member.level < MAX_HERO_LEVEL;
 }
 
 export interface LevelUpApplyResult {
@@ -1260,8 +2356,9 @@ export function applyLevelUp(member: PartyMember): LevelUpApplyResult {
   const oldSlots = getSpellSlotLevels(member);
   member.level += 1;
   const conMod = abilityMod(member.abilities.con);
-  const hpRoll = rollDie(meta.hitDie);
-  const hpGained = Math.max(1, hpRoll + conMod);
+  const isPostNameLevel = member.level >= 10;
+  const hpRoll = isPostNameLevel ? (meta.hitDie >= 8 ? 2 : 1) : rollDie(meta.hitDie);
+  const hpGained = isPostNameLevel ? hpRoll : Math.max(1, hpRoll + conMod);
   member.maxHp += hpGained;
   member.hp = member.maxHp;
   member.baseAttackBonus = getClassAttackBonus(member.heroClass, member.level);
@@ -1296,12 +2393,29 @@ export function applyLevelUp(member: PartyMember): LevelUpApplyResult {
     }
     member.spellsRemaining = [...member.spellsMemorized];
   } else if (meta.spellSchool === 'divine') {
-    if (member.spellbook.length === 0) {
-      member.spellbook = [...DIVINE_SPELLS];
+    for (const sp of DIVINE_SPELLS) {
+      if (!member.spellbook.includes(sp)) member.spellbook.push(sp);
     }
     while (member.spellsMemorized.length < slotLevels.length) {
       const slotLv = slotLevels[member.spellsMemorized.length];
-      const nextSpell: SpellId = slotLv >= 3 ? 'striking' : slotLv === 2 ? 'bless' : 'cure-light-wounds';
+      const nextSpell: SpellId =
+        slotLv >= 9
+          ? 'miracle'
+          : slotLv === 8
+            ? 'sunburst'
+            : slotLv === 7
+              ? 'holy-word'
+              : slotLv === 6
+                ? 'heal'
+                : slotLv === 5
+                  ? 'flame-strike'
+                  : slotLv === 4
+                    ? 'cure-serious-wounds'
+                    : slotLv === 3
+                      ? 'striking'
+                      : slotLv === 2
+                        ? 'bless'
+                        : 'cure-light-wounds';
       member.spellsMemorized.push(nextSpell);
     }
     member.spellsRemaining = [...member.spellsMemorized];
@@ -1559,7 +2673,58 @@ export function createLootItem(
   }
 
   // Rare / Vault Magic Items (authentic B/X treasures worth thousands of GP!)
-  const roll = rng.int(1, 4);
+  const roll = rng.int(1, 5);
+  if (roll === 5) {
+    const highScrolls: Array<{ spellId: SpellId; name: string; gp: number }> = [
+      { spellId: 'ice-storm', name: 'Scroll of Ice Storm (Lv 4)', gp: 350 },
+      { spellId: 'dimension-door', name: 'Scroll of Dimension Door (Lv 4)', gp: 320 },
+      { spellId: 'cloudkill', name: 'Scroll of Cloudkill (Lv 5)', gp: 460 },
+      { spellId: 'cone-of-cold', name: 'Scroll of Cone of Cold (Lv 5)', gp: 460 },
+      { spellId: 'cure-serious-wounds', name: 'Scroll of Cure Serious Wounds (Lv 4)', gp: 320 },
+      { spellId: 'flame-strike', name: 'Scroll of Flame Strike (Lv 5)', gp: 450 },
+      { spellId: 'chain-lightning', name: 'Scroll of Chain Lightning (Lv 6)', gp: 650 },
+      { spellId: 'disintegrate', name: 'Scroll of Disintegrate (Lv 6)', gp: 700 },
+      { spellId: 'heal', name: 'Scroll of Heal (Lv 6)', gp: 650 },
+      { spellId: 'blade-barrier', name: 'Scroll of Blade Barrier (Lv 6)', gp: 620 },
+      { spellId: 'delayed-blast-fireball', name: 'Scroll of Delayed Blast Fireball (Lv 7)', gp: 850 },
+      { spellId: 'power-word-stun', name: 'Scroll of Power Word Stun (Lv 7)', gp: 820 },
+      { spellId: 'resurrection', name: 'Scroll of Resurrection (Lv 7)', gp: 900 },
+      { spellId: 'holy-word', name: 'Scroll of Holy Word (Lv 7)', gp: 840 },
+      { spellId: 'horrid-wilting', name: 'Scroll of Horrid Wilting (Lv 8)', gp: 1100 },
+      { spellId: 'mind-blank', name: 'Scroll of Mind Blank (Lv 8)', gp: 1050 },
+      { spellId: 'sunburst', name: 'Scroll of Sunburst (Lv 8)', gp: 1100 },
+      { spellId: 'mass-heal', name: 'Scroll of Mass Heal (Lv 8)', gp: 1150 },
+      { spellId: 'meteor-swarm', name: 'Scroll of Meteor Swarm (Lv 9)', gp: 1500 },
+      { spellId: 'time-stop', name: 'Scroll of Time Stop (Lv 9)', gp: 1600 },
+      { spellId: 'power-word-kill', name: 'Scroll of Power Word Kill (Lv 9)', gp: 1650 },
+      { spellId: 'miracle', name: 'Scroll of Miracle (Lv 9)', gp: 1600 },
+      { spellId: 'storm-of-vengeance', name: 'Scroll of Storm of Vengeance (Lv 9)', gp: 1500 },
+      { spellId: 'true-resurrection', name: 'Scroll of True Resurrection (Lv 9)', gp: 1650 },
+      { spellId: 'wall-of-fire', name: 'Scroll of Wall of Fire (Lv 4)', gp: 340 },
+      { spellId: 'confusion', name: 'Scroll of Confusion (Lv 4)', gp: 330 },
+      { spellId: 'hold-monster', name: 'Scroll of Hold Monster (Lv 5)', gp: 460 },
+      { spellId: 'stoneskin', name: 'Scroll of Stoneskin (Lv 5)', gp: 480 },
+      { spellId: 'death-spell', name: 'Scroll of Death Spell (Lv 6)', gp: 680 },
+      { spellId: 'prismatic-spray', name: 'Scroll of Prismatic Spray (Lv 7)', gp: 880 },
+      { spellId: 'power-word-blind', name: 'Scroll of Power Word Blind (Lv 8)', gp: 1080 },
+      { spellId: 'cure-critical-wounds', name: 'Scroll of Cure Critical Wounds (Lv 4)', gp: 340 },
+      { spellId: 'dispel-evil', name: 'Scroll of Dispel Evil (Lv 5)', gp: 460 },
+      { spellId: 'harm', name: 'Scroll of Harm (Lv 6)', gp: 680 },
+      { spellId: 'destruction', name: 'Scroll of Destruction (Lv 7)', gp: 880 },
+      { spellId: 'fire-storm', name: 'Scroll of Fire Storm (Lv 8)', gp: 1120 },
+    ];
+    const picked = rng.pick(highScrolls);
+    return {
+      id: makeId('item'),
+      category: 'scroll',
+      templateId: `scroll_${picked.spellId}`,
+      name: picked.name,
+      identified: true,
+      weightCn: 5,
+      valueGp: picked.gp,
+      spellId: picked.spellId,
+    };
+  }
   if (roll === 1) {
     return {
       id: makeId('item'),
@@ -1637,6 +2802,10 @@ export interface MonsterTemplate {
   spawnOnDeath?: MonsterKind;
   recoilThreshold?: number;
   large?: boolean;
+  /** Multi-tile footprint (`2` = Huge 2×2 / 4 squares). */
+  size?: 1 | 2;
+  /** Acute smell & hearing (Dragons): detects Invisible & sneaking foes at much wider range. */
+  keenSenses?: boolean;
   boss?: boolean;
   special?: MonsterEntity['special'];
   hitDice: number;
@@ -1749,7 +2918,6 @@ export const MONSTER_TEMPLATES: Record<MonsterKind, MonsterTemplate> = {
     morale: 10,
     undead: false,
     large: true,
-    boss: true,
     hitDice: 4,
   },
   wight: {
@@ -1766,7 +2934,6 @@ export const MONSTER_TEMPLATES: Record<MonsterKind, MonsterTemplate> = {
     morale: 12,
     undead: true,
     resistMundane: 'half',
-    boss: true,
     special: 'paralyze',
     hitDice: 4,
   },
@@ -1839,7 +3006,6 @@ export const MONSTER_TEMPLATES: Record<MonsterKind, MonsterTemplate> = {
     morale: 12,
     undead: false,
     unholy: true,
-    boss: true,
     special: 'summon_tentacle',
     hitDice: 5,
   },
@@ -1927,6 +3093,7 @@ export const MONSTER_TEMPLATES: Record<MonsterKind, MonsterTemplate> = {
     undead: false,
     unholy: true,
     large: true,
+    size: 2,
     boss: true,
     special: 'psionic_maw',
     hitDice: 4,
@@ -2724,6 +3891,7 @@ export const MONSTER_TEMPLATES: Record<MonsterKind, MonsterTemplate> = {
     undead: false,
     unholy: true,
     large: true,
+    size: 2,
     boss: true,
     special: 'zargon_tentacles',
     hitDice: 12,
@@ -2807,9 +3975,33 @@ export const MONSTER_TEMPLATES: Record<MonsterKind, MonsterTemplate> = {
     morale: 10,
     undead: false,
     large: true,
+    size: 2,
+    keenSenses: true,
     boss: true,
+    fireImmune: true,
     special: 'dragon_fire_breath',
     hitDice: 7,
+  },
+  adult_red_dragon: {
+    kind: 'adult_red_dragon',
+    name: 'Adult Red Dragon',
+    hpDiceCount: 10,
+    hpDiceSides: 8,
+    hpBonus: 10,
+    ac: 20,
+    attackBonus: 8,
+    damageSides: 12,
+    range: 4,
+    xpValue: 2300,
+    morale: 10,
+    undead: false,
+    large: true,
+    size: 2,
+    keenSenses: true,
+    boss: true,
+    fireImmune: true,
+    special: 'adult_red_dragon_breath',
+    hitDice: 10,
   },
   sirenflower: {
     kind: 'sirenflower',
@@ -2962,6 +4154,8 @@ export const MONSTER_TEMPLATES: Record<MonsterKind, MonsterTemplate> = {
     morale: 9,
     undead: false,
     large: true,
+    size: 2,
+    keenSenses: true,
     boss: true,
     special: 'dragon_gas_breath',
     hitDice: 8,
@@ -2980,6 +4174,7 @@ export const MONSTER_TEMPLATES: Record<MonsterKind, MonsterTemplate> = {
     morale: 10,
     undead: false,
     large: true,
+    size: 2,
     hitDice: 6,
   },
   // B8: Journey to the Rock (1984) — Overland Trails, Ghost City of Tuma & Hall of The Rock
@@ -3130,6 +4325,7 @@ export const MONSTER_TEMPLATES: Record<MonsterKind, MonsterTemplate> = {
     undead: false,
     crownKnockout: true,
     large: true,
+    size: 2,
     hitDice: 4,
   },
   // B9: Castle Caldwell and Beyond (1985) Monsters
@@ -3196,8 +4392,152 @@ export const MONSTER_TEMPLATES: Record<MonsterKind, MonsterTemplate> = {
     morale: 8,
     undead: false,
     large: true,
+    size: 2,
+    keenSenses: true,
     boss: true,
     special: 'dragon_acid_breath',
+    hitDice: 7,
+  },
+  coffer_corpse: {
+    kind: 'coffer_corpse',
+    name: 'Coffer Corpse',
+    hpDiceCount: 2,
+    hpDiceSides: 8,
+    hpBonus: 2,
+    ac: 12,
+    attackBonus: 2,
+    damageSides: 6,
+    range: 1,
+    xpValue: 65,
+    morale: 12,
+    undead: true,
+    resistMundane: 'half',
+    hitDice: 2,
+  },
+  ravenous_zombie: {
+    kind: 'ravenous_zombie',
+    name: 'Ravenous Dead',
+    hpDiceCount: 2,
+    hpDiceSides: 8,
+    hpBonus: 4,
+    ac: 12,
+    attackBonus: 3,
+    damageSides: 8,
+    range: 1,
+    xpValue: 55,
+    morale: 12,
+    undead: true,
+    special: 'disease',
+    hitDice: 2,
+  },
+  sapphire_skeleton: {
+    kind: 'sapphire_skeleton',
+    name: 'Sapphire Skeleton',
+    hpDiceCount: 2,
+    hpDiceSides: 8,
+    hpBonus: 0,
+    ac: 14,
+    attackBonus: 2,
+    damageSides: 6,
+    range: 1,
+    xpValue: 50,
+    morale: 12,
+    undead: true,
+    hitDice: 2,
+  },
+  huecuva: {
+    kind: 'huecuva',
+    name: 'Huecuva',
+    hpDiceCount: 2,
+    hpDiceSides: 8,
+    hpBonus: 2,
+    ac: 16,
+    attackBonus: 3,
+    damageSides: 6,
+    range: 1,
+    xpValue: 75,
+    morale: 11,
+    undead: true,
+    special: 'disease',
+    hitDice: 2,
+  },
+  mongrelman: {
+    kind: 'mongrelman',
+    name: 'Mongrelman',
+    hpDiceCount: 2,
+    hpDiceSides: 8,
+    hpBonus: 0,
+    ac: 14,
+    attackBonus: 2,
+    damageSides: 6,
+    range: 1,
+    xpValue: 35,
+    morale: 7,
+    undead: false,
+    hitDice: 2,
+  },
+  barrow_harpy: {
+    kind: 'barrow_harpy',
+    name: 'Barrow Harpy',
+    hpDiceCount: 3,
+    hpDiceSides: 8,
+    hpBonus: 2,
+    ac: 13,
+    attackBonus: 3,
+    damageSides: 6,
+    range: 1,
+    xpValue: 95,
+    morale: 8,
+    undead: false,
+    special: 'harpy_song',
+    hitDice: 3,
+  },
+  tomb_robber: {
+    kind: 'tomb_robber',
+    name: 'Tomb-Robber',
+    hpDiceCount: 1,
+    hpDiceSides: 8,
+    hpBonus: 1,
+    ac: 13,
+    attackBonus: 1,
+    damageSides: 6,
+    range: 1,
+    xpValue: 20,
+    morale: 7,
+    undead: false,
+    hitDice: 1,
+  },
+  wraith: {
+    kind: 'wraith',
+    name: 'Wraith',
+    hpDiceCount: 4,
+    hpDiceSides: 8,
+    hpBonus: 2,
+    ac: 16,
+    attackBonus: 4,
+    damageSides: 6,
+    range: 1,
+    xpValue: 225,
+    morale: 12,
+    undead: true,
+    resistMundane: 'immune',
+    special: 'drain_stamina',
+    hitDice: 4,
+  },
+  crypt_knight: {
+    kind: 'crypt_knight',
+    name: 'Crypt Knight',
+    hpDiceCount: 7,
+    hpDiceSides: 8,
+    hpBonus: 4,
+    ac: 18,
+    attackBonus: 7,
+    damageSides: 10,
+    range: 1,
+    xpValue: 750,
+    morale: 12,
+    undead: true,
+    resistMundane: 'half',
     hitDice: 7,
   },
 };
@@ -3226,7 +4566,9 @@ export function getDefaultFactionForKind(kind: MonsterKind): MonsterFaction {
     kind === 'siswa' ||
     kind === 'siswa_guard' ||
     kind === 'chameleon_man' ||
-    kind === 'rock_man'
+    kind === 'rock_man' ||
+    kind === 'mongrelman' ||
+    kind === 'tomb_robber'
   ) {
     return 'humanoid';
   }
@@ -3287,12 +4629,14 @@ export function getDefaultFactionForKind(kind: MonsterKind): MonsterFaction {
     kind === 'gargoyle' ||
     kind === 'zargon' ||
     kind === 'red_dragon' ||
+    kind === 'adult_red_dragon' ||
     kind === 'sirenflower' ||
     kind === 'water_weird' ||
     kind === 'bone_golem' ||
     kind === 'green_dragon' ||
     kind === 'ular_taman' ||
     kind === 'harpy' ||
+    kind === 'barrow_harpy' ||
     kind === 'winged_warrior' ||
     kind === 'crone_of_chaos' ||
     kind === 'dagger_of_sorcery' ||
@@ -3359,6 +4703,11 @@ export function getItemTraitLabel(trait?: ItemTrait): string {
   if (trait === 'undead_bane') return 'Undead-Bane (+2 dmg vs Wights, Shadows, Zombies & Skeletons)';
   if (trait === 'life_drain') return 'Sanguine Drain (+2 necrotic dmg & restores 1 HP on hit)';
   if (trait === 'spell_storing') return 'Spell Storing (+1 AC & +1 All Saving Throws)';
+  if (trait === 'wand_mm') return 'Wand of Magic Missiles (Auto-hit 2d6+2 force bolts!)';
+  if (trait === 'wand_fireball') return 'Wand of Fireballs (Unleashes 6d6 roaring fire blast!)';
+  if (trait === 'wand_lightning') return 'Wand of Lightning Bolts (Unleashes 6d6 crackling thunderbolt!)';
+  if (trait === 'wand_cold') return 'Wand of Cold (Blasts 6d6 freezing cone across foes!)';
+  if (trait === 'bag_of_holding') return 'Bag of Holding (+10,000 cn extra-dimensional storage; weighs 60 cn empty → 600 cn full)';
   return '';
 }
 
@@ -3408,6 +4757,8 @@ export function spawnMonster(
     spawnOnDeath: t.spawnOnDeath,
     recoilThreshold: t.recoilThreshold,
     large: t.large,
+    size: t.size,
+    keenSenses: t.keenSenses,
     boss: t.boss,
     special: t.special,
     hitDice: t.hitDice,
@@ -3416,4 +4767,91 @@ export function spawnMonster(
     fleeing: false,
     alerted: false,
   };
+}
+
+/** Multi-tile footprint width/height (`1` for normal, `2` for Huge 2×2 / 4-square dragons & colossi). */
+export function getMonsterSize(m: Pick<MonsterEntity, 'kind' | 'size'>): 1 | 2 {
+  if (m.size === 1) return 1;
+  if (m.size === 2 || MONSTER_TEMPLATES[m.kind]?.size === 2) return 2;
+  return 1;
+}
+
+/** Returns all grid squares occupied by a monster (`1` cell for normal, `4` cells for Huge 2×2). */
+export function getMonsterCells(m: Pick<MonsterEntity, 'x' | 'y' | 'kind' | 'size'>): Array<{ x: number; y: number }> {
+  const sz = getMonsterSize(m);
+  if (sz === 1) return [{ x: m.x, y: m.y }];
+  return [
+    { x: m.x, y: m.y },
+    { x: m.x + 1, y: m.y },
+    { x: m.x, y: m.y + 1 },
+    { x: m.x + 1, y: m.y + 1 },
+  ];
+}
+
+/** True when `(tx, ty)` lies on ANY tile occupied by monster `m`. */
+export function monsterOccupies(
+  m: Pick<MonsterEntity, 'x' | 'y' | 'kind' | 'size'>,
+  tx: number,
+  ty: number
+): boolean {
+  const sz = getMonsterSize(m);
+  return tx >= m.x && tx < m.x + sz && ty >= m.y && ty < m.y + sz;
+}
+
+/** Minimum Manhattan distance from `(tx, ty)` to any square occupied by `m`. */
+export function monsterManhattanDist(
+  m: Pick<MonsterEntity, 'x' | 'y' | 'kind' | 'size'>,
+  tx: number,
+  ty: number
+): number {
+  const sz = getMonsterSize(m);
+  if (sz === 1) return Math.abs(m.x - tx) + Math.abs(m.y - ty);
+  const cx = Math.max(m.x, Math.min(m.x + 1, tx));
+  const cy = Math.max(m.y, Math.min(m.y + 1, ty));
+  return Math.abs(cx - tx) + Math.abs(cy - ty);
+}
+
+/** Minimum Euclidean distance from `(tx, ty)` to any square occupied by `m`. */
+export function monsterEuclidDist(
+  m: Pick<MonsterEntity, 'x' | 'y' | 'kind' | 'size'>,
+  tx: number,
+  ty: number
+): number {
+  const sz = getMonsterSize(m);
+  if (sz === 1) return Math.hypot(m.x - tx, m.y - ty);
+  const cx = Math.max(m.x, Math.min(m.x + 1, tx));
+  const cy = Math.max(m.y, Math.min(m.y + 1, ty));
+  return Math.hypot(cx - tx, cy - ty);
+}
+
+/**
+ * Safely fits a Huge 2×2 monster onto walkable room tiles near its anchor `(m.x, m.y)`.
+ * Nudges anchor by (0,0), (-1,0), (0,-1), (-1,-1) so all 4 tiles avoid walls;
+ * if the chamber is narrower than 2×2, clamps `m.size = 1` so it never clips into walls!
+ */
+export function fitMonsterFootprint(
+  tiles: string[][],
+  m: MonsterEntity
+): void {
+  if (getMonsterSize(m) !== 2) return;
+  const okTile = (x: number, y: number): boolean => {
+    const t = tiles[y]?.[x];
+    return Boolean(t && t !== 'void' && t !== 'wall' && t !== 'rubble_wall' && t !== 'chasm' && t !== 'door_false');
+  };
+  for (const [dx, dy] of [
+    [0, 0],
+    [-1, 0],
+    [0, -1],
+    [-1, -1],
+  ]) {
+    const ax = m.x + dx;
+    const ay = m.y + dy;
+    if (okTile(ax, ay) && okTile(ax + 1, ay) && okTile(ax, ay + 1) && okTile(ax + 1, ay + 1)) {
+      m.x = ax;
+      m.y = ay;
+      m.size = 2;
+      return;
+    }
+  }
+  m.size = 1;
 }

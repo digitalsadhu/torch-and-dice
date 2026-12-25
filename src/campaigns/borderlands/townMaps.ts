@@ -6,6 +6,7 @@ import {
   TownStreetNpc,
   TownTileKind,
 } from '../../engine/types';
+import { HELIX_TOWN_LAYOUT } from './modules/barrowmazeData';
 
 function parseTownGrid(rows: string[]): TownTileKind[][] {
   const mapChar = (ch: string): TownTileKind => {
@@ -2261,6 +2262,7 @@ export const TOWN_MAPS: Record<string, TownMapLayout> = {
   specularum: SPECULARUM_LAYOUT,
   kota_hutan: KOTA_HUTAN_LAYOUT,
   orlane: ORLANE_LAYOUT,
+  helix: HELIX_TOWN_LAYOUT,
 };
 
 export function getTownMapLayout(townId: string): TownMapLayout {

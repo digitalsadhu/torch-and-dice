@@ -9,16 +9,24 @@ import {
 import {
   ALL_HERO_CLASSES,
   applyLevelUp,
+  ARCANE_SPELLS,
+  CLASS_META,
   createHero,
   createHireling,
   DIVINE_SPELLS,
+  fitMonsterFootprint,
   getDefaultFactionForKind,
   getMasteryWeaponKey,
   getMemberMaxMoves,
+  getRequiredHeroLevelForSpell,
   getSpellSlotLevels,
   makeId,
+  MONSTER_TEMPLATES,
+  spawnMonster,
   SPELLS,
 } from './bxRules';
+import { isWalkableTile } from './fov';
+import type { EditorPlaytestPayload } from '../editor/playtestBridge';
 import { generateDungeonFloor, generateExteriorClearingFloor } from './dungeonGen';
 import {
   buildActiveCampaignWorld,
@@ -27,9 +35,12 @@ import {
   getActiveCampaign,
   getActiveNamedAdventurers,
   getDungeonHexes,
+  getFloorBlueprint,
   getStarterRevealedDungeons,
   hexKey,
+  instantiateNamedItem,
   rollInitialWanderingPool,
+  spawnNamedBoss,
 } from './campaignPack';
 import {
   BackstoryRegistry,
@@ -303,7 +314,7 @@ export function getOrGenerateFloor(dungeon: DungeonState, depth: number): Dungeo
     return existing;
   }
 
-  if (depth === 0) {
+  if (depth === 0 && !dungeon.floorSpecs?.[0]) {
     const clearing = generateExteriorClearingFloor(dungeon);
     dungeon.floors[0] = clearing;
     return clearing;
@@ -329,6 +340,9 @@ export function getOrGenerateFloor(dungeon: DungeonState, depth: number): Dungeo
       spec?.bossId,
       spec?.relicItemId
     );
+  }
+  if (dungeon.floorLabels?.[depth] && !generated.sectorName) {
+    generated.sectorName = dungeon.floorLabels[depth];
   }
   const init = rollInitialWanderingPool(generated, dungeon.theme, dungeon.seed);
   generated.wanderingPool = init.pool;
@@ -426,15 +440,21 @@ export function migrateCampaignState(parsed: CampaignState): CampaignState | nul
         if (!parsed.world.quests[qid]) {
           parsed.world.quests[qid] = qDef;
         } else {
+          const eq = parsed.world.quests[qid];
           if (qDef.recommendedLevel) {
-            parsed.world.quests[qid].recommendedLevel = qDef.recommendedLevel;
+            eq.recommendedLevel = qDef.recommendedLevel;
+          }
+          if (eq.status !== 'claimed') {
+            if (qDef.rewardGp > eq.rewardGp) eq.rewardGp = qDef.rewardGp;
+            if (qDef.rewardXpEach > eq.rewardXpEach) eq.rewardXpEach = qDef.rewardXpEach;
+            eq.description = qDef.description;
           }
           if (qid === 'quest_n1_orlane_cult') {
-            parsed.world.quests[qid].townId = 'orlane';
-            parsed.world.quests[qid].dungeonId = 'orlane_cult_hq';
+            eq.townId = 'orlane';
+            eq.dungeonId = 'orlane_cult_hq';
           } else if (qid === 'quest_n1_reptile_god') {
-            parsed.world.quests[qid].townId = 'orlane';
-            parsed.world.quests[qid].dungeonId = 'reptile_god_cult';
+            eq.townId = 'orlane';
+            eq.dungeonId = 'reptile_god_cult';
           }
         }
       }
@@ -459,6 +479,17 @@ export function migrateCampaignState(parsed: CampaignState): CampaignState | nul
       parsed.world.overworld.exploredHexes = [...exp];
       parsed.world.overworld.visitedPois ??= [];
       if (typeof parsed.world.overworld.dayProgress !== 'number') parsed.world.overworld.dayProgress = 0;
+    }
+    if (parsed.world.stronghold?.claimed) {
+      const sh = parsed.world.stronghold;
+      sh.wings ??= {};
+      if (typeof sh.families !== 'number') {
+        sh.families = sh.tier >= 4 ? 1200 : sh.tier === 3 ? 600 : sh.tier === 2 ? 280 : 120;
+      }
+      if (typeof sh.confidence !== 'number') sh.confidence = 68;
+      sh.taxRate ??= 'standard';
+      if (typeof sh.clearedHexes !== 'number') sh.clearedHexes = Math.max(1, sh.tier);
+      if (!Array.isArray(sh.trophies)) sh.trophies = [];
     }
     if (typeof parsed.delveStreak !== 'number') parsed.delveStreak = 0;
     if (!Array.isArray(parsed.keys)) parsed.keys = [];
@@ -545,6 +576,41 @@ export function migrateCampaignState(parsed: CampaignState): CampaignState | nul
         ed.mapX = dDef.mapX;
         ed.mapY = dDef.mapY;
         ed.floorSpecs ??= dDef.floorSpecs;
+        // Data-driven megadungeon expansion sync: merge newly added sectors, labels, specs, and portal branches into existing saves
+        if (dDef.horizontalMegadungeon) {
+          ed.horizontalMegadungeon = true;
+          ed.maxDepth = Math.max(ed.maxDepth, dDef.maxDepth);
+          ed.subtitle = dDef.subtitle;
+          ed.turnUndeadPenalty = dDef.turnUndeadPenalty;
+          ed.turnUndeadClearFlag = dDef.turnUndeadClearFlag;
+          ed.floorLabels = { ...(ed.floorLabels ?? {}), ...(dDef.floorLabels ?? {}) };
+          ed.floorSpecs = { ...(ed.floorSpecs ?? {}), ...(dDef.floorSpecs ?? {}) };
+          for (const fl of Object.values(ed.floors)) {
+            if (!fl.blueprintId || !Array.isArray(fl.portals)) continue;
+            const bp = getFloorBlueprint(fl.blueprintId);
+            if (!bp?.portals) continue;
+            for (const p of fl.portals) {
+              const bpSpec = bp.portals.find((sp) => sp.id === p.id);
+              if (!bpSpec) continue;
+              const existingKeys = new Set(
+                p.destinations.map((d) => `${d.targetDepth}:${d.targetPortalId ?? ''}`)
+              );
+              let addedAny = false;
+              for (const dest of bpSpec.destinations) {
+                const dk = `${dest.targetDepth}:${dest.targetPortalId ?? ''}`;
+                if (!existingKeys.has(dk)) {
+                  p.destinations.push({ ...dest });
+                  existingKeys.add(dk);
+                  addedAny = true;
+                }
+              }
+              if (addedAny) {
+                p.name = bpSpec.name;
+                if (bpSpec.shortLabel) p.shortLabel = bpSpec.shortLabel;
+              }
+            }
+          }
+        }
 
         // Migrate legacy 4-floor Caves of Chaos saves -> new 5-floor Open-Sky Ravine Gorge (Floor 1) + Caves (Floors 2-5)!
         if (
@@ -703,6 +769,13 @@ export function migrateCampaignState(parsed: CampaignState): CampaignState | nul
           m.ringTrait = undefined;
         }
 
+        // Sync nextLevelXp against extended Lv 1–18 XP tables so Lv 10 heroes can keep leveling up!
+        if (m.kind === 'hero' && m.heroClass) {
+          const tableNext = CLASS_META[m.heroClass]?.xpTable[m.level + 1];
+          if (typeof tableNext === 'number' && tableNext > 0) {
+            m.nextLevelXp = tableNext;
+          }
+        }
         // Backfill newly unlocked B/X spell slots strictly from the caster's known spellbook (Spell-Hunter compliant!)
         const slotLevels = getSpellSlotLevels(m);
         if (slotLevels.length > m.spellsMemorized.length) {
@@ -710,7 +783,24 @@ export function migrateCampaignState(parsed: CampaignState): CampaignState | nul
             const slotLv = slotLevels[m.spellsMemorized.length];
             let nextSp: typeof m.spellsMemorized[number];
             if (m.heroClass === 'cleric') {
-              nextSp = slotLv >= 3 ? 'striking' : slotLv === 2 ? 'bless' : 'cure-light-wounds';
+              nextSp =
+                slotLv >= 9
+                  ? 'miracle'
+                  : slotLv === 8
+                    ? 'sunburst'
+                    : slotLv === 7
+                      ? 'holy-word'
+                      : slotLv === 6
+                        ? 'heal'
+                        : slotLv === 5
+                          ? 'flame-strike'
+                          : slotLv === 4
+                            ? 'cure-serious-wounds'
+                            : slotLv === 3
+                              ? 'striking'
+                              : slotLv === 2
+                                ? 'bless'
+                                : 'cure-light-wounds';
             } else {
               const eligibleKnown = m.spellbook
                 .filter((sp) => (SPELLS[sp]?.level ?? 99) <= slotLv)
@@ -832,6 +922,76 @@ export function migrateCampaignState(parsed: CampaignState): CampaignState | nul
         if (!Array.isArray(floor.props)) floor.props = [];
         if (!Array.isArray(floor.triggers)) floor.triggers = [];
         if (!Array.isArray(floor.npcs)) floor.npcs = [];
+        // Sync saved blueprint portals against the latest campaign blueprint definitions
+        // so corrected entrance/exit wiring, newly added sector passages & flag gates
+        // automatically heal existing saves while preserving unlocked lockStates.
+        const bpId = floor.blueprintId ?? (spec?.kind === 'blueprint' ? spec.blueprintId : undefined);
+        if (bpId) {
+          const bp = getFloorBlueprint(bpId);
+          const bpSpecs = [...(bp?.elevators ?? []), ...(bp?.portals ?? [])];
+          if (bp && bpSpecs.length > 0) {
+            if (!Array.isArray(floor.portals)) floor.portals = [];
+            const specById = new Map(bpSpecs.map((s) => [s.id, s]));
+            const flags = parsed.world.flags ?? {};
+            for (const p of floor.portals) {
+              const latest = specById.get(p.id);
+              if (!latest) continue;
+              p.kind = latest.kind;
+              p.name = latest.name;
+              p.shortLabel = latest.shortLabel;
+              p.lockNote = latest.lockNote;
+              p.linkedPortalId = latest.linkedPortalId;
+              p.requiredKeyId = latest.requiredKeyId;
+              p.requiredKeyName = latest.requiredKeyName;
+              p.destinations = latest.destinations.map((d) => ({ ...d }));
+              const hasReachableDest = p.destinations.some(
+                (d) => !d.requiredFlag || Boolean(flags[d.requiredFlag])
+              );
+              if (!hasReachableDest) {
+                p.lockState = latest.lockState;
+              } else if (!p.lockState && latest.lockState) {
+                p.lockState = latest.lockState;
+              }
+            }
+            // Also inject any newly added blueprint portals (e.g. new horizontal sector passages)
+            // at their exact blueprint coordinates without regenerating the player's explored floor!
+            const existingPortalIds = new Set(floor.portals.map((p) => p.id));
+            let eIdx = 0;
+            let pIdx = 0;
+            for (let y = 0; y < bp.rows.length; y++) {
+              const row = bp.rows[y];
+              for (let x = 0; x < row.length; x++) {
+                const ch = row[x];
+                let missingSpec: (typeof bpSpecs)[number] | undefined;
+                if (ch === '@') {
+                  missingSpec = bp.elevators?.[eIdx++];
+                } else if (ch === '&') {
+                  missingSpec = bp.portals?.[pIdx++];
+                }
+                if (missingSpec && !existingPortalIds.has(missingSpec.id)) {
+                  if (floor.tiles[y]?.[x] !== undefined) {
+                    floor.tiles[y][x] = 'floor';
+                  }
+                  floor.portals.push({
+                    id: missingSpec.id,
+                    x,
+                    y,
+                    kind: missingSpec.kind,
+                    name: missingSpec.name,
+                    shortLabel: missingSpec.shortLabel,
+                    requiredKeyId: missingSpec.requiredKeyId,
+                    requiredKeyName: missingSpec.requiredKeyName,
+                    lockState: missingSpec.lockState,
+                    lockNote: missingSpec.lockNote,
+                    linkedPortalId: missingSpec.linkedPortalId,
+                    destinations: missingSpec.destinations.map((d) => ({ ...d })),
+                  });
+                  existingPortalIds.add(missingSpec.id);
+                }
+              }
+            }
+          }
+        }
         // Backfill Bren the Scout on existing Underkeep Floor 1 saves if not yet rescued
         if (
           dungeon.id === 'forgotten_underkeep' &&
@@ -856,6 +1016,14 @@ export function migrateCampaignState(parsed: CampaignState): CampaignState | nul
         for (const mon of floor.monsters) {
           if (typeof mon.range !== 'number') mon.range = 1;
           if (!mon.faction) mon.faction = getDefaultFactionForKind(mon.kind);
+          if (
+            mon.boss &&
+            !mon.bossId &&
+            (mon.kind === 'wight' || mon.kind === 'ogre' || mon.kind === 'cultist_blue')
+          ) {
+            mon.boss = false;
+          }
+          if (mon.alive) fitMonsterFootprint(floor.tiles, mon);
           if (mon.bossId === 'vex_goblin_chief' && !mon.dialogueNpcId) {
             mon.dialogueNpcId = 'vex_chieftain';
           }
@@ -878,11 +1046,398 @@ export function migrateCampaignState(parsed: CampaignState): CampaignState | nul
     }
 
     parsed.version = 2;
+
+    // Normalize legacy/duplicate standard potion templates so identical potions stack cleanly everywhere
+    const normalizePotionStack = (items?: CampaignState['pack']) => {
+      if (!Array.isArray(items)) return;
+      for (const it of items) {
+        if (it.category !== 'potion') continue;
+        if (
+          it.templateId === 'potion_healing' ||
+          (it.potionEffect === 'heal' && it.name === 'Potion of Healing')
+        ) {
+          it.templateId = 'potion_heal';
+          it.name = 'Potion of Healing';
+          it.weightCn = 10;
+          it.valueGp = 50;
+          it.potionEffect = 'heal';
+        } else if (
+          it.templateId === 'potion_antidote' &&
+          (it.name === 'Antidote Vial' || it.weightCn !== 10)
+        ) {
+          it.name = 'Antidote Elixir';
+          it.weightCn = 10;
+          it.valueGp = 40;
+          it.potionEffect = 'antidote';
+        }
+      }
+    };
+    normalizePotionStack(parsed.pack);
+    normalizePotionStack(parsed.cart?.items);
+    for (const town of Object.values(parsed.world.towns ?? {})) {
+      normalizePotionStack(town.houseStash);
+    }
+
     return parsed;
   } catch {
     return null;
   }
 }
+
+/**
+ * Build an ephemeral sandbox `CampaignState` from a Standalone Dungeon Editor playtest payload.
+ * Never persists to `saveStore`; pre-compiles all edited floors and builds the configured Test Party.
+ */
+export function buildPlaytestCampaignState(payload: EditorPlaytestPayload): {
+  state: CampaignState;
+  startFloor: DungeonFloor;
+  spawnPos: { x: number; y: number };
+} {
+  const seed = (payload.createdAt ^ 0x517cc1b7) >>> 0;
+  const state = createNewCampaign(seed, { forgivingMode: payload.testParty.forgivingMode });
+  const rng = new SeededRng(hashSeed(seed, 'editor_playtest_party'));
+
+  const gearBonus =
+    payload.testParty.gearTier === 'plus3'
+      ? 3
+      : payload.testParty.gearTier === 'plus2'
+        ? 2
+        : payload.testParty.gearTier === 'plus1'
+          ? 1
+          : 0;
+
+  const party = [];
+  for (const spec of payload.testParty.heroes) {
+    const targetLevel = Math.max(1, Math.min(18, Math.round(spec.level || 1)));
+    const hero = createHero(spec.heroClass, rng, spec.name.trim() || undefined, true);
+
+    // Upgrade base armor/weapons for higher test gear tiers (keep Cleric in Chain to avoid starting overloaded!)
+    if (gearBonus >= 1) {
+      if (hero.heroClass === 'fighter' || hero.heroClass === 'dwarf') {
+        hero.armorId = 'plate';
+      } else if (hero.heroClass === 'cleric' || hero.heroClass === 'elf') {
+        hero.armorId = 'chain';
+      }
+      hero.weaponMagicBonus = gearBonus;
+      hero.armorMagicBonus = gearBonus;
+      if (hero.hasShield) hero.shieldMagicBonus = gearBonus;
+      hero.weaponTrait = 'silvered';
+    }
+
+    // Stock spellbook with all class spells up to the target level so playtesters can test every unlocked circle!
+    if (hero.heroClass === 'magic-user' || hero.heroClass === 'elf') {
+      for (const sp of ARCANE_SPELLS) {
+        const def = SPELLS[sp];
+        if (def && getRequiredHeroLevelForSpell(hero.heroClass, def.level) <= targetLevel) {
+          if (!hero.spellbook.includes(sp)) hero.spellbook.push(sp);
+        }
+      }
+    } else if (hero.heroClass === 'cleric') {
+      for (const sp of DIVINE_SPELLS) {
+        if (!hero.spellbook.includes(sp)) hero.spellbook.push(sp);
+      }
+    }
+
+    // Apply authentic B/X level-ups up to targetLevel
+    while (hero.level < targetLevel) {
+      applyLevelUp(hero);
+    }
+    const meta = CLASS_META[spec.heroClass];
+    hero.xp = meta.xpTable[hero.level] ?? hero.xp;
+    hero.hp = hero.maxHp;
+
+    // Ensure higher-circle spells are memorized into their top slots for immediate playtesting
+    const slotLevels = getSpellSlotLevels(hero);
+    if (slotLevels.length > 0 && (hero.heroClass === 'magic-user' || hero.heroClass === 'elf')) {
+      hero.spellsMemorized = [];
+      for (const slotLv of slotLevels) {
+        const pool = hero.spellbook
+          .filter((sp) => (SPELLS[sp]?.level ?? 99) === slotLv)
+          .concat(hero.spellbook.filter((sp) => (SPELLS[sp]?.level ?? 99) < slotLv));
+        const pick = pool.find((sp) => !hero.spellsMemorized.includes(sp)) ?? pool[0] ?? 'magic-missile';
+        hero.spellsMemorized.push(pick);
+      }
+      hero.spellsRemaining = [...hero.spellsMemorized];
+    }
+
+    party.push(hero);
+  }
+
+  if (payload.testParty.includeTorchbearer) {
+    party.push(createHireling('torchbearer', rng, 'Lantern-Boy'));
+  }
+  if (payload.testParty.includePorter) {
+    party.push(createHireling('porter', rng, 'Bram the Porter'));
+  }
+  if (payload.testParty.includeWarhound) {
+    party.push(createHireling('warhound', rng, 'Fang'));
+  }
+  state.party = party;
+
+  // Start playtest with 0 carried/treasury coins so town pocket-change doesn't overload the party on Turn 1!
+  state.carriedGp = 0;
+  state.treasuryGp = 0;
+
+  // Supplies & Field Gear (kept trim so the party starts Light/Normal instead of Overloaded)
+  state.supplies.torches = Math.max(0, Math.min(6, payload.testParty.torches));
+  state.supplies.torchTurnsLeft = 60;
+  state.supplies.rations = Math.max(0, payload.testParty.rations);
+  state.supplies.oilFlasks = Math.max(0, Math.min(4, payload.testParty.oilFlasks));
+  state.supplies.holyWaterVials = Math.max(0, Math.min(4, payload.testParty.holyWater));
+  state.supplies.hasThievesTools = payload.testParty.allFieldGear;
+  state.supplies.hasCrowbar = payload.testParty.allFieldGear;
+  state.supplies.hasTenFootPole = payload.testParty.allFieldGear;
+  state.supplies.ironSpikes = payload.testParty.allFieldGear ? 4 : 0;
+
+  state.pack = [];
+  const potCount = Math.max(0, Math.min(20, payload.testParty.healPotions));
+  for (let i = 0; i < potCount; i++) {
+    state.pack.push({
+      id: makeId('item'),
+      category: 'potion',
+      templateId: 'potion_heal',
+      name: 'Potion of Healing',
+      unidentifiedName: 'Ruby Vial',
+      identified: true,
+      weightCn: 10,
+      valueGp: 50,
+      potionEffect: 'heal',
+    });
+  }
+  for (const ep of payload.testParty.extraPotions ?? []) {
+    const qty = Math.max(0, Math.min(10, Math.round(ep.count || 0)));
+    for (let i = 0; i < qty; i++) {
+      if (ep.itemId === 'potion_antidote') {
+        state.pack.push({
+          id: makeId('item'),
+          category: 'potion',
+          templateId: 'potion_antidote',
+          name: 'Antidote Elixir',
+          unidentifiedName: 'Emerald Vial',
+          identified: true,
+          weightCn: 10,
+          valueGp: 40,
+          potionEffect: 'antidote',
+        });
+      } else {
+        const inst = instantiateNamedItem(ep.itemId);
+        if (inst) {
+          inst.identified = true;
+          state.pack.push(inst);
+        }
+      }
+    }
+  }
+
+  // Compile all editor floors into an ephemeral DungeonState
+  const firstTownId = Object.keys(state.world.towns)[0] ?? '';
+  const maxDepth = Math.max(1, ...payload.floors.map((f) => f.depth));
+  const floorLabels: Record<number, string> = {};
+  const floors: Record<number, DungeonFloor> = {};
+
+  for (const bundle of payload.floors) {
+    floorLabels[bundle.depth] = bundle.name;
+    const bossRng = new SeededRng(hashSeed(seed, `playtest_boss:${bundle.depth}`));
+    const compiled = compileBlueprintFloor(
+      bundle.blueprint.id,
+      seed,
+      bundle.depth,
+      bundle.blueprint.defaultBossId,
+      bundle.blueprint.defaultRelicId,
+      {
+        blueprint: bundle.blueprint,
+        spawnBoss: (bossId, x, y) => {
+          const named = spawnNamedBoss(bossId, x, y);
+          if (named) return named;
+          const spec = bundle.bossSpecs.find((s) => s.bossId === bossId);
+          const kind = spec?.monsterKind ?? 'wight';
+          const mon = spawnMonster(kind, x, y, bossRng, 1);
+          const tpl = MONSTER_TEMPLATES[kind];
+          mon.boss = true;
+          mon.bossId = bossId;
+          mon.name = spec?.name || tpl?.name || mon.name;
+          if (spec?.hp && spec.hp > 0) {
+            mon.hp = spec.hp;
+            mon.maxHp = spec.hp;
+          }
+          if (spec?.sleepChancePct && spec.sleepChancePct > 0 && Math.random() * 100 < spec.sleepChancePct) {
+            mon.asleep = true;
+            mon.naturalSleep = true;
+          }
+          return mon;
+        },
+      }
+    );
+    if (compiled) {
+      if (!compiled.sectorName && bundle.name) compiled.sectorName = bundle.name;
+
+      // Apply per-monster Sleep Chance % overrides (rolled fresh each playtest!)
+      for (const mov of bundle.monsterOverrides ?? []) {
+        const mon = compiled.monsters.find(
+          (m) => m.alive && Math.abs(m.x - mov.x) <= 1 && Math.abs(m.y - mov.y) <= 1 && !m.asleep
+        );
+        if (mon && Math.random() * 100 < mov.sleepChancePct) {
+          mon.asleep = true;
+          mon.naturalSleep = true;
+        }
+      }
+
+      // Apply custom Chest Loot & 2×2 Treasure Hoard overrides from the editor
+      const buildSpecItem = (spec: {
+        mode: 'named_item' | 'scroll' | 'potion_heal' | 'potion_antidote';
+        namedItemId?: string;
+        spellId?: keyof typeof SPELLS;
+      }) => {
+        if (spec.mode === 'potion_heal') {
+          return {
+            id: makeId('item'),
+            category: 'potion' as const,
+            templateId: 'potion_heal',
+            name: 'Potion of Healing',
+            unidentifiedName: 'Ruby Vial',
+            identified: false,
+            weightCn: 10,
+            valueGp: 50,
+            potionEffect: 'heal' as const,
+          };
+        }
+        if (spec.mode === 'potion_antidote') {
+          return {
+            id: makeId('item'),
+            category: 'potion' as const,
+            templateId: 'potion_antidote',
+            name: 'Antidote Elixir',
+            unidentifiedName: 'Emerald Vial',
+            identified: false,
+            weightCn: 10,
+            valueGp: 40,
+            potionEffect: 'antidote' as const,
+          };
+        }
+        if (spec.mode === 'scroll' && spec.spellId && SPELLS[spec.spellId]) {
+          const spDef = SPELLS[spec.spellId];
+          return {
+            id: makeId('item'),
+            category: 'scroll' as const,
+            templateId: `scroll_${spec.spellId}`,
+            name: `Scroll of ${spDef.name}`,
+            identified: true,
+            weightCn: 5,
+            valueGp: Math.max(50, spDef.level * 120),
+            spellId: spec.spellId,
+          };
+        }
+        if (spec.mode === 'named_item' && spec.namedItemId) {
+          return instantiateNamedItem(spec.namedItemId);
+        }
+        return undefined;
+      };
+
+      for (const ov of bundle.chestOverrides ?? []) {
+        const chest = compiled.chests.find((c) => c.x === ov.x && c.y === ov.y);
+        if (!chest) continue;
+        if (ov.isHoard) {
+          chest.isHoard = true;
+          chest.size = 2;
+          chest.hoardName = ov.hoardName || "Dragon's Treasure Hoard";
+          chest.treasureType = ov.treasureType;
+          chest.hoardBreakdown = ov.hoardBreakdown;
+          chest.locked = false;
+          chest.trapped = undefined;
+        }
+        if (typeof ov.gold === 'number') chest.gold = ov.gold;
+        if (typeof ov.locked === 'boolean') chest.locked = ov.locked;
+        if (ov.trap === 'none') chest.trapped = undefined;
+        else if (ov.trap) chest.trapped = ov.trap;
+        if (ov.isHoard) {
+          const built = (ov.extraItems ?? [])
+            .map((sp) => buildSpecItem(sp))
+            .filter((it): it is NonNullable<typeof it> => Boolean(it));
+          chest.lootItem = built[0];
+          chest.extraLootItems = built.slice(1);
+        } else if (ov.itemMode === 'none') {
+          chest.lootItem = undefined;
+        } else if (
+          ov.itemMode === 'potion_heal' ||
+          ov.itemMode === 'potion_antidote' ||
+          ov.itemMode === 'scroll' ||
+          ov.itemMode === 'named_item'
+        ) {
+          chest.lootItem = buildSpecItem({
+            mode: ov.itemMode,
+            namedItemId: ov.namedItemId,
+            spellId: ov.spellId,
+          });
+        }
+      }
+
+      // Apply custom Wandering Monster patrol table (or disable wandering checks cleanly)
+      if (bundle.disableWandering) {
+        compiled.wanderingPool = [];
+        compiled.wanderingPoolMax = 0;
+      } else if (bundle.wanderingMonsters && bundle.wanderingMonsters.length > 0) {
+        const pool = bundle.wanderingMonsters.map((w) => ({
+          label: `${w.count} ${MONSTER_TEMPLATES[w.kind]?.name ?? w.kind}`,
+          members: [{ kind: w.kind, count: w.count }],
+        }));
+        compiled.wanderingPool = pool;
+        compiled.wanderingPoolMax = pool.length;
+      } else {
+        const init = rollInitialWanderingPool(compiled, 'crypt', seed);
+        compiled.wanderingPool = init.pool;
+        compiled.wanderingPoolMax = init.max;
+      }
+      floors[bundle.depth] = compiled;
+    }
+  }
+
+  const dungeon: DungeonState = {
+    id: payload.dungeonId,
+    name: payload.dungeonName,
+    subtitle: payload.subtitle,
+    theme: 'crypt',
+    difficulty: payload.difficulty,
+    seed,
+    maxDepth,
+    connectedTownId: firstTownId,
+    mapX: 0.5,
+    mapY: 0.5,
+    threat: 0,
+    bossDefeated: false,
+    floorSpecs: {},
+    floors,
+    horizontalMegadungeon: payload.horizontalMegadungeon || undefined,
+    floorLabels,
+  };
+
+  state.world.dungeons[dungeon.id] = dungeon;
+  const startFloor =
+    floors[payload.startDepth] ??
+    floors[payload.floors[0]?.depth ?? 1] ??
+    Object.values(floors)[0];
+  state.world.currentLocation = {
+    kind: 'dungeon',
+    dungeonId: dungeon.id,
+    depth: startFloor.depth,
+  };
+
+  // Pick a guaranteed walkable spawn tile (prefer stairsUp, fallback to first walkable floor tile)
+  let spawnPos = { x: startFloor.stairsUp.x, y: startFloor.stairsUp.y };
+  const upTile = startFloor.tiles[spawnPos.y]?.[spawnPos.x];
+  if (!upTile || !isWalkableTile(upTile)) {
+    outer: for (let y = 0; y < startFloor.height; y++) {
+      for (let x = 0; x < startFloor.width; x++) {
+        if (isWalkableTile(startFloor.tiles[y][x])) {
+          spawnPos = { x, y };
+          break outer;
+        }
+      }
+    }
+  }
+
+  return { state, startFloor, spawnPos };
+}
+
 
 export function clearSavedCampaign(): void {
   try {

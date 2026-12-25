@@ -1,7 +1,8 @@
 import { MonsterDisposition, MonsterEntity, MonsterKind, MonsterSpecial } from '../../engine/types';
-import { getDefaultFactionForKind, makeId } from '../../engine/bxRules';
+import { getDefaultFactionForKind, makeId, MONSTER_TEMPLATES } from '../../engine/bxRules';
 import { CLASSIC_6_BOSSES } from './modules/classicBosses';
 import { WOLF_PRINCESS_BOSSES } from './modules/wolfPrincessData';
+import { BARROWMAZE_BOSSES } from './modules/barrowmazeData';
 
 export interface BossDef {
   id: string;
@@ -28,6 +29,7 @@ export interface BossDef {
   dialogueNpcId?: string;
   disposition?: MonsterDisposition;
   large?: boolean;
+  size?: 1 | 2;
   special?: MonsterSpecial;
   hitDice: number;
   /** Only primary dungeon final bosses mark `dungeon.bossDefeated = true` when omitted or true! */
@@ -1259,6 +1261,7 @@ export const NAMED_BOSSES: Record<string, BossDef> = {
   },
   ...CLASSIC_6_BOSSES,
   ...WOLF_PRINCESS_BOSSES,
+  ...BARROWMAZE_BOSSES,
 };
 
 export function spawnNamedBossFromRecord(
@@ -1300,6 +1303,7 @@ export function spawnNamedBossFromRecord(
     crownKnockout: b.crownKnockout,
     spawnOnDeath: b.spawnOnDeath,
     large: b.large,
+    size: b.size ?? MONSTER_TEMPLATES[b.kind]?.size,
     boss: b.isDungeonLord !== false,
     special: b.special,
     hitDice: b.hitDice,

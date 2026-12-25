@@ -1,6 +1,18 @@
 import { GameController } from '../engine/gameController';
 import { getCurrentDungeon, getCurrentFloor, getCurrentTown } from '../engine/world';
-import { CLASS_META, getFactionLabel, getMemberAc, getRoleShortLabel, MONSTER_TEMPLATES } from '../engine/bxRules';
+import {
+  CLASS_META,
+  formatHaulSummary,
+  getFactionLabel,
+  getHaulWeightCn,
+  getMemberAc,
+  getMonsterCells,
+  getMonsterSize,
+  getRoleShortLabel,
+  MONSTER_TEMPLATES,
+  monsterEuclidDist,
+  monsterOccupies,
+} from '../engine/bxRules';
 import { hasLineOfSight, isWalkableTile } from '../engine/fov';
 import { DungeonFloor, FacingDir, MonsterEntity, PartyMember } from '../engine/types';
 import { AmbientParticleKind, getFloorEnvironment } from '../core/biomes';
@@ -694,6 +706,66 @@ export class CanvasRenderer {
 
         ctx.drawImage(customTileCanvas ?? atlas.canvases[spriteKey], 0, 0, 16, 16, sx, sy, TILE_PX, TILE_PX);
 
+        // Unified 2-tile Double Door visual overlay whenever two door leaves sit side-by-side!
+        if (
+          tile === 'door_closed' ||
+          tile === 'door_locked' ||
+          tile === 'door_open' ||
+          tile === 'door_spiked'
+        ) {
+          const isPairTile = (t?: string) =>
+            t === 'door_closed' || t === 'door_locked' || t === 'door_open' || t === 'door_spiked';
+          const pairRight = isPairTile(floor.tiles[y]?.[x + 1]);
+          const pairLeft = isPairTile(floor.tiles[y]?.[x - 1]);
+          const pairDown = isPairTile(floor.tiles[y + 1]?.[x]);
+          const pairUp = isPairTile(floor.tiles[y - 1]?.[x]);
+          if (pairRight || pairLeft || pairDown || pairUp) {
+            ctx.save();
+            const isLocked = tile === 'door_locked';
+            const isSpiked = tile === 'door_spiked';
+            const isOpen = tile === 'door_open';
+            if (pairRight || pairLeft) {
+              // Horizontal double door spanning two tiles (left leaf & right leaf)
+              const isLeft = pairRight;
+              if (!isOpen) {
+                // Continuous wooden leaf & iron crossbar spanning the central seam
+                ctx.fillStyle = isLocked ? '#4e331f' : '#6b4528';
+                ctx.fillRect(sx + (isLeft ? 3 : 0), sy + 6, TILE_PX - 3, TILE_PX - 12);
+                ctx.fillStyle = '#3c4558';
+                ctx.fillRect(sx + (isLeft ? 2 : 0), sy + 12, TILE_PX - 2, 5);
+                ctx.fillRect(sx + (isLeft ? 2 : 0), sy + TILE_PX - 17, TILE_PX - 2, 5);
+                // Central split seam & symmetrical pull-rings/padlock
+                ctx.fillStyle = '#10141d';
+                ctx.fillRect(isLeft ? sx + TILE_PX - 2 : sx, sy + 6, 2, TILE_PX - 12);
+                ctx.fillStyle = isLocked ? '#ffd859' : isSpiked ? '#62e5ff' : '#d9a441';
+                ctx.fillRect(isLeft ? sx + TILE_PX - 9 : sx + 4, sy + Math.floor(TILE_PX / 2) - 3, 5, 6);
+              } else {
+                // Open double doors swung cleanly to outer jambs
+                ctx.fillStyle = '#5c3b22';
+                ctx.fillRect(isLeft ? sx + 2 : sx + TILE_PX - 8, sy + 4, 6, TILE_PX - 8);
+              }
+            } else {
+              // Vertical double door spanning two tiles (top leaf & bottom leaf)
+              const isTop = pairDown;
+              if (!isOpen) {
+                ctx.fillStyle = isLocked ? '#4e331f' : '#6b4528';
+                ctx.fillRect(sx + 6, sy + (isTop ? 3 : 0), TILE_PX - 12, TILE_PX - 3);
+                ctx.fillStyle = '#3c4558';
+                ctx.fillRect(sx + 12, sy + (isTop ? 2 : 0), 5, TILE_PX - 2);
+                ctx.fillRect(sx + TILE_PX - 17, sy + (isTop ? 2 : 0), 5, TILE_PX - 2);
+                ctx.fillStyle = '#10141d';
+                ctx.fillRect(sx + 6, isTop ? sy + TILE_PX - 2 : sy, TILE_PX - 12, 2);
+                ctx.fillStyle = isLocked ? '#ffd859' : isSpiked ? '#62e5ff' : '#d9a441';
+                ctx.fillRect(sx + Math.floor(TILE_PX / 2) - 3, isTop ? sy + TILE_PX - 9 : sy + 4, 6, 5);
+              } else {
+                ctx.fillStyle = '#5c3b22';
+                ctx.fillRect(sx + 4, isTop ? sy + 2 : sy + TILE_PX - 8, TILE_PX - 8, 6);
+              }
+            }
+            ctx.restore();
+          }
+        }
+
         if (env.tileTint) {
           ctx.fillStyle = env.tileTint;
           ctx.fillRect(sx, sy, TILE_PX, TILE_PX);
@@ -1054,18 +1126,19 @@ export class CanvasRenderer {
       else if (prop.kind === 'shrine') sp = 'prop_shrine';
       else if (prop.kind === 'key_cache') sp = 'prop_key_cache';
       else if (prop.kind === 'library') sp = 'prop_library';
+      else if (prop.kind === 'alcove_bank') sp = 'prop_alcove';
       else if (prop.kind === 'toan_egg') sp = 'prop_toan_egg';
       else if (prop.kind === 'obstacle') sp = 'prop_obstacle';
 
       ctx.save();
-      if (prop.used && (prop.kind === 'shrine' || prop.kind === 'note' || prop.kind === 'library')) {
+      if (prop.used && (prop.kind === 'shrine' || prop.kind === 'note' || prop.kind === 'library' || prop.kind === 'alcove_bank')) {
         ctx.globalAlpha = 0.58;
       }
       ctx.drawImage(atlas.canvases[sp], 0, 0, 16, 16, sx, sy, TILE_PX, TILE_PX);
       ctx.restore();
 
-      // Subtle animated glint on unread notes, active shrines, libraries, and keys!
-      if (!prop.used && visible.has(`${prop.x},${prop.y}`) && (prop.kind === 'shrine' || prop.kind === 'key_cache' || prop.kind === 'note' || prop.kind === 'obstacle' || prop.kind === 'library')) {
+      // Subtle animated glint on unread notes, active shrines, libraries, alcoves, and keys!
+      if (!prop.used && visible.has(`${prop.x},${prop.y}`) && (prop.kind === 'shrine' || prop.kind === 'key_cache' || prop.kind === 'note' || prop.kind === 'obstacle' || prop.kind === 'library' || prop.kind === 'alcove_bank')) {
         const spark = (now * 0.005 + prop.x * 2.1) % 6.28;
         const px = sx + 14 + Math.round((Math.sin(spark) * 0.5 + 0.5) * 18);
         const py = sy + 10 + Math.round((Math.cos(spark * 1.4) * 0.5 + 0.5) * 16);
@@ -1079,40 +1152,105 @@ export class CanvasRenderer {
       if (!floor.explored[portal.y]?.[portal.x]) continue;
       const sx = portal.x * TILE_PX - camX;
       const sy = portal.y * TILE_PX - camY;
-      if (portal.kind === 'cave_mouth') {
-        // Handcrafted pixel-art rocky cavern archway carved into the ravine cliff!
+      if (portal.kind === 'cave_mouth' || portal.kind === 'mound_entrance' || portal.kind === 'passage') {
+        const isMound = portal.kind === 'mound_entrance';
+        const isPassage = portal.kind === 'passage';
+        const lockState = portal.lockState ?? 'open';
         ctx.save();
-        // Craggy stone arch rim
-        ctx.fillStyle = '#4f463d';
-        ctx.fillRect(sx + 2, sy + 2, TILE_PX - 4, TILE_PX - 4);
-        ctx.fillStyle = '#6c6053';
-        ctx.fillRect(sx + 4, sy + 2, TILE_PX - 8, 6);
-        ctx.fillRect(sx + 2, sy + 8, 6, TILE_PX - 12);
-        ctx.fillRect(sx + TILE_PX - 8, sy + 8, 6, TILE_PX - 12);
-        // Pitch-dark recessed cavern opening
-        ctx.fillStyle = '#07080d';
-        ctx.fillRect(sx + 10, sy + 10, TILE_PX - 20, TILE_PX - 12);
-        ctx.fillRect(sx + 14, sy + 6, TILE_PX - 28, 6);
-        // Subtle inner stone threshold & flickering depth glow
-        const pulse = 0.28 + 0.16 * Math.sin(now * 0.004 + portal.x * 1.7);
-        ctx.fillStyle = portal.id.includes('shrine')
-          ? `rgba(216, 110, 255, ${pulse.toFixed(2)})`
-          : `rgba(255, 178, 72, ${pulse.toFixed(2)})`;
-        ctx.fillRect(sx + 13, sy + TILE_PX - 9, TILE_PX - 26, 5);
-        // Crisp readable sign pill above the cave mouth!
-        if (portal.shortLabel) {
+        if (isPassage) {
+          // Clean carved stone archway leading horizontally to an adjacent Megadungeon Area!
+          ctx.fillStyle = '#4c5973';
+          ctx.fillRect(sx + 2, sy + 2, TILE_PX - 4, TILE_PX - 4);
+          ctx.fillStyle = '#151c29';
+          ctx.fillRect(sx + 9, sy + 8, TILE_PX - 18, TILE_PX - 10);
+          const pulse = 0.25 + 0.16 * Math.sin(now * 0.004 + portal.x);
+          ctx.fillStyle = `rgba(110, 220, 255, ${pulse.toFixed(2)})`;
+          ctx.fillRect(sx + 12, sy + TILE_PX - 10, TILE_PX - 24, 6);
+        } else if (isMound) {
+          // Grassy/mossy earthen burial mound with stone lintel & lockState visual!
+          ctx.fillStyle = lockState === 'covered' ? '#3d4f33' : '#4a5540';
+          ctx.fillRect(sx + 2, sy + 4, TILE_PX - 4, TILE_PX - 6);
+          ctx.fillStyle = lockState === 'covered' ? '#516645' : '#65705c';
+          ctx.fillRect(sx + 6, sy + 2, TILE_PX - 12, 8);
+          if (lockState === 'open') {
+            ctx.fillStyle = '#07080d';
+            ctx.fillRect(sx + 11, sy + 12, TILE_PX - 22, TILE_PX - 14);
+            const pulse = 0.28 + 0.16 * Math.sin(now * 0.004 + portal.x * 1.5);
+            ctx.fillStyle = `rgba(255, 200, 92, ${pulse.toFixed(2)})`;
+            ctx.fillRect(sx + 14, sy + TILE_PX - 9, TILE_PX - 28, 5);
+          } else if (lockState === 'sealed') {
+            // Heavy gray coverstone slab blocking entrance
+            ctx.fillStyle = '#8b95a8';
+            ctx.fillRect(sx + 10, sy + 12, TILE_PX - 20, TILE_PX - 15);
+            ctx.strokeStyle = '#1d2433';
+            ctx.lineWidth = 2;
+            ctx.strokeRect(sx + 10, sy + 12, TILE_PX - 20, TILE_PX - 15);
+          } else if (lockState === 'covered') {
+            // Overgrown peat & earth mound covering the stones
+            ctx.fillStyle = '#4e3b28';
+            ctx.fillRect(sx + 9, sy + 13, TILE_PX - 18, TILE_PX - 16);
+            ctx.fillStyle = '#3d6938';
+            ctx.fillRect(sx + 12, sy + 10, TILE_PX - 24, 6);
+          } else {
+            // Collapsed sinkhole chasm
+            ctx.fillStyle = '#140c1f';
+            ctx.fillRect(sx + 9, sy + 11, TILE_PX - 18, TILE_PX - 14);
+            ctx.strokeStyle = '#c97b3b';
+            ctx.lineWidth = 2;
+            ctx.strokeRect(sx + 10, sy + 12, TILE_PX - 20, TILE_PX - 16);
+          }
+        } else {
+          // Handcrafted pixel-art rocky cavern archway carved into the ravine cliff!
+          ctx.fillStyle = '#4f463d';
+          ctx.fillRect(sx + 2, sy + 2, TILE_PX - 4, TILE_PX - 4);
+          ctx.fillStyle = '#6c6053';
+          ctx.fillRect(sx + 4, sy + 2, TILE_PX - 8, 6);
+          ctx.fillRect(sx + 2, sy + 8, 6, TILE_PX - 12);
+          ctx.fillRect(sx + TILE_PX - 8, sy + 8, 6, TILE_PX - 12);
+          ctx.fillStyle = '#07080d';
+          ctx.fillRect(sx + 10, sy + 10, TILE_PX - 20, TILE_PX - 12);
+          ctx.fillRect(sx + 14, sy + 6, TILE_PX - 28, 6);
+          const pulse = 0.28 + 0.16 * Math.sin(now * 0.004 + portal.x * 1.7);
+          ctx.fillStyle = portal.id.includes('shrine')
+            ? `rgba(216, 110, 255, ${pulse.toFixed(2)})`
+            : `rgba(255, 178, 72, ${pulse.toFixed(2)})`;
+          ctx.fillRect(sx + 13, sy + TILE_PX - 9, TILE_PX - 26, 5);
+        }
+        // Crisp readable sign pill above the entrance/passage!
+        const allFlagGated =
+          portal.destinations.length > 0 &&
+          portal.destinations.every((d) => Boolean(d.requiredFlag) && !this.controller.getWorldFlag(d.requiredFlag!));
+        const badgeText = isMound && allFlagGated
+          ? `${portal.shortLabel ?? 'MOUND'} [CHOKED]`
+          : isMound && lockState !== 'open'
+            ? `${portal.shortLabel ?? 'MOUND'} [${lockState.toUpperCase()}]`
+            : portal.shortLabel;
+        if (badgeText) {
           ctx.font = 'bold 10px monospace';
-          const tw = Math.ceil(ctx.measureText(portal.shortLabel).width) + 10;
+          const tw = Math.ceil(ctx.measureText(badgeText).width) + 10;
           const bx = Math.round(sx + TILE_PX / 2 - tw / 2);
           const by = sy - 14;
           ctx.fillStyle = 'rgba(10, 12, 18, 0.88)';
           ctx.fillRect(bx, by, tw, 15);
-          ctx.strokeStyle = portal.id.includes('shrine') ? '#d882ff' : '#e6b85c';
+          const strokeCol = isPassage
+            ? '#62e5ff'
+            : isMound && allFlagGated
+              ? '#8d96a8'
+              : isMound && lockState !== 'open'
+                ? lockState === 'sealed'
+                  ? '#c8d1de'
+                  : lockState === 'covered'
+                    ? '#8bd47e'
+                    : '#ff9447'
+                : portal.id.includes('shrine')
+                  ? '#d882ff'
+                  : '#e6b85c';
+          ctx.strokeStyle = strokeCol;
           ctx.lineWidth = 1;
           ctx.strokeRect(bx + 0.5, by + 0.5, tw - 1, 14);
-          ctx.fillStyle = portal.id.includes('shrine') ? '#f2c8ff' : '#ffe28a';
+          ctx.fillStyle = strokeCol;
           ctx.textAlign = 'center';
-          ctx.fillText(portal.shortLabel, sx + TILE_PX / 2, by + 11);
+          ctx.fillText(badgeText, sx + TILE_PX / 2, by + 11);
           ctx.textAlign = 'start';
         }
         ctx.restore();
@@ -1280,9 +1418,64 @@ export class CanvasRenderer {
     }
 
     for (const chest of floor.chests) {
-      if (!floor.explored[chest.y][chest.x]) continue;
+      const cSz = chest.size === 2 || chest.isHoard ? 2 : 1;
+      let anyExplored = false;
+      let anyVisible = false;
+      for (let dy = 0; dy < cSz; dy++) {
+        for (let dx = 0; dx < cSz; dx++) {
+          if (floor.explored[chest.y + dy]?.[chest.x + dx]) anyExplored = true;
+          if (visible.has(`${chest.x + dx},${chest.y + dy}`)) anyVisible = true;
+        }
+      }
+      if (!anyExplored) continue;
       const sx = chest.x * TILE_PX - camX;
       const sy = chest.y * TILE_PX - camY;
+      const spanPx = TILE_PX * cSz;
+
+      if (chest.isHoard) {
+        if (!chest.opened && anyVisible) {
+          const pulse = 0.55 + 0.35 * Math.sin(now * 0.0045 + chest.x);
+          const cx = sx + spanPx / 2;
+          const cy = sy + spanPx * 0.56;
+          ctx.save();
+          const grad = ctx.createRadialGradient(cx, cy, 8, cx, cy, spanPx * 0.62);
+          grad.addColorStop(0, `rgba(255, 224, 102, ${(0.34 * pulse).toFixed(2)})`);
+          grad.addColorStop(0.65, `rgba(255, 174, 48, ${(0.18 * pulse).toFixed(2)})`);
+          grad.addColorStop(1, 'rgba(255, 174, 48, 0)');
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.ellipse(cx, cy, spanPx * 0.62, spanPx * 0.44, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+        if (chest.isGoldPile) {
+        if (chest.opened || chest.gold <= 0) continue;
+        ctx.drawImage(atlas.canvases.coin_pile, 0, 0, 16, 16, sx, sy, TILE_PX, TILE_PX);
+        continue;
+      }
+
+      const sp: SpriteKey = chest.opened ? 'hoard_looted' : 'hoard_pile';
+        ctx.drawImage(atlas.canvases[sp], 0, 0, 16, 16, sx, sy, spanPx, spanPx);
+
+        if (!chest.opened && anyVisible) {
+          const colors = ['#fff078', '#62e5ff', '#ff6e59', '#ffe07d'];
+          for (let i = 0; i < 4; i++) {
+            const ph = (now * 0.0045 + chest.x + i * 1.7) % 6.28;
+            const px = sx + 14 + Math.round((Math.sin(ph + i) * 0.5 + 0.5) * (spanPx - 28));
+            const py = sy + 14 + Math.round((Math.cos(ph * 1.3 + i) * 0.5 + 0.5) * (spanPx - 28));
+            ctx.fillStyle = colors[i];
+            ctx.fillRect(px, py, 3, 3);
+          }
+        }
+        continue;
+      }
+
+      if (chest.isGoldPile) {
+        if (chest.opened || chest.gold <= 0) continue;
+        ctx.drawImage(atlas.canvases.coin_pile, 0, 0, 16, 16, sx, sy, TILE_PX, TILE_PX);
+        continue;
+      }
+
       const sp: SpriteKey = chest.opened
         ? 'chest_open'
         : chest.locked
@@ -1291,7 +1484,7 @@ export class CanvasRenderer {
       ctx.drawImage(atlas.canvases[sp], 0, 0, 16, 16, sx, sy, TILE_PX, TILE_PX);
 
       // Subtle iridescent sparkle on unopened magic vault chests!
-      if (!chest.opened && chest.lootItem && visible.has(`${chest.x},${chest.y}`)) {
+      if (!chest.opened && chest.lootItem && anyVisible) {
         const sparkPhase = (now * 0.004 + chest.x * 1.3) % 6.28;
         const px = sx + 12 + Math.round((Math.sin(sparkPhase) * 0.5 + 0.5) * 22);
         const py = sy + 10 + Math.round((Math.cos(sparkPhase * 1.3) * 0.5 + 0.5) * 18);
@@ -1422,6 +1615,9 @@ export class CanvasRenderer {
       const actMode = exploreAim ? exploreAim.mode : this.controller.state.combat.actionMode;
       const isHealMode =
         actMode === 'cast_cure' ||
+        actMode === 'cast_cure_serious' ||
+        actMode === 'cast_neutralize_poison' ||
+        actMode === 'cast_raise_dead' ||
         actMode === 'cast_prot_evil' ||
         actMode === 'cast_invis' ||
         actMode === 'cast_prot_missiles' ||
@@ -1495,18 +1691,74 @@ export class CanvasRenderer {
         const inRange =
           Math.hypot(hx - activeCaster.x, hy - activeCaster.y) <= 6 &&
           this.controller.visibility.visible.has(`${hx},${hy}`);
-        if (actMode === 'cast_fireball' && inRange) {
-          const preview = this.controller.getFireballBlastTiles(floor, hx, hy);
+        if (
+          (actMode === 'cast_fireball' ||
+            actMode === 'cast_ice_storm' ||
+            actMode === 'cast_cloudkill' ||
+            actMode === 'cast_flame_strike' ||
+            actMode === 'cast_blade_barrier' ||
+            actMode === 'cast_delayed_fireball' ||
+            actMode === 'cast_horrid_wilting' ||
+            actMode === 'cast_sunburst' ||
+            actMode === 'cast_meteor_swarm' ||
+            actMode === 'cast_storm_of_vengeance' ||
+            actMode === 'cast_silence_15' ||
+            actMode === 'cast_wall_of_fire' ||
+            actMode === 'cast_confusion' ||
+            actMode === 'cast_insect_plague' ||
+            actMode === 'cast_death_spell' ||
+            actMode === 'cast_prismatic_spray' ||
+            actMode === 'cast_power_word_blind' ||
+            actMode === 'cast_fire_storm') &&
+          inRange
+        ) {
+          const isLarge5x5 =
+            actMode === 'cast_meteor_swarm' ||
+            actMode === 'cast_storm_of_vengeance' ||
+            actMode === 'cast_fire_storm';
+          const preview = this.controller.getAreaBlastTiles(floor, hx, hy, isLarge5x5 ? 2 : 1);
+          const fillCol =
+            actMode === 'cast_ice_storm' || actMode === 'cast_storm_of_vengeance' || actMode === 'cast_silence_15'
+              ? 'rgba(98, 212, 255, 0.36)'
+              : actMode === 'cast_cloudkill' || actMode === 'cast_insect_plague'
+                ? 'rgba(98, 217, 107, 0.34)'
+                : actMode === 'cast_horrid_wilting' ||
+                    actMode === 'cast_confusion' ||
+                    actMode === 'cast_death_spell' ||
+                    actMode === 'cast_prismatic_spray' ||
+                    actMode === 'cast_power_word_blind'
+                  ? 'rgba(182, 107, 255, 0.34)'
+                  : actMode === 'cast_sunburst' || actMode === 'cast_blade_barrier' || actMode === 'cast_flame_strike'
+                    ? 'rgba(255, 224, 110, 0.36)'
+                    : 'rgba(255, 110, 48, 0.38)';
+          const foeOnlyAoe =
+            actMode === 'cast_horrid_wilting' ||
+            actMode === 'cast_sunburst' ||
+            actMode === 'cast_meteor_swarm' ||
+            actMode === 'cast_storm_of_vengeance' ||
+            actMode === 'cast_silence_15' ||
+            actMode === 'cast_wall_of_fire' ||
+            actMode === 'cast_confusion' ||
+            actMode === 'cast_insect_plague' ||
+            actMode === 'cast_death_spell' ||
+            actMode === 'cast_prismatic_spray' ||
+            actMode === 'cast_power_word_blind' ||
+            actMode === 'cast_fire_storm';
+          const blocked = !foeOnlyAoe && preview.hitsAlly;
           for (const pt of preview.tiles) {
             const px = pt.x * TILE_PX - camX;
             const py = pt.y * TILE_PX - camY;
-            ctx.fillStyle = preview.hitsAlly ? 'rgba(255, 42, 42, 0.34)' : 'rgba(255, 128, 38, 0.38)';
+            ctx.fillStyle = blocked ? 'rgba(255, 42, 42, 0.34)' : fillCol;
             ctx.fillRect(px + 2, py + 2, TILE_PX - 4, TILE_PX - 4);
-            ctx.strokeStyle = preview.hitsAlly ? 'rgba(255, 86, 86, 0.95)' : 'rgba(255, 214, 96, 0.95)';
+            ctx.strokeStyle = blocked ? 'rgba(255, 86, 86, 0.95)' : 'rgba(255, 214, 96, 0.95)';
             ctx.lineWidth = 2;
             ctx.strokeRect(px + 2, py + 2, TILE_PX - 4, TILE_PX - 4);
           }
-        } else if (actMode === 'cast_lightning' && inRange && (hx !== activeCaster.x || hy !== activeCaster.y)) {
+        } else if (
+          (actMode === 'cast_lightning' || actMode === 'cast_cone_of_cold') &&
+          inRange &&
+          (hx !== activeCaster.x || hy !== activeCaster.y)
+        ) {
           const preview = this.controller.getLightningLineTiles(floor, activeCaster.x, activeCaster.y, hx, hy);
           for (const pt of preview.tiles) {
             const px = pt.x * TILE_PX - camX;
@@ -1575,10 +1827,18 @@ export class CanvasRenderer {
       }
     }
 
-    // 4. Monsters (Y-sorted so tall Large creatures & Bosses cleanly overlap behind-tiles!)
+    // 4. Monsters (Y-sorted so tall Large & Huge 2×2 creatures cleanly overlap behind-tiles!)
     const visibleMonsters = floor.monsters
-      .filter((m) => m.alive && (visible.has(`${m.x},${m.y}`) || peeked.has(`${m.x},${m.y}`)))
-      .sort((a, b) => a.y - b.y || (a.boss ? 1 : 0) - (b.boss ? 1 : 0));
+      .filter(
+        (m) =>
+          m.alive &&
+          getMonsterCells(m).some((c) => visible.has(`${c.x},${c.y}`) || peeked.has(`${c.x},${c.y}`))
+      )
+      .sort(
+        (a, b) =>
+          a.y + getMonsterSize(a) - 1 - (b.y + getMonsterSize(b) - 1) ||
+          (a.boss ? 1 : 0) - (b.boss ? 1 : 0)
+      );
 
     for (const m of visibleMonsters) {
       const off = this.controller.vfx.getEntityOffset(m.id, now);
@@ -1593,11 +1853,17 @@ export class CanvasRenderer {
       const sx = Math.round(mVis.x * TILE_PX - camX) + off.dx;
       const sy = Math.round(mVis.y * TILE_PX - camY) + off.dy;
 
+      const footTiles = getMonsterSize(m);
+      const isHuge = footTiles === 2;
+      const footPx = TILE_PX * footTiles;
       const isLarge = Boolean(m.large || MONSTER_TEMPLATES[m.kind]?.large);
       const isBoss = Boolean(m.boss);
       const isMiniBoss = !isBoss && Boolean(m.bossId);
-      const scale =
-        isBoss && isLarge
+      const scale = isHuge
+        ? isBoss
+          ? 2.24
+          : 2.12
+        : isBoss && isLarge
           ? 1.42
           : isMiniBoss && isLarge
             ? 1.34
@@ -1611,15 +1877,33 @@ export class CanvasRenderer {
 
       const drawW = Math.round(TILE_PX * scale);
       const drawH = Math.round(TILE_PX * scale);
-      const drawX = Math.round(sx + (TILE_PX - drawW) / 2);
-      const drawY = Math.round(sy + TILE_PX - drawH + (scale > 1 ? 3 : 0));
-      const footCx = sx + TILE_PX / 2;
-      const footCy = sy + TILE_PX - 6;
+      const drawX = Math.round(sx + (footPx - drawW) / 2);
+      const drawY = Math.round(sy + footPx - drawH + (isHuge ? 5 : scale > 1 ? 3 : 0));
+      const footCx = sx + footPx / 2;
+      const footCy = sy + footPx - (isHuge ? 8 : 6);
+
+      // Subtle 2×2 tactical footprint rim under Huge creatures so all 4 occupied tiles read clearly!
+      if (isHuge) {
+        ctx.save();
+        ctx.fillStyle = this.controller.state.combat.active
+          ? 'rgba(255, 86, 68, 0.12)'
+          : 'rgba(255, 198, 86, 0.08)';
+        ctx.fillRect(sx + 2, sy + 2, footPx - 4, footPx - 4);
+        ctx.strokeStyle = this.controller.state.combat.active
+          ? 'rgba(255, 118, 92, 0.42)'
+          : 'rgba(255, 214, 110, 0.28)';
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([5, 4]);
+        ctx.strokeRect(sx + 2, sy + 2, footPx - 4, footPx - 4);
+        ctx.restore();
+      }
 
       // Ground aura beneath Bosses & Named Champions (drawn under feet for depth!)
       if (isBoss) {
         const pulse = 0.55 + 0.35 * Math.sin(now * 0.006 + m.x);
-        const auraR = Math.round((TILE_PX * 0.54) * Math.max(1, scale * 0.88));
+        const auraR = isHuge
+          ? Math.round(TILE_PX * 0.98)
+          : Math.round((TILE_PX * 0.54) * Math.max(1, scale * 0.88));
         ctx.save();
         const grad = ctx.createRadialGradient(footCx, footCy - 2, 4, footCx, footCy - 2, auraR + 6);
         grad.addColorStop(0, `rgba(255, 68, 56, ${(0.34 * pulse).toFixed(2)})`);
@@ -1642,7 +1926,9 @@ export class CanvasRenderer {
         ctx.restore();
       } else if (isMiniBoss) {
         const pulse = 0.5 + 0.3 * Math.sin(now * 0.005 + m.x);
-        const auraR = Math.round(TILE_PX * 0.44 * Math.max(1, scale * 0.86));
+        const auraR = isHuge
+          ? Math.round(TILE_PX * 0.88)
+          : Math.round(TILE_PX * 0.44 * Math.max(1, scale * 0.86));
         ctx.save();
         ctx.strokeStyle = `rgba(255, 198, 86, ${(0.55 + 0.25 * pulse).toFixed(2)})`;
         ctx.lineWidth = 1.6;
@@ -1652,9 +1938,17 @@ export class CanvasRenderer {
         ctx.restore();
       }
 
-      ctx.fillStyle = isLarge || isBoss ? 'rgba(0,0,0,0.56)' : 'rgba(0,0,0,0.45)';
+      ctx.fillStyle = isHuge || isLarge || isBoss ? 'rgba(0,0,0,0.56)' : 'rgba(0,0,0,0.45)';
       ctx.beginPath();
-      ctx.ellipse(footCx, footCy, Math.round((TILE_PX * 0.32) * scale), Math.round(3.5 * Math.max(1, scale * 0.9)), 0, 0, Math.PI * 2);
+      ctx.ellipse(
+        footCx,
+        footCy,
+        Math.round((TILE_PX * (isHuge ? 0.38 : 0.32)) * scale),
+        Math.round((isHuge ? 6.5 : 3.5) * Math.max(1, isHuge ? 1.15 : scale * 0.9)),
+        0,
+        0,
+        Math.PI * 2
+      );
       ctx.fill();
 
       const sprite = atlas.canvases[m.kind] ?? atlas.canvases.goblin;
@@ -1664,7 +1958,7 @@ export class CanvasRenderer {
 
       if (isBoss) {
         const ratio = Math.max(0, m.hp / Math.max(1, m.maxHp));
-        const barW = Math.max(TILE_PX - 4, Math.round(drawW * 0.86));
+        const barW = Math.max(footPx - 4, Math.round(drawW * 0.86));
         const barX = Math.round(footCx - barW / 2);
         const barY = topAnchorY - 7;
         ctx.save();
@@ -1679,7 +1973,7 @@ export class CanvasRenderer {
         ctx.fillRect(barX, barY, Math.round(barW * ratio), 1.5);
         const label = `♛ ${m.name}`;
         ctx.font = 'bold 10px monospace';
-        const pillW = Math.min(180, ctx.measureText(label).width + 12);
+        const pillW = Math.min(200, ctx.measureText(label).width + 12);
         const pillX = Math.round(footCx - pillW / 2);
         const pillY = barY - 16;
         ctx.fillStyle = 'rgba(14, 10, 18, 0.90)';
@@ -1710,7 +2004,7 @@ export class CanvasRenderer {
         }
         if (m.hp < m.maxHp) {
           const ratio = Math.max(0, m.hp / m.maxHp);
-          const barW = Math.round(TILE_PX - 12);
+          const barW = Math.round(footPx - 12);
           const barX = Math.round(footCx - barW / 2);
           const barY = Math.min(sy + 2, topAnchorY + 1);
           ctx.fillStyle = '#141923';
@@ -1721,23 +2015,29 @@ export class CanvasRenderer {
       }
 
       if (this.controller.state.combat.active && m.facing && m.disposition !== 'truce' && m.disposition !== 'surrendered') {
-        this.drawFacingChevron(ctx, sx, sy, m.facing, 'rgba(255, 118, 92, 0.88)');
+        this.drawFacingChevron(
+          ctx,
+          isHuge ? Math.round(footCx - TILE_PX / 2) : sx,
+          isHuge ? Math.round(sy + footPx / 2 - TILE_PX / 2) : sy,
+          m.facing,
+          'rgba(255, 118, 92, 0.88)'
+        );
       }
 
       const tagY = isBoss ? topAnchorY + 10 : Math.min(sy + 11, topAnchorY + 10);
       if (m.asleep) {
         ctx.font = 'bold 12px monospace';
         ctx.fillStyle = '#73ecff';
-        ctx.fillText('ZzZ', sx + TILE_PX - 24, tagY + 1);
+        ctx.fillText('ZzZ', footCx - 10, tagY + 1);
       } else if ((m.heldRounds ?? 0) > 0) {
         ctx.font = 'bold 11px monospace';
         ctx.fillStyle = '#ffe98a';
-        ctx.fillText('HELD', sx + 8, tagY + 1);
+        ctx.fillText('HELD', footCx - 14, tagY + 1);
       } else if (m.fleeing) {
         ctx.font = 'bold 11px monospace';
         ctx.fillStyle = '#ffd859';
         const isTurned = (m.turnedRounds ?? 0) > 0;
-        ctx.fillText(isTurned ? `TURN ${m.turnedRounds}` : 'FLEE', sx + (isTurned ? 2 : 8), tagY);
+        ctx.fillText(isTurned ? `TURN ${m.turnedRounds}` : 'FLEE', footCx - (isTurned ? 20 : 14), tagY);
       } else if ((m.tauntedRounds ?? 0) > 0) {
         ctx.font = 'bold 10px monospace';
         ctx.fillStyle = '#ff6e52';
@@ -1775,6 +2075,7 @@ export class CanvasRenderer {
 
     // 5. Living Party Members (with smooth tile glide, walk hop, magic aura & lunge/recoil offsets)
     const activeId = this.controller.state.combat.activeMemberId;
+    const soloScout = this.controller.getSoloScout();
     const living = this.controller.getLivingParty();
     for (let i = living.length - 1; i >= 0; i--) {
       const m = living[i];
@@ -1796,6 +2097,13 @@ export class CanvasRenderer {
         ctx.strokeStyle = '#ffd859';
         ctx.lineWidth = 2;
         ctx.strokeRect(sx + 2, sy + 2, TILE_PX - 4, TILE_PX - 4);
+      } else if (!this.controller.state.combat.active && soloScout && m.id === soloScout.id) {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(98, 229, 255, 0.85)';
+        ctx.lineWidth = 1.6;
+        ctx.setLineDash([4, 3]);
+        ctx.strokeRect(sx + 3, sy + 3, TILE_PX - 6, TILE_PX - 6);
+        ctx.restore();
       }
 
       ctx.fillStyle = 'rgba(0,0,0,0.48)';
@@ -1810,7 +2118,10 @@ export class CanvasRenderer {
         ctx.drawImage(atlas.canvases[sp], 0, 0, 16, 16, sx + echoShift, sy + pBob, TILE_PX, TILE_PX);
         ctx.restore();
       }
-      const partyCreeping = !this.controller.state.combat.active && this.controller.isPartyStealthActive();
+      const partyCreeping =
+        !this.controller.state.combat.active &&
+        this.controller.isPartyStealthActive() &&
+        (!soloScout || m.id === soloScout.id);
       if (m.invisible || m.stealthed || partyCreeping) {
         ctx.save();
         ctx.globalAlpha = m.invisible ? 0.38 : m.stealthed ? 0.54 : 0.62;
@@ -1826,6 +2137,17 @@ export class CanvasRenderer {
         ctx.restore();
       } else {
         ctx.drawImage(atlas.canvases[sp], 0, 0, 16, 16, sx, sy + pBob, TILE_PX, TILE_PX);
+      }
+
+      if (!this.controller.state.combat.active && soloScout) {
+        ctx.font = 'bold 9px monospace';
+        if (m.id === soloScout.id) {
+          ctx.fillStyle = '#62e5ff';
+          ctx.fillText('SCOUT', sx + 9, sy + 9);
+        } else if (i === 0 || (i === 1 && living[0].id === soloScout.id)) {
+          ctx.fillStyle = 'rgba(210, 220, 240, 0.85)';
+          ctx.fillText('HOLD', sx + 12, sy + 9);
+        }
       }
 
       // Protection from Evil golden halo
@@ -2040,7 +2362,7 @@ export class CanvasRenderer {
 
   /** Authentic 1981 B/X Infravision thermal classification: warm-blooded & fiery creatures glow red/orange; undead, oozes, constructs & cold-blooded vermin stay cold blue-gray! */
   private getMonsterThermalClass(m: MonsterEntity): 'hot' | 'warm' | 'cold' {
-    if (m.kind === 'red_dragon' || m.kind === 'lava_lizard') return 'hot';
+    if (m.kind === 'red_dragon' || m.kind === 'adult_red_dragon' || m.kind === 'lava_lizard') return 'hot';
     if (m.undead || m.faction === 'ooze') return 'cold';
     const coldKinds = new Set([
       'living_statue',
@@ -2137,8 +2459,8 @@ export class CanvasRenderer {
 
     for (const m of floor.monsters) {
       if (!m.alive || m.fleeing || m.disposition === 'truce' || m.disposition === 'surrendered') continue;
-      const mKey = `${m.x},${m.y}`;
-      if (!visible.has(mKey) && !peeked.has(mKey)) continue;
+      const mCells = getMonsterCells(m);
+      if (!mCells.some((c) => visible.has(`${c.x},${c.y}`) || peeked.has(`${c.x},${c.y}`))) continue;
 
       const specialState =
         m.asleep || (m.baitedTurns ?? 0) > 0 || (m.suspiciousTurns ?? 0) > 0 || Boolean(m.distracted);
@@ -2156,20 +2478,21 @@ export class CanvasRenderer {
         m.disposition !== 'wary';
       const maxR = showWarnRim ? detR + 1.35 : detR;
       const rCeil = Math.ceil(maxR);
+      const sz = getMonsterSize(m);
 
       const spotTiles = new Set<string>();
       const warnTiles = new Set<string>();
 
-      for (let dy = -rCeil; dy <= rCeil; dy++) {
-        for (let dx = -rCeil; dx <= rCeil; dx++) {
+      for (let dy = -rCeil; dy <= rCeil + sz - 1; dy++) {
+        for (let dx = -rCeil; dx <= rCeil + sz - 1; dx++) {
           const tx = m.x + dx;
           const ty = m.y + dy;
           if (tx < 0 || ty < 0 || tx >= floor.width || ty >= floor.height) continue;
           const tile = floor.tiles[ty]?.[tx];
           if (!tile || !isWalkableTile(tile)) continue;
-          const dist = Math.hypot(dx, dy);
+          const dist = monsterEuclidDist(m, tx, ty);
           if (dist > maxR) continue;
-          if (!hasLineOfSight(floor, m.x, m.y, tx, ty)) continue;
+          if (!mCells.some((c) => hasLineOfSight(floor, c.x, c.y, tx, ty))) continue;
           const key = `${tx},${ty}`;
           if (!visible.has(key) && !peeked.has(key) && !floor.explored[ty]?.[tx]) continue;
           if (dist <= detR) {
@@ -2214,12 +2537,17 @@ export class CanvasRenderer {
     const tod = this.controller.state.world.timeOfDay ?? 'day';
     const isSunlitOutdoor = openSky && tod !== 'night';
     const inDark = this.controller.isPartyInDarkness();
-    const living = this.controller.getLivingParty();
-    const hasPartyInfra = living.some(
-      (m) => m.heroClass && CLASS_META[m.heroClass].hasInfravision
+    const soloScout = this.controller.getSoloScout();
+    const scoutInDark = Boolean(
+      soloScout && !isSunlitOutdoor && !this.controller.isSoloScoutInLight(floor, soloScout)
     );
+    const effectiveDark = inDark || scoutInDark;
+    const living = this.controller.getLivingParty();
+    const hasActiveInfra = soloScout
+      ? Boolean(soloScout.heroClass && CLASS_META[soloScout.heroClass].hasInfravision)
+      : living.some((m) => m.heroClass && CLASS_META[m.heroClass].hasInfravision);
 
-    // 1981 B/X Pitch Darkness / Infravision: Desaturate the entire dungeon canvas to stark monochrome BEFORE lighting!
+    // 1981 B/X Pitch Darkness / Infravision: Desaturate the entire dungeon canvas to stark monochrome when in pitch darkness!
     if (inDark) {
       this.ctx.save();
       this.ctx.globalCompositeOperation = 'saturation';
@@ -2235,7 +2563,7 @@ export class CanvasRenderer {
         : tod === 'dusk'
           ? '#b8947a'
           : '#e4e8ef'
-      : inDark
+      : effectiveDark
         ? '#030408'
         : theme === 'cavern'
           ? '#261a14'
@@ -2275,7 +2603,15 @@ export class CanvasRenderer {
     for (const m of living) {
       const cx = m.x * TILE_PX + TILE_PX / 2;
       const cy = m.y * TILE_PX + TILE_PX / 2;
-      if (inDark) {
+      const isDarkScout = Boolean(
+        soloScout &&
+          m.id === soloScout.id &&
+          !isSunlitOutdoor &&
+          m.weaponTrait !== 'glowing_light' &&
+          m.trinketTrait !== 'revealing' &&
+          m.ringTrait !== 'revealing'
+      );
+      if (inDark || isDarkScout) {
         // 1981 B/X Thermal Infravision: Dwarves & Elves sense cold blue-gray stonework outlines; Humans are blind beyond arm's reach!
         const hasInfra = Boolean(m.heroClass && CLASS_META[m.heroClass].hasInfravision);
         if (hasInfra) {
@@ -2342,7 +2678,7 @@ export class CanvasRenderer {
         if (!visible.has(tKey)) {
           lctx.fillStyle = this.controller.peekedTiles.has(tKey)
             ? '#8ca8cf'
-            : inDark
+            : effectiveDark
               ? '#0b0f1c'
               : '#2d3548';
           lctx.fillRect(x * TILE_PX - camX, y * TILE_PX - camY, TILE_PX, TILE_PX);
@@ -2356,7 +2692,7 @@ export class CanvasRenderer {
     this.ctx.drawImage(this.lightCanvas, 0, 0, viewW, viewH);
 
     // 1981 B/X Thermal Infravision Heat Signatures: Warm-blooded living creatures glow crimson/amber against cold blue-gray stone; undead & oozes stay cold!
-    if (inDark && hasPartyInfra) {
+    if (effectiveDark && hasActiveInfra) {
       this.ctx.globalCompositeOperation = 'lighter';
       const heatPulse = 0.88 + Math.sin(now * 0.006) * 0.12;
       const paintHeatBody = (tx: number, ty: number, intensity: 'warm' | 'hot') => {
@@ -2388,10 +2724,11 @@ export class CanvasRenderer {
       }
       // Visible Monsters: Warm-blooded glow red/orange, Fire creatures blaze amber-white, Undead/Oozes/Constructs remain COLD!
       for (const mon of floor.monsters) {
-        if (!mon.alive || !visible.has(`${mon.x},${mon.y}`)) continue;
+        if (!mon.alive || !getMonsterCells(mon).some((c) => visible.has(`${c.x},${c.y}`))) continue;
         const thermal = this.getMonsterThermalClass(mon);
         if (thermal !== 'cold') {
-          paintHeatBody(mon.x, mon.y, thermal);
+          const half = (getMonsterSize(mon) - 1) / 2;
+          paintHeatBody(mon.x + half, mon.y + half, thermal);
         }
       }
     }
@@ -2553,10 +2890,23 @@ export class CanvasRenderer {
   private renderMinimap(floor: DungeonFloor, viewW: number): void {
     const ctx = this.ctx;
     const isCompact = viewW <= 640;
-    const cell = isCompact ? 3 : 4;
+    const maxMapW = isCompact ? 132 : 216;
+    const maxMapH = isCompact ? 104 : 168;
+    const cell = floor.width > 52 || floor.height > 38 ? (isCompact ? 2 : 3) : isCompact ? 3 : 4;
     const pad = isCompact ? 4 : 6;
-    const mapW = floor.width * cell;
-    const mapH = floor.height * cell;
+    const visCols = Math.min(floor.width, Math.floor(maxMapW / cell));
+    const visRows = Math.min(floor.height, Math.floor(maxMapH / cell));
+    const leader = this.controller.getLeader();
+    const startX =
+      visCols < floor.width && leader
+        ? Math.max(0, Math.min(floor.width - visCols, leader.x - Math.floor(visCols / 2)))
+        : 0;
+    const startY =
+      visRows < floor.height && leader
+        ? Math.max(0, Math.min(floor.height - visRows, leader.y - Math.floor(visRows / 2)))
+        : 0;
+    const mapW = visCols * cell;
+    const mapH = visRows * cell;
     const ox = viewW - mapW - pad * 2 - 10;
     const oy = 42;
 
@@ -2571,8 +2921,8 @@ export class CanvasRenderer {
     const env = getFloorEnvironment(floor, currDungeon?.theme ?? 'crypt');
     const ts = getBiomeTilesetSprites(env.tileset);
 
-    for (let y = 0; y < floor.height; y++) {
-      for (let x = 0; x < floor.width; x++) {
+    for (let y = startY; y < startY + visRows; y++) {
+      for (let x = startX; x < startX + visCols; x++) {
         if (!floor.explored[y][x]) continue;
         const tile = floor.tiles[y][x];
         if (tile === 'void') continue;
@@ -2595,38 +2945,58 @@ export class CanvasRenderer {
         else if (tile === 'stairs_down') color = '#ff6e59';
 
         ctx.fillStyle = color;
-        ctx.fillRect(ox + x * cell, oy + y * cell, cell, cell);
+        ctx.fillRect(ox + (x - startX) * cell, oy + (y - startY) * cell, cell, cell);
       }
     }
 
+    const inWindow = (tx: number, ty: number) =>
+      tx >= startX && tx < startX + visCols && ty >= startY && ty < startY + visRows;
+
     for (const portal of floor.portals ?? []) {
-      if (!floor.explored[portal.y]?.[portal.x]) continue;
-      ctx.fillStyle = portal.kind === 'cave_mouth' ? '#ffae38' : portal.kind === 'elevator' ? '#ff85d0' : '#62e5ff';
-      ctx.fillRect(ox + portal.x * cell, oy + portal.y * cell, cell, cell);
+      if (!inWindow(portal.x, portal.y) || !floor.explored[portal.y]?.[portal.x]) continue;
+      ctx.fillStyle =
+        portal.kind === 'mound_entrance'
+          ? portal.lockState && portal.lockState !== 'open'
+            ? '#9ba8bd'
+            : '#ffe07d'
+          : portal.kind === 'passage'
+            ? '#62e5ff'
+            : portal.kind === 'cave_mouth'
+              ? '#ffae38'
+              : portal.kind === 'elevator'
+                ? '#ff85d0'
+                : '#62e5ff';
+      ctx.fillRect(ox + (portal.x - startX) * cell, oy + (portal.y - startY) * cell, cell, cell);
     }
 
     for (const c of floor.chests) {
-      if (c.opened || !floor.explored[c.y][c.x]) continue;
-      ctx.fillStyle = '#ffe07d';
-      ctx.fillRect(ox + c.x * cell, oy + c.y * cell, cell, cell);
+      if (c.opened || !inWindow(c.x, c.y) || !floor.explored[c.y][c.x]) continue;
+      const sz = c.size === 2 || c.isHoard ? 2 : 1;
+      ctx.fillStyle = c.isHoard ? '#ffcf33' : '#ffe07d';
+      ctx.fillRect(ox + (c.x - startX) * cell, oy + (c.y - startY) * cell, cell * sz, cell * sz);
     }
 
     for (const m of floor.monsters) {
-      if (!m.alive || !visible.has(`${m.x},${m.y}`)) continue;
+      if (!m.alive) continue;
+      const cells = getMonsterCells(m);
+      if (!cells.some((c) => inWindow(c.x, c.y) && visible.has(`${c.x},${c.y}`))) continue;
+      const sz = getMonsterSize(m);
+      const pxSize = sz * cell;
       if (m.boss) {
         ctx.fillStyle = '#ffd859';
-        ctx.fillRect(ox + m.x * cell - 1, oy + m.y * cell - 1, cell + 2, cell + 2);
+        ctx.fillRect(ox + (m.x - startX) * cell - 1, oy + (m.y - startY) * cell - 1, pxSize + 2, pxSize + 2);
         ctx.fillStyle = '#ff2e2e';
-        ctx.fillRect(ox + m.x * cell, oy + m.y * cell, cell, cell);
+        ctx.fillRect(ox + (m.x - startX) * cell, oy + (m.y - startY) * cell, pxSize, pxSize);
       } else {
         ctx.fillStyle = m.bossId ? '#ff9d47' : '#ff6b6b';
-        ctx.fillRect(ox + m.x * cell, oy + m.y * cell, cell, cell);
+        ctx.fillRect(ox + (m.x - startX) * cell, oy + (m.y - startY) * cell, pxSize, pxSize);
       }
     }
 
     for (const p of this.controller.getLivingParty()) {
+      if (!inWindow(p.x, p.y)) continue;
       ctx.fillStyle = '#67dcff';
-      ctx.fillRect(ox + p.x * cell, oy + p.y * cell, cell, cell);
+      ctx.fillRect(ox + (p.x - startX) * cell, oy + (p.y - startY) * cell, cell, cell);
     }
   }
 
@@ -2638,12 +3008,13 @@ export class CanvasRenderer {
     const { visible } = this.controller.visibility;
     let text = '';
 
-    const mon = floor.monsters.find((m) => m.alive && m.x === x && m.y === y);
-    if (mon && visible.has(`${x},${y}`)) {
+    const mon = floor.monsters.find((m) => m.alive && monsterOccupies(m, x, y));
+    if (mon && getMonsterCells(mon).some((c) => visible.has(`${c.x},${c.y}`))) {
       const traits: string[] = [getFactionLabel(mon.faction)];
       if (mon.boss) traits.push('♛ BOSS');
       else if (mon.bossId) traits.push('★ NAMED');
-      if (mon.large || MONSTER_TEMPLATES[mon.kind]?.large) traits.push('LARGE');
+      if (getMonsterSize(mon) === 2) traits.push('HUGE 2×2');
+      else if (mon.large || MONSTER_TEMPLATES[mon.kind]?.large) traits.push('LARGE');
       if (mon.disposition === 'wary') traits.push('WARY (Parley!)');
       else if (mon.disposition === 'truce') traits.push('TRUCE (Pass through freely)');
       else if (mon.disposition === 'surrendered') traits.push('SURRENDERED (Pass through freely)');
@@ -2655,6 +3026,10 @@ export class CanvasRenderer {
       if (mon.special === 'blind_coals') traits.push('Blinding Coals');
       if (mon.special === 'psionic_maw') traits.push('Psionic Maw');
       if (mon.special === 'summon_tentacle') traits.push('Summons Tentacles');
+      if (mon.special === 'dragon_fire_breath') traits.push('Fire Breath Cone');
+      if (mon.special === 'adult_red_dragon_breath') traits.push("90' Dragonfire Cone · Claw-Claw-Bite");
+      if (mon.fireImmune) traits.push('FIRE IMMUNE');
+      if (mon.keenSenses || MONSTER_TEMPLATES[mon.kind]?.keenSenses) traits.push('Keen Smell/Hearing');
       if (mon.resistMundane === 'immune') traits.push('IMMUNE TO MUNDANE STEEL');
       else if (mon.resistMundane === 'half') traits.push('Half Mundane Dmg');
       if (mon.recoilThreshold) traits.push(`Recoils at ${mon.recoilThreshold}+ dmg`);
@@ -2683,13 +3058,32 @@ export class CanvasRenderer {
     }
 
     if (!text) {
-      const chest = floor.chests.find((c) => c.x === x && c.y === y);
+      const chest = floor.chests.find((c) => {
+        const sz = c.size === 2 || c.isHoard ? 2 : 1;
+        return x >= c.x && x < c.x + sz && y >= c.y && y < c.y + sz;
+      });
       if (chest) {
-        text = chest.opened
-          ? 'Looted Treasure Chest'
-          : chest.locked
-            ? 'Locked Treasure Chest (Click or Bump to Pick/Force)'
-            : 'Treasure Chest (Click or Bump to Open)';
+        if (chest.isGoldPile) {
+          const pileNote = chest.haul
+            ? `${formatHaulSummary(chest.haul, true)} · ${chest.gold.toLocaleString()} GP / ${getHaulWeightCn(chest.haul).toLocaleString()} cn`
+            : `${chest.gold.toLocaleString()} GP`;
+          text = chest.opened
+            ? 'Picked-up Coin Stash'
+            : `Dropped Coin Stash (${pileNote}) — Step or Click to Collect`;
+        } else if (chest.isHoard) {
+          const itemCnt = (chest.lootItem ? 1 : 0) + (chest.extraLootItems?.length ?? 0);
+          const typeTag = chest.treasureType ? ` (Type ${chest.treasureType})` : '';
+          const weightTag = chest.haul ? ` / ${getHaulWeightCn(chest.haul).toLocaleString()} cn` : '';
+          text = chest.opened
+            ? `Plundered ${chest.hoardName || 'Treasure Hoard'}`
+            : `${chest.hoardName || 'Treasure Hoard'}${typeTag} · ~${chest.gold.toLocaleString()} GP${weightTag}${itemCnt > 0 ? ` · ${itemCnt} Item${itemCnt === 1 ? '' : 's'}` : ''} (Click or Step to Claim!)`;
+        } else {
+          text = chest.opened
+            ? 'Looted Treasure Chest'
+            : chest.locked
+              ? 'Locked Treasure Chest (Click or Bump to Pick/Force)'
+              : 'Treasure Chest (Click or Bump to Open)';
+        }
       }
     }
 
@@ -2787,7 +3181,7 @@ export class CanvasRenderer {
       const cart = this.controller.state.cart;
       text = cart?.attached
         ? `Parked ${cart.tier === 'ironbound_wagon' ? 'Ironbound Expedition Wagon' : 'Mule Cart'} (${(cart.haulGp + cart.goldGp).toLocaleString()} GP · ${cart.items.length} items) — Click or Bump to Load/Unload & Assign Guard!`
-        : 'Expedition Hitching Pad — Buy a Mule Cart (150 GP) or Ironbound Wagon (600 GP) at any Town Stables!';
+        : 'Expedition Hitching Pad — Buy a Mule Cart (150 GP) or Ironbound Wagon (1,500 GP) at any Town Stables!';
     }
 
     if (!text) {

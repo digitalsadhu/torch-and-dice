@@ -28,6 +28,8 @@ import {
   getBuildingInterior,
   isInteriorExitTile,
 } from '../core/buildingInteriors';
+import { getStrongholdVisualGuards } from '../core/strongholdInterior';
+import { STRONGHOLD_TIERS, StrongholdTier } from '../core/strongholdData';
 import { FESTIVAL_DECOR_META, FestivalDecorMeta, getCalendarDate, SEASON_META } from '../core/calendar';
 import { computeTownPopulation } from '../core/settlementHelpers';
 import { getSpriteAtlas, SpriteKey } from './sprites';
@@ -117,9 +119,9 @@ export class TownRenderer {
   ): { x: number; y: number } | null {
     const town = getCurrentTown(controller.state);
     if (!town) return null;
-    const bid = controller.getCurrentBuildingId();
-    const w = bid ? getBuildingInterior(bid, town.id).width : getTownMapLayout(town.id).width;
-    const h = bid ? getBuildingInterior(bid, town.id).height : getTownMapLayout(town.id).height;
+    const activeInterior = controller.getActiveInteriorLayout();
+    const w = activeInterior ? activeInterior.width : getTownMapLayout(town.id).width;
+    const h = activeInterior ? activeInterior.height : getTownMapLayout(town.id).height;
     const tx = Math.floor((px + this.cameraX) / TILE_PX);
     const ty = Math.floor((py + this.cameraY) / TILE_PX);
     if (tx < 0 || ty < 0 || tx >= w || ty >= h) return null;
@@ -134,12 +136,14 @@ export class TownRenderer {
     const town = getCurrentTown(controller.state);
     if (!town) return false;
     const bid = controller.getCurrentBuildingId();
-    if (bid) {
-      const layout = getBuildingInterior(bid, town.id);
-      if (isInteriorExitTile(layout, tx, ty)) return true;
-      if (findInteriorStationAt(layout, tx, ty)) return true;
-      const placed = controller.getPlacedInteriorNpcs(bid);
-      if (placed.some((pn) => pn.x === tx && pn.y === ty)) return true;
+    const activeInterior = controller.getActiveInteriorLayout();
+    if (activeInterior) {
+      if (isInteriorExitTile(activeInterior, tx, ty)) return true;
+      if (findInteriorStationAt(activeInterior, tx, ty)) return true;
+      if (bid) {
+        const placed = controller.getPlacedInteriorNpcs(bid);
+        if (placed.some((pn) => pn.x === tx && pn.y === ty)) return true;
+      }
       return false;
     }
     const layout = getTownMapLayout(town.id);
@@ -234,7 +238,7 @@ export class TownRenderer {
     controller.ensureTownPartyPositions(false);
 
     const activeBid = controller.getCurrentBuildingId();
-    if (activeBid) {
+    if (activeBid || controller.isInsideStronghold()) {
       this.renderBuildingInterior(ctx, controller, town, activeBid, now, viewW, viewH, hoverPos);
       return;
     }
@@ -1378,10 +1382,294 @@ export class TownRenderer {
       return;
     }
 
-    // Built 2.5D Pixel Building!
+    // Built 2.5D Pixel Building — bespoke architectural silhouettes per BuildingId!
+    const bid = isScenic ? 'cottage_1' : plot.buildingId;
     const roofH = Math.round(ph * 0.52);
     const wallY = sy + roofH;
     const wallH = ph - roofH;
+    const warmWindows = tod === 'dusk' || tod === 'night';
+    const doorCenterX = dSx + TILE_PX / 2;
+
+    const drawSmokePuffs = (chimX: number, chimY: number, seed: number, rgb = '210, 218, 232') => {
+      for (let i = 0; i < 3; i++) {
+        const phase = ((now * 0.00055 + seed * 0.37 + i * 0.33) % 1);
+        const px = chimX + Math.sin(phase * 5 + seed + i) * (3 + phase * 5);
+        const py = chimY - 4 - phase * 22;
+        const r = 3 + phase * 4.5;
+        const alpha = (1 - phase) * 0.48;
+        ctx.fillStyle = `rgba(${rgb}, ${alpha.toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(px, py, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    };
+
+    // ---- SPECIAL SILHOUETTE 1: ROUND WIZARD'S MAGE TOWER ----
+    if (bid === 'mage_tower') {
+      const cx = sx + pw / 2;
+      const towerR = Math.min(pw * 0.42, TILE_PX * 1.45);
+      const baseCy = sy + ph - 10;
+      const bodyTopY = sy + Math.round(ph * 0.28);
+      const bodyH = baseCy - bodyTopY;
+      const spireTipY = sy - Math.min(34, 18 + bState.level * 5);
+
+      // Oval ground shadow
+      ctx.fillStyle = 'rgba(4, 7, 13, 0.45)';
+      ctx.beginPath();
+      ctx.ellipse(cx + 5, baseCy + 4, towerR + 6, Math.max(10, towerR * 0.34), 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Cylindrical stone tower body with 3D cylindrical shading
+      const bodyGrad = ctx.createLinearGradient(cx - towerR, bodyTopY, cx + towerR, bodyTopY);
+      bodyGrad.addColorStop(0, '#3e475e');
+      bodyGrad.addColorStop(0.32, '#6d7894');
+      bodyGrad.addColorStop(0.68, '#55607a');
+      bodyGrad.addColorStop(1, '#31384a');
+      ctx.fillStyle = bodyGrad;
+      ctx.fillRect(cx - towerR, bodyTopY, towerR * 2, bodyH);
+      // Curved cylindrical base
+      ctx.beginPath();
+      ctx.ellipse(cx, baseCy, towerR, Math.max(8, towerR * 0.28), 0, 0, Math.PI);
+      ctx.fill();
+      ctx.strokeStyle = '#181e2c';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(cx - towerR, bodyTopY);
+      ctx.lineTo(cx - towerR, baseCy);
+      ctx.ellipse(cx, baseCy, towerR, Math.max(8, towerR * 0.28), 0, Math.PI, 0, true);
+      ctx.lineTo(cx + towerR, bodyTopY);
+      ctx.stroke();
+
+      // Curved horizontal stone mortar rings
+      ctx.strokeStyle = 'rgba(20, 26, 38, 0.42)';
+      ctx.lineWidth = 1.5;
+      for (let ry = bodyTopY + 14; ry < baseCy - 4; ry += 14) {
+        ctx.beginPath();
+        ctx.ellipse(cx, ry, towerR, Math.max(5, towerR * 0.18), 0, 0, Math.PI);
+        ctx.stroke();
+      }
+
+      // Flanking glowing arched wizard slit windows
+      const winColor = warmWindows ? '#a4f0ff' : '#7cc7ff';
+      for (const side of [-1, 1]) {
+        const wx = cx + side * Math.round(towerR * 0.56);
+        const wy = bodyTopY + Math.round(bodyH * 0.32);
+        ctx.fillStyle = '#1b1d2e';
+        ctx.beginPath();
+        ctx.arc(wx, wy, 6, Math.PI, 0);
+        ctx.lineTo(wx + 6, wy + 12);
+        ctx.lineTo(wx - 6, wy + 12);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = winColor;
+        ctx.beginPath();
+        ctx.arc(wx, wy + 1, 4, Math.PI, 0);
+        ctx.lineTo(wx + 4, wy + 10);
+        ctx.lineTo(wx - 4, wy + 10);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // Arched oak portal with arcane rune studs aligned to doorstep
+      const doorW = 24;
+      const doorH = Math.min(34, Math.round(bodyH * 0.55));
+      const doorDrawX = Math.max(cx - towerR + 8, Math.min(cx + towerR - doorW - 8, doorCenterX - doorW / 2));
+      const doorDrawY = baseCy + Math.round(towerR * 0.2) - doorH;
+      ctx.fillStyle = '#1c1528';
+      ctx.beginPath();
+      ctx.arc(doorDrawX + doorW / 2, doorDrawY + 9, doorW / 2 + 2, Math.PI, 0);
+      ctx.lineTo(doorDrawX + doorW + 2, doorDrawY + doorH);
+      ctx.lineTo(doorDrawX - 2, doorDrawY + doorH);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#4e325c';
+      ctx.beginPath();
+      ctx.arc(doorDrawX + doorW / 2, doorDrawY + 9, doorW / 2 - 1, Math.PI, 0);
+      ctx.lineTo(doorDrawX + doorW - 1, doorDrawY + doorH - 1);
+      ctx.lineTo(doorDrawX + 1, doorDrawY + doorH - 1);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#8ef0ff';
+      ctx.fillRect(doorDrawX + doorW / 2 - 2, doorDrawY + 12, 4, 4);
+
+      // Conical pointed witch-hat spire roof!
+      const eaveR = towerR + 10;
+      const eaveY = bodyTopY + 4;
+      const spireGrad = ctx.createLinearGradient(cx - eaveR, spireTipY, cx + eaveR, eaveY);
+      spireGrad.addColorStop(0, plot.roofHighlight);
+      spireGrad.addColorStop(0.55, plot.roofColor);
+      spireGrad.addColorStop(1, '#20183a');
+      ctx.fillStyle = spireGrad;
+      ctx.beginPath();
+      ctx.moveTo(cx, spireTipY);
+      ctx.lineTo(cx + eaveR, eaveY);
+      ctx.ellipse(cx, eaveY, eaveR, Math.max(9, eaveR * 0.26), 0, 0, Math.PI);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#141923';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Shingle bands & gilded conical trim
+      ctx.strokeStyle = 'rgba(255, 224, 130, 0.35)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.ellipse(cx, eaveY, eaveR - 1, Math.max(8, eaveR * 0.24), 0, 0, Math.PI);
+      ctx.stroke();
+      if (isWinter) {
+        ctx.fillStyle = 'rgba(236, 246, 255, 0.72)';
+        ctx.beginPath();
+        ctx.moveTo(cx, spireTipY + 1);
+        ctx.lineTo(cx + eaveR * 0.55, spireTipY + (eaveY - spireTipY) * 0.55);
+        ctx.lineTo(cx - eaveR * 0.55, spireTipY + (eaveY - spireTipY) * 0.55);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // Golden astrolabe star spire & orbiting arcane sparkles!
+      ctx.strokeStyle = '#ffd859';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(cx, spireTipY);
+      ctx.lineTo(cx, spireTipY - 11);
+      ctx.stroke();
+      const pulse = 0.7 + 0.3 * Math.sin(now * 0.006 + plot.x);
+      ctx.fillStyle = `rgba(148, 240, 255, ${pulse.toFixed(2)})`;
+      ctx.beginPath();
+      ctx.arc(cx, spireTipY - 12, 3.8, 0, Math.PI * 2);
+      ctx.fill();
+      for (let m = 0; m < 2; m++) {
+        const ang = now * 0.0022 + m * Math.PI;
+        const mx = cx + Math.cos(ang) * (towerR * 0.85);
+        const my = spireTipY + 14 + Math.sin(ang) * 6;
+        ctx.fillStyle = m === 0 ? '#ffd859' : '#9eeeff';
+        ctx.fillRect(mx - 1.5, my - 1.5, 3, 3);
+      }
+
+      lightPoints.push({
+        x: cx,
+        y: spireTipY - 6,
+        r: (warmWindows ? 120 : 65) * flicker,
+        rgb: '150, 118, 255',
+      });
+
+      if (isHovered || isSelected) {
+        ctx.strokeStyle = isSelected ? '#62e5ff' : '#ffd859';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.ellipse(cx, baseCy + 2, towerR + 8, Math.max(10, towerR * 0.34), 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      const lvTag = bState.maxLevel > 1 ? ` · Lv${bState.level}` : '';
+      const projTag = bState.construction ? ' ⚒' : '';
+      this.drawLabelPill(ctx, cx, Math.min(sy + 10, spireTipY - 22), `${bState.name || plot.shortLabel}${lvTag}${projTag}`, isHovered || isSelected);
+      return;
+    }
+
+    // ---- SPECIAL SILHOUETTE 2: WALLED GRAVEYARD & MAUSOLEUM ----
+    if (bid === 'graveyard') {
+      // Dark mossy cemetery earth
+      ctx.fillStyle = isWinter ? '#6c7c8c' : '#2f3d33';
+      ctx.fillRect(sx + 4, sy + 6, pw - 8, ph - 10);
+      // Low stone perimeter wall + spiky wrought-iron fence pickets
+      ctx.strokeStyle = '#535e6e';
+      ctx.lineWidth = 5;
+      ctx.strokeRect(sx + 5, sy + 8, pw - 10, ph - 12);
+      ctx.fillStyle = '#1b2029';
+      for (let fx = sx + 8; fx < sx + pw - 8; fx += 9) {
+        ctx.fillRect(fx, sy + 2, 2, 9);
+        // Leave gap over the entrance gate on the south wall
+        if (Math.abs(fx - doorCenterX) > 18) {
+          ctx.fillRect(fx, sy + ph - 12, 2, 10);
+        }
+      }
+
+      // Small peaked stone mausoleum crypt at the back-left
+      const mW = Math.min(54, Math.round(pw * 0.36));
+      const mH = Math.min(44, Math.round(ph * 0.44));
+      const mx = sx + 14;
+      const my = sy + 14;
+      ctx.fillStyle = '#4c5666';
+      ctx.fillRect(mx, my + 12, mW, mH - 12);
+      ctx.fillStyle = '#6c778a';
+      ctx.beginPath();
+      ctx.moveTo(mx - 3, my + 14);
+      ctx.lineTo(mx + mW / 2, my);
+      ctx.lineTo(mx + mW + 3, my + 14);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#1b212c';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.fillStyle = '#191f29';
+      ctx.fillRect(mx + mW / 2 - 6, my + mH - 14, 12, 14);
+
+      // Rows of weathered stone headstones & Celtic crosses across the yard
+      const headstoneStartX = mx + mW + 12;
+      for (let gx = headstoneStartX; gx < sx + pw - 16; gx += 18) {
+        for (let gy = sy + 22; gy < sy + ph - 26; gy += 22) {
+          ctx.fillStyle = '#161b22';
+          ctx.fillRect(gx + 1, gy + 11, 10, 3);
+          ctx.fillStyle = '#8b96a6';
+          ctx.fillRect(gx, gy + 2, 9, 10);
+          ctx.beginPath();
+          ctx.arc(gx + 4.5, gy + 2, 4.5, Math.PI, 0);
+          ctx.fill();
+          ctx.fillStyle = '#535e6e';
+          ctx.fillRect(gx + 2, gy + 4, 5, 1.5);
+        }
+      }
+      // Also a couple headstones on the lower-left lawn
+      for (let gx = sx + 18; gx < Math.min(doorCenterX - 24, sx + pw - 24); gx += 20) {
+        const gy = sy + ph - 34;
+        ctx.fillStyle = '#8b96a6';
+        ctx.fillRect(gx + 3, gy - 2, 3, 13);
+        ctx.fillRect(gx, gy + 2, 9, 3);
+      }
+
+      // Gnarled cypress tree in upper-right corner
+      const tx = sx + pw - 20;
+      const ty = sy + 22;
+      ctx.fillStyle = '#1f3629';
+      ctx.beginPath();
+      ctx.ellipse(tx, ty, 9, 16, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#2d4d3a';
+      ctx.beginPath();
+      ctx.ellipse(tx - 2, ty - 3, 5, 11, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Tall arched wrought-iron cemetery entrance gate over (doorX, doorY)
+      const gateX = Math.max(sx + 18, Math.min(sx + pw - 18, doorCenterX));
+      const gateY = sy + ph - 4;
+      ctx.fillStyle = '#626d7f';
+      ctx.fillRect(gateX - 18, gateY - 22, 6, 22);
+      ctx.fillRect(gateX + 12, gateY - 22, 6, 22);
+      ctx.strokeStyle = '#1c222e';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(gateX, gateY - 20, 15, Math.PI, 0);
+      ctx.stroke();
+      // Flickering vigil lantern on the gatepost
+      ctx.fillStyle = '#ffd859';
+      ctx.fillRect(gateX - 17, gateY - 26, 4, 5);
+      if (warmWindows) {
+        lightPoints.push({ x: gateX - 15, y: gateY - 24, r: 72 * flicker, rgb: '170, 220, 255' });
+      }
+
+      if (isHovered || isSelected) {
+        ctx.strokeStyle = isSelected ? '#62e5ff' : '#ffd859';
+        ctx.lineWidth = 2.5;
+        ctx.strokeRect(sx + 2, sy + 4, pw - 4, ph - 6);
+      }
+      const lvTag = bState.maxLevel > 1 ? ` · Lv${bState.level}` : '';
+      const projTag = bState.construction ? ' ⚒' : '';
+      this.drawLabelPill(ctx, sx + pw / 2, sy + 14, `${bState.name || plot.shortLabel}${lvTag}${projTag}`, isHovered || isSelected);
+      return;
+    }
+
+    // ---- STANDARD + ARCHITECTURALLY CUSTOMIZED 2.5D BUILDINGS ----
 
     // Ground drop shadow
     ctx.fillStyle = 'rgba(4, 7, 13, 0.42)';
@@ -1394,49 +1682,159 @@ export class TownRenderer {
         ? 'stone'
         : plot.wallStyle;
     const wallBase =
-      effectiveWallStyle === 'stone'
-        ? '#586478'
-        : effectiveWallStyle === 'shrine'
-          ? '#6f7c91'
-          : effectiveWallStyle === 'manor'
-            ? '#8f8470'
-            : effectiveWallStyle === 'palisade'
-              ? '#66482f'
-              : '#7d6b52';
+      bid === 'bank'
+        ? '#b8b2a2'
+        : bid === 'temple'
+          ? '#828ea3'
+          : bid === 'watch'
+            ? '#525d70'
+            : bid === 'stables'
+              ? '#754d2b'
+              : bid === 'blacksmith'
+                ? '#595350'
+                : effectiveWallStyle === 'stone'
+                  ? '#586478'
+                  : effectiveWallStyle === 'shrine'
+                    ? '#6f7c91'
+                    : effectiveWallStyle === 'manor'
+                      ? '#8f8470'
+                      : effectiveWallStyle === 'palisade'
+                        ? '#66482f'
+                        : '#7d6b52';
     ctx.fillStyle = wallBase;
     ctx.fillRect(sx + 2, wallY, pw - 4, wallH);
 
-    // Timber cross-beams or stone joints
-    ctx.fillStyle = effectiveWallStyle === 'stone' || effectiveWallStyle === 'shrine' ? '#363f4f' : '#3d2817';
+    // Timber cross-beams, Tudor bracing, or stone ashlar courses
+    ctx.fillStyle =
+      effectiveWallStyle === 'stone' || effectiveWallStyle === 'shrine' || bid === 'watch' || bid === 'bank'
+        ? '#363f4f'
+        : '#3d2817';
     ctx.fillRect(sx + 2, wallY, pw - 4, 4);
     ctx.fillRect(sx + 2, sy + ph - 5, pw - 4, 5);
     for (let bx = sx + 2; bx < sx + pw - 2; bx += TILE_PX) {
       ctx.fillRect(bx, wallY, 4, wallH);
     }
+    if (bid === 'tavern') {
+      // Classic Tudor diagonal half-timber bracing
+      ctx.strokeStyle = '#3d2817';
+      ctx.lineWidth = 2.5;
+      for (let bx = sx + 6; bx < sx + pw - TILE_PX; bx += TILE_PX) {
+        ctx.beginPath();
+        ctx.moveTo(bx, wallY + 4);
+        ctx.lineTo(bx + TILE_PX - 8, sy + ph - 6);
+        ctx.stroke();
+      }
+    }
 
-    // Glowing Windows!
-    const warmWindows = tod === 'dusk' || tod === 'night';
-    const winGlow = warmWindows ? '#ffcf6b' : '#96c4de';
+    // Glowing Windows (customized by building archetype!)
+    const winGlow =
+      bid === 'apothecary'
+        ? warmWindows ? '#7df5a8' : '#74c99b'
+        : bid === 'emporium'
+          ? warmWindows ? '#8fe8ff' : '#80b6e8'
+          : warmWindows
+            ? '#ffcf6b'
+            : '#96c4de';
     const winFrame = '#241a14';
-    const doorCenterX = dSx + TILE_PX / 2;
 
     for (let i = 0; i < plot.w; i++) {
       const wx = sx + i * TILE_PX + 14;
       const wy = wallY + 14;
       if (Math.abs(wx + 10 - doorCenterX) < 22) continue; // skip over door
-      ctx.fillStyle = winFrame;
-      ctx.fillRect(wx - 2, wy - 2, 24, 22);
-      ctx.fillStyle = winGlow;
-      ctx.fillRect(wx, wy, 20, 18);
-      ctx.fillStyle = winFrame;
-      ctx.fillRect(wx + 9, wy, 2, 18);
-      ctx.fillRect(wx, wy + 8, 20, 2);
-      if (warmWindows) {
+      if (bid === 'watch') {
+        // Fortified narrow arrow-slit embrasures
+        ctx.fillStyle = '#181e29';
+        ctx.fillRect(wx + 7, wy, 6, 18);
+        ctx.fillRect(wx + 3, wy + 7, 14, 4);
+      } else if (bid === 'temple' || bid === 'emporium') {
+        // Arched gothic / stained-glass lancet windows
+        ctx.fillStyle = winFrame;
+        ctx.beginPath();
+        ctx.arc(wx + 10, wy + 6, 11, Math.PI, 0);
+        ctx.lineTo(wx + 21, wy + 20);
+        ctx.lineTo(wx - 1, wy + 20);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = bid === 'temple' ? (warmWindows ? '#ffd26b' : '#7ab8e8') : winGlow;
+        ctx.beginPath();
+        ctx.arc(wx + 10, wy + 6, 8.5, Math.PI, 0);
+        ctx.lineTo(wx + 18.5, wy + 18);
+        ctx.lineTo(wx + 1.5, wy + 18);
+        ctx.closePath();
+        ctx.fill();
+        if (bid === 'temple') {
+          ctx.fillStyle = '#d9534f';
+          ctx.fillRect(wx + 7, wy + 3, 6, 5);
+          ctx.fillStyle = '#5bc0de';
+          ctx.fillRect(wx + 7, wy + 10, 6, 5);
+        }
+      } else if (bid === 'bank') {
+        // Iron-barred treasury vault windows
+        ctx.fillStyle = winFrame;
+        ctx.fillRect(wx - 2, wy - 2, 24, 20);
+        ctx.fillStyle = winGlow;
+        ctx.fillRect(wx, wy, 20, 16);
+        ctx.fillStyle = '#2c3340';
+        for (let bar = 4; bar < 20; bar += 5) ctx.fillRect(wx + bar, wy, 2, 16);
+      } else if (bid === 'blacksmith' && i === 0) {
+        // Glowing open forge hearth on left smithy bay!
+        const forgePulse = 0.78 + 0.22 * Math.sin(now * 0.012 + plot.x);
+        ctx.fillStyle = '#211c1a';
+        ctx.beginPath();
+        ctx.arc(wx + 10, wy + 10, 12, Math.PI, 0);
+        ctx.lineTo(wx + 22, wy + 24);
+        ctx.lineTo(wx - 2, wy + 24);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = `rgba(255, 118, 36, ${forgePulse.toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(wx + 10, wy + 12, 9, Math.PI, 0);
+        ctx.lineTo(wx + 19, wy + 22);
+        ctx.lineTo(wx + 1, wy + 22);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = '#fff0a8';
+        ctx.fillRect(wx + 6, wy + 14, 8, 6);
+        lightPoints.push({ x: wx + 10, y: wy + 16, r: 90 * flicker, rgb: '255, 130, 48' });
+      } else if (bid === 'apothecary') {
+        // Herbalist conservatory bay window with colorful glowing potion vials!
+        ctx.fillStyle = winFrame;
+        ctx.fillRect(wx - 2, wy - 2, 24, 22);
+        ctx.fillStyle = '#1b2b27';
+        ctx.fillRect(wx, wy, 20, 18);
+        // Tiny glowing red, green, blue potion bottles on the sill
+        ctx.fillStyle = '#ff5e78';
+        ctx.fillRect(wx + 2, wy + 9, 4, 7);
+        ctx.fillStyle = '#6cf08b';
+        ctx.fillRect(wx + 8, wy + 7, 4, 9);
+        ctx.fillStyle = '#69d4ff';
+        ctx.fillRect(wx + 14, wy + 10, 4, 6);
+      } else {
+        ctx.fillStyle = winFrame;
+        ctx.fillRect(wx - 2, wy - 2, 24, 22);
+        ctx.fillStyle = winGlow;
+        ctx.fillRect(wx, wy, 20, 18);
+        ctx.fillStyle = winFrame;
+        ctx.fillRect(wx + 9, wy, 2, 18);
+        ctx.fillRect(wx, wy + 8, 20, 2);
+        if (bid === 'house' || bid.startsWith('cottage')) {
+          // Flowerbox beneath cottage/house windows
+          ctx.fillStyle = '#5c3c22';
+          ctx.fillRect(wx - 2, wy + 19, 24, 4);
+          ctx.fillStyle = '#4e9144';
+          ctx.fillRect(wx, wy + 17, 20, 3);
+          ctx.fillStyle = '#ff7b8a';
+          ctx.fillRect(wx + 3, wy + 16, 3, 3);
+          ctx.fillStyle = '#ffd859';
+          ctx.fillRect(wx + 13, wy + 16, 3, 3);
+        }
+      }
+      if (warmWindows && bid !== 'watch') {
         lightPoints.push({
           x: wx + 10,
           y: wy + 10,
           r: 72 * flicker,
-          rgb: '255, 184, 82',
+          rgb: bid === 'apothecary' ? '120, 235, 165' : bid === 'emporium' ? '130, 210, 255' : '255, 184, 82',
         });
       }
     }
@@ -1448,17 +1846,50 @@ export class TownRenderer {
     ctx.lineWidth = 1;
     ctx.strokeRect(dSx + 8, dSy + 2, TILE_PX - 16, 12);
 
-    // Recessed Front Door right above (doorX, doorY)
-    const doorW = 28;
+    // Recessed Front Door right above (doorX, doorY) — tailored per archetype!
+    const doorW = bid === 'stables' ? 38 : bid === 'bank' || bid === 'temple' || bid === 'watch' ? 32 : 28;
     const doorH = Math.min(wallH - 6, 40);
     const doorDrawX = Math.max(sx + 8, Math.min(sx + pw - doorW - 8, doorCenterX - doorW / 2));
     const doorDrawY = sy + ph - doorH - 2;
     ctx.fillStyle = '#241710';
     ctx.fillRect(doorDrawX - 3, doorDrawY - 3, doorW + 6, doorH + 5);
-    ctx.fillStyle = '#5c381f';
+    ctx.fillStyle = bid === 'bank' ? '#4a5568' : bid === 'watch' ? '#3d4554' : '#5c381f';
     ctx.fillRect(doorDrawX, doorDrawY, doorW, doorH);
-    ctx.fillStyle = '#ffd859';
-    ctx.fillRect(doorDrawX + doorW - 7, doorDrawY + Math.round(doorH * 0.55), 4, 4);
+    if (bid === 'stables') {
+      // Wide X-braced double barn doors
+      ctx.strokeStyle = '#331d0e';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(doorDrawX + doorW / 2, doorDrawY);
+      ctx.lineTo(doorDrawX + doorW / 2, doorDrawY + doorH);
+      ctx.moveTo(doorDrawX, doorDrawY);
+      ctx.lineTo(doorDrawX + doorW / 2, doorDrawY + doorH);
+      ctx.moveTo(doorDrawX + doorW / 2, doorDrawY);
+      ctx.lineTo(doorDrawX + doorW, doorDrawY + doorH);
+      ctx.stroke();
+    } else if (bid === 'bank' || bid === 'temple' || bid === 'watch') {
+      // Double doors with central seam + brass/iron studs
+      ctx.fillStyle = '#1b1d24';
+      ctx.fillRect(doorDrawX + doorW / 2 - 1, doorDrawY, 2, doorH);
+      ctx.fillStyle = '#ffd859';
+      ctx.fillRect(doorDrawX + doorW / 2 - 5, doorDrawY + Math.round(doorH * 0.52), 3, 4);
+      ctx.fillRect(doorDrawX + doorW / 2 + 2, doorDrawY + Math.round(doorH * 0.52), 3, 4);
+    } else {
+      ctx.fillStyle = '#ffd859';
+      ctx.fillRect(doorDrawX + doorW - 7, doorDrawY + Math.round(doorH * 0.55), 4, 4);
+    }
+
+    // Bank classical fluted columns flanking the entrance!
+    if (bid === 'bank') {
+      ctx.fillStyle = '#d9d3c3';
+      ctx.strokeStyle = '#6c685e';
+      ctx.lineWidth = 1;
+      for (const colX of [sx + 8, doorDrawX - 9, doorDrawX + doorW + 3, sx + pw - 14]) {
+        if (colX < sx + 4 || colX + 6 > sx + pw - 4) continue;
+        ctx.fillRect(colX, wallY + 4, 6, wallH - 8);
+        ctx.strokeRect(colX, wallY + 4, 6, wallH - 8);
+      }
+    }
 
     if (warmWindows) {
       lightPoints.push({
@@ -1469,26 +1900,323 @@ export class TownRenderer {
       });
     }
 
-    // Pitched Roof
-    ctx.fillStyle = plot.roofColor;
-    ctx.fillRect(sx - 2, sy + 2, pw + 4, roofH + 2);
-    // Roof ridge & highlight band
-    ctx.fillStyle = plot.roofHighlight;
-    ctx.fillRect(sx + 2, sy + 6, pw - 4, 10);
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.22)';
-    for (let ry = sy + 22; ry < sy + roofH; ry += 12) {
-      ctx.fillRect(sx, ry, pw, 2);
+    // ---- BESPOKE ROOFLINE & UPPER ARCHITECTURE ----
+    if (bid === 'watch') {
+      // Crenellated flat stone battlement keep + corner watch turret!
+      ctx.fillStyle = '#475266';
+      ctx.fillRect(sx - 2, sy + 6, pw + 4, roofH - 2);
+      ctx.fillStyle = '#5c687d';
+      ctx.fillRect(sx + 4, sy + 12, pw - 8, roofH - 12);
+      // Battlement merlons along north & south parapet
+      ctx.fillStyle = '#6f7c94';
+      for (let mx = sx - 2; mx < sx + pw - 4; mx += 16) {
+        ctx.fillRect(mx, sy + 1, 10, 8);
+        ctx.fillRect(mx, sy + roofH - 2, 10, 7);
+      }
+      ctx.strokeStyle = '#141923';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(sx - 2, sy + 6, pw + 4, roofH - 2);
+      // Raised corner turret + fluttering heraldic pennant
+      const turW = 30;
+      ctx.fillStyle = '#5d6980';
+      ctx.fillRect(sx + pw - turW - 4, sy - 14, turW, 24);
+      ctx.strokeRect(sx + pw - turW - 4, sy - 14, turW, 24);
+      ctx.fillStyle = '#7b88a1';
+      for (let tx = sx + pw - turW - 4; tx < sx + pw - 6; tx += 10) {
+        ctx.fillRect(tx, sy - 18, 6, 5);
+      }
+      const pWave = Math.sin(now * 0.007 + plot.x) * 2;
+      ctx.fillStyle = '#241b16';
+      ctx.fillRect(sx + pw - turW / 2 - 5, sy - 32, 2, 18);
+      ctx.fillStyle = '#d43f3a';
+      ctx.beginPath();
+      ctx.moveTo(sx + pw - turW / 2 - 3, sy - 31);
+      ctx.lineTo(sx + pw - turW / 2 + 13, sy - 27 + pWave);
+      ctx.lineTo(sx + pw - turW / 2 - 3, sy - 22);
+      ctx.closePath();
+      ctx.fill();
+    } else if (bid === 'bank') {
+      // Classical sloped stone roof + grand triangular marble pediment & gold medallion!
+      ctx.fillStyle = plot.roofColor;
+      ctx.fillRect(sx - 2, sy + 4, pw + 4, roofH);
+      ctx.strokeStyle = '#141923';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(sx - 2, sy + 4, pw + 4, roofH);
+      // Classical pediment centered on front facade
+      ctx.fillStyle = '#d4cebe';
+      ctx.beginPath();
+      ctx.moveTo(sx + 6, wallY + 4);
+      ctx.lineTo(sx + pw / 2, sy + 8);
+      ctx.lineTo(sx + pw - 6, wallY + 4);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#363f4f';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      // Gleaming golden coin/vault emblem in pediment
+      ctx.fillStyle = '#ffd859';
+      ctx.beginPath();
+      ctx.arc(sx + pw / 2, sy + Math.round(roofH * 0.68), 8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#7a5912';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    } else if (bid === 'emporium') {
+      // Ornate manor roof + faceted arcane observatory dome with brass ribs & spire!
+      ctx.fillStyle = plot.roofColor;
+      ctx.fillRect(sx - 2, sy + 4, pw + 4, roofH);
+      ctx.strokeStyle = '#141923';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(sx - 2, sy + 4, pw + 4, roofH);
+      const dCx = sx + pw / 2;
+      const dCy = sy + Math.round(roofH * 0.62);
+      const dR = Math.min(pw * 0.3, 30);
+      const domeGrad = ctx.createRadialGradient(dCx - dR * 0.3, dCy - dR * 0.35, 3, dCx, dCy, dR);
+      domeGrad.addColorStop(0, '#7ce6ff');
+      domeGrad.addColorStop(0.55, '#3b7ea3');
+      domeGrad.addColorStop(1, '#1c3852');
+      ctx.fillStyle = domeGrad;
+      ctx.beginPath();
+      ctx.arc(dCx, dCy, dR, Math.PI, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#ffd859';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(dCx, dCy - dR);
+      ctx.lineTo(dCx, dCy - dR - 10);
+      ctx.stroke();
+      ctx.fillStyle = '#ffd859';
+      ctx.beginPath();
+      ctx.arc(dCx, dCy - dR - 10, 3, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      // Classic pitched roof base
+      ctx.fillStyle = plot.roofColor;
+      ctx.fillRect(sx - 2, sy + 2, pw + 4, roofH + 2);
+      ctx.fillStyle = plot.roofHighlight;
+      ctx.fillRect(sx + 2, sy + 6, pw - 4, 10);
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.22)';
+      for (let ry = sy + 22; ry < sy + roofH; ry += 12) {
+        ctx.fillRect(sx, ry, pw, 2);
+      }
+      ctx.strokeStyle = '#141923';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(sx - 2, sy + 2, pw + 4, roofH + 2);
     }
-    ctx.strokeStyle = '#141923';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(sx - 2, sy + 2, pw + 4, roofH + 2);
 
     // Crisp Winter snow cap & frosted eaves on rooftops!
     if (isWinter) {
-      ctx.fillStyle = 'rgba(232, 242, 255, 0.56)';
-      ctx.fillRect(sx, sy + 3, pw, Math.round(roofH * 0.45));
+      ctx.fillStyle = 'rgba(232, 242, 255, 0.52)';
+      ctx.fillRect(sx, sy + 3, pw, Math.round(roofH * 0.42));
       ctx.fillStyle = 'rgba(244, 250, 255, 0.85)';
       ctx.fillRect(sx - 1, sy + roofH - 3, pw + 2, 5);
+    }
+
+    // ---- ICONIC PER-BUILDING ROOFTOP & FACADE SIGNATURES ----
+    if (bid === 'temple') {
+      // Tall central belfry steeple + glowing rose window + golden sunburst/cross!
+      const stW = 32;
+      const stX = sx + pw / 2 - stW / 2;
+      const stY = sy - 16;
+      ctx.fillStyle = '#7c889e';
+      ctx.fillRect(stX, stY + 14, stW, 24);
+      ctx.strokeStyle = '#141923';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(stX, stY + 14, stW, 24);
+      // Steeple spire
+      ctx.fillStyle = plot.roofHighlight;
+      ctx.beginPath();
+      ctx.moveTo(stX - 4, stY + 15);
+      ctx.lineTo(sx + pw / 2, stY - 12);
+      ctx.lineTo(stX + stW + 4, stY + 15);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      // Golden sunburst / cross finial
+      ctx.fillStyle = '#ffd859';
+      ctx.fillRect(sx + pw / 2 - 2, stY - 24, 4, 14);
+      ctx.fillRect(sx + pw / 2 - 6, stY - 20, 12, 3);
+      // Stained-glass rose window in belfry
+      ctx.fillStyle = warmWindows ? '#ffe27a' : '#8ed6ff';
+      ctx.beginPath();
+      ctx.arc(sx + pw / 2, stY + 26, 6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#241a14';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    } else if (bid === 'blacksmith') {
+      // Tall stone forge chimney + rising forge smoke + hanging anvil sign!
+      const chX = sx + 14;
+      const chY = sy - 10;
+      ctx.fillStyle = '#4b4644';
+      ctx.fillRect(chX, chY, 14, 24);
+      ctx.strokeStyle = '#141923';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(chX, chY, 14, 24);
+      drawSmokePuffs(chX + 7, chY, plot.x + 1, '195, 198, 208');
+      // Hanging iron anvil sign beside the door
+      const signX = Math.min(sx + pw - 20, doorDrawX + doorW + 6);
+      ctx.fillStyle = '#241a14';
+      ctx.fillRect(signX, wallY + 4, 14, 2);
+      ctx.fillStyle = '#333b48';
+      ctx.fillRect(signX + 2, wallY + 8, 10, 4);
+      ctx.fillRect(signX + 4, wallY + 12, 6, 4);
+      ctx.fillRect(signX + 1, wallY + 15, 12, 3);
+    } else if (bid === 'bakery') {
+      // Rounded domed brick bread oven annex + cozy steam chimney + striped awning!
+      const chX = sx + pw - 26;
+      const chY = sy - 6;
+      ctx.fillStyle = '#8a4a32';
+      ctx.fillRect(chX, chY, 12, 18);
+      ctx.strokeStyle = '#141923';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(chX, chY, 12, 18);
+      drawSmokePuffs(chX + 6, chY, plot.x + 3, '240, 232, 220');
+      // Striped warm-ochre shop awning across eaves
+      for (let ax = sx + 4; ax < sx + pw - 8; ax += 12) {
+        ctx.fillStyle = ((ax - sx) / 12) % 2 === 0 ? '#d98a3b' : '#f4e8cf';
+        ctx.fillRect(ax, wallY + 1, 12, 8);
+      }
+      // Glowing bread oven dome tucked on right side
+      ctx.fillStyle = '#965136';
+      ctx.beginPath();
+      ctx.arc(sx + pw - 14, sy + ph - 10, 11, Math.PI, 0);
+      ctx.fill();
+      ctx.fillStyle = '#ffb84d';
+      ctx.beginPath();
+      ctx.arc(sx + pw - 14, sy + ph - 10, 5, Math.PI, 0);
+      ctx.fill();
+    } else if (bid === 'tavern') {
+      // Hearth chimney puffing smoke + gently swaying hanging ale-mug signboard + oak barrels!
+      const chX = sx + 16;
+      const chY = sy - 8;
+      ctx.fillStyle = '#5e5a57';
+      ctx.fillRect(chX, chY, 12, 20);
+      ctx.strokeStyle = '#141923';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(chX, chY, 12, 20);
+      drawSmokePuffs(chX + 6, chY, plot.x + 5, '225, 228, 238');
+      // Swaying hanging signboard beside entrance
+      const sway = Math.sin(now * 0.004 + plot.x) * 1.5;
+      const sgX = Math.min(sx + pw - 22, doorDrawX + doorW + 5);
+      ctx.fillStyle = '#241a14';
+      ctx.fillRect(sgX - 2, wallY + 4, 18, 2);
+      ctx.fillStyle = '#734a26';
+      ctx.fillRect(sgX + sway, wallY + 7, 14, 13);
+      ctx.strokeStyle = '#ffd859';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(sgX + sway, wallY + 7, 14, 13);
+      // Golden ale mug icon on sign
+      ctx.fillStyle = '#ffd859';
+      ctx.fillRect(sgX + 4 + sway, wallY + 10, 6, 7);
+      ctx.fillStyle = '#fff9e6';
+      ctx.fillRect(sgX + 3 + sway, wallY + 9, 8, 2);
+    } else if (bid === 'stables') {
+      // Hayloft dormer with golden straw + wooden corral hitching rail out front!
+      const hlX = sx + pw / 2 - 14;
+      const hlY = sy + Math.round(roofH * 0.36);
+      ctx.fillStyle = '#241710';
+      ctx.fillRect(hlX, hlY, 28, 18);
+      ctx.fillStyle = '#e5bc4f';
+      ctx.fillRect(hlX + 3, hlY + 7, 22, 9);
+      ctx.fillStyle = '#c49831';
+      ctx.fillRect(hlX + 6, hlY + 11, 16, 4);
+      // Wooden hitching rail along lower-left wall
+      ctx.fillStyle = '#6e4726';
+      ctx.fillRect(sx + 6, sy + ph - 12, Math.max(20, doorDrawX - sx - 12), 3);
+      ctx.fillRect(sx + 8, sy + ph - 15, 3, 12);
+      ctx.fillRect(Math.max(sx + 20, doorDrawX - 10), sy + ph - 15, 3, 12);
+    } else if (bid === 'market_hall') {
+      // Striped merchant awnings + central bell cupola!
+      for (let ax = sx + 4; ax < sx + pw - 8; ax += 14) {
+        ctx.fillStyle = ((ax - sx) / 14) % 2 === 0 ? '#c93c3c' : '#f7edd4';
+        ctx.fillRect(ax, wallY + 1, 14, 10);
+      }
+      // Peaked central roof cupola with brass market bell
+      const cX = sx + pw / 2;
+      ctx.fillStyle = '#5e4328';
+      ctx.fillRect(cX - 12, sy - 6, 24, 14);
+      ctx.fillStyle = '#ffd859';
+      ctx.beginPath();
+      ctx.arc(cX, sy + 2, 4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = plot.roofHighlight;
+      ctx.beginPath();
+      ctx.moveTo(cX - 16, sy - 5);
+      ctx.lineTo(cX, sy - 18);
+      ctx.lineTo(cX + 16, sy - 5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#141923';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    } else if (bid === 'outfitter') {
+      // Frontier green-and-cream canvas awning + supply crates out front
+      for (let ax = sx + 4; ax < sx + pw - 8; ax += 12) {
+        ctx.fillStyle = ((ax - sx) / 12) % 2 === 0 ? '#3b6b45' : '#e6dec5';
+        ctx.fillRect(ax, wallY + 1, 12, 8);
+      }
+      ctx.fillStyle = '#8c6137';
+      ctx.fillRect(sx + 8, sy + ph - 13, 12, 10);
+      ctx.strokeStyle = '#3d2817';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(sx + 8, sy + ph - 13, 12, 10);
+    } else if (bid === 'apothecary') {
+      // Hanging herb bundles under the eaves
+      for (let hx = sx + 10; hx < sx + pw - 10; hx += 18) {
+        ctx.fillStyle = '#477d42';
+        ctx.fillRect(hx, wallY + 3, 5, 7);
+        ctx.fillStyle = '#c475cf';
+        ctx.fillRect(hx + 1, wallY + 8, 3, 3);
+      }
+    } else if (bid === 'carpenter') {
+      // Stacked timber logs beside entrance
+      for (let ly = 0; ly < 2; ly++) {
+        for (let lx = 0; lx < 3; lx++) {
+          ctx.fillStyle = '#9c6b3b';
+          ctx.beginPath();
+          ctx.arc(sx + 12 + lx * 7 + ly * 3, sy + ph - 6 - ly * 5, 3.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#d4aa74';
+          ctx.beginPath();
+          ctx.arc(sx + 12 + lx * 7 + ly * 3, sy + ph - 6 - ly * 5, 1.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    } else if (bid === 'mason') {
+      // Wooden crane hoist boom + stacked cut ashlar stone blocks
+      ctx.strokeStyle = '#6e4726';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(sx + pw - 14, sy + 14);
+      ctx.lineTo(sx + pw + 8, sy - 6);
+      ctx.stroke();
+      ctx.strokeStyle = '#c9b48a';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(sx + pw + 6, sy - 4);
+      ctx.lineTo(sx + pw + 6, sy + 14);
+      ctx.stroke();
+      ctx.fillStyle = '#8b95a8';
+      ctx.fillRect(sx + pw + 1, sy + 12, 10, 8);
+      ctx.fillRect(sx + 8, sy + ph - 12, 14, 9);
+      ctx.strokeStyle = '#363f4f';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(sx + 8, sy + ph - 12, 14, 9);
+    } else if (bid === 'house' || bid.startsWith('cottage')) {
+      // Cozy hearth chimney puffing light smoke
+      const chX = sx + pw - 22;
+      const chY = sy - 5;
+      ctx.fillStyle = '#6e5246';
+      ctx.fillRect(chX, chY, 10, 16);
+      ctx.strokeStyle = '#141923';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(chX, chY, 10, 16);
+      if (bid === 'house') {
+        drawSmokePuffs(chX + 5, chY, plot.x + 7, '228, 234, 245');
+      }
     }
 
     // Upgrade Banner / Trim for Lv 2+ buildings!
@@ -1932,8 +2660,22 @@ export class TownRenderer {
       }
       for (const b of layout.buildings) {
         const bs = town.buildings[b.buildingId];
-        mctx.fillStyle = bs && bs.level > 0 ? '#ffd859' : 'rgba(180, 152, 92, 0.45)';
-        mctx.fillRect(b.x * scale, b.y * scale, Math.max(2, b.w * scale), Math.max(2, b.h * scale));
+        mctx.fillStyle =
+          bs && bs.level > 0
+            ? b.buildingId === 'mage_tower'
+              ? '#b784ff'
+              : b.buildingId === 'graveyard'
+                ? '#7e8fa6'
+                : '#ffd859'
+            : 'rgba(180, 152, 92, 0.45)';
+        if (b.buildingId === 'mage_tower') {
+          const r = Math.max(2, Math.min(b.w, b.h) * scale * 0.45);
+          mctx.beginPath();
+          mctx.arc((b.x + b.w / 2) * scale, (b.y + b.h / 2) * scale, r, 0, Math.PI * 2);
+          mctx.fill();
+        } else {
+          mctx.fillRect(b.x * scale, b.y * scale, Math.max(2, b.w * scale), Math.max(2, b.h * scale));
+        }
       }
       for (const g of layout.gateTiles) {
         mctx.fillStyle = '#ffd859';
@@ -2713,15 +3455,18 @@ export class TownRenderer {
     ctx: CanvasRenderingContext2D,
     controller: GameController,
     town: TownState,
-    bid: BuildingId,
+    bid: BuildingId | null,
     now: number,
     viewW: number,
     viewH: number,
     hoverPos: { x: number; y: number } | null
   ): void {
-    const layout = getBuildingInterior(bid, town.id);
-    const bState = town.buildings[bid];
-    const sceneKey = `${town.id}:${bid}`;
+    const inStronghold = !bid && controller.isInsideStronghold();
+    const sh = inStronghold ? controller.state.world.stronghold : undefined;
+    const layout = bid ? getBuildingInterior(bid, town.id) : controller.getActiveInteriorLayout();
+    if (!layout) return;
+    const bState = bid ? town.buildings[bid] : undefined;
+    const sceneKey = inStronghold ? `stronghold:${sh?.tier ?? 1}` : `${town.id}:${bid}`;
     this.updateInteriorCamera(sceneKey, layout, controller, viewW, viewH);
 
     if (
@@ -2747,7 +3492,7 @@ export class TownRenderer {
 
     // 1. Interior Floor, Carpet, Counters & 2.5D Walls (Timber walls convert to dressed stone at Stone Tier!)
     const interiorWallStyle =
-      controller.isBuildingStoneConverted(bid, bState?.level ?? 1) && layout.wallStyle === 'timber'
+      bid && controller.isBuildingStoneConverted(bid, bState?.level ?? 1) && layout.wallStyle === 'timber'
         ? 'stone'
         : layout.wallStyle;
     for (let y = 0; y < layout.height; y++) {
@@ -2850,16 +3595,20 @@ export class TownRenderer {
       const esx = mid.x * TILE_PX - camX + TILE_PX / 2;
       const esy = mid.y * TILE_PX - camY + TILE_PX - 8;
       const hovered = hoverTile ? isInteriorExitTile(layout, hoverTile.x, hoverTile.y) : false;
-      this.drawLabelPill(ctx, esx, esy, `▼ EXIT TO ${town.name.toUpperCase()}`, hovered);
+      const exitLabel = controller.isStrongholdReturningToOverworld()
+        ? '▼ EXIT TO WORLD MAP'
+        : `▼ EXIT TO ${town.name.toUpperCase()}`;
+      this.drawLabelPill(ctx, esx, esy, exitLabel, hovered);
     }
 
     // 2. Interior Furniture & Decorative Props
+    const propTier = inStronghold ? (sh?.tier ?? 1) : (bState?.level ?? 1);
     for (const prop of layout.props) {
-      this.drawInteriorProp(ctx, prop, camX, camY, now, bState?.level ?? 1, lightPoints, flicker);
+      this.drawInteriorProp(ctx, prop, camX, camY, now, propTier, lightPoints, flicker);
     }
 
     // 3. Interactive Activity Stations (Standing Pads + Floating Labels + Generic Keepers)
-    const placedNpcs = controller.getPlacedInteriorNpcs(bid);
+    const placedNpcs = bid ? controller.getPlacedInteriorNpcs(bid) : [];
     for (const st of layout.stations) {
       const active = controller.activeInteriorStationId === st.id;
       const hovered =
@@ -3137,6 +3886,64 @@ export class TownRenderer {
       }
     }
 
+    // 6c. Stronghold Sworn Garrison Men-at-Arms & Chamber Plaques!
+    if (inStronghold && sh) {
+      const guards = getStrongholdVisualGuards(sh);
+      for (let gi = 0; gi < guards.length; gi++) {
+        const g = guards[gi];
+        const sx = g.x * TILE_PX - camX;
+        const sy = g.y * TILE_PX - camY;
+        const gBob = Math.floor((now + gi * 190) / 520) % 2 === 0 ? 0 : -1;
+        const hovered = hoverTile?.x === g.x && hoverTile?.y === g.y;
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
+        ctx.beginPath();
+        ctx.ellipse(sx + TILE_PX / 2, sy + TILE_PX - 6, 12, 4.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.drawImage(
+          atlas.canvases.fighter,
+          0,
+          0,
+          16,
+          16,
+          sx + 4,
+          sy + 2 + gBob,
+          TILE_PX - 8,
+          TILE_PX - 8
+        );
+        if (hovered) {
+          this.drawLabelPill(
+            ctx,
+            sx + TILE_PX / 2,
+            sy - 4,
+            `${g.label} (${sh.garrisonCount} Sworn Garrison)`,
+            true,
+            '#ffd859'
+          );
+        }
+      }
+
+      // Subtle architectural room markers for the 7 Class Wings & Trophy Hall
+      const wings = sh.wings ?? {};
+      const roomTags: Array<{ x: number; y: number; text: string; built: boolean }> = [
+        { x: 3.5, y: 0.5, text: (wings.dwarf ?? 0) > 0 ? `MITHRIL FORGE LV${wings.dwarf}` : 'NW: DWARF WING', built: (wings.dwarf ?? 0) > 0 },
+        { x: 12, y: 0.5, text: `TROPHY HALL (${sh.trophies.length})`, built: sh.trophies.length > 0 },
+        { x: 20.5, y: 0.5, text: (wings['magic-user'] ?? 0) > 0 ? `ARCANE SPIRE LV${wings['magic-user']}` : 'NE: MAGE WING', built: (wings['magic-user'] ?? 0) > 0 },
+        { x: 3.5, y: 6.5, text: (wings.fighter ?? 0) > 0 ? `WAR BARRACKS LV${wings.fighter}` : 'W: FIGHTER WING', built: (wings.fighter ?? 0) > 0 },
+        { x: 20.5, y: 6.5, text: (wings.cleric ?? 0) > 0 ? `ABBEY LV${wings.cleric}` : 'E: CLERIC WING', built: (wings.cleric ?? 0) > 0 },
+        { x: 3.5, y: 11.5, text: (wings.thief ?? 0) > 0 ? `SHADOW GUILD LV${wings.thief}` : 'SW: THIEF WING', built: (wings.thief ?? 0) > 0 },
+        { x: 20.5, y: 11.5, text: (wings.halfling ?? 0) > 0 ? `SHIRE CELLAR LV${wings.halfling}` : 'SE: HALFLING WING', built: (wings.halfling ?? 0) > 0 },
+      ];
+      ctx.font = 'bold 9px monospace';
+      ctx.textAlign = 'center';
+      for (const rt of roomTags) {
+        const rx = rt.x * TILE_PX - camX + TILE_PX / 2;
+        const ry = rt.y * TILE_PX - camY + 12;
+        ctx.fillStyle = rt.built ? '#ffe28a' : 'rgba(170, 188, 214, 0.55)';
+        ctx.fillText(rt.text, rx, ry);
+      }
+      ctx.textAlign = 'start';
+    }
+
     // 7. Walkable Party Heroes Inside Building (Leader in front; hirelings stay in Tavern!)
     const living = controller.getTownWalkingParty();
     for (let i = living.length - 1; i >= 0; i--) {
@@ -3184,7 +3991,9 @@ export class TownRenderer {
     this.renderInteriorLighting(ctx, viewW, viewH, lightPoints);
 
     // 9. Top-Left Building Title Plaque
-    const title = `${bState?.name ?? bid.toUpperCase()} — ${town.name}`;
+    const title = inStronghold && sh
+      ? `🏰 ${sh.name} — ${(STRONGHOLD_TIERS[sh.tier as StrongholdTier] ?? STRONGHOLD_TIERS[1]).name} (Tier ${sh.tier}/4)`
+      : `${bState?.name ?? (bid ?? 'HALL').toUpperCase()} — ${town.name}`;
     ctx.font = 'bold 13px monospace';
     const tw = ctx.measureText(title).width + 24;
     ctx.fillStyle = 'rgba(10, 14, 22, 0.86)';
@@ -3494,7 +4303,7 @@ export class TownRenderer {
     }
 
     if (hoverTile) {
-      const placed = controller.getPlacedInteriorNpcs(layout.buildingId);
+      const placed = controller.isInsideStronghold() ? [] : controller.getPlacedInteriorNpcs(layout.buildingId);
       const npc = placed.find((pn) => pn.x === hoverTile.x && pn.y === hoverTile.y);
       if (npc) {
         text = `${isTouch ? 'Tap' : 'Click'} to Talk: ${npc.npc.name} — ${npc.npc.title}`;
@@ -3504,6 +4313,11 @@ export class TownRenderer {
         const st = findInteriorStationAt(layout, hoverTile.x, hoverTile.y);
         if (st) {
           text = `${isTouch ? 'Tap' : 'Click'} to Use: ${st.label}`;
+        } else {
+          const hoveredProp = layout.props.find((p) => p.x === hoverTile.x && p.y === hoverTile.y && p.label);
+          if (hoveredProp?.label) {
+            text = hoveredProp.label;
+          }
         }
       }
     }

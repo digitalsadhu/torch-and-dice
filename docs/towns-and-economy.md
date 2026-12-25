@@ -52,7 +52,7 @@ Each workshop handles **1 active construction project at a time** per town (comp
 | `blacksmith` | 3 | 300 (2d) · 650 (3d) · 1400 (4d) | Lv 1: Shield Forge (`5/4/3 GP`), Silver-Plate (`90/70/55 GP`), 2 Trophy weapons. Lv 2: Re-temper Magic Shield (`180/140 GP`), Masterwork +1 Weapon (`220/170 GP`), 2 Trophy items. Lv 3: Masterwork +1 Armor (`350 GP`), Wyrmscale Plate +2. |
 | `bakery` | 3 | 220 (2d) · 480 (2d) · 950 (3d) | Lv 1: 4× Hearty Rations (`4 GP`), 3× Waterproof Pitch (`6 GP`). Lv 2: Campfire Ale (`8 GP`), `-15%` bakery prices. Lv 3: `-25%` prices + `+1` free Hearty Ration on town/home rest. |
 | `cottage_1..4` | 3 | 140 (1d) · 320 (2d) · 720 (3d) | Population `+10 / +20 / +38` each; Weekly Rent `+4 / +10 / +22 GP` every 7 days. |
-| `stables` | 3 | 260 (2d) · 580 (2d) · 1200 (3d) | Lv 1: Pack Mule (`75/65/55 GP`), Mule Cart (`150 GP`). Lv 2: Ironbound Wagon (`600 GP`), `-45%` highway encounters, `0%` road ambush. Lv 3: **Express Stagecoach** (`15 GP`, 0-day fast travel). |
+| `stables` | 3 | 260 (2d) · 580 (2d) · 1200 (3d) | Lv 1: Pack Mule (`75/65/55 GP`), Mule Cart (`150 GP`, `8,000 cn`). Lv 2: Ironbound Wagon (`1,500 GP`, `25,000 cn`), `-45%` highway encounters, `0%` road ambush. Lv 3: **Express Stagecoach** (`15 GP`, 0-day fast travel). |
 | `mage_tower` | 3 | 420 (3d) · 900 (3d) · 1950 (4d) | Learn regional archive spells (`60/150/320 GP`), buy scrolls (`35/85/190 GP`), **free** scroll/spellbook copying. Lv 2: Halves Chapel Identify cost. Lv 3: **Arcane Waygate** (`25 GP`, 0-day teleport). |
 | `market_hall` | 3 | 340 (2d) · 760 (3d) · 1650 (4d) | Loot sell bonus `+15% / +25% / +35%`; Weekly Tariffs `+15 / +35 / +75 GP`; stocks exotic potions & Silvered Dagger. |
 | `walls` | 3 | 380 (2d) · 880 (2d) · 1850 (4d) | Threat gain mult `0.65 / 0.50 / 0.30`; Pop `+12/+24/+42`; Lv 1+ cancels night road ambush penalty; Lv 3 Gatehouse Blessing (`+1` Hireling Morale on delve). |
@@ -80,7 +80,7 @@ Each workshop handles **1 active construction project at a time** per town (comp
 
 - **Overnight Rest (`restInTown`)**: Full HP for active party & `houseRoster`, cures Poison/Disease & status timers, restores memorized spells, refreshes tavern recruits, and creates a Safe-Town Backup.
 - **Rumors (`buyTavernRumor`, 10 GP, 1/day/town)**: Pulls real Floor 1 intel & module hints (up to 6 stored/town) + **`30%` chance** to grant the next Treasure Map.
-- **Carousing (`carouseInTown`, 1/day)**: `modest` (`100 GP`, `60 + 2d25` XP/hero) or `grand` (`300 GP`, `220 + 4d40` XP/hero), advances time to `night`, rolls a **1d8 OSR Carousing Table** (free oil/torches/potion, tavern brawl `-1 HP/+35 XP`, high-tier recruits, undiscovered dungeon reveal, 45% GP refund, or `+1` hireling morale).
+- **Carousing, Banquets & Grand Tournaments (`carouseInTown`, 1/day)**: Five escalating OSR gold-for-XP tiers (`CAROUSE_TIERS` in `src/core/strongholdData.ts`): `modest` (`100 GP`, `+60–110 XP`), `grand` (`300 GP`, `+220–380 XP`), `baronial` (`2,500 GP`, Lv 4+, `+1,600–2,400 XP` + Crown/Merchant Rep + Confidence), `tournament` (`12,000 GP`, Lv 6+, `+6,500–9,500 XP` + Chronicle), and `jubilee` (`40,000 GP`, Lv 8+, `+20,000–28,000 XP` + Realm Rep + Confidence), advancing time to `night` and rolling the **1d8 OSR Carousing Table** (boosted by Halfling Shire Wing & active Festivals).
 - **Dragon's Bones Dice (`3 hands/day/town`)**: House rolls secret target `2d6 + 5` (7–17). Player pushes luck rolling `2d6`: `1+1` or `7` busts (Thief/Halfling grants **1 Lucky Reroll/hand**); `6+6` adds `+18` and upgrades payout `2× → 3×`. Hold `>= target` wins `2×`/`3×` wager (wagers `>= 50 GP` have a `35%` chance for a free Potion of Healing).
 
 ---
@@ -121,13 +121,30 @@ Each workshop handles **1 active construction project at a time** per town (comp
 
 ---
 
-## Stronghold Domain & Trophy Hall
+## Stronghold Domain, Class Wings, Enchanting & Trophy Hall
 
-- **Eligibility (`isStrongholdEligible`)**: Any living hero reaches **Level 5** (BECMI Name-Level) OR Castle Caldwell (`castle_caldwell`) is pacified.
-- **Claiming & Upgrading**:
-  - **Tier 1 (Keep)**: `400 GP` (*Caldwell Keep* if B9 cleared) or `800 GP` (*Borderland Bastion*) — 3 starting Guards (max 6), `80 GP/wk` base tax.
-  - **Tier 2 (Baronial Castle, `1,500 GP`)**: Max 12 Guards, `180 GP/wk` base tax.
-  - **Tier 3 (Grand Borderland Citadel, `3,000 GP`)**: Max 20 Guards, `340 GP/wk` base tax.
-- **Garrison (`30 GP`/guard)**: Weekly tax = `baseTax + floor(guards / 2) * 12` GP. Daily passive threat dampening = `-floor(guards / 2) * 0.5%` across all active dungeons (`guards >= 2`).
-- **Stronghold Patrol (`dispatchStrongholdPatrol`, 3-day cooldown, `>= 3` guards)**: Cuts all active dungeons' Threat by `10 + min(10, guards)%`; at `>= 5` guards also scatters 1 active `raider_warband` roamer.
-- **Trophy Hall (`getStrongholdBonuses`)**: Mounts slain Dungeon Lords automatically (`>= 3` trophies grants **`+1` weapon damage** to heroes; see [Known Wiring Notes](world-and-modules.md#known-wiring-notes) regarding morale/save display thresholds).
+- **Source of Truth**: `src/core/strongholdData.ts` (`STRONGHOLD_TIERS`, `STRONGHOLD_WINGS`, `DOMAIN_TAX_RATES`, `ENCHANT_PLUS_COSTS`, `ENCHANT_TRAIT_RECIPES`, `SPELL_RESEARCH_COSTS`, `CAROUSE_TIERS`) & `src/core/strongholdInterior.ts` (`buildStrongholdInterior`, `getStrongholdVisualGuards`).
+- **Overworld Hex Founding (`canFoundStrongholdAtHex`, `claimStronghold`, `placeStrongholdAtCurrentHex`)**: Strongholds are founded directly on the Overworld map by marching to any unclaimed dry-land hex (or a pacified dungeon hex where the boss is defeated) and clicking **`🏰 Found Stronghold`** (funding draws seamlessly from Purse + Bank Vault). Once founded, your Stronghold renders directly on the Overworld map with a golden Dominion hex border and a castle sprite that visually evolves across Tiers 1–4. Grandfathered saves with a previously claimed Stronghold can anchor it onto any valid Overworld hex for free via **`🏰 Place Keep Here (Free)`**.
+- **Walkable, Dynamically Evolving Stronghold Interior (`enterStrongholdFromOverworld`, `restAtStronghold`, `25×18`)**: March onto your Stronghold's Overworld hex and click **`[E] Enter <Stronghold>`** to walk inside its Great Hall, Trophy Gallery, and all 7 Class Wing chambers with WASD/click-to-move — automatically stabilizing unconscious heroes, banking carried delve haul & XP, offering free full-rest quarters (`restAtStronghold`), Stronghold Vault deposits/withdrawals, and Town-eligible Level-Ups. Stepping onto the south exit mat or pressing `[Esc]` returns you directly to your Stronghold's Overworld hex. Timber walls transform to dressed stone at Tier 2+, royal carpets and strongroom vaults roll out at Tier 3–4, unbuilt wing alcoves (`sawhorse`/`stone_block`) physically construct into furnished workshops/shrines/cloisters as you build each Class Wing, mounted `trophy_mount` banners appear along the north wall for every slain Dungeon Lord, and sworn Men-at-Arms stand post along the nave as your garrison grows. Bumping/clicking any station (`War Table`, `Class Wings`, `Mithril Forge`, `Arcane Spire`, `Abbey Altar`, `Shadow Guild`, `Star-Glade`, `Shire Cellar`) opens that exact Stronghold tab and live-updates the room behind it!
+- **Town Overview Tabs (`🏘️ Town Square` | `🏛️ Civic & Factions` + `📰 Herald`)**: Town Info, Population Tier progress, Expansion Plots, Residential Quarter, Regional Factions & Renown, and the `📰 Herald` chronicle button are surfaced cleanly at the top of the Town sidebar rather than buried in a collapsed footer section.
+- **BECMI Unlock Rules (`isStrongholdEligible`)**:
+  - **Fighters** can break ground early at **Level 4+** (authentic B/X Expert rule), **Halflings** at **Level 6+**, any other Hero at **Level 7+**, or by pacifying a frontier Keep dungeon (`25%` discount on Tier 1). Existing saves that already claimed a Keep are grandfathered cleanly.
+- **4-Tier Fortress Ladder (`claimStronghold`, `upgradeStronghold`)**:
+  - **Tier 1 — Frontier Watchtower & Motte**: `10,000 GP` (`7,500 GP` if Keep ruin pacified) · max `15` troops · `2` dominion hexes · `120` starting families.
+  - **Tier 2 — Stone Keep & Curtain Walls**: `40,000 GP` (Fighter Lv 6+ / Halfling Lv 7+ / Hero Lv 8+) · max `40` troops · `5` hexes · unlocks `+1` gear enchanting.
+  - **Tier 3 — Baronial Castle (Name-Level Seat)**: `125,000 GP` (Hero Lv 9+ / Halfling Lv 8+) · max `100` troops · `9` hexes · unlocks `+2` enchanting & Legendary Trait Imbuing.
+  - **Tier 4 — Grand Citadel & Sovereign Fortress**: `350,000 GP` (Hero Lv 12+) · max `250` troops · `16` hexes · unlocks `+3` Masterwork forging.
+- **7 Class-Specific Stronghold Wings (`buildStrongholdWing`, Lv 1–3 each, `14,000–150,000 GP`)**:
+  - **Fighter** (*War Barracks & Jousting Yard*): `+10/+25` Garrison cap, `+1 ATK`, `+1 DMG`, `-20%` extra patrol Threat cut.
+  - **Magic-User** (*Arcane Spire & Enchanting Lab*): Arcane Spell Research (Circles 5–9), `+1/+2/+3` Gear Enchanting, Trait Imbuing & free Relic Identify.
+  - **Cleric** (*Fortified Abbey & Reliquary*, `-25%` Church discount): `+1/+2` All Saves, `+2` Turn Undead, `+2` weekly Holy Water, Divine Spell Research (Circles 5–9).
+  - **Thief** (*Shadow Guildhall & Spy Network*): `+15%/+20%/+25%` Loot Resale, `+5%/+10%/+15%` Thief Skills, Spy Recon (`2,500 GP` to uncover hidden dungeon hexes), `+1,500 GP/wk` guild cut.
+  - **Dwarf** (*Deep Clanhold & Mithril Forge*): `+1/+2/+3` Runed Gear Forging, `+1` Party AC, Legendary Trait Imbuing, `+600/+1,500/+3,000 GP/wk` mine output.
+  - **Elf** (*Sylvan Tree-Citadel & Star-Glade*): `+1/+2` Party Initiative, `+1` Ranged ATK, Arcane Research (Circles 5–9) & Enchanting.
+  - **Halfling** (*Shire Burrow-Hold & Grand Cellar*): `+30%` Settler growth, `+4` weekly Hearty Rations, `+1` Saves, `+25%/+40%` Carousing XP, `+1,800 GP/wk` trade surplus.
+- **Gear Enchanting & High-Circle Spell Research (`enchantHeroGear`, `imbueHeroTrait`, `researchStrongholdSpell`)**:
+  - Upgrade equipped Weapon/Armor/Shield to **`+1` (`10,000 GP`)**, **`+2` (`30,000 GP`)**, or **`+3` (`85,000 GP`)**; imbue 7 classic BECMI traits (`18,000–60,000 GP`: *Everflame*, *Undead-Bane*, *Dragonscale Fire Ward*, *Wyrmslayer*, *Elven Shadow-Weave*, *Archmage Spell-Ward*, *Sanguine Edge*).
+  - Research & permanently transcribe Circle **5–9** Arcane/Divine spells (`6,000–50,000 GP`) under Strict B/X Spell-Hunter rules.
+- **Weekly BECMI Dominion Ledger (`tickStrongholdDomain`)**:
+  - Settler families, **Tax Rate Policy** (`low 5% / standard 10% / heavy 15% / harsh 20%`), **Dominion Confidence (`0–100%`)**, **Land Clearing** (`5,000 GP/hex` → `+60` families, `-8%` Threat), **20% Crown Liege Tax**, **10% Church Tithe**, and **Garrison Payroll (`150 GP` enlist + `25 GP/wk` wage)**.
+- **Trophy Hall (`getStrongholdBonuses`)**: Mounts slain Dungeon Lords automatically (`1+` → `+1` Morale, `3+` → `+1` Hero DMG, `6+` → `+1` All Saving Throws — all live-wired into combat & saving throws).

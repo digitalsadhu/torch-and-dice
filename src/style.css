@@ -367,6 +367,8 @@ body {
   padding: 7px;
   background: var(--bg-card);
   border: 2px solid var(--border-stone);
+  flex-shrink: 0;
+  overflow-x: clip;
   transition: border-color 120ms ease, background-color 120ms ease;
 }
 
@@ -425,10 +427,13 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 4px;
+  gap: 6px;
+  min-inline-size: 0;
 }
 
 .member-name {
+  flex: 1 1 auto;
+  min-inline-size: 0;
   font-weight: 700;
   color: var(--text-main);
   overflow: hidden;
@@ -436,7 +441,14 @@ body {
   white-space: nowrap;
 }
 
+.member-epithet {
+  color: #ffd859;
+  font-size: 10px;
+  font-weight: 600;
+}
+
 .member-class {
+  flex-shrink: 0;
   color: var(--accent-gold);
   font-size: 11px;
   white-space: nowrap;
@@ -462,27 +474,76 @@ body {
   background: var(--accent-red);
 }
 
+.xp-bar {
+  block-size: 5px;
+  inline-size: 100%;
+  background: #0d111a;
+  border: 1px solid #303c54;
+}
+
+.xp-fill {
+  block-size: 100%;
+  background: linear-gradient(90deg, #2f6ec4, #6db5ff);
+  transition: inline-size 180ms ease;
+}
+
+.xp-fill.ready {
+  background: linear-gradient(90deg, #d69619, #ffe370);
+}
+
 .member-meta {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
   font-size: 11px;
+  font-variant-numeric: tabular-nums;
   color: var(--text-dim);
-  gap: 6px;
+  gap: 2px 8px;
+  min-inline-size: 0;
+}
+
+.member-meta > span {
+  white-space: nowrap;
 }
 
 .member-sub {
   font-size: 11px;
   color: var(--accent-cyan);
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 4px;
+  gap: 4px 6px;
+  min-inline-size: 0;
+}
+
+.member-sub-text {
+  flex: 1 1 95px;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.member-sub-actions {
+  margin-inline-start: auto;
+  max-inline-size: 100%;
 }
 
 .order-btns {
   display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
   gap: 2px;
+  max-inline-size: 100%;
+}
+
+.member-card .order-btns .btn-sm {
+  padding: 2px 5px;
+  font-size: 10.5px;
+  line-height: 1.25;
 }
 
 /* Bottom Bar */

@@ -14,20 +14,23 @@
 
 ## The 7 B/X Hero Classes
 
-- **Max Level**: **6** (`canLevelUp` enforces `member.level < 6`). Active party cap is **4 heroes** (+ up to 2 hirelings).
+- **Max Level**: **10** (`MAX_HERO_LEVEL = 10`; `canLevelUp` enforces `member.level < MAX_HERO_LEVEL`). Active party cap is **4 heroes** (+ up to 2 hirelings). Post-Name-Level (Lv 10) gains flat B/X HP (+2 for d8 classes, +1 for d6/d4 classes).
 - **Generation (`createHero`)**: Abilities rolled `4d6DropLowest()`. Prime Requisite floored at `14` (`starterBoost=true`) or `11` (`starterBoost=false`). Racial floors: Dwarf `CON >= 9`, Elf `INT >= 9`, Halfling `DEX >= 9`. Starting HP: `max(2, rolledHp + conMod)`. Starting Weapon Mastery Points: `1`.
 
-### Class Matrix (`CLASS_META`)
+### Class Matrix (`CLASS_META`, Levels 1–10)
 
-| Class | Short | HD | Prime | XP Table (Lv 2→6) | Titles (Lv 1→6) | Shield | Infravision | Magic | Base MV |
-|---|---|---|---|---|---|---|---|---|---|
-| `fighter` | `FTR` | d8 | `str` | 2k / 4k / 8k / 16k / 32k | Veteran → Warrior → Swordmaster → Hero → Swashbuckler → Myrmidon | Yes | No | None | 4 (3 Plate) |
-| `cleric` | `CLR` | d6 | `wis` | 1.5k / 3k / 6k / 12k / 25k | Acolyte → Adept → Priest → Vicar → Curate → Elder | Yes | No | Divine | 4 (3 Plate) |
-| `thief` | `THF` | d4 | `dex` | 1.2k / 2.4k / 4.8k / 9.6k / 20k | Apprentice → Footpad → Robber → Burglar → Cutpurse → Sharper | No | No | None | 5 |
-| `magic-user` | `M-U` | d4 | `int` | 2.5k / 5k / 10k / 20k / 40k | Medium → Seer → Conjurer → Magician → Enchanter → Warlock | No | No | Arcane | 4 |
-| `dwarf` | `DWF` | d8 | `str` | 2.2k / 4.4k / 8.8k / 17k / 35k | Dwarf Veteran → Warrior → Swordmaster → Hero → Kinsman → Lord | Yes | Yes | None | 4 (3 Plate) |
-| `elf` | `ELF` | d6 | `int` | 4k / 8k / 16k / 32k / 64k | Medium/Veteran → Seer/Warrior → Conjurer/Master → Elf Hero → Enchanter → Lord | Yes | Yes | Arcane | 4 (3 Plate) |
-| `halfling` | `HLF` | d6 | `dex` | 2k / 4k / 8k / 16k / 32k | Halfling Veteran → Warrior → Shirriff → Hero → Thain → Elder | Yes | No | None | 5 |
+| Class | Short | HD | Prime | XP Table (Lv 2→10) | Shield | Infravision | Magic | Base MV |
+|---|---|---|---|---|---|---|---|---|
+| `fighter` | `FTR` | d8 | `str` | 2k / 4k / 8k / 16k / 32k / 64k / 120k / 240k / 360k | Yes | No | None | 4 (3 Plate) |
+| `cleric` | `CLR` | d6 | `wis` | 1.5k / 3k / 6k / 12k / 25k / 50k / 100k / 200k / 300k | Yes | No | Divine (Circles 1–5) | 4 (3 Plate) |
+| `thief` | `THF` | d4 | `dex` | 1.2k / 2.4k / 4.8k / 9.6k / 20k / 40k / 80k / 160k / 280k | No | No | None | 5 |
+| `magic-user` | `M-U` | d4 | `int` | 2.5k / 5k / 10k / 20k / 40k / 80k / 150k / 300k / 450k | No | No | Arcane (Circles 1–5) | 4 |
+| `dwarf` | `DWF` | d8 | `str` | 2.2k / 4.4k / 8.8k / 17k / 35k / 70k / 140k / 270k / 400k | Yes | Yes | None | 4 (3 Plate) |
+| `elf` | `ELF` | d6 | `int` | 4k / 8k / 16k / 32k / 64k / 120k / 250k / 400k / 600k | Yes | Yes | Arcane (Circles 1–5) | 4 (3 Plate) |
+| `halfling` | `HLF` | d6 | `dex` | 2k / 4k / 8k / 16k / 32k / 64k / 120k / 240k / 360k | Yes | No | None | 5 |
+
+- **4th & 5th Circle Spells (Lv 7–10)**: Arcane (`ice-storm`, `dimension-door`, `cloudkill`, `cone-of-cold`) and Divine (`cure-serious-wounds`, `neutralize-poison`, `flame-strike`, `raise-dead`).
+- **Delving Tools**: Outfitters also stock **Mason’s Sledgehammers** (5 GP, 35 cn — smashes Bricked-Up Walls & Sealed Barrow coverstones) and **Iron-Shod Shovels** (4 GP, 25 cn — excavates earth-Covered Barrow Mounds in half time).
 
 ### Base Attack Bonus (`getClassAttackBonus`)
 - **Fighter / Dwarf / Elf**: `level` (`+1` at Lv 1 → `+6` at Lv 6)
@@ -66,7 +69,7 @@
   - `pickPocketsPct`: `min(95, 42 + (lv-1)*9 + dexBonus)`
   - `hearNoiseIn6`: `min(5, (lv>=5 ? 5 : lv>=2 ? 4 : 3) + (onPoint ? 1 : 0))`
   - `backstabMult`: **`×2`** (Lv 1–4) / **`×3`** (Lv 5+)
-- **Cleric Turn Undead (`getTurnUndeadRequirement`)**: Targets `undead` and `unholy` creatures (Tiers 1–5 by type/HD). Tier 1 Skeletons: `7+` at Lv 1, `T` (auto-turn) at Lv 2–3, `D` (auto-destroy) at Lv 4+. Tiers 2–5 by `delta = clericLv - tier`: `<= -2` Immune, `-1` → `11+`, `0` → `9+`, `+1` → `7+`, `+2` → `T`, `>= +3` → `D` (bosses cap at `T`).
+- **Cleric Turn Undead (`getTurnUndeadRequirement`)**: **Limited to 1x per combat encounter** (`combat.turnUndeadUsed`, reset at the start/end of each combat). Targets `undead` and `unholy` creatures (Tiers 1–5 by type/HD). Tier 1 Skeletons: `7+` at Lv 1, `T` (auto-turn) at Lv 2–3, `D` (auto-destroy) at Lv 4+. Tiers 2–5 by `delta = clericLv - tier`: `<= -2` Immune, `-1` → `11+`, `0` → `9+`, `+1` → `7+`, `+2` → `T`, `>= +3` → `D` (bosses cap at `T`).
 
 ---
 
@@ -153,49 +156,72 @@ PC Origins and Personal Ambitions are **campaign-provided**: the engine defines 
 
 ---
 
-## Encumbrance & Cart Capacities
+## Encumbrance & Cart Capacities (Authentic BECMI Scale)
 
-- **Party Capacity (`computePartyEncumbrance`)**:
-  - Per Hero: `420 + max(0, strMod * 60) + (ogre_strength ? 300 : 0)` cn.
-  - Per Hireling: Porter `+800`, Torchbearer `+350`, Warhound `+100` cn.
-  - Global Bonuses: Master Outfitter (Lv 3 in any town) `+200 cn`, `Floating Disc` spell `+2000 cn`, Stables Pack Mule `+350 cn` (+2 torch cap). Floor `400 cn`.
-- **Party Load (`loadCn`)**: Equipped gear + Pack items + Supplies (Torch `30`, Oil `10`, Holy Water `10`, Spike `5`, 10' Pole `40`, Thieves' Tools `10`, Crowbar `20`, Rations `0` on party / `5` in cart) + **Unbanked Gold (`carriedGp + treasuryGp` at `1 cn/GP`)**. Bank Vault gold and House Stash items weigh **`0 cn`**.
-- **Encumbrance Tiers (`loadCn / capacityCn`)**:
+- **Party Physical Capacity (`computePartyEncumbrance`)**:
+  - Per Hero: **`1,600 cn`** normal capacity (`+ max(0, strMod * 100) + (ogre_strength ? 600 : 0)`), with an absolute BECMI hard lift ceiling (`hardCapCn`, `150%`) of **`2,400 cn`** per hero.
+  - Per Hireling: Porter **`+2,400 cn`**, Torchbearer **`+1,200 cn`**, Warhound **`+200 cn`**.
+  - Global Bonus: Master Outfitter (Lv 3 in any town) `+400 cn` ergonomic packs.
+- **Auxiliary Weight Carriers (Offloaded Before Threshold Checks)**:
+  - Storable weight (`Pack items + Supplies + Unbanked Gold`, excluding equipped weapons/armor/shields) fills auxiliary carriers automatically in optimal order so carried haul does **not** push the party across encumbrance thresholds:
+    1. **`Floating Disc` spell**: carries up to **`5,000 cn`** at **`0 cn`** physical weight on the party.
+    2. **Stables Pack Mule**: carries up to **`2,000 cn`** at **`0 cn`** physical weight on the party (plus `+2` torch cap).
+    3. **Bag of Holding**: stores up to **`10,000 cn`** per bag while physically weighing `60 cn` empty → `600 cn` when full.
+- **Multi-Denomination Delve Purse (`TreasureHaul`: `cp / sp / ep / gp / pp / gems / jewelry`)**:
+  - **Weights & Values**: Every coin (`cp`, `sp`, `ep`, `gp`, `pp`) weighs **`1 cn`** (`100 cp = 1 GP`, `10 sp = 1 GP`, `2 ep = 1 GP`, `1 gp = 1 GP`, `1 pp = 5 GP`). **Gems** weigh **`1 cn`** each (`10–1,000 GP` each); **Jewelry** weighs **`10 cn`** each (`3d6 × 100 GP`).
+  - **Density-First Looting & Smart Upgrade Swaps**: Opening chests and `2×2` BECMI Hoards automatically collects highest value-per-weight first (**Magic Items → Gems → Jewelry → PP → GP → EP → SP → CP**). If pockets are full of bulky low-density coins (`cp`/`sp`/`ep`/`gp`), Smart Swap automatically sets bulky coins back into the chest/hoard to pocket denser gems, jewelry, platinum, or magic items (nothing lost!).
+  - **Denomination Drops & Skip CP/SP**: In `[I] Pack → Supplies`, drop individual coin types (`Drop CP`, `Drop SP`, `Drop EP`, `Drop CP/SP/EP`) or shed excess weight (`cp → sp → ep → gp`) onto a pickupable floor **Coin Stash**, or toggle **`Skip CP/SP`** to leave bulky copper & silver behind automatically.
+  - **Smart Cart Loading & Clean Town Exchange**: Stashing haul into an Expedition Cart loads bulkiest coins first (`cp → sp → ep → gp`) so lightweight gems & platinum remain safely on heroes; returning to Town automatically exchanges all hauled coins, gems, and jewelry into single-currency **`GP` + 1:1 B/X Treasure XP**.
+- **Party Load (`loadCn`)**: Equipped gear + any overflow storable weight not absorbed by auxiliary carriers + Bag of Holding physical weight (`60–600 cn`). Unbanked delve coins/gems (`getHaulWeightCn(carriedHaul)`) and town purse coins (`treasuryGp` at `1 cn/GP`) count toward load; Bank Vault gold, Expedition Cart cargo, and House Stash items weigh **`0 cn`**.
+- **Encumbrance Tiers (`loadCn / capacityCn` — BECMI Bands)**:
 
-| Tier | Load Ratio | Move Pen. | AC Pen. | Init Pen. | Torch & Clock |
-|---|---|---|---|---|---|
-| `light` | `<= 70%` | 0 | 0 | 0 | 1× |
-| `heavy` | `70%–100%` | -1 MV | 0 | 0 | 1× |
-| `overloaded` | `> 100%` | -2 MV | -1 AC | -1 Init | **2×** (+ 2-in-6 wandering) |
+| Tier | Per-Hero Band | Load Ratio | Move Pen. | AC Pen. | Init Pen. | Torch & Clock |
+|---|---|---|---|---|---|---|
+| `light` | `0–800 cn` | `<= 50%` | 0 | 0 | 0 | 1× |
+| `heavy` | `801–1,600 cn` | `50%–100%` | -1 MV | 0 | 0 | 1× |
+| `overloaded` | `1,601–2,400 cn` | `100%–150%` | -2 MV | -1 AC | -1 Init | **2×** (+ 2-in-6 wandering) |
+| **Hard Cap** | `> 2,400 cn` | `> 150%` | — | — | — | Cannot lift more; excess stays behind in chests/hoards |
 
 - **Expedition Carts (`CART_TIER_META`)**:
-  - **Mule Cart** (`150 GP`, Stables Lv 1): `2,500 cn` cargo, `16` supply units.
-  - **Ironbound Wagon** (`600 GP`, Stables Lv 2): `6,000 cn` cargo, `32` supply units, storm/camp shelter (`+1` camp HP, `-50%` night ambush), ironbound lockbox (resists raids).
+  - **Mule Cart** (`150 GP`, Stables Lv 1): `8,000 cn` cargo, `24` supply units.
+  - **Ironbound Wagon** (`1,500 GP` / `1,350 GP` upgrade, Stables Lv 2): `25,000 cn` 4-horse wagon cargo, `48` supply units, storm/camp shelter (`+1` camp HP, `-50%` night ambush), ironbound lockbox (resists raids).
 
 ---
 
 ## Magic, Scrolls & Sentient Blades
 
-### Spell Catalog (`SPELLS` in `src/engine/bxRules.ts`)
-- **Arcane (17)**:
+### Spell Catalog (`SPELLS` in `src/engine/bxRules.ts`, Circles 1–9 · Character Cap Lv 18)
+- **Arcane (37 — MU/Elf unlocks Circles 1–9 at Hero Lv 1 / 3 / 5 / 7 / 9 / 11 / 13 / 15 / 17)**:
   - *Lv 1*: `sleep`, `magic-missile`, `shield`, `light`, `charm-person`, `floating-disc`, `protection-from-evil`, `detect-magic`
   - *Lv 2*: `web`, `knock`, `mirror-image`, `invisibility`
   - *Lv 3*: `fireball`, `lightning-bolt`, `haste`, `prot-normal-missiles`, `dispel-magic`
-- **Divine (12)**:
+  - *Lv 4*: `ice-storm`, `dimension-door`, `wall-of-fire`, `confusion`
+  - *Lv 5*: `cloudkill`, `cone-of-cold`, `hold-monster`, `stoneskin`
+  - *Lv 6*: `chain-lightning`, `disintegrate`, `death-spell`
+  - *Lv 7*: `delayed-blast-fireball`, `power-word-stun`, `prismatic-spray`
+  - *Lv 8*: `horrid-wilting`, `mind-blank`, `power-word-blind`
+  - *Lv 9*: `meteor-swarm`, `time-stop`, `power-word-kill`
+- **Divine (37 — Cleric unlocks Circles 1–9 at Hero Lv 2 / 4 / 6 / 8 / 10 / 12 / 14 / 16 / 18)**:
   - *Lv 1*: `cure-light-wounds`, `light`, `protection-from-evil`, `detect-magic`, `remove-fear`
-  - *Lv 2*: `hold-person`, `bless`, `find-traps`
-  - *Lv 3*: `striking`, `cure-disease`, `continual-light`, `remove-curse`
+  - *Lv 2*: `hold-person`, `bless`, `find-traps`, `silence-15`, `resist-fire`
+  - *Lv 3*: `striking`, `cure-disease`, `continual-light`, `remove-curse`, `dispel-magic`, `prayer`, `cure-blindness`
+  - *Lv 4*: `cure-serious-wounds`, `neutralize-poison`, `prot-evil-10`, `cure-critical-wounds`
+  - *Lv 5*: `flame-strike`, `raise-dead`, `dispel-evil`, `insect-plague`
+  - *Lv 6*: `heal`, `blade-barrier`, `harm`
+  - *Lv 7*: `resurrection`, `holy-word`, `destruction`
+  - *Lv 8*: `sunburst`, `mass-heal`, `fire-storm`
+  - *Lv 9*: `miracle`, `storm-of-vengeance`, `true-resurrection`
 
 ### Scroll Casting, Scribing & Transcription
-- **Who Can Cast Scrolls (Strict B/X Rules)**:
-  - **Arcane Scrolls** (`school === 'arcane'`): **Magic-Users & Elves only**. Can be tucked into their Scroll Case and cast as one-shot consumables—even if the scroll is a higher spell circle than their current slots.
-  - **Divine Scrolls** (`school === 'divine'`, e.g., `Cure Light Wounds`, `Cure Disease`, `Remove Curse`): **Clerics only** (requires a living Cleric in the party to read).
+- **Strict Spell Knowledge & Circle Gating (`canHeroCastSpell`)**:
+  - Magic-Users, Elves, and Clerics can **only** cast a spell—whether from a memorized slot **or** from a Scroll—if they **know the spell** (in their Spellbook / Divine Prayer list) **AND** have unlocked spell slots of that spell's circle (`Lv 2*circle - 1` for MU/Elf, `Lv 2*circle` for Cleric).
+  - Higher-circle or unknown looted scrolls can still be stored in the Pack / Scroll Case and transcribed into a Spellbook once the caster reaches the required hero level.
   - Fighters, Dwarves, Halflings, Thieves, and Hirelings cannot read arcane or divine scrolls.
 - **Circle-Gated Transcription & Scribing**:
-  - Copying spells into a Spellbook (`copyPackScrollToSpellbook`, `copyCaseScrollToSpellbook`, `copyEnemySpellbookSpell`, `mageTowerLearnSpell`) and scribing new scroll copies (`scribeScroll`) require the caster to have unlocked slots of that spell circle (`Lv 1` for Circle 1, `Lv 3` for Circle 2, `Lv 5` for Circle 3). Higher-circle looted scrolls can still be kept to cast once or saved until reaching the required hero level.
+  - Copying spells into a Spellbook (`copyPackScrollToSpellbook`, `copyCaseScrollToSpellbook`, `copyEnemySpellbookSpell`, `mageTowerLearnSpell`) and scribing new scroll copies (`scribeScroll`) require the caster to have unlocked slots of that spell circle (`Lv 2*circle - 1` for MU/Elf, `Lv 2*circle` for Cleric). Higher-circle looted scrolls can still be kept to cast once or saved until reaching the required hero level.
 - **Copy Scroll / Enemy Spellbook (`getSpellCopyCost`)**: `50 * spellLv` GP in rare inks, or **0 GP (Free)** in any town with a built Mage's Tower (Lv 1+). Enemy grimoires (`BOSS_SPELLBOOK_DROPS`, 10 books) are non-consumptive.
 - **Scribe Scroll (`scribeScroll` at Arcane Emporium Lv 1+)**: Base `100 / 75 / 60 GP × spellLv` (Emporium Lv 1/2/3), discounted by Collegium reputation. Magic-Users on overworld night watch can also scribe 1 free Lv 1 scroll.
-- **Mage's Tower Archive (`mageTowerLearnSpell` / `mageTowerBuyScroll`)**: Learn `60 / 150 / 320 GP`; Buy Scroll `35 / 85 / 190 GP` (by spell circle 1/2/3).
+- **Mage's Tower Archive (`mageTowerLearnSpell` / `mageTowerBuyScroll`)**: Tower Lv 1 unlocks Circle 1, Lv 2 unlocks Circle 2, and Lv 3 Grand Academy unlocks Circles 3–9 (`60–2,200 GP` learn; `35–1,500 GP` scroll).
 
 ### Sentient / Intelligent Swords (`src/data/livingMagic.ts`)
 Three Ego blades stocked in Tier 3 Arcane Emporiums that whisper on crits and secret door detections:

@@ -2,6 +2,8 @@ import { InventoryItem, ItemTrait, SpellId } from '../../engine/types';
 import { makeId } from '../../engine/bxRules';
 import { CLASSIC_6_ITEMS } from './modules/classicItems';
 import { WOLF_PRINCESS_ITEMS } from './modules/wolfPrincessData';
+import { BARROWMAZE_ITEMS } from './modules/barrowmazeData';
+import { BECMI_MAGIC_ITEMS } from './modules/becmiMagicItems';
 
 export interface NamedItemTemplate {
   templateId: string;
@@ -20,6 +22,7 @@ export interface NamedItemTemplate {
   questId?: string;
   spellId?: SpellId;
   spellbookSpells?: SpellId[];
+  runicTablet?: boolean;
 }
 
 export const NAMED_ITEMS: Record<string, NamedItemTemplate> = {
@@ -1026,7 +1029,8 @@ export const NAMED_ITEMS: Record<string, NamedItemTemplate> = {
     baseTemplateId: 'b5_bag_of_holding',
     name: 'Ogre’s Bag of Holding (Extra-Dimensional Sack)',
     unidentifiedName: 'Suspiciously Light Leather Sack',
-    weightCn: 10,
+    trait: 'bag_of_holding',
+    weightCn: 60,
     valueGp: 3600,
   },
   b5_bag_of_devouring: {
@@ -1632,6 +1636,7 @@ export const NAMED_ITEMS: Record<string, NamedItemTemplate> = {
   },
   ...CLASSIC_6_ITEMS,
   ...WOLF_PRINCESS_ITEMS,
+  ...BARROWMAZE_ITEMS,
   // =========================================================================
   // CAPTURED ENEMY SPELLBOOKS (Trophy Drops from Named Arcane Bosses!)
   // =========================================================================
@@ -1925,6 +1930,7 @@ export const NAMED_ITEMS: Record<string, NamedItemTemplate> = {
     weightCn: 55,
     valueGp: 5800,
   },
+  ...BECMI_MAGIC_ITEMS,
 };
 
 /** Guaranteed Captured Enemy Spellbook trophy drops when slaying named arcane bosses! */
@@ -1981,6 +1987,7 @@ export function instantiateNamedItemFromRecord(
     questId: tpl.questId,
     spellId: tpl.spellId,
     spellbookSpells: tpl.spellbookSpells ? [...tpl.spellbookSpells] : undefined,
+    runicTablet: tpl.runicTablet,
   };
 }
 

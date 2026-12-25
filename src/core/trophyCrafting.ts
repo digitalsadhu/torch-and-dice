@@ -30,6 +30,7 @@ export const TROPHY_DROP_RULES: Partial<Record<MonsterKind, TrophyDropRule>> = {
   basilisk: { trophyId: 'trophy_basilisk_eye', chance: 1.0 },
   medusa: { trophyId: 'trophy_basilisk_eye', chance: 1.0 },
   red_dragon: { trophyId: 'trophy_dragon_scale', chance: 1.0 },
+  adult_red_dragon: { trophyId: 'trophy_dragon_scale', chance: 1.0 },
   green_dragon: { trophyId: 'trophy_dragon_scale', chance: 1.0 },
   black_dragon: { trophyId: 'trophy_dragon_scale', chance: 1.0 },
   gargoyle: { trophyId: 'trophy_gargoyle_horn', chance: 0.6 },
