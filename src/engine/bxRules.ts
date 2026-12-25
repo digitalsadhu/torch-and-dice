@@ -3733,7 +3733,7 @@ export const MONSTER_TEMPLATES: Record<MonsterKind, MonsterTemplate> = {
     range: 3,
     xpValue: 380,
     morale: 12,
-    undead: false,
+    undead: true,
     resistMundane: 'immune',
     special: 'banshee_wail',
     hitDice: 5,

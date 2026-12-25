@@ -721,6 +721,7 @@ export class GameController {
   private alleyEncounterCooldown = 0;
   public dungeonAutoPath: Array<{ x: number; y: number }> = [];
   public overworldAutoPath: Array<{ q: number; r: number }> = [];
+  public overworldNotice: { text: string; tone: 'warn' | 'good'; untilMs: number } | null = null;
   public townPendingAction: TownPanelAction | null = null;
   public activeInteriorStationId: InteriorStationId | null = null;
   private pendingBarrelConfirmId: string | null = null;
@@ -4713,6 +4714,12 @@ export class GameController {
     const day = this.state.world.day;
     const nextCal = getCalendarDate(day);
 
+    // Expire daily spell effects (e.g., Floating Disc) whenever a new calendar day dawns!
+    if (this.state.supplies.floatingDiscActive) {
+      this.state.supplies.floatingDiscActive = false;
+      this.addLog('Your Floating Disc shimmers out at dawn (new day).', 'magic');
+    }
+
     if (nextCal.season !== prevCal.season) {
       const meta = SEASON_META[nextCal.season];
       this.addLog(
@@ -5647,6 +5654,14 @@ export class GameController {
     sfx.play('step');
 
     if (gotLost) {
+      this.cancelOverworldAutoPath();
+      sfx.play('alarm');
+      this.vfx.addScreenFlash('255, 168, 56', 0.22, 320);
+      this.overworldNotice = {
+        text: `🧭 LOST IN THE ${meta.label.toUpperCase()}! Diverted off-course to (${destQ},${destR})`,
+        tone: 'warn',
+        untilMs: performance.now() + 4800,
+      };
       this.addLog(
         `LOST IN THE ${meta.label.toUpperCase()}! Shifting fog & wild trails turned your band off-course into (${destQ},${destR}).`,
         'warn'
@@ -10708,8 +10723,8 @@ export class GameController {
     };
   }
 
-  /** Daily per-town apothecary/merchant stock cap: 1 Healing Potion + 1 Antidote per town per calendar day. */
-  public getTownDailyPotionRemaining(kind: 'potion_heal' | 'antidote'): number {
+  /** Daily per-town apothecary/merchant stock cap: 1 Healing, 1 Antidote & 1 Invisibility Potion per town per calendar day. */
+  public getTownDailyPotionRemaining(kind: 'potion_heal' | 'antidote' | 'invisibility_potion'): number {
     const town = getCurrentTown(this.state);
     if (!town) return 0;
     const today = this.state.world.day;
@@ -10717,11 +10732,13 @@ export class GameController {
     const bought =
       kind === 'potion_heal'
         ? (town.healPotionsBoughtToday ?? 0)
-        : (town.antidotePotionsBoughtToday ?? 0);
+        : kind === 'antidote'
+          ? (town.antidotePotionsBoughtToday ?? 0)
+          : (town.invisPotionsBoughtToday ?? 0);
     return Math.max(0, 1 - bought);
   }
 
-  private consumeTownDailyPotionStock(kind: 'potion_heal' | 'antidote'): void {
+  private consumeTownDailyPotionStock(kind: 'potion_heal' | 'antidote' | 'invisibility_potion'): void {
     const town = getCurrentTown(this.state);
     if (!town) return;
     const today = this.state.world.day;
@@ -10729,11 +10746,14 @@ export class GameController {
       town.potionStockDay = today;
       town.healPotionsBoughtToday = 0;
       town.antidotePotionsBoughtToday = 0;
+      town.invisPotionsBoughtToday = 0;
     }
     if (kind === 'potion_heal') {
       town.healPotionsBoughtToday = (town.healPotionsBoughtToday ?? 0) + 1;
-    } else {
+    } else if (kind === 'antidote') {
       town.antidotePotionsBoughtToday = (town.antidotePotionsBoughtToday ?? 0) + 1;
+    } else {
+      town.invisPotionsBoughtToday = (town.invisPotionsBoughtToday ?? 0) + 1;
     }
   }
 
@@ -10820,11 +10840,17 @@ export class GameController {
       return;
     }
     if (kind === 'invisibility_potion') {
+      if (this.getTownDailyPotionRemaining('invisibility_potion') <= 0) {
+        this.addLog(`${town.name} is out of Invisibility Potions for today — fresh stock arrives tomorrow!`, 'warn');
+        this.emit();
+        return;
+      }
       if (!this.spendTownGold(prices.invisibilityPotion)) {
         this.addLog(`Need ${prices.invisibilityPotion} GP for a Potion of Invisibility.`, 'warn');
         this.emit();
         return;
       }
+      this.consumeTownDailyPotionStock('invisibility_potion');
       this.state.pack.push({
         id: makeId('item'),
         category: 'potion',
@@ -10836,7 +10862,7 @@ export class GameController {
         potionEffect: 'invisibility',
       });
       sfx.play('magic');
-      this.addLog(`Merchant Guild Exchange: Bought Potion of Invisibility (${prices.invisibilityPotion} GP)!`, 'magic');
+      this.addLog(`Merchant Guild Exchange: Bought Potion of Invisibility (${prices.invisibilityPotion} GP · daily stock claimed)!`, 'magic');
       this.emit();
       return;
     }
@@ -16852,7 +16878,7 @@ export class GameController {
       } else if (!thief) {
         warnings.push('No living Thief in the band — unlock via matching Floor Key, Knock, or loud Brute Force.');
       } else if (!hasTools) {
-        warnings.push("Thief has no Thieves' Tools (-15% Open Locks — buy a replacement kit in Town).");
+        warnings.push("No Thieves' Tools carried — cannot pick locks (buy a replacement kit at any Town Outfitter for 25 GP).");
       }
       if (hasOtherKeys) {
         warnings.push('None of your carried keys fit this floor’s iron door lock.');
@@ -16879,17 +16905,7 @@ export class GameController {
       }
       if (thief) {
         const skills = getThiefSkills(thief, hasTools, leader?.id === thief.id);
-        if (!jammed) {
-          options.push({
-            method: 'pick',
-            label: `Pick Lock (${thief.name})`,
-            tag: `${skills.openLocksPct}% · Silent · 1 Try`,
-            detail: hasTools
-              ? '1 silent attempt (+15 XP). Failure jams the lock; roll 95+ jams & snaps Thieves’ Tools!'
-              : '1 silent attempt (+15 XP). Failure jams the lock permanently (no tools to snap).',
-            tone: 'gold',
-          });
-        } else {
+        if (jammed) {
           options.push({
             method: 'pick',
             label: `Pick Lock (${thief.name}) — Jammed`,
@@ -16897,6 +16913,23 @@ export class GameController {
             detail: 'Broken/jammed tumbler cannot be picked.',
             tone: 'normal',
             disabled: true,
+          });
+        } else if (!hasTools) {
+          options.push({
+            method: 'pick',
+            label: `Pick Lock (${thief.name}) — Needs Thieves’ Tools`,
+            tag: 'NO TOOLS',
+            detail: "Requires Thieves' Tools (buy a kit at any Town Outfitter for 25 GP).",
+            tone: 'normal',
+            disabled: true,
+          });
+        } else {
+          options.push({
+            method: 'pick',
+            label: `Pick Lock (${thief.name})`,
+            tag: `${skills.openLocksPct}% · Silent · 1 Try`,
+            detail: '1 silent attempt (+15 XP). Failure jams the lock; roll 95+ jams & snaps Thieves’ Tools!',
+            tone: 'gold',
           });
         }
       }
@@ -16947,7 +16980,7 @@ export class GameController {
     if (chest.locked && chest.jammed) {
       warnings.push('⚠ Padlock is JAMMED — cannot be picked again (use Key, Knock, or Pry/Smash).');
     } else if (chest.locked && thief && !hasTools) {
-      warnings.push("Thief has no Thieves' Tools (-15% Open Locks — buy a replacement kit in Town).");
+      warnings.push("No Thieves' Tools carried — cannot pick padlocks (buy a replacement kit at any Town Outfitter for 25 GP).");
     }
     if (chest.locked && hasOtherKeys) {
       warnings.push('Your carried door keys do not fit this chest padlock — use Pick Lock, Knock, or Pry/Smash.');
@@ -16997,19 +17030,7 @@ export class GameController {
       }
       if (thief) {
         const skills = getThiefSkills(thief, hasTools, leader?.id === thief.id);
-        if (!chest.jammed) {
-          options.push({
-            method: 'pick',
-            label: `Pick Padlock (${thief.name})`,
-            tag: `${skills.openLocksPct}% · Silent · 1 Try`,
-            detail:
-              (hasTools
-                ? '1 silent attempt (+15 XP). Failure jams padlock; roll 95+ jams & snaps Thieves’ Tools!'
-                : '1 silent attempt (+15 XP). Failure jams padlock permanently.') +
-              (detectedTrap ? ' Will spring armed trap!' : ''),
-            tone: detectedTrap ? 'danger' : 'gold',
-          });
-        } else {
+        if (chest.jammed) {
           options.push({
             method: 'pick',
             label: `Pick Padlock (${thief.name}) — Jammed`,
@@ -17017,6 +17038,25 @@ export class GameController {
             detail: 'Jammed padlock cannot be picked again.',
             tone: 'normal',
             disabled: true,
+          });
+        } else if (!hasTools) {
+          options.push({
+            method: 'pick',
+            label: `Pick Padlock (${thief.name}) — Needs Thieves’ Tools`,
+            tag: 'NO TOOLS',
+            detail: "Requires Thieves' Tools (buy a kit at any Town Outfitter for 25 GP).",
+            tone: 'normal',
+            disabled: true,
+          });
+        } else {
+          options.push({
+            method: 'pick',
+            label: `Pick Padlock (${thief.name})`,
+            tag: `${skills.openLocksPct}% · Silent · 1 Try`,
+            detail:
+              '1 silent attempt (+15 XP). Failure jams padlock; roll 95+ jams & snaps Thieves’ Tools!' +
+              (detectedTrap ? ' Will spring armed trap!' : ''),
+            tone: detectedTrap ? 'danger' : 'gold',
           });
         }
       }
@@ -17126,6 +17166,12 @@ export class GameController {
     if (method === 'pick') {
       const thief = this.getLivingHeroes().find((m) => m.heroClass === 'thief');
       if (!thief || chest.jammed) return;
+      const hasTools = Boolean(this.state.supplies.hasThievesTools);
+      if (!hasTools) {
+        this.addLog(`${thief.name} cannot pick the padlock without Thieves’ Tools! Buy a kit in Town (25 GP).`, 'warn');
+        this.emit();
+        return;
+      }
       if (chest.trapped && !chest.trapDisarmed) {
         this.triggerChestLockTrap(chest, thief, 0);
         if (!thief.alive) {
@@ -17133,7 +17179,6 @@ export class GameController {
           return;
         }
       }
-      const hasTools = Boolean(this.state.supplies.hasThievesTools);
       const leader = this.getLeader();
       const skills = getThiefSkills(thief, hasTools, leader?.id === thief.id);
       const roll = rollDie(100);
@@ -17273,8 +17318,14 @@ export class GameController {
       return;
     }
 
-    if ((explicitMethod === 'pick' || (!explicitMethod && thief && !isJammed)) && thief && !isJammed) {
-      const hasTools = Boolean(this.state.supplies.hasThievesTools);
+    const hasToolsForDoor = Boolean(this.state.supplies.hasThievesTools);
+    if ((explicitMethod === 'pick' || (!explicitMethod && thief && hasToolsForDoor && !isJammed)) && thief && !isJammed) {
+      if (!hasToolsForDoor) {
+        this.addLog(`${thief.name} cannot pick the iron door lock without Thieves’ Tools! Buy a kit in Town (25 GP).`, 'warn');
+        this.emit();
+        return;
+      }
+      const hasTools = true;
       const skills = getThiefSkills(thief, hasTools, leader?.id === thief.id);
       const roll = rollDie(100);
       if (roll <= skills.openLocksPct) {
@@ -17476,8 +17527,8 @@ export class GameController {
 
     // Step B: Chest Lockpicking vs Loud Brute Force (for combat / direct calls)
     if (chest.locked) {
-      if (thief && !chest.jammed && !forceMode) {
-        const hasTools = Boolean(this.state.supplies.hasThievesTools);
+      const hasTools = Boolean(this.state.supplies.hasThievesTools);
+      if (thief && hasTools && !chest.jammed && !forceMode) {
         const skills = getThiefSkills(thief, hasTools, leader?.id === thief.id);
         const roll = rollDie(100);
         if (roll <= skills.openLocksPct) {

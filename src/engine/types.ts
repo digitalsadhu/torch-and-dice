@@ -1520,10 +1520,11 @@ export interface TownState {
   lastTaxDay?: number;
   /** True for fully established ancient cities where players cannot construct or upgrade buildings. */
   noConstruction?: boolean;
-  /** Daily apothecary/merchant potion stock tracking (1 Healing + 1 Antidote per town per day). */
+  /** Daily apothecary/merchant potion stock tracking (1 Healing + 1 Antidote + 1 Invisibility per town per day). */
   potionStockDay?: number;
   healPotionsBoughtToday?: number;
   antidotePotionsBoughtToday?: number;
+  invisPotionsBoughtToday?: number;
 }
 
 export type HexTerrain =

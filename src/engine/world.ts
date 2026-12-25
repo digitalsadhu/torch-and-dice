@@ -1023,6 +1023,9 @@ export function migrateCampaignState(parsed: CampaignState): CampaignState | nul
           ) {
             mon.boss = false;
           }
+          if (mon.kind === 'banshee') {
+            mon.undead = true;
+          }
           if (mon.alive) fitMonsterFootprint(floor.tiles, mon);
           if (mon.bossId === 'vex_goblin_chief' && !mon.dialogueNpcId) {
             mon.dialogueNpcId = 'vex_chieftain';

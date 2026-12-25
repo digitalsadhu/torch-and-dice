@@ -4484,10 +4484,11 @@ export class HudController {
     if (item.category === 'weapon') {
       const w = WEAPONS[item.templateId];
       if (!w) return '';
+      const masteryType = WEAPONS[getMasteryWeaponKey(item.templateId)]?.name ?? w.name;
       const bonus = item.identified && (item.magicBonus ?? 0) > 0 ? `+${item.magicBonus}` : '';
       const reach = w.range > 1 ? `Rng ${w.range}` : 'Melee';
       const hands = w.twoHanded ? ' · 2H' : '';
-      return `${w.damageDice}d${w.damageSides}${bonus} · ${reach}${hands}`;
+      return `${masteryType} · ${w.damageDice}d${w.damageSides}${bonus} · ${reach}${hands}`;
     }
     if (item.category === 'armor') {
       const a = ARMORS[item.templateId];
@@ -8628,6 +8629,7 @@ export class HudController {
     const p = this.controller.getMarketExoticPrices();
     const mHealLeft = this.controller.getTownDailyPotionRemaining('potion_heal');
     const mAntiLeft = this.controller.getTownDailyPotionRemaining('antidote');
+    const mInvisLeft = this.controller.getTownDailyPotionRemaining('invisibility_potion');
 
     return `
       ${this.renderBuildingHeader(market)}
@@ -8669,10 +8671,10 @@ export class HudController {
       </div>
       <div class="town-row">
         <div class="town-row-info">
-          <span class="town-row-title">Potion of Invisibility ${market.level < 2 ? '<span class="pill-badge">LV 2</span>' : ''}</span>
-          <span class="town-row-sub">${market.level >= 2 ? 'Rare alchemical draught granting full invisibility in dungeons!' : 'Requires Market Hall Lv 2 (Timber Exchange)'}</span>
+          <span class="town-row-title">Potion of Invisibility ${market.level < 2 ? '<span class="pill-badge">LV 2</span>' : `<span class="pill-badge">${mInvisLeft}/1 today</span>`}</span>
+          <span class="town-row-sub">${market.level >= 2 ? 'Rare alchemical draught granting full invisibility in dungeons (1/day town limit)!' : 'Requires Market Hall Lv 2 (Timber Exchange)'}</span>
         </div>
-        <button type="button" class="btn btn-sm btn-gold" data-action="market-buy-exotic" data-item="invisibility_potion" ${market.level < 2 || availGp < p.invisibilityPotion ? 'disabled' : ''}>${market.level < 2 ? 'Lv 2' : `${p.invisibilityPotion} GP`}</button>
+        <button type="button" class="btn btn-sm btn-gold" data-action="market-buy-exotic" data-item="invisibility_potion" ${market.level < 2 || mInvisLeft <= 0 || availGp < p.invisibilityPotion ? 'disabled' : ''}>${market.level < 2 ? 'Lv 2' : mInvisLeft <= 0 ? 'Sold Out' : `${p.invisibilityPotion} GP`}</button>
       </div>
       ${this.renderBuildingUpgradeCard(market)}
     `;
@@ -9689,6 +9691,7 @@ export class HudController {
           <div>
             <div class="sheet-equip-kicker">
               <span>Main Hand</span>
+              <span class="sheet-mini-tag" title="Weapon Mastery Type">${esc(WEAPONS[equippedMasteryKey]?.name ?? weapon.name)}</span>
               ${isHireling ? '<span class="sheet-mini-tag">FIXED</span>' : ''}
               ${(member.weaponMagicBonus ?? 0) > 0 ? `<span class="sheet-mini-tag magic">+${member.weaponMagicBonus}</span>` : ''}
               ${weapon.twoHanded ? '<span class="sheet-mini-tag">2H</span>' : ''}
@@ -9749,6 +9752,7 @@ export class HudController {
           <div>
             <div class="sheet-equip-kicker">
               <span>Backup [Q]</span>
+              ${backup ? `<span class="sheet-mini-tag" title="Weapon Mastery Type">${esc(WEAPONS[getMasteryWeaponKey(backup.id)]?.name ?? backup.name)}</span>` : ''}
               ${isHireling ? '<span class="sheet-mini-tag">LOCKED</span>' : ''}
               ${backup && (member.backupWeaponMagicBonus ?? 0) > 0 ? `<span class="sheet-mini-tag magic">+${member.backupWeaponMagicBonus}</span>` : ''}
             </div>
@@ -9820,9 +9824,9 @@ export class HudController {
             const onPoint = this.controller.getLeader()?.id === member.id;
             const sk = getThiefSkills(member, hasTools, onPoint);
             return `
-              <div class="section-title">Classic B/X Thief Skills ${hasTools ? '<span class="pill-badge">TOOLS +15%</span>' : '<span class="pill-badge">NO TOOLS</span>'}${onPoint ? ' <span class="pill-badge">ON POINT</span>' : ''}</div>
+              <div class="section-title">Classic B/X Thief Skills ${hasTools ? '<span class="pill-badge">TOOLS +15%</span>' : '<span class="pill-badge danger">NO TOOLS (LOCKPICK LOCKED)</span>'}${onPoint ? ' <span class="pill-badge">ON POINT</span>' : ''}</div>
               <div class="stat-grid">
-                <div class="stat-box"><div class="k">OPEN LOCKS</div><div class="v" style="color:var(--accent-cyan)">${sk.openLocksPct}%</div></div>
+                <div class="stat-box" title="${hasTools ? 'Open Locks with Thieves’ Tools' : 'Requires Thieves’ Tools (buy at any Town Outfitter for 25 GP)'}"><div class="k">OPEN LOCKS</div><div class="v" style="color:${hasTools ? 'var(--accent-cyan)' : 'var(--accent-red)'}">${hasTools ? `${sk.openLocksPct}%` : 'Needs Tools'}</div></div>
                 <div class="stat-box"><div class="k">TRAPS</div><div class="v" style="color:var(--accent-gold)">${sk.findRemoveTrapsPct}%</div></div>
                 <div class="stat-box"><div class="k">STEALTH [X]</div><div class="v" style="color:#c89bff">${sk.stealthPct}%</div></div>
                 <div class="stat-box"><div class="k">PICK POCKET</div><div class="v" style="color:var(--accent-gold)">${sk.pickPocketsPct}%</div></div>

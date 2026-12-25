@@ -1630,6 +1630,29 @@ export class OverworldRenderer {
     const rulerTopY = viewW > 640 ? 28 : 0;
     this.drawCoordinateIndexRulers(ctx, viewW, viewH, rulerTopY, mapW, mapH, r, ox, oy, hoverHex, ow.partyHex);
 
+    // 8a. Transient Overworld Event Alert Banner (e.g., LOST IN THE DEEP WOODS!)
+    const owNotice = controller.overworldNotice;
+    if (owNotice && now < owNotice.untilMs) {
+      const fade = Math.min(1, (owNotice.untilMs - now) / 600);
+      ctx.save();
+      ctx.globalAlpha = fade;
+      ctx.font = 'bold 12px monospace';
+      const padX = 14;
+      const boxW = Math.min(viewW - 44, ctx.measureText(owNotice.text).width + padX * 2);
+      const boxH = 30;
+      const bx = Math.round((viewW - boxW) / 2);
+      const by = rulerTopY + 26;
+      ctx.fillStyle = owNotice.tone === 'warn' ? 'rgba(66, 26, 12, 0.94)' : 'rgba(18, 44, 28, 0.94)';
+      ctx.fillRect(bx, by, boxW, boxH);
+      ctx.strokeStyle = owNotice.tone === 'warn' ? '#ffae42' : '#69e38a';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(bx, by, boxW, boxH);
+      ctx.fillStyle = owNotice.tone === 'warn' ? '#ffe099' : '#c2ffcf';
+      ctx.textAlign = 'center';
+      ctx.fillText(owNotice.text, viewW / 2, by + 19, boxW - 14);
+      ctx.restore();
+    }
+
     // 8b. Hover Hex Floating Inspector Card (Coordinates, Feature, and All Quests in Cell)
     const inspectHex = hoverHex ?? ow.partyHex;
     const inspectKey = hexKey(inspectHex.q, inspectHex.r);

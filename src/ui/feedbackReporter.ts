@@ -136,6 +136,102 @@ async function compressDataUrl(rawDataUrl: string): Promise<string> {
   return await compressImageSource(img, img.naturalWidth, img.naturalHeight);
 }
 
+function collectInlineCssText(): string {
+  const parts: string[] = [];
+  for (const sheet of Array.from(document.styleSheets)) {
+    try {
+      const rules = sheet.cssRules;
+      if (!rules) continue;
+      for (const r of Array.from(rules)) {
+        parts.push(r.cssText);
+      }
+    } catch {
+      // Ignore cross-origin stylesheets
+    }
+  }
+  return parts.join('\n').replace(/<\/style/gi, '<\\/style');
+}
+
+async function renderDomElementToImage(
+  el: HTMLElement,
+  width: number,
+  height: number,
+  cssText: string,
+  extraStyle = ''
+): Promise<HTMLImageElement | null> {
+  if (width <= 0 || height <= 0) return null;
+  const clone = el.cloneNode(true) as HTMLElement;
+
+  // Sync live form values, scrolled panes, and strip non-data external images (prevents canvas taint)
+  const origEls = [el, ...Array.from(el.querySelectorAll<HTMLElement>('*'))];
+  const cloneEls = [clone, ...Array.from(clone.querySelectorAll<HTMLElement>('*'))];
+  const len = Math.min(origEls.length, cloneEls.length);
+  for (let i = 0; i < len; i++) {
+    const o = origEls[i];
+    const c = cloneEls[i];
+    if (o instanceof HTMLInputElement && c instanceof HTMLInputElement) {
+      if (o.type === 'checkbox' || o.type === 'radio') {
+        if (o.checked) c.setAttribute('checked', '');
+        else c.removeAttribute('checked');
+      } else {
+        c.setAttribute('value', o.value);
+      }
+    } else if (o instanceof HTMLTextAreaElement && c instanceof HTMLTextAreaElement) {
+      c.textContent = o.value;
+    } else if (o instanceof HTMLImageElement && c instanceof HTMLImageElement) {
+      const src = o.getAttribute('src') ?? '';
+      if (src && !src.startsWith('data:')) {
+        c.removeAttribute('src');
+        c.style.visibility = 'hidden';
+      }
+    } else if (o instanceof HTMLCanvasElement && c instanceof HTMLCanvasElement) {
+      c.style.visibility = 'hidden';
+    }
+    if (o.scrollTop > 0 || o.scrollLeft > 0) {
+      c.style.overflow = 'hidden';
+      const wrapper = document.createElement('div');
+      wrapper.style.transform = `translate(${-o.scrollLeft}px, ${-o.scrollTop}px)`;
+      while (c.firstChild) {
+        wrapper.appendChild(c.firstChild);
+      }
+      c.appendChild(wrapper);
+    }
+  }
+
+  // Ensure cloned <dialog> renders as a visible block at (0,0) inside the foreignObject box
+  clone.style.position = 'static';
+  clone.style.margin = '0';
+  clone.style.inset = 'auto';
+  clone.style.width = `${width}px`;
+  clone.style.height = `${height}px`;
+  clone.style.maxWidth = `${width}px`;
+  clone.style.maxHeight = `${height}px`;
+  clone.style.boxSizing = 'border-box';
+  if (clone.tagName === 'DIALOG') {
+    clone.setAttribute('open', '');
+    clone.style.display = 'block';
+  }
+
+  const serializer = new XMLSerializer();
+  const xhtml = serializer.serializeToString(clone);
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><foreignObject x="0" y="0" width="${width}" height="${height}"><div xmlns="http://www.w3.org/1999/xhtml" style="width:${width}px;height:${height}px;overflow:hidden;position:relative;"><style>${cssText}\n${extraStyle}</style>${xhtml}</div></foreignObject></svg>`;
+  const svgDataUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+
+  return await new Promise<HTMLImageElement | null>((resolve) => {
+    const img = new Image();
+    const timer = window.setTimeout(() => resolve(null), 1500);
+    img.onload = () => {
+      window.clearTimeout(timer);
+      resolve(img);
+    };
+    img.onerror = () => {
+      window.clearTimeout(timer);
+      resolve(null);
+    };
+    img.src = svgDataUrl;
+  });
+}
+
 export interface FeedbackDiagnostics {
   buildSha: string;
   pageUrl: string;
@@ -276,18 +372,32 @@ export class FeedbackReporter {
     this.createdIssueNumber = null;
     this.submitting = false;
 
-    // Auto-capture current game canvas if playing (not covered by title screen)
+    // Auto-capture live viewport + HUD + any open modals (falls back cleanly to canvas-only snapshot)
     this.screenshotDataUrl = null;
     this.screenshotLabel = '';
     if (!this.isTitleScreenOpen()) {
       try {
-        const raw = this.captureCanvasSnapshot();
-        if (raw) {
-          this.screenshotDataUrl = await compressDataUrl(raw);
-          this.screenshotLabel = 'Live game viewport (auto-captured)';
+        const composite = await this.captureCompositeViewport();
+        if (composite) {
+          this.screenshotDataUrl = composite.dataUrl;
+          this.screenshotLabel = composite.label;
+        } else {
+          const raw = this.captureCanvasSnapshot();
+          if (raw) {
+            this.screenshotDataUrl = await compressDataUrl(raw);
+            this.screenshotLabel = 'Live game viewport (auto-captured)';
+          }
         }
       } catch {
-        this.screenshotDataUrl = null;
+        try {
+          const raw = this.captureCanvasSnapshot();
+          if (raw) {
+            this.screenshotDataUrl = await compressDataUrl(raw);
+            this.screenshotLabel = 'Live game viewport (auto-captured)';
+          }
+        } catch {
+          this.screenshotDataUrl = null;
+        }
       }
     }
 
@@ -295,6 +405,101 @@ export class FeedbackReporter {
     if (!this.dialogEl.open) {
       this.dialogEl.showModal();
     }
+  }
+
+  private async captureCompositeViewport(): Promise<{ dataUrl: string; label: string } | null> {
+    const rawCanvas = this.captureCanvasSnapshot();
+    const openModals = Array.from(document.querySelectorAll<HTMLDialogElement>('dialog[open]')).filter(
+      (d) => d.id !== 'feedback-dialog'
+    );
+    const appEl = document.getElementById('app');
+    const gameCanvas = document.getElementById('game-canvas') as HTMLCanvasElement | null;
+    const vw = Math.max(1, Math.round(window.innerWidth));
+    const vh = Math.max(1, Math.round(window.innerHeight));
+
+    const out = document.createElement('canvas');
+    out.width = vw;
+    out.height = vh;
+    const ctx = out.getContext('2d');
+    if (!ctx) return null;
+
+    ctx.fillStyle = '#0a0e16';
+    ctx.fillRect(0, 0, vw, vh);
+
+    // 1. Draw the live game canvas at its exact viewport rect
+    let drewCanvas = false;
+    if (rawCanvas) {
+      const canvasImg = await new Promise<HTMLImageElement | null>((resolve) => {
+        const im = new Image();
+        im.onload = () => resolve(im);
+        im.onerror = () => resolve(null);
+        im.src = rawCanvas;
+      });
+      if (canvasImg) {
+        const cr = gameCanvas?.getBoundingClientRect();
+        if (cr && cr.width > 0 && cr.height > 0) {
+          ctx.drawImage(canvasImg, cr.left, cr.top, cr.width, cr.height);
+        } else {
+          ctx.drawImage(canvasImg, 0, 0, vw, vh);
+        }
+        drewCanvas = true;
+      }
+    }
+
+    const cssText = collectInlineCssText();
+
+    // 2. Composite the live HUD shell (#app) over/around the canvas (leaving viewport transparent so canvas shines through)
+    let drewHud = false;
+    if (appEl) {
+      const appRect = appEl.getBoundingClientRect();
+      const hudExtraCss = `
+        body, #app, .app-shell, .viewport-wrap, .viewport-stage { background: transparent !important; }
+        #game-canvas { visibility: hidden !important; }
+      `;
+      const hudImg = await renderDomElementToImage(
+        appEl,
+        Math.round(appRect.width) || vw,
+        Math.round(appRect.height) || vh,
+        cssText,
+        hudExtraCss
+      );
+      if (hudImg) {
+        ctx.drawImage(hudImg, appRect.left, appRect.top, appRect.width, appRect.height);
+        drewHud = true;
+      }
+    }
+
+    // 3. Composite any active modal dialogs (Inventory/Sheet, Cart, Shops, Quests, Codex, Stronghold, etc.)
+    let drewModal = false;
+    if (openModals.length > 0) {
+      ctx.fillStyle = 'rgba(4, 8, 16, 0.62)';
+      ctx.fillRect(0, 0, vw, vh);
+      for (const dlg of openModals) {
+        const rect = dlg.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) continue;
+        const modalImg = await renderDomElementToImage(
+          dlg,
+          Math.round(rect.width),
+          Math.round(rect.height),
+          cssText
+        );
+        if (modalImg) {
+          ctx.drawImage(modalImg, rect.left, rect.top, rect.width, rect.height);
+          drewModal = true;
+        }
+      }
+    }
+
+    if (!drewCanvas && !drewHud && !drewModal) return null;
+
+    // Compress (also verifies canvas is not tainted; throws on SecurityError so caller falls back cleanly)
+    const dataUrl = await compressImageSource(out, vw, vh, 1440);
+    const label = drewModal
+      ? 'Live viewport + active modal (auto-captured)'
+      : drewHud
+        ? 'Live viewport + HUD (auto-captured)'
+        : 'Live game viewport (auto-captured)';
+    return { dataUrl, label };
   }
 
   private collectDiagnostics(): FeedbackDiagnostics {
