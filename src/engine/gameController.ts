@@ -352,6 +352,7 @@ export interface OverworldRationStatus {
   daysLeft: number;
   starvationDays: number;
   canForageHere: boolean;
+  forageCooldownDays: number;
   onTownHex: boolean;
   level: 'ok' | 'low' | 'empty' | 'starving';
 }
@@ -3351,6 +3352,98 @@ export class GameController {
     this.emit();
   }
 
+  /**
+   * Resolves a concise floor/sector objective hint (e.g., "Area 8: Temple of Orcus" or "Floor 3")
+   * from data-driven dungeon floorSpecs, blueprints, and generated floors.
+   */
+  public getQuestTargetFloorHint(
+    questId: string
+  ): { depth: number; label: string; isCurrentFloor: boolean } | null {
+    const q = this.state.world.quests[questId];
+    if (!q || !q.dungeonId) return null;
+    const dun = this.state.world.dungeons[q.dungeonId];
+    if (!dun) return null;
+    const blueprints = getActiveCampaign().blueprints;
+    const loc = this.state.world.currentLocation;
+    const curDepthInDun = loc.kind === 'dungeon' && loc.dungeonId === dun.id ? loc.depth : null;
+
+    let targetDepth: number | null = null;
+    if (q.objectiveType === 'reach_depth') {
+      const d = Number(q.targetId);
+      if (Number.isFinite(d) && d > 0) targetDepth = d;
+    } else if (q.objectiveType === 'slay_boss') {
+      for (const [dStr, spec] of Object.entries(dun.floorSpecs ?? {})) {
+        const bp = spec.kind === 'blueprint' ? blueprints[spec.blueprintId] : undefined;
+        if (
+          spec.bossId === q.targetId ||
+          bp?.defaultBossId === q.targetId ||
+          bp?.extraBossIds?.includes(q.targetId)
+        ) {
+          targetDepth = Number(dStr);
+          break;
+        }
+      }
+      if (targetDepth === null) {
+        for (const [dStr, fl] of Object.entries(dun.floors ?? {})) {
+          if (fl.monsters.some((m) => m.bossId === q.targetId)) {
+            targetDepth = Number(dStr);
+            break;
+          }
+        }
+      }
+    } else if (q.objectiveType === 'retrieve_relic') {
+      for (const [dStr, spec] of Object.entries(dun.floorSpecs ?? {})) {
+        const bp = spec.kind === 'blueprint' ? blueprints[spec.blueprintId] : undefined;
+        if (
+          spec.relicItemId === q.targetId ||
+          bp?.defaultRelicId === q.targetId ||
+          bp?.extraRelicIds?.includes(q.targetId)
+        ) {
+          targetDepth = Number(dStr);
+          break;
+        }
+      }
+      if (targetDepth === null) {
+        for (const [dStr, fl] of Object.entries(dun.floors ?? {})) {
+          const inChest = fl.chests.some(
+            (c) =>
+              c.lootItem?.templateId === q.targetId ||
+              Boolean(c.extraLootItems?.some((it) => it.templateId === q.targetId))
+          );
+          if (inChest) {
+            targetDepth = Number(dStr);
+            break;
+          }
+        }
+      }
+    } else if (q.objectiveType === 'slay_kind') {
+      if (
+        curDepthInDun !== null &&
+        dun.floors[curDepthInDun]?.monsters.some((m) => m.alive && m.kind === q.targetId)
+      ) {
+        targetDepth = curDepthInDun;
+      } else {
+        for (const [dStr, fl] of Object.entries(dun.floors ?? {})) {
+          if (fl.monsters.some((m) => m.alive && m.kind === q.targetId)) {
+            targetDepth = Number(dStr);
+            break;
+          }
+        }
+      }
+    }
+
+    if (targetDepth === null) return null;
+    const rawLabel =
+      dun.floorLabels?.[targetDepth] ??
+      dun.floors[targetDepth]?.sectorName ??
+      (dun.horizontalMegadungeon ? `Area ${targetDepth}` : `Floor ${targetDepth}`);
+    return {
+      depth: targetDepth,
+      label: rawLabel,
+      isCurrentFloor: curDepthInDun === targetDepth,
+    };
+  }
+
   public getNpcQuestIndicator(npc: NpcDefinition): NpcQuestIndicator {
     const claimableIds: string[] = [];
     for (const qId of npc.questIds ?? []) {
@@ -4963,7 +5056,7 @@ export class GameController {
           ? 1
           : 0;
     const livingCount = Math.max(1, this.getLivingHeroes().length);
-    const dailyBurn = livingCount + extraWeatherRation;
+    const dailyBurn = Math.max(1, Math.ceil(livingCount / 2)) + extraWeatherRation;
     const standard = Math.max(0, this.state.supplies.rations);
     const hearty = Math.max(0, this.state.supplies.heartyRations ?? 0);
     const cartRations =
@@ -4971,7 +5064,11 @@ export class GameController {
     const total = standard + hearty + cartRations;
     const daysLeft = dailyBurn > 0 ? total / dailyBurn : 0;
     const starvationDays = ow.starvationDays ?? 0;
-    const canForageHere = terrain !== 'desert' && terrain !== 'deep_sea';
+    const hKey = hexKey(ow.partyHex.q, ow.partyHex.r);
+    const lastForageDay = ow.foragedHexes?.[hKey];
+    const forageCooldownDays =
+      lastForageDay !== undefined ? Math.max(0, 3 - (this.state.world.day - lastForageDay)) : 0;
+    const canForageHere = terrain !== 'desert' && terrain !== 'deep_sea' && forageCooldownDays === 0;
     const onTownHex = Boolean(findTownAtHex(ow.partyHex.q, ow.partyHex.r));
 
     const level: OverworldRationStatus['level'] =
@@ -4993,6 +5090,7 @@ export class GameController {
       daysLeft,
       starvationDays,
       canForageHere,
+      forageCooldownDays,
       onTownHex,
       level,
     };
@@ -5648,6 +5746,14 @@ export class GameController {
           `Nightly Trail Bivouac (Day ${this.state.world.day}): Made brief evening camp (-${rationNeed} rations${bivHeal > 0 ? `, +1 HP light rest` : ''}${slotsRegained > 0 ? `, +1 spell slot` : ''}). Press [C] for a full Wilderness Camp.`,
           'normal'
         );
+        if (!gotLost) {
+          this.vfx.addScreenFlash('88, 122, 212', 0.14, 260);
+          this.overworldNotice = {
+            text: `⛺ Day ${this.state.world.day} Trail Bivouac (-${rationNeed} rat${bivHeal > 0 ? ' · +1 HP' : ''}${slotsRegained > 0 ? ' · +1 spell' : ''})`,
+            tone: 'good',
+            untilMs: performance.now() + 3400,
+          };
+        }
       }
     }
 

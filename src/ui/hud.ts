@@ -2195,7 +2195,16 @@ export class HudController {
                 : `<button type="button" class="btn btn-sm" data-action="ow-march-to" data-q="${tPos.q}" data-r="${tPos.r}" title="Auto-march ${dist} hexes to ${esc(giverLoc?.townName ?? 'Town')}">${dist}h →</button>`;
           }
         } else {
-          sub = `${q.progress}/${q.targetCount}${dun ? ` · ${dun.name}` : ''}`;
+          const floorHint = this.controller.getQuestTargetFloorHint(q.id);
+          const locHint =
+            currentDungeon && dun && currentDungeon.id === dun.id && floorHint
+              ? floorHint.isCurrentFloor
+                ? ` · 📍 Here (${floorHint.label})`
+                : ` · → ${floorHint.label}`
+              : dun
+                ? ` · ${dun.name}${floorHint ? ` · ${floorHint.label}` : ''}`
+                : '';
+          sub = `${q.progress}/${q.targetCount}${locHint}`;
           if (ow) {
             const dPos = q.dungeonId ? getDungeonHexes()[q.dungeonId] : null;
             const tPos = !dPos ? getTownHexes()[q.townId] : null;
@@ -5334,12 +5343,17 @@ export class HudController {
           ? 'btn btn-gold'
           : 'btn';
     const forageLabel =
-      rs.canForageHere && (rs.level === 'starving' || rs.level === 'empty')
-        ? '[F] Forage NOW! (+Rations)'
-        : '[F] Forage (+Rations)';
-    const forageTitle = rs.canForageHere
-      ? `Hunt & gather rations in this hex (0.5 day; Elf/Halfling bonus! Currently ${rs.total} rations, ~${rs.daysLeft.toFixed(1)}d left)`
-      : 'Cannot forage on barren Desert or Deep Sea — march to green land or a Town!';
+      rs.forageCooldownDays > 0
+        ? `[F] Foraged (${rs.forageCooldownDays}d)`
+        : rs.canForageHere && (rs.level === 'starving' || rs.level === 'empty')
+          ? '[F] Forage NOW! (+Rations)'
+          : '[F] Forage (+Rations)';
+    const forageTitle =
+      rs.forageCooldownDays > 0
+        ? `Already foraged this hex — move to fresh ground or wait ${rs.forageCooldownDays} more day${rs.forageCooldownDays === 1 ? '' : 's'}!`
+        : rs.canForageHere
+          ? `Hunt & gather rations in this hex (0.5 day · 3d hex cooldown · 20% ambush risk; Elf/Halfling bonus! Currently ${rs.total} rations, ~${rs.daysLeft.toFixed(1)}d left)`
+          : 'Cannot forage on barren Desert or Deep Sea — march to green land or a Town!';
 
     this.actionBarEl.classList.remove('combat-grid');
     this.actionBarEl.classList.add('overworld-grid');
@@ -5354,9 +5368,11 @@ export class HudController {
       ? 'Spend 0.5 days scouting this hex for uncharted ruins, shrines, supply caches, monster tracks & a wider map sweep (Thief/Elf/Halfling/Poacher bonus!)'
       : surveyCheck.reason ?? 'Cannot survey this hex';
     const mobForageLabel =
-      rs.canForageHere && (rs.level === 'starving' || rs.level === 'empty')
-        ? 'Forage!'
-        : 'Forage';
+      rs.forageCooldownDays > 0
+        ? `Foraged (${rs.forageCooldownDays}d)`
+        : rs.canForageHere && (rs.level === 'starving' || rs.level === 'empty')
+          ? 'Forage!'
+          : 'Forage';
     const owHasUtilitySpell = (spId: SpellId): boolean => {
       const spSchool = SPELLS[spId]?.school;
       const livingHeroes = this.controller.getLivingHeroes();
@@ -6888,13 +6904,17 @@ export class HudController {
         ? `${giverLoc.npcName} — ${giverLoc.isStreetNpc ? 'Town Street' : (giverLoc.buildingLabel ?? 'Town Square')}, ${giverLoc.townName}`
         : `${q.giverName} (${q.giverTitle})`;
 
+      const floorHint = q.status === 'active' ? this.controller.getQuestTargetFloorHint(q.id) : null;
+      const floorHintSuffix = floorHint
+        ? ` → <strong>${esc(floorHint.label)}</strong>${floorHint.isCurrentFloor ? ' (Here!)' : ''}`
+        : '';
       const nextStepHtml =
         q.status === 'completed'
           ? `<span style="color:#8cf2a7;"><strong>NEXT:</strong> Return to <strong>${esc(spotText)}</strong> to claim your reward!</span>`
           : q.status === 'available'
             ? `<span style="color:#ffd859;"><strong>NEXT:</strong> Speak with <strong>${esc(spotText)}</strong> to accept this contract.</span>`
             : q.status === 'active'
-              ? `<span style="color:#9ee8ff;"><strong>NEXT:</strong> ${targetDungeonName ? `Delve <strong>${esc(targetDungeonName)}</strong>${targetDungeonHex ? ` (${targetDungeonHex.q},${targetDungeonHex.r})` : ''}` : `Explore near ${esc(giverLoc?.townName ?? 'Town')}`} · Progress ${q.progress}/${q.targetCount} · Patron: ${esc(giverLoc?.npcName ?? q.giverName)} (${esc(giverLoc?.townName ?? 'Town')})</span>`
+              ? `<span style="color:#9ee8ff;"><strong>NEXT:</strong> ${targetDungeonName ? `Delve <strong>${esc(targetDungeonName)}</strong>${targetDungeonHex ? ` (${targetDungeonHex.q},${targetDungeonHex.r})` : ''}${floorHintSuffix}` : `Explore near ${esc(giverLoc?.townName ?? 'Town')}`} · Progress ${q.progress}/${q.targetCount} · Patron: ${esc(giverLoc?.npcName ?? q.giverName)} (${esc(giverLoc?.townName ?? 'Town')})</span>`
               : `<span style="color:#9db2d1;">Completed for ${esc(spotText)}</span>`;
 
       const progPct =
